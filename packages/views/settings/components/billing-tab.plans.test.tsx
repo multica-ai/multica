@@ -302,6 +302,7 @@ describe("BillingTab (plans and trials)", () => {
       mocks.summary.scheduledPlanChange = {
         targetPlan: "pro",
         effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
       };
       mocks.summary.availableActions.cancelScheduledPlanChange = true;
       mocks.keepCurrentPlan.mockResolvedValue(undefined);
@@ -333,6 +334,7 @@ describe("BillingTab (plans and trials)", () => {
       mocks.summary.scheduledPlanChange = {
         targetPlan: "pro",
         effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
       };
       renderWithI18n(<BillingTab />);
       expect(
@@ -341,12 +343,58 @@ describe("BillingTab (plans and trials)", () => {
       expect(screen.queryByRole("button", { name: "Keep Scale" })).toBeNull();
     });
 
+    it("shows what the renewal would bill after people join a downgrading Scale workspace", () => {
+      setPaidPlan("scale");
+      mocks.summary.scheduledPlanChange = {
+        targetPlan: "pro",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        seats: 30,
+      };
+      const { rerender } = renderWithI18n(<BillingTab />);
+      expect(screen.getByText(/As of now: 30 seats · \$450\.00\./)).toBeInTheDocument();
+
+      // Without prices the seats still show.
+      mocks.prices = null;
+      rerender(<BillingTab />);
+      expect(screen.getByText(/As of now: 30 seats\./)).toBeInTheDocument();
+    });
+
+    it("says a scheduled move off Scale counts people at the renewal, not now", async () => {
+      const user = userEvent.setup();
+      setPaidPlan("scale");
+      mocks.summary.seatCapacity = null;
+      mocks.previewPlanChange.mockResolvedValue({
+        currentPlan: "scale",
+        targetPlan: "business",
+        interval: "month",
+        seats: 2,
+        subscriptionVersion: 8,
+        currency: "usd",
+        prorationAmount: 0,
+        nextInvoiceAmount: 6000,
+        invoiceNow: false,
+        quotedAt: "2030-01-15T00:00:00Z",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        autopilotRunsLimitAfter: null,
+      });
+      renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Compare plans" }));
+      await user.click(await screen.findByRole("button", { name: "Switch to Business" }));
+      const dialog = await screen.findByRole("dialog", { name: "Switch to Business" });
+      expect(
+        await within(dialog).findByText(/adding people before then raises the amount/),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText("All Business features stay active.")).toBeInTheDocument();
+      expect(within(dialog).queryByText(/based on current members/)).toBeNull();
+    });
+
     it("tells the manager when the scheduled change could not be cancelled", async () => {
       const user = userEvent.setup();
       setPaidPlan("business");
       mocks.summary.scheduledPlanChange = {
         targetPlan: "pro",
         effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
       };
       mocks.summary.availableActions.cancelScheduledPlanChange = true;
       mocks.keepCurrentPlan.mockRejectedValue(new Error("offline"));

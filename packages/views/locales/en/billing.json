@@ -105,6 +105,7 @@
       "ends_on": "Ends {{date}}",
       "scheduled_change": "Changes to {{plan}} on {{date}}",
       "scheduled_change_description": "{{current}} stays active until then. The next renewal is billed as {{plan}}.",
+      "scheduled_change_renewal": "The renewal counts members and pending invitations on that day. As of now: {{renewal}}.",
       "dashboard_history_meta": "Analytics history: {{days}} days",
       "unlimited_members": "Unlimited members, flat price",
       "scale_savings_title": "Save with Scale",
@@ -304,6 +305,8 @@
       "business_features_retained": "Business settings you already configured keep working; you can still remove from them, but adding needs Business.",
       "per_seat_resumes": "Billing switches back to per-seat pricing based on current members and pending invitations.",
       "scale_to_business_note": "All Business features stay active, and billing switches back to per-seat pricing based on current members and pending invitations.",
+      "business_features_stay": "All Business features stay active.",
+      "per_seat_at_renewal": "From then on, billing is per seat. The renewal counts members and pending invitations on that day, so adding people before then raises the amount.",
       "scale_flat_note": "Includes all Business features with unlimited members and flat pricing.",
       "next_invoice_adjustment": "Added to next invoice"
     },

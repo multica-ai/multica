@@ -576,13 +576,14 @@ function BillingTabContent() {
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
     // Also read for the add-on pack price shown on the Buy button, for active
-    // Pro/Business managers who may save by switching to Scale, and lazily
-    // when Compare plans is open.
+    // Pro/Business managers who may save by switching to Scale, for the renewal
+    // amount of a scheduled plan change, and lazily when Compare plans is open.
     enabled:
       wsId.length > 0 &&
       (canUpgrade ||
         summaryQuery.data?.availableActions.purchaseAutopilotRuns === true ||
         canCheckScaleSavings ||
+        summaryQuery.data?.scheduledPlanChange != null ||
         comparePlansOpen),
   });
   const checkoutMutation = useCreateWorkspaceSubscriptionCheckout(wsId);
@@ -1615,11 +1616,22 @@ function BillingTabContent() {
     );
   }
   if (planChangeFromScale) {
-    planChangeFeatureNotes.push(
-      planChangeTarget === "business"
-        ? t(($) => $.workspace.plan_change.scale_to_business_note)
-        : t(($) => $.workspace.plan_change.per_seat_resumes),
-    );
+    if (planChangePreview?.effectiveAt) {
+      if (planChangeTarget === "business") {
+        planChangeFeatureNotes.push(
+          t(($) => $.workspace.plan_change.business_features_stay),
+        );
+      }
+      planChangeFeatureNotes.push(
+        t(($) => $.workspace.plan_change.per_seat_at_renewal),
+      );
+    } else if (planChangePreview) {
+      planChangeFeatureNotes.push(
+        planChangeTarget === "business"
+          ? t(($) => $.workspace.plan_change.scale_to_business_note)
+          : t(($) => $.workspace.plan_change.per_seat_resumes),
+      );
+    }
     if (pendingSeatInvitations) {
       planChangeFeatureNotes.push(
         t(($) => $.workspace.confirm.pending, {

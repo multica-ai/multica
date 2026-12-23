@@ -2401,8 +2401,13 @@ describe("workspace subscription contract", () => {
   it.each([
     [
       "a scheduled change",
-      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z" },
-      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z" },
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: 30 },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: 30 },
+    ],
+    [
+      "malformed seats",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: "many" },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: null },
     ],
     ["none", null, null],
     ["a malformed date", { target_plan: "pro", effective_at: "soon" }, null],

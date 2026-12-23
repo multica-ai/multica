@@ -104,6 +104,7 @@
       "ends_on": "{{date}} 종료",
       "scheduled_change": "{{date}}에 {{plan}}(으)로 변경",
       "scheduled_change_description": "그때까지 {{current}} 요금제가 유지됩니다. 다음 갱신부터 {{plan}} 요금이 청구됩니다.",
+      "scheduled_change_renewal": "갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산됩니다. 현재 기준: {{renewal}}.",
       "dashboard_history_meta": "분석 기록 {{days}}일",
       "unlimited_members": "멤버 수 무제한, 고정 요금",
       "scale_savings_title": "Scale로 비용 절감",
@@ -298,6 +299,8 @@
       "business_features_retained": "이미 구성한 Business 설정은 계속 작동하며 제거도 가능하지만, 새로 추가하려면 Business가 필요합니다.",
       "per_seat_resumes": "현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
       "scale_to_business_note": "모든 Business 기능은 그대로 유지되며 현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
+      "business_features_stay": "모든 Business 기능은 그대로 유지됩니다.",
+      "per_seat_at_renewal": "그 이후에는 좌석당 요금이 적용됩니다. 갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산되므로, 그 전에 인원을 추가하면 금액이 올라갑니다.",
       "scale_flat_note": "모든 Business 기능이 포함되며 멤버 수 무제한 고정 요금이 적용됩니다.",
       "next_invoice_adjustment": "다음 청구서에 합산"
     },

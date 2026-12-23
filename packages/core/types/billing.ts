@@ -306,6 +306,11 @@ export interface WorkspaceScheduledPlanChange {
   targetPlan: string;
   /** End of the paid period, when the target plan starts. */
   effectiveAt: string;
+  /**
+   * Seats the renewal would bill with the members and pending invitations as
+   * they are now. Null when Cloud does not say.
+   */
+  seats: number | null;
 }
 
 /**

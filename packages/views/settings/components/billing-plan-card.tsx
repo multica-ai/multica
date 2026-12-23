@@ -223,6 +223,28 @@ export function BillingPlanCard({
     };
   })();
 
+  // What the renewal would bill if it came now. People can join after the
+  // downgrade was confirmed, so the quoted amount may no longer hold.
+  const scheduledRenewal = (() => {
+    const seats = scheduledPlanChange?.seats;
+    if (!scheduledPlanChange || !seats) return null;
+    const total =
+      billingInterval && isPaidPlan(scheduledPlanChange.targetPlan)
+        ? planTotalMinorAmount(
+            scheduledPlanChange.targetPlan,
+            prices,
+            billingInterval,
+            seats,
+          )
+        : null;
+    return [
+      t(($) => $.workspace.seats.seat_count, { count: seats }),
+      total && formatStripeMinorAmount(total.amount, total.currency, locale),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  })();
+
   const sectionTitle = isActiveTrial
     ? t(($) => $.trial.card.title)
     : hasSeatCapacity
@@ -446,7 +468,7 @@ export function BillingPlanCard({
         {scheduledPlanChange && scheduledPlanDate ? (
           <div
             data-slot="scheduled-plan-change"
-            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"
           >
             <div className="min-w-0 flex-1">
               <p className="text-body font-medium tabular-nums">
@@ -461,6 +483,13 @@ export function BillingPlanCard({
                   plan: planLabel(scheduledPlanChange.targetPlan),
                 })}
               </p>
+              {scheduledRenewal ? (
+                <p className="text-caption leading-5 text-muted-foreground tabular-nums">
+                  {t(($) => $.workspace.current.scheduled_change_renewal, {
+                    renewal: scheduledRenewal,
+                  })}
+                </p>
+              ) : null}
             </div>
             {canKeepCurrentPlan ? (
               <Button

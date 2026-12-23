@@ -104,6 +104,7 @@
       "ends_on": "{{date}} に終了",
       "scheduled_change": "{{date}} に {{plan}} へ変更",
       "scheduled_change_description": "それまでは {{current}} を利用できます。次回の更新から {{plan}} の料金になります。",
+      "scheduled_change_renewal": "更新時の請求は、その日のメンバーと保留中の招待の数で決まります。現時点：{{renewal}}。",
       "dashboard_history_meta": "分析履歴 {{days}} 日間",
       "unlimited_members": "メンバー無制限・定額プラン",
       "scale_savings_title": "Scale でコストを削減",
@@ -298,6 +299,8 @@
       "business_features_retained": "設定済みの Business 設定は引き続き有効で削除もできますが、新規追加には Business が必要です。",
       "per_seat_resumes": "現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
       "scale_to_business_note": "Business 機能はすべてそのまま利用でき、現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
+      "business_features_stay": "Business 機能はすべてそのまま利用できます。",
+      "per_seat_at_renewal": "以降はシート課金になります。更新時の請求は、その日のメンバーと保留中の招待の数で決まるため、それまでに人数が増えると金額も上がります。",
       "scale_flat_note": "Business の全機能が含まれ、メンバー無制限の定額課金になります。",
       "next_invoice_adjustment": "次回請求に加算"
     },

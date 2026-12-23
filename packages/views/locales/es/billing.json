@@ -105,6 +105,7 @@
       "ends_on": "Finaliza el {{date}}",
       "scheduled_change": "Cambia a {{plan}} el {{date}}",
       "scheduled_change_description": "{{current}} sigue activo hasta entonces. La próxima renovación se factura como {{plan}}.",
+      "scheduled_change_renewal": "La renovación cuenta los miembros y las invitaciones pendientes de ese día. Ahora mismo: {{renewal}}.",
       "dashboard_history_meta": "Historial de analítica: {{days}} días",
       "unlimited_members": "Miembros ilimitados, tarifa fija",
       "scale_savings_title": "Ahorra con Scale",
@@ -304,6 +305,8 @@
       "business_features_retained": "La configuración de Business existente sigue funcionando; puedes quitar elementos, pero añadir nuevos requiere Business.",
       "per_seat_resumes": "La facturación vuelve a ser por puesto según los miembros actuales y las invitaciones pendientes.",
       "scale_to_business_note": "Todas las funciones de Business siguen activas y la facturación vuelve a ser por puesto según los miembros actuales y las invitaciones pendientes.",
+      "business_features_stay": "Todas las funciones de Business siguen activas.",
+      "per_seat_at_renewal": "A partir de entonces se factura por puesto. La renovación cuenta los miembros y las invitaciones pendientes de ese día, así que añadir personas antes aumenta el importe.",
       "scale_flat_note": "Incluye todas las funciones de Business con miembros ilimitados y tarifa fija.",
       "next_invoice_adjustment": "Añadido a la próxima factura"
     },

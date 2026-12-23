@@ -4406,6 +4406,7 @@ export const WorkspaceSubscriptionSummarySchema = z
       .object({
         target_plan: z.string().min(1),
         effective_at: BillingInstantSchema,
+        seats: z.number().int().positive().nullable().optional().catch(null),
       })
       .loose()
       .nullable()
@@ -4502,6 +4503,7 @@ export const WorkspaceSubscriptionSummarySchema = z
         ? {
             targetPlan: value.scheduled_plan_change.target_plan,
             effectiveAt: value.scheduled_plan_change.effective_at,
+            seats: value.scheduled_plan_change.seats ?? null,
           }
         : null,
       trial: value.trial

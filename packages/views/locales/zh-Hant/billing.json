@@ -104,6 +104,7 @@
       "ends_on": "{{date}} 結束",
       "scheduled_change": "{{date}} 變為 {{plan}}",
       "scheduled_change_description": "在那之前 {{current}} 繼續有效，下次續費按 {{plan}} 收費。",
+      "scheduled_change_renewal": "續費按當天的成員和待接受邀請計算，目前是 {{renewal}}。",
       "dashboard_history_meta": "分析歷史記錄 {{days}} 天",
       "unlimited_members": "不數人頭，全公司一口價",
       "scale_savings_title": "換成 Scale 更省錢",
@@ -298,6 +299,8 @@
       "business_features_retained": "已設定好的 Business 設定繼續生效，仍可移除，但新增需要 Business。",
       "per_seat_resumes": "之後將依目前成員與待接受邀請恢復按席位計費。",
       "scale_to_business_note": "所有 Business 功能繼續保留，之後將依目前成員與待接受邀請恢復按席位計費。",
+      "business_features_stay": "所有 Business 功能繼續保留。",
+      "per_seat_at_renewal": "之後恢復按席位計費。續費按當天的成員和待接受邀請計算，在那之前加人，金額會增加。",
       "scale_flat_note": "包含全部 Business 功能，不數人頭、採一口價計費。",
       "next_invoice_adjustment": "計入下期帳單"
     },

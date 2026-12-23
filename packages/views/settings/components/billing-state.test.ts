@@ -255,7 +255,7 @@ describe("resolvePlanChangeTarget", () => {
   it("does not offer the plan already scheduled for the next period", () => {
     const scheduled = (plan: string) => ({
       ...summary(plan, true),
-      scheduledPlanChange: { targetPlan: "pro", effectiveAt: "2030-02-01T00:00:00Z" },
+      scheduledPlanChange: { targetPlan: "pro", effectiveAt: "2030-02-01T00:00:00Z", seats: null },
     });
     expect(resolvePlanChangeTarget(scheduled("business"))).toBeNull();
     expect(resolvePlanChangeTargets(scheduled("scale"), null)).toEqual(["business"]);
