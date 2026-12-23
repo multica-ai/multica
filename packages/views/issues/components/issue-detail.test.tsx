@@ -25,6 +25,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
+import { useAuthStore } from "@multica/core/auth";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
 describe("IssueDetail (shared)", () => {
@@ -868,6 +869,84 @@ describe("IssueDetail (shared)", () => {
         description_base: "First local description",
       }),
     );
+  });
+
+  describe("a description edit queued when its issue leaves the screen", () => {
+    const issue2: Issue = {
+      ...mockIssue,
+      id: "issue-2",
+      identifier: "TES-2",
+      description: "Second issue description",
+    };
+
+    // The page around the issue stays, as a list does around its side peek.
+    async function leaveWithQueuedEdit(next: "nothing" | "issue-2") {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["issues", "ws-1", "detail", "issue-2"], issue2);
+      mockApiObj.getIssue.mockImplementation((issueId: string) =>
+        Promise.resolve(issueId === "issue-2" ? issue2 : mockIssue),
+      );
+      let resolveFirst!: () => void;
+      const firstSave = new Promise<Issue>((resolve) => {
+        resolveFirst = () =>
+          resolve({ ...mockIssue, description: "First local description", revision: 4 });
+      });
+      mockApiObj.updateIssue
+        .mockReturnValueOnce(firstSave)
+        .mockResolvedValue({ ...mockIssue, description: "Second local description", revision: 5 });
+      const ui = (issueId: string | null) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            {issueId && <IssueDetail issueId={issueId} />}
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { rerender } = render(ui("issue-1"));
+      const editor = await screen.findByDisplayValue("Add JWT auth to the backend");
+      fireEvent.change(editor, { target: { value: "First local description" } });
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+      fireEvent.change(editor, { target: { value: "Second local description" } });
+
+      rerender(ui(next === "nothing" ? null : next));
+      if (next === "issue-2") await screen.findByDisplayValue("Second issue description");
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+
+      return async () => {
+        await act(async () => {
+          resolveFirst();
+          await firstSave;
+          await new Promise((done) => setTimeout(done, 0));
+        });
+      };
+    }
+
+    it.each(["nothing", "issue-2"] as const)("is sent once, to that issue (then shows %s)", async (next) => {
+      const finishFirstSave = await leaveWithQueuedEdit(next);
+      await finishFirstSave();
+
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({
+          description: "Second local description",
+          description_base: "First local description",
+        }),
+      );
+    });
+
+    it("is dropped once someone else is signed in", async () => {
+      const finishFirstSave = await leaveWithQueuedEdit("nothing");
+      const signedIn = vi.spyOn(useAuthStore, "getState").mockReturnValue({
+        ...useAuthStore.getState(),
+        user: { id: "someone-else" },
+      } as ReturnType<typeof useAuthStore.getState>);
+      try {
+        await finishFirstSave();
+        expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+      } finally {
+        signedIn.mockRestore();
+      }
+    });
   });
 
   it("keeps saving the description after a title save overlapped one", async () => {

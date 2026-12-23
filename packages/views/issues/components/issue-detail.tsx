@@ -1397,6 +1397,9 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
+type DescriptionDraft = { markdown: string; baseMarkdown: string; attachmentIds: string[] };
+type DescriptionSaveQueue = { saving: boolean; pending: DescriptionDraft | null };
+
 export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
@@ -3654,16 +3657,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const descEditorRef = useRef<ContentEditorRef>(null);
   const descriptionEditingRef = useRef(false);
-  const descriptionSaveInFlightRef = useRef(false);
-  const descriptionSaveIssueIdRef = useRef(id);
-  // Its own mutation: the save gate below reopens from per-call callbacks, and
-  // any other write through a shared one (a title, a status) replaces those.
   const descriptionUpdate = useUpdateIssue();
-  const pendingDescriptionSaveRef = useRef<{
-    markdown: string;
-    baseMarkdown: string;
-    attachmentIds: string[];
-  } | null>(null);
+  // One save at a time, holding the latest edit made meanwhile. Each issue shown
+  // gets its own object, so a save still running keeps the queue it started with.
+  const descriptionSaveQueueRef = useRef<DescriptionSaveQueue>({ saving: false, pending: null });
   // Keep a visible description editor mounted from the start. Unlike the empty
   // composer shells, a long rendered description cannot swap between
   // react-markdown and ProseMirror without small per-block height differences
@@ -3680,9 +3677,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     setTitleConflictDraft(null);
     titleBaseRef.current = undefined;
-    descriptionSaveInFlightRef.current = false;
-    descriptionSaveIssueIdRef.current = id;
-    pendingDescriptionSaveRef.current = null;
+    descriptionSaveQueueRef.current = { saving: false, pending: null };
   }, [id]);
   const titleLazy = useLazyEditor({ editorRef: titleEditorRef, resetKey: id });
   const { isDragOver: descDragOver, dropZoneProps: descDropZoneProps } = useFileDropZone({
@@ -3903,9 +3898,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     caret?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, []);
   const descCarried = descCollab.mode === "solo" ? (descCollab.carried ?? null) : null;
-  const queueDescriptionSaveRef = useRef<
-    ((draft: { markdown: string; baseMarkdown: string; attachmentIds: string[] }) => void) | null
-  >(null);
+  const queueDescriptionSaveRef = useRef<((draft: DescriptionDraft) => void) | null>(null);
   useEffect(() => {
     // Typed into a live session that never connected: save it as a solo edit.
     if (descCarried === null) return;
@@ -4169,61 +4162,50 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       ? getActorName("member", issue.requester_id)
       : undefined;
 
-  const persistDescriptionSave = (
-    draft: { markdown: string; baseMarkdown: string; attachmentIds: string[] },
-  ) => {
-    descriptionSaveInFlightRef.current = true;
-    descriptionUpdate.mutateAsync(
-      {
-        id: issue.id,
-        description: draft.markdown,
-        description_base: draft.baseMarkdown,
-        attachment_ids:
-          draft.attachmentIds.length > 0 ? draft.attachmentIds : undefined,
+  const persistDescriptionSave = (draft: DescriptionDraft, queue: DescriptionSaveQueue) => {
+    queue.saving = true;
+    const author = useAuthStore.getState().user?.id;
+    // On the promise, not per-call callbacks: those are dropped when this
+    // unmounts, as closing the side peek does, and a queued edit with them.
+    descriptionUpdate.mutateAsync({
+      id: issue.id,
+      description: draft.markdown,
+      description_base: draft.baseMarkdown,
+      attachment_ids:
+        draft.attachmentIds.length > 0 ? draft.attachmentIds : undefined,
+    }).then(
+      () => {
+        queue.saving = false;
+        const next = queue.pending;
+        queue.pending = null;
+        // Never send one person's edit from another person's session.
+        if (!next || useAuthStore.getState().user?.id !== author) return;
+        // The base is what we submitted, not what came back: if the server
+        // appended late channel media, it can then recognize that the only
+        // delta is media the editor never saw and preserve it again.
+        persistDescriptionSave({ ...next, baseMarkdown: draft.markdown }, queue);
       },
-      {
-        onSuccess: (serverIssue) => {
-          if (descriptionSaveIssueIdRef.current !== id) return;
-          descriptionSaveInFlightRef.current = false;
-          const pending = pendingDescriptionSaveRef.current;
-          pendingDescriptionSaveRef.current = null;
-          if (pending) {
-            // Usually the accepted document is exactly what we submitted. If
-            // the server appended late channel media, keep the submitted body
-            // as the next editor baseline: the server can recognize that the
-            // only delta is media the editor never saw and preserve it again.
-            const nextBase = serverIssue.description === draft.markdown
-              ? serverIssue.description
-              : draft.markdown;
-            persistDescriptionSave({ ...pending, baseMarkdown: nextBase });
-          }
-        },
-        onError: () => {
-          if (descriptionSaveIssueIdRef.current !== id) return;
-          descriptionSaveInFlightRef.current = false;
-          pendingDescriptionSaveRef.current = null;
-        },
+      (err: unknown) => {
+        queue.saving = false;
+        queue.pending = null;
+        toast.error(
+          errorCode(err) === "revision_conflict"
+            ? t(($) => $.revision.conflict)
+            : err instanceof Error && err.message
+              ? err.message
+              : t(($) => $.detail.update_failed),
+        );
       },
-    ).catch((err: unknown) => {
-      // On the promise, not a callback, so it still shows after unmount.
-      toast.error(
-        errorCode(err) === "revision_conflict"
-          ? t(($) => $.revision.conflict)
-          : err instanceof Error && err.message
-            ? err.message
-            : t(($) => $.detail.update_failed),
-      );
-    });
+    );
   };
 
-  const queueDescriptionSave = (
-    draft: { markdown: string; baseMarkdown: string; attachmentIds: string[] },
-  ) => {
-    if (descriptionSaveInFlightRef.current) {
-      pendingDescriptionSaveRef.current = draft;
+  const queueDescriptionSave = (draft: DescriptionDraft) => {
+    const queue = descriptionSaveQueueRef.current;
+    if (queue.saving) {
+      queue.pending = draft;
       return;
     }
-    persistDescriptionSave(draft);
+    persistDescriptionSave(draft, queue);
   };
   queueDescriptionSaveRef.current = queueDescriptionSave;
 
