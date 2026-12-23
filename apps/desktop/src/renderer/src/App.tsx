@@ -36,6 +36,7 @@ import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
+import { FieldSaveOnLeave } from "@multica/views/common/field-save-on-leave";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 import { RESOURCES } from "@multica/views/locales";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
@@ -601,6 +602,7 @@ export default function App() {
       <ThemeProvider>
         <DesktopThemeSync />
         <AppearanceSync />
+        <FieldSaveOnLeave />
         {runtimeConfigResult.ok ? (
           <CoreProvider
             apiBaseUrl={runtimeConfigResult.config.apiUrl}

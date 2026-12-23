@@ -17,6 +17,7 @@ import {
 } from "@/features/auth/auth-cookie";
 import { detectWebOS } from "@/platform/client-os";
 import { useUserLocaleSyncEnabled } from "@/platform/user-locale-sync";
+import { FieldSaveOnLeave } from "@multica/views/common/field-save-on-leave";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 
 // Client-only: every reading is a live client measurement the server cannot
@@ -88,6 +89,7 @@ export function WebProviders({
   }, []);
   return (
     <MotionProvider>
+      <FieldSaveOnLeave />
       <LocaleBundle locale={locale}>
         {(resources) => (
           <CoreProvider
