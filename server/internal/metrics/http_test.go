@@ -147,6 +147,7 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(registry.HTTP.Middleware)
 	r.Route("/api/issues", func(r chi.Router) {
+		r.Get("/", func(w http.ResponseWriter, _ *http.Request) {})
 		r.Route("/{id}", func(r chi.Router) {
 			r.Get("/", func(w http.ResponseWriter, _ *http.Request) {})
 			r.Get("/subscribers", func(w http.ResponseWriter, _ *http.Request) {})
@@ -162,6 +163,7 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 		{"spoofed-client-123", http.MethodGet, "/api/issues/issue-5", ""},
 		{"daemon", http.MethodGet, "/api/issues/issue-6/subscribers", ""},
 		{"web", "BREW", "/api/issues/issue-7", ""},
+		{"cli", http.MethodGet, "/api/issues?limit=50", "task-9"},
 	} {
 		httpReq := httptest.NewRequest(req.method, req.path, nil)
 		if req.platform != "" {
@@ -182,6 +184,9 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 		// A request carrying X-Task-ID is split from one without it.
 		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues/{id}",task_bound="false"} 1`,
 		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues/{id}",task_bound="true"} 1`,
+		// The list is its subrouter's index route, labeled without the
+		// trailing slash.
+		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues",task_bound="true"} 1`,
 		// Missing and unrecognized headers share one bucket.
 		`multica_http_requests_by_client_total{method="GET",platform="unknown",route="/api/issues/{id}",task_bound="false"} 2`,
 		// A route outside the allow list is folded into "other".
@@ -197,6 +202,7 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 		"spoofed-client-123",
 		"MUL-3",
 		"task-8",
+		"task-9",
 		`requests_by_client_total{method="BREW"`,
 		`platform="daemon",route="/api/issues/{id}/subscribers"`,
 	} {

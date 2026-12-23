@@ -40,6 +40,10 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/daemon/tasks/{taskId}/status":            {},
 	"/api/daemon/tasks/{taskId}/messages":          {},
 	"/api/daemon/tasks/{taskId}/supplements/claim": {},
+	// The issue list, which the CLI and scripts page through, and its POST
+	// twin.
+	"/api/issues":       {},
+	"/api/issues/query": {},
 	// Issue reads that realtime events and per-row queries refetch.
 	"/api/issues/{id}":                {},
 	"/api/issues/{id}/children":       {},
