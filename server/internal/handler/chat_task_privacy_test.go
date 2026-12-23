@@ -87,6 +87,12 @@ func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
 			testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
 			return tasks
 		},
+		"agent tasks with fields": func(t *testing.T, userID string) []AgentTaskResponse {
+			req := withURLParam(newRequestAs(userID, http.MethodGet, "/api/agents/"+f.agentID+"/tasks?fields=id,status,chat_session_id,result,error", nil), "id", f.agentID)
+			var tasks []AgentTaskResponse
+			testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
+			return tasks
+		},
 		"workspace snapshot": func(t *testing.T, userID string) []AgentTaskResponse {
 			req := newRequestAs(userID, http.MethodGet, "/api/agent-task-snapshot", nil)
 			var tasks []AgentTaskResponse

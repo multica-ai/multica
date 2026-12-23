@@ -423,8 +423,8 @@ func TestPrivateProjectTaskTranscriptAndRunHistory(t *testing.T) {
 		t.Errorf("insider transcript = %d, want 200", got)
 	}
 
-	history := func(userID string) AgentTaskResponse {
-		req := withURLParam(asUser(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks", nil), userID), "id", agentID)
+	history := func(userID, query string) AgentTaskResponse {
+		req := withURLParam(asUser(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks"+query, nil), userID), "id", agentID)
 		var tasks []AgentTaskResponse
 		testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
 		for _, task := range tasks {
@@ -435,14 +435,16 @@ func TestPrivateProjectTaskTranscriptAndRunHistory(t *testing.T) {
 		t.Fatalf("run %s missing from %s's history", taskID, userID)
 		return AgentTaskResponse{}
 	}
-	hidden := history(f.outsider)
-	if !hidden.Restricted || hidden.IssueID != "" || hidden.Result != nil || hidden.Status != "completed" {
-		t.Errorf("outsider run = restricted %v issue %q result %v status %q; want a redacted completed run",
-			hidden.Restricted, hidden.IssueID, hidden.Result, hidden.Status)
-	}
-	visible := history(f.insider)
-	if visible.Restricted || visible.IssueID != f.secretIssue {
-		t.Errorf("insider run = restricted %v issue %q", visible.Restricted, visible.IssueID)
+	for _, query := range []string{"", "?fields=id,status,issue_id,result,restricted"} {
+		hidden := history(f.outsider, query)
+		if !hidden.Restricted || hidden.IssueID != "" || hidden.Result != nil || hidden.Status != "completed" {
+			t.Errorf("%q: outsider run = restricted %v issue %q result %v status %q; want a redacted completed run",
+				query, hidden.Restricted, hidden.IssueID, hidden.Result, hidden.Status)
+		}
+		visible := history(f.insider, query)
+		if visible.Restricted || visible.IssueID != f.secretIssue || visible.Result == nil {
+			t.Errorf("%q: insider run = restricted %v issue %q result %v", query, visible.Restricted, visible.IssueID, visible.Result)
+		}
 	}
 }
 

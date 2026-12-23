@@ -1969,7 +1969,7 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
 	var issuesPayload any = resp
 	if len(fields) > 0 {
-		issuesPayload = projectIssueListPayloads(resp, fields)
+		issuesPayload = projectListPayloads(resp, fields)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),

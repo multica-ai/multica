@@ -494,6 +494,11 @@ func TestPrivateDocTaskIsolation(t *testing.T) {
 	if len(bobTasks) != 1 || !bobTasks[0].Restricted || bobTasks[0].DocID != "" || bobTasks[0].Result != nil || bobTasks[0].Error != nil {
 		t.Fatalf("bob ListAgentTasks leaked private doc task: %+v", bobTasks)
 	}
+	var bobFields []AgentTaskResponse
+	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(bob, "GET", "/api/agents/"+agentID+"/tasks?fields=id,doc_id,result,restricted", nil), "id", agentID)).Want(http.StatusOK).JSON(&bobFields)
+	if len(bobFields) != 1 || bobFields[0].ID != taskID || !bobFields[0].Restricted || bobFields[0].DocID != "" || bobFields[0].Result != nil {
+		t.Fatalf("bob ListAgentTasks with fields leaked private doc task: %+v", bobFields)
+	}
 
 	var bobSnap []AgentTaskResponse
 	testutil.Call(t, testHandler.ListWorkspaceAgentTaskSnapshot, reqAs(bob, "GET", "/api/agents/task-snapshot", nil)).Want(http.StatusOK).JSON(&bobSnap)

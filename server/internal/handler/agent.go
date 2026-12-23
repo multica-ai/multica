@@ -3292,6 +3292,13 @@ const HeaderAgentTasksNextCursor = "X-Agent-Tasks-Next-Cursor"
 const defaultAgentTasksLimit = 200
 const maxAgentTasksLimit = 200
 
+// ListAgentTasks returns one page of an agent's runs, newest first. ?fields=a,b
+// narrows every row to those top-level keys; without it the rows are complete.
+//
+// Unlike GET /api/issues, a name this server does not know is ignored rather
+// than rejected. The web and desktop run history always sends a field list, so
+// a 400 would take the whole list away from a client that is newer than its
+// server; ignoring the name costs it only that field.
 func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -3415,6 +3422,12 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	if nextCursor != "" {
 		w.Header().Set(HeaderAgentTasksNextCursor, nextCursor)
+	}
+	// Narrow last: resp is already redacted for this caller, so fields can only
+	// remove keys from what they may see.
+	if fields := parseFieldsParam(r.URL.Query().Get("fields")); len(fields) > 0 {
+		writeJSON(w, http.StatusOK, projectListPayloads(resp, fields))
+		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

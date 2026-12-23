@@ -292,12 +292,13 @@ func projectIssueDetailPayload(resp IssueResponse, fields []string, compact bool
 	return m
 }
 
-// projectIssueListPayloads renders a page of issue list responses narrowed to
-// the requested top-level fields.
-func projectIssueListPayloads(resp []IssueResponse, fields []string) []map[string]any {
+// projectListPayloads renders a page of list responses narrowed to the
+// requested top-level fields.
+func projectListPayloads[T any](resp []T, fields []string) []map[string]any {
 	out := make([]map[string]any, len(resp))
 	for i := range resp {
-		out[i] = keepOnlyJSONFields(issueResponseMap(resp[i]), fields)
+		m, _ := toJSONValue(resp[i]).(map[string]any)
+		out[i] = keepOnlyJSONFields(m, fields)
 	}
 	return out
 }

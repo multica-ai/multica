@@ -126,7 +126,7 @@ func TestProjection_NonAgentKeepsFullResponse(t *testing.T) {
 	if got, want := normalize(projectIssueDetailPayload(resp, nil, false)), normalize(resp); !reflect.DeepEqual(got, want) {
 		t.Fatalf("no-fields detail projection changed the response\n got: %#v\nwant: %#v", got, want)
 	}
-	list := projectIssueListPayloads([]IssueResponse{resp}, nil)
+	list := projectListPayloads([]IssueResponse{resp}, nil)
 	if len(list) != 1 || !reflect.DeepEqual(normalize(list[0]), normalize(resp)) {
 		t.Fatalf("no-fields list projection changed the response\n got: %#v", normalize(list))
 	}
@@ -172,7 +172,7 @@ func TestProjectIssueListPayloads_Fields(t *testing.T) {
 		{ID: "i1", WorkspaceID: "ws1", Identifier: "MUL-1", Title: "a", Description: &description, Status: "todo", Position: 5},
 		{ID: "i2", WorkspaceID: "ws1", Identifier: "MUL-2", Title: "b", Description: &description, Status: "todo", Position: 6},
 	}
-	rows := projectIssueListPayloads(resp, []string{"id", "position"})
+	rows := projectListPayloads(resp, []string{"id", "position"})
 	if len(rows) != 2 || len(rows[0]) != 2 || rows[0]["id"] != "i1" || rows[0]["position"] != float64(5) {
 		t.Fatalf("projected rows = %#v", rows)
 	}

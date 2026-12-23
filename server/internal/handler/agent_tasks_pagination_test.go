@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -306,5 +307,68 @@ func TestListAgentTasksUsageAndAgentScopeAcrossPages(t *testing.T) {
 	testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
 	if len(tasks) != 1 || tasks[0].ID != otherTask || len(tasks[0].Usage) != 1 || tasks[0].Usage[0].Model != "private-other-model" {
 		t.Fatalf("cross-agent cursor changed ownership scope: %+v", tasks)
+	}
+}
+
+// TestListAgentTasksFields pins the ?fields contract: rows keep exactly the
+// requested keys with the values of the complete response, paging is
+// unchanged, and omitting the parameter still returns complete rows.
+func TestListAgentTasksFields(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "projected history runtime")
+	agentID := dbfx.Agent(t, "projected history agent", runtimeID)
+	createdAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	for i := range 3 {
+		dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtimeID, "status": "completed", "created_at": createdAt.Add(time.Duration(i) * time.Second),
+			"result": testutil.Raw(`'{"output":"final output"}'::jsonb`),
+		})
+	}
+	read := func(query string) ([]map[string]any, string) {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks"+query, nil), "id", agentID)
+		var rows []map[string]any
+		response := testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&rows)
+		return rows, response.Header().Get(HeaderAgentTasksNextCursor)
+	}
+
+	full, fullCursor := read("?limit=2")
+	if len(full) != 2 || fullCursor == "" {
+		t.Fatalf("full page = %d rows, cursor %q", len(full), fullCursor)
+	}
+	for _, key := range []string{"result", "agent_id", "attribution", "delivered_comment_ids"} {
+		if _, ok := full[0][key]; !ok {
+			t.Errorf("response without fields lost %q: %v", key, full[0])
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		fields string
+		want   []string
+	}{
+		"requested keys only": {"id,issue_id,status,created_at", []string{"id", "issue_id", "status", "created_at"}},
+		"result on request":   {"id,result", []string{"id", "result"}},
+		// A client newer than this server must still get its list.
+		"unknown name ignored": {"id,added_by_a_newer_client", []string{"id"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, cursor := read("?limit=2&fields=" + tc.fields)
+			if len(rows) != len(full) || cursor != fullCursor {
+				t.Fatalf("got %d rows, cursor %q; want %d rows, cursor %q", len(rows), cursor, len(full), fullCursor)
+			}
+			for i, row := range rows {
+				want := map[string]any{}
+				for _, key := range tc.want {
+					want[key] = full[i][key]
+				}
+				if !reflect.DeepEqual(row, want) {
+					t.Errorf("row %d = %v, want %v", i, row, want)
+				}
+			}
+		})
+	}
+
+	rest, cursor := read("?limit=2&fields=id&before=" + url.QueryEscape(fullCursor))
+	if len(rest) != 1 || cursor != "" {
+		t.Fatalf("last page = %d rows, cursor %q; want 1 row and no cursor", len(rest), cursor)
 	}
 }
