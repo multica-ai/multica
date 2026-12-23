@@ -654,7 +654,7 @@
       "deferred": "se aplaza a las {{time}} por silencio",
       "deferred_override": "se aplaza a las {{time}} por su propio silencio",
       "checkin_started": "Revisión iniciada",
-      "checkin_owner_only": "Solo quien creó el chat del proyecto puede gestionar su revisión",
+      "checkin_lead_unavailable": "No puedes usar el agente responsable de este proyecto",
       "checkin_needs_lead": "Asigna primero un agente responsable al proyecto",
       "read_only": "No puedes editar esta rutina",
       "load_error": "No se pudieron cargar las rutinas",

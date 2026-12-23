@@ -2105,6 +2105,8 @@ export const ProjectSchema = z.object({
   archived_by_id: z.string().nullable().default(null).catch(null),
   lead_agent_id: z.string().nullable().optional().catch(null),
   chat_session_id: z.string().nullable().optional().catch(null),
+  chat_session_agent_id: z.string().nullable().optional().catch(null),
+  channel_checkin: z.boolean().optional().catch(false),
   chat_session_owner_id: z.string().nullable().optional().catch(null),
   description_revision: z.number().optional().catch(0),
   checkin_quiet_hours: z.object({
@@ -6233,4 +6235,18 @@ export const GithubStarCheckResponseSchema = z.object({
 
 export const GithubStarActionResponseSchema = z.object({
   ok: z.boolean().catch(false),
+});
+
+export const ProjectChannelSchema = z.object({
+  lead: z.string().nullable(),
+  can_call: z.boolean().catch(false),
+  visibility: z.string(),
+  messages: z.array(z.object({
+    id: z.string(), root: z.string(), reply: z.string().nullable(),
+    author: z.string(), name: z.string(), agent: z.boolean(),
+    body: z.string(), excerpt: z.string().catch(""), broadcast: z.boolean().catch(false),
+    request: z.string().nullable(), executor: z.string(), can_supplement: z.boolean().catch(false),
+    at: z.string(), task: z.string().nullable(), status: z.string().catch(""),
+    steps: z.array(z.string()).catch([]), following: z.boolean().nullable(), seen: z.string().nullable(),
+  })).default([]),
 });

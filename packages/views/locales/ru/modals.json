@@ -184,11 +184,10 @@
     "agent_online": "В сети",
     "agent_offline": "Не в сети",
     "choose_lead_agent_title": "Выбрать Lead Agent",
-    "lead_agent_required": "Обязательно",
-    "lead_chat_private_note": "Чат виден только вам",
     "create_agent_cta": "Создать агента",
-    "choose_lead_agent_placeholder": "Выберите Lead Agent...",
-    "lead_agent_offline_hint": "Нет подключения. Можно оставить сообщение."
+    "choose_lead_agent_placeholder": "Позже",
+    "lead_agent_offline_hint": "Нет подключения. Можно оставить сообщение.",
+    "lead_agent_optional": "Необязательно"
   },
   "create_issue": {
     "sr_dialog": "Новая задача",

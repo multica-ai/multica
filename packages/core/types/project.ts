@@ -161,6 +161,8 @@ export interface Project {
   /** Project Workbench V0 (MUL-11612): Lead Agent + canonical 1:1 chat + Overview OCC + proactive check-in. */
   lead_agent_id?: string | null;
   chat_session_id?: string | null;
+  chat_session_agent_id?: string | null;
+  channel_checkin?: boolean;
   chat_session_owner_id?: string | null;
   description_revision?: number;
   checkin_quiet_hours?: CheckinQuietHours | null;
@@ -214,6 +216,7 @@ export interface CreateProjectRequest {
 }
 
 export interface UpdateProjectRequest {
+  expected_lead_agent_id?: string | null;
   title?: string;
   visibility?: ProjectVisibility;
   member_ids?: string[];

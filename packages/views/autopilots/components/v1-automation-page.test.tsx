@@ -29,6 +29,10 @@ vi.mock("@multica/core/api", () => ({
     updateAutopilot: vi.fn(async () => ({})),
     triggerAutopilot: vi.fn(async () => ({ id: "run-1", status: "running" })),
     listProjects: vi.fn(),
+    listAgents: vi.fn(async () => [
+      { id: "agent-1", owner_id: "user-2", permission_mode: "public_to", invocation_targets: [{ target_type: "workspace" }] },
+      { id: "restricted", owner_id: "user-2", permission_mode: "private" },
+    ]),
     updateProject: vi.fn(async () => ({})),
     runProjectCheckin: vi.fn(async () => ({ status: "running", manual: true, at: null })),
     listMembers: vi.fn(),
@@ -50,7 +54,10 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (s: { user: { id: string } }) => unknown) => selector({ user: { id: "user-1" } }),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
-vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: role.current }) }));
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useCurrentMember: () => ({ role: role.current }),
+}));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const original = await importOriginal<typeof import("@multica/core/paths")>();
   return {
@@ -313,13 +320,29 @@ describe("Routines", () => {
     await waitFor(() => expect(api.updateAutopilot).toHaveBeenCalledWith("Digest", { status: "paused" }));
   });
 
+  it.each([true, false])("lets teammates manage schedules while protecting private runs (channel: %s)", async (shared) => {
+    vi.mocked(api.listProjects).mockResolvedValue({
+      projects: [project({ chat_session_owner_id: "user-2", channel_checkin: shared })],
+      total: 1,
+    });
+    mount();
+    const launch = within(await row("Launch"));
+    const toggle = launch.getByRole("switch");
+    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled", "true"));
+    expect(!!launch.queryByRole("button", { name: "Run now" })).toBe(shared);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project-1", {
+      expected_lead_agent_id: "agent-1", checkin_enabled: false, checkin_interval_seconds: 14400,
+    }));
+  });
+
   it("keeps controls away from people who cannot use them, and says why", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({
       autopilots: [routine("Theirs", { can_write: false })],
       total: 1,
     });
     vi.mocked(api.listProjects).mockResolvedValue({
-      projects: [project({ chat_session_owner_id: "user-2" })],
+      projects: [project({ chat_session_owner_id: "user-2", lead_agent_id: "restricted" })],
       total: 1,
     });
     mount();
@@ -333,7 +356,7 @@ describe("Routines", () => {
 
     const checkin = within(await row("Launch"));
     expect(checkin.queryByRole("button")).toBeNull();
-    expect(checkin.getByRole("switch", { name: /Only the owner of the project chat/ })).toHaveAttribute(
+    expect(checkin.getByRole("switch", { name: /You can’t use this project’s lead agent/ })).toHaveAttribute(
       "aria-disabled",
       "true",
     );

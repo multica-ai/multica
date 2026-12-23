@@ -650,7 +650,7 @@
       "deferred": "静止時間のため {{time}} に延期",
       "deferred_override": "個別の静止時間のため {{time}} に延期",
       "checkin_started": "巡回を開始しました",
-      "checkin_owner_only": "巡回を管理できるのはプロジェクトチャットの作成者のみです",
+      "checkin_lead_unavailable": "このプロジェクトの担当エージェントを利用できません",
       "checkin_needs_lead": "先にプロジェクトの担当エージェントを設定してください",
       "read_only": "このルーティンを編集する権限がありません",
       "load_error": "ルーティンを読み込めません",

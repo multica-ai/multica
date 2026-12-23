@@ -1201,7 +1201,7 @@ WHERE t.chat_session_id = $1
     t.autopilot_run_id IS NOT NULL
     OR EXISTS (
       SELECT 1 FROM chat_message m
-      WHERE m.task_id = t.id
+      WHERE m.task_id = COALESCE(t.chat_input_task_id, t.id)
         AND m.role = 'user'
         AND m.message_kind = 'project_checkin'
     )
@@ -3542,7 +3542,7 @@ INSERT INTO agent_task_queue (
     squad_id, usage_squad_id, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id,
     trigger_evidence_kind, trigger_evidence_ref_id, retry_of_task_id,
-    chat_input_task_id, fire_at,
+    chat_input_task_id, initiator_user_id, fire_at,
     channel_context_revision, handoff_note, workflow_step, id
 )
 SELECT
@@ -3755,7 +3755,12 @@ SELECT
     $5,
     p.originator_source, p.delegated_from_task_id, p.rule_version_id,
     p.trigger_evidence_kind, p.trigger_evidence_ref_id, p.id,
-    p.chat_input_task_id, $2,
+    p.chat_input_task_id,
+    -- A shared project queue has no personal owner. Keep the caller across
+    -- attempts for project authorization, supplements and transcript routing.
+    CASE WHEN EXISTS (SELECT 1 FROM chat_session cs WHERE cs.id = p.chat_session_id AND cs.is_project_channel)
+         THEN p.initiator_user_id END,
+    $2,
     p.channel_context_revision,
     -- Carried for a wakeup's prompt and a workflow handoff's brief (MUL-7420);
     -- rows from before workflow_step existed may hold a retired assignment note.

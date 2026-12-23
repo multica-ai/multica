@@ -36,7 +36,10 @@ import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
-interface ProjectWorkbenchChatProps {
+import { ProjectChannel } from "./project-channel";
+
+export interface ProjectWorkbenchChatProps {
+  shared?: boolean;
   project: Project;
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
@@ -150,9 +153,15 @@ function ProjectConversationHeader({
  * its own Space header, origin header, system-turn queue filter, and isolated
  * per-project draft slot.
  */
-export function ProjectWorkbenchChat({
+export function ProjectWorkbenchChat(props: ProjectWorkbenchChatProps) {
+  if (props.shared) return <ProjectChannel {...props} legacy={<LegacyProjectChat {...props} />} />;
+  return <LegacyProjectChat {...props} />;
+}
+
+function LegacyProjectChat({
   project,
   sessionId,
+  shared,
   onSwapLeadAgent,
   projectIssueStatusKey,
   swappingLead = false,
@@ -177,9 +186,10 @@ export function ProjectWorkbenchChat({
   useSuppressChatFab(visible && present);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const agentId = project.chat_session_agent_id ?? project.lead_agent_id;
   const leadAgent = useMemo(
-    () => agents.find((a) => a.id === project.lead_agent_id) ?? null,
-    [agents, project.lead_agent_id],
+    () => agents.find((a) => a.id === agentId) ?? null,
+    [agents, agentId],
   );
 
   const conversation = useChatConversation({
@@ -189,7 +199,7 @@ export function ProjectWorkbenchChat({
     keepMessagesLoaded: true,
     isReadOnly: isArchived,
     noAgent: false,
-    inputNoAgent: !project.lead_agent_id,
+    inputNoAgent: !agentId,
     draftKeyOverride: draftKey,
     editorKeyOverride: draftKey,
     filterQueuedTask: isSpaceUserQueuedTask,
@@ -312,7 +322,7 @@ export function ProjectWorkbenchChat({
             {project.title}
           </span>
           <ProjectWakeupControl
-            key={sessionId}
+            key={project.channel_checkin ? project.id : sessionId}
             anchor={headerRef}
             project={project}
             sessionId={sessionId}
@@ -322,12 +332,12 @@ export function ProjectWorkbenchChat({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
-          <ProjectWorkbenchLeadPicker
+          {shared ? <span className="text-caption text-muted-foreground">{leadAgent?.name}</span> : <ProjectWorkbenchLeadPicker
             leadAgentId={project.lead_agent_id}
             onSelect={onSwapLeadAgent}
             disabled={swappingLead || isArchived}
             variant="swap"
-          />
+          />}
           {(menu || canCompact) && (
             <DropdownMenu>
               <DropdownMenuTrigger

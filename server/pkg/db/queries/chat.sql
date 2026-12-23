@@ -8,8 +8,8 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, is_project_channel)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.arg('is_project_channel')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
@@ -303,7 +303,7 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
+SELECT id, creator_id, agent_id, is_project_channel FROM chat_session
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: GetPublicChatSessionInWorkspace :one
@@ -314,6 +314,7 @@ WHERE id = ANY(@ids::uuid[]);
 -- is durable, so removing an installation cannot change list visibility.
 SELECT cs.* FROM chat_session AS cs
 WHERE cs.id = $1
+  AND NOT cs.is_project_channel
   AND cs.workspace_id = $2
   AND (
     cs.explicitly_created_at IS NOT NULL
@@ -350,6 +351,7 @@ LEFT JOIN LATERAL (
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -388,6 +390,7 @@ LEFT JOIN LATERAL (
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -693,7 +696,7 @@ DO UPDATE SET
 -- LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 -- with FOR UPDATE: a concurrent write blocks here and then writes no row once
 -- the delete commits (MUL-11572; the foreign keys used to do this).
-SELECT id FROM chat_session
+SELECT id, is_project_channel FROM chat_session
 WHERE id = $1
 FOR UPDATE;
 
@@ -2241,6 +2244,7 @@ WHERE atq.chat_session_id IS NOT NULL
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
   AND cs.creator_id = $2
 ORDER BY atq.created_at DESC;
@@ -2265,6 +2269,7 @@ SELECT EXISTS (
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
     AND cs.is_project_main = FALSE
+    AND NOT cs.is_project_channel
     AND cs.workspace_id = sqlc.arg(workspace_id)
     AND cs.creator_id = sqlc.arg(creator_id)
     AND cs.agent_id = ANY(sqlc.arg(agent_ids)::uuid[])
@@ -2348,7 +2353,7 @@ WHERE chat_session_id = $1;
 -- The finalizer's half of the protocol. No rows means the session is already
 -- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 -- nothing to lock and nothing to restore into.
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1
@@ -2506,6 +2511,7 @@ WHERE workspace_id = $1
   AND agent_id = $3
   AND status = 'active'
   AND is_project_main = FALSE
+  AND NOT is_project_channel
 ORDER BY created_at ASC
 LIMIT 1;
 

@@ -40,10 +40,11 @@ export function saveWorkbenchTab(projectId: string, tab: WorkbenchRightTab): voi
   }
 }
 
-export function readSavedWorkbenchExpanded(projectId: string): boolean {
+export function readSavedWorkbenchExpanded(projectId: string, fallback = false): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(`${WORKBENCH_EXPANDED_STORAGE_PREFIX}${projectId}`) === "true";
+    const saved = window.localStorage.getItem(`${WORKBENCH_EXPANDED_STORAGE_PREFIX}${projectId}`);
+    return saved === null ? fallback : saved === "true";
   } catch {
     // Ignore storage access failures in private contexts.
   }
