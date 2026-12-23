@@ -1125,7 +1125,7 @@ function V1WorkspaceSidebarContent({
         >
           <div
             onContextMenu={(event) => openSidebarMenu(event, { kind: "section", section: "agents" })}
-            className="mb-0.5 flex items-center justify-between pr-0.5 pl-2"
+            className="mb-0.5 flex h-5 items-center justify-between pr-0.5 pl-2"
           >
             <button
               type="button"
@@ -1262,7 +1262,7 @@ function V1WorkspaceSidebarContent({
             onContextMenu={(event) =>
               openSidebarMenu(event, { kind: "section", section: "projects" })
             }
-            className="mb-0.5 flex items-center justify-between pr-0.5 pl-2"
+            className="mb-0.5 flex h-5 items-center justify-between pr-0.5 pl-2"
           >
             <button
               type="button"
@@ -1415,7 +1415,7 @@ function V1WorkspaceSidebarContent({
       >
         <div
           onContextMenu={(event) => openSidebarMenu(event, { kind: "section", section: "issues" })}
-          className="mb-0.5 flex items-center justify-between pr-0.5 pl-2"
+          className="relative mb-0.5 flex h-5 items-center justify-between px-2"
         >
           <button
             type="button"
@@ -1436,14 +1436,23 @@ function V1WorkspaceSidebarContent({
             {prefs.issuesCollapsed && workingCount > 0 ? (
               <span
                 data-slot="v1-issues-collapsed-working-count"
-                className="inline-flex items-center gap-1 pr-0.5 text-micro font-medium tabular-nums text-muted-foreground"
+                className={cn(
+                  "inline-flex items-center gap-1 text-micro font-medium tabular-nums text-muted-foreground",
+                  !guest &&
+                    "transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-0 group-has-[:focus-visible]/section:opacity-0 [@media(pointer:coarse)]:opacity-100",
+                )}
               >
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
                 {workingCount}
               </span>
             ) : null}
             {!guest ? (
-              <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
+              <div
+                className={cn(
+                  V1_SECTION_ACTIONS_REVEAL_CLASS,
+                  "absolute top-1/2 right-0.5 -translate-y-1/2 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:-mr-1.5 [@media(pointer:coarse)]:translate-y-0",
+                )}
+              >
                 <TooltipHint label={t(($) => $.sidebar.new_issue)} side="top">
                   <button
                     type="button"
@@ -1686,7 +1695,7 @@ function V1WorkspaceSidebarContent({
                 >
                   <span
                     data-slot="v1-inbox-working-badge"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full px-1 text-micro tabular-nums text-info"
+                    className="inline-flex shrink-0 items-center gap-1 text-micro font-medium tabular-nums text-info"
                   >
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
                     {inboxWorkingCount}
@@ -1781,7 +1790,7 @@ function V1WorkspaceSidebarContent({
             className="flex items-center justify-between gap-1 -mr-0.5 pl-0.5"
           >
             {userId ? (
-              <div className="shrink-0">
+              <div className="flex shrink-0">
                 <AccountMenu variant="dock" />
               </div>
             ) : (
@@ -1819,7 +1828,7 @@ function V1WorkspaceSidebarContent({
                       <BarChart3 aria-hidden="true" className="size-[15px]" />
                     </AppLink>
                   </TooltipHint>
-                  <div className="shrink-0">
+                  <div className="flex shrink-0 empty:hidden">
                     <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
                   </div>
                 </>

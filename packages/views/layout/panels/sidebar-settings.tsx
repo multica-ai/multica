@@ -52,7 +52,7 @@ export const V1_SECTION_ACTION_BUTTON_CLASS =
 
 /** Reveals V1 sidebar section header actions on section hover, keyboard focus, open popover, or touch. */
 export const V1_SECTION_ACTIONS_REVEAL_CLASS =
-  "flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(pointer:coarse)]:opacity-100";
+  "flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-has-[:focus-visible]/section:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(pointer:coarse)]:opacity-100";
 
 const ISSUE_SORTS: {
   value: SidebarIssueSort;
