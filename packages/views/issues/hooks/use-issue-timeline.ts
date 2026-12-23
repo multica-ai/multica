@@ -41,7 +41,7 @@ import {
   unhandledCommentTriggerOutcomes,
   mentionLabelsByTarget,
 } from "@multica/core/issues/comment-trigger-outcomes";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import {
@@ -172,15 +172,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
-  // Reconnect recovery: invalidate so the next render refetches the full
-  // timeline. Cheaper than diffing across a possibly-long disconnect.
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "comment:created",
