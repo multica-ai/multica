@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} en cours",
     "running_chip_other": "· {{count}} en cours",
     "queued_chip_one": "· {{count}} en attente",
-    "queued_chip_other": "· {{count}} en attente"
+    "queued_chip_other": "· {{count}} en attente",
+    "registration_error_title": "Échec de l'enregistrement du runtime personnalisé",
+    "registration_error_hint": "Vérifiez que la commande est installée et présente dans le PATH utilisé par le daemon de cette machine, puis redémarrez le daemon. Si la commande est incorrecte, un administrateur de l'espace de travail peut la corriger dans le runtime personnalisé."
   },
   "detail_page": {
     "not_found_title": "Runtime introuvable",

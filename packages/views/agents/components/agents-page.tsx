@@ -31,8 +31,11 @@ import {
   type AgentSortField,
 } from "@multica/core/agents/stores";
 import { useAuthStore } from "@multica/core/auth";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { getV1LatestChatByAgent } from "@multica/core/navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
@@ -58,6 +61,8 @@ import {
   CollectionScopeItems,
   CollectionSearch,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import { V1AgentSidebarStarCell } from "../../layout/v1-agent-sidebar-toggle";
 import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
@@ -395,6 +400,9 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
 
   const {
     data: agents = [],
@@ -408,6 +416,14 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: runCountsRaw = [], isPending: runCountsPending } = useQuery(
     agentRunCounts30dOptions(wsId),
+  );
+  const { data: chatSessions = [] } = useQuery({
+    ...chatSessionsOptions(wsId),
+    enabled: v1Enabled && !guest && !!wsId,
+  });
+  const latestChatByAgent = useMemo(
+    () => (v1Enabled && !guest ? getV1LatestChatByAgent(chatSessions) : new Map<string, number>()),
+    [v1Enabled, guest, chatSessions],
   );
   const { byAgent: presenceMap, loading: presenceLoading } =
     useWorkspacePresenceMap(wsId);
@@ -656,8 +672,25 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           </span>
         ),
       },
+      ...(v1Enabled && !guest && scope !== "archived"
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (row: AgentListRow) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "agent", agent: row.agent }}
+                  lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale],
+    [t, locale, v1Enabled, guest, scope, wsId, latestChatByAgent],
   );
 
   const sort: CollectionSort = {
@@ -784,6 +817,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               presence={row.presence}
               canManage={row.canManage}
               duplicateHref={duplicateHref(row.agent)}
+              lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
             />
           )}
           sort={sort}

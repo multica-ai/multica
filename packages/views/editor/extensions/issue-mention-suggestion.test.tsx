@@ -2,12 +2,14 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { Editor, EditorContent, useEditor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
 import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
+import { getShortcutPlatform } from "@multica/core/shortcuts";
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
 import { IssueHashList, type IssueHashItem, type IssueHashListRef } from "./issue-mention-suggestion";
+import { armSuggestionTrigger } from "./suggestion-trigger-arming";
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentWsId: () => "ws-1",
@@ -465,5 +467,182 @@ describe("# issue quick mention", () => {
     } finally {
       vi.mocked(isLocalSearchReady).mockReturnValue(false);
     }
+  });
+
+  it("accepts the highlighted issue on Enter before submitShortcut when onEnter saves", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData<ListIssuesCache>(issueKeys.list("ws-1"), {
+      byStatus: {
+        unstarted: {
+          issues: [makeIssue("iss-99", "MUL-99", "Priority regression")],
+          total: 1,
+        },
+      },
+    });
+
+    const save = vi.fn();
+    let editorRef: Editor | null = null;
+    function Harness() {
+      const editor = useEditor({
+        extensions: createEditorExtensions({
+          queryClient: qc,
+          onEnterRef: { current: save },
+          onUploadFileRef: { current: undefined },
+        }),
+        content: "<p></p>",
+      });
+      editorRef = editor;
+      return <EditorContent editor={editor} />;
+    }
+
+    const { unmount } = render(<Harness />);
+    try {
+      await vi.waitFor(() => {
+        expect(editorRef).not.toBeNull();
+      });
+
+      const editor = editorRef!;
+      await act(async () => {
+        editor.commands.focus("end");
+        const tr = armSuggestionTrigger(editor.state.tr.insertText("#", 1), 1);
+        editor.view.dispatch(tr);
+      });
+
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("MUL-99");
+      });
+
+      await act(async () => {
+        fireEvent.keyDown(editor.view.dom, { key: "Enter" });
+      });
+
+      expect(save).not.toHaveBeenCalled();
+      let insertedLabel: string | null = null;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "mention" && node.attrs.type === "issue") {
+          insertedLabel = String(node.attrs.label ?? "");
+        }
+      });
+      expect(insertedLabel).toBe("MUL-99");
+
+      await act(async () => {
+        fireEvent.keyDown(editor.view.dom, { key: "Enter" });
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      qc.clear();
+    }
+  });
+
+  describe("Mod+Enter with the picker open", () => {
+    const modEnter = {
+      key: "Enter",
+      ...(getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true }),
+    };
+
+    async function mountWith(text: string) {
+      const qc = new QueryClient();
+      qc.setQueryData<ListIssuesCache>(issueKeys.list("ws-1"), {
+        byStatus: {
+          unstarted: { issues: [makeIssue("iss-99", "MUL-99", "Priority regression")], total: 1 },
+        },
+      });
+      const sent: string[] = [];
+      const editor = new Editor({
+        extensions: createEditorExtensions({
+          queryClient: qc,
+          onSubmitRef: { current: () => sent.push(editor.getText()) },
+          onUploadFileRef: { current: undefined },
+        }),
+        content: "<p></p>",
+      });
+      const view = render(<EditorContent editor={editor} />);
+      await act(async () => {
+        editor.commands.focus("end");
+        editor.view.dispatch(
+          armSuggestionTrigger(editor.state.tr.insertText(text, 1), 1 + text.indexOf("#")),
+        );
+      });
+      return {
+        editor,
+        sent,
+        press: (init: KeyboardEventInit) =>
+          act(async () => {
+            fireEvent.keyDown(editor.view.dom, init);
+          }),
+        cleanup: () => {
+          view.unmount();
+          editor.destroy();
+          qc.clear();
+          vi.mocked(isLocalSearchReady).mockReturnValue(false);
+          vi.mocked(searchIssuesLite).mockReset().mockResolvedValue({ issues: [] } as never);
+        },
+      };
+    }
+
+    it("inserts the highlighted issue instead of sending", async () => {
+      const { editor, sent, press, cleanup } = await mountWith("see #99");
+      try {
+        await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+        await press(modEnter);
+        expect(sent).toEqual([]);
+        expect(editor.getJSON().content?.[0]?.content?.[1]).toMatchObject({
+          type: "mention",
+          attrs: { id: "iss-99", type: "issue" },
+        });
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("sends the typed text once Escape closes the picker", async () => {
+      const { sent, press, cleanup } = await mountWith("see #99");
+      try {
+        await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+        await press({ key: "Escape" });
+        expect(document.querySelector('[role="option"]')).toBeNull();
+        await press(modEnter);
+        expect(sent).toEqual(["see #99"]);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("neither inserts nor sends while every row is disabled by an in-flight exact search", async () => {
+      vi.mocked(isLocalSearchReady).mockReturnValue(true);
+      vi.mocked(searchIssuesLite).mockReset().mockReturnValue(new Promise(() => {}) as never);
+      const { editor, sent, press, cleanup } = await mountWith("see #9");
+      try {
+        await vi.waitFor(() =>
+          expect(document.querySelector('[role="option"]')).toHaveAttribute("aria-disabled", "true"),
+        );
+        await press(modEnter);
+        expect(sent).toEqual([]);
+        expect(editor.getText()).toBe("see #9");
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("sends the typed text once the search comes back empty", async () => {
+      let finishSearch!: (value: { issues: Issue[] }) => void;
+      vi.mocked(isLocalSearchReady).mockReturnValue(true);
+      vi.mocked(searchIssuesLite)
+        .mockReset()
+        .mockReturnValue(new Promise((resolve) => { finishSearch = resolve; }) as never);
+      const { sent, press, cleanup } = await mountWith("see #12345");
+      try {
+        await vi.waitFor(() =>
+          expect(searchIssuesLite).toHaveBeenCalledWith(expect.objectContaining({ q: "12345" })),
+        );
+        await act(async () => finishSearch({ issues: [] }));
+        expect(document.querySelector('[role="option"]')).toBeNull();
+        await press(modEnter);
+        expect(sent).toEqual(["see #12345"]);
+      } finally {
+        cleanup();
+      }
+    });
   });
 });

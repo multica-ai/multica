@@ -47,7 +47,9 @@
     "copy_issue_link": "複製任務連結",
     "copy_identifier": "複製識別符號 ({{identifier}})",
     "fold_all_comments": "收起全部評論",
-    "unfold_all_comments": "展開全部評論"
+    "unfold_all_comments": "展開全部評論",
+    "switch_to_classic_layout": "切回舊版版面",
+    "switch_to_new_layout": "切回新版版面"
   },
   "issue": {
     "change_status": "變更狀態...",

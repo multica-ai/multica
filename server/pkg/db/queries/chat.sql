@@ -51,6 +51,165 @@ DO UPDATE SET
     work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
     updated_at = now();
 
+-- name: ClearAllChatSessionAgentStateSessions :exec
+UPDATE chat_session_agent_state
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE chat_session_id = sqlc.arg('chat_session_id');
+
+-- name: UpdateChatSessionRollingSummary :exec
+-- Monotonic CAS update so a slower background summary pass can never overwrite
+-- a newer cursor or clobber a manual compact pass. Intentionally leaves
+-- updated_at untouched so background refreshes do not reorder session lists.
+UPDATE chat_session
+SET rolling_summary = sqlc.arg('rolling_summary'),
+    rolling_summary_cursor_at = sqlc.arg('cursor_at'),
+    rolling_summary_cursor_id = sqlc.arg('cursor_id'),
+    rolling_summary_updated_at = now()
+WHERE id = sqlc.arg('id')
+  AND (
+    rolling_summary_cursor_at IS NULL
+    OR (rolling_summary_cursor_at, rolling_summary_cursor_id) < (sqlc.arg('cursor_at'), sqlc.arg('cursor_id'))
+  );
+
+-- name: ForceRotateChatSession :one
+-- Atomically clears the active provider session pointer and advances
+-- session_rollover_at after the caller has locked chat_session
+-- (LockChatSessionForEnqueue) and verified no active tasks exist in a
+-- subsequent statement so READ COMMITTED sees concurrent enqueues.
+-- Clamps session_rollover_at to at least the newest existing message timestamp
+-- so sub-millisecond clock skew never makes an already-rotated message look
+-- newer than the rollover cutoff.
+UPDATE chat_session cs
+SET session_id = NULL,
+    runtime_id = NULL,
+    session_rollover_at = GREATEST(
+      now(),
+      COALESCE(
+        (SELECT MAX(m.created_at) FROM chat_message m WHERE m.chat_session_id = cs.id),
+        '-infinity'::timestamptz
+      )
+    ),
+    updated_at = now()
+WHERE cs.id = sqlc.arg('id')
+RETURNING cs.*;
+
+-- name: StampChatSessionRolloverAt :exec
+-- Advances session_rollover_at after a terminal context_overflow failure so
+-- GetLastChatTaskSession cannot jump backward onto an older pre-overflow
+-- session.
+UPDATE chat_session
+SET session_rollover_at = GREATEST(COALESCE(session_rollover_at, '-infinity'::timestamptz), now())
+WHERE id = sqlc.arg('id')
+  AND agent_id = sqlc.arg('agent_id');
+
+-- name: ListSettledChatMessagesAfterCursor :many
+-- Returns settled visible conversation messages strictly after the rolling
+-- summary cursor (or from the start when cursor_at is NULL), oldest-first,
+-- excluding synthetic context-compaction divider notices.
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+  AND m.message_kind IN ('message', 'project_notice')
+  AND NOT (m.message_kind = 'project_notice' AND m.content = 'Earlier context organized')
+  AND (
+    sqlc.narg('cursor_at')::timestamptz IS NULL
+    OR (m.created_at, m.id) > (sqlc.narg('cursor_at')::timestamptz, sqlc.narg('cursor_id')::uuid)
+  )
+  AND (
+    m.role <> 'user'
+    OR EXISTS (
+      SELECT 1
+      FROM chat_task_supplement s
+      WHERE s.message_id = m.id
+        AND s.status = 'delivered'
+    )
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue pending_t
+        WHERE pending_t.chat_session_id = m.chat_session_id
+          AND (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
+          AND pending_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+    )
+  )
+ORDER BY m.created_at ASC, m.id ASC
+LIMIT sqlc.arg('row_limit');
+
+-- name: GetChatSessionSegmentStats :one
+-- Counts settled visible messages and total character volume accumulated since
+-- the last rollover cutoff, providing a provider-agnostic fallback signal when
+-- a runtime does not report token usage.
+SELECT
+  COUNT(*)::bigint AS message_count,
+  COALESCE(SUM(char_length(m.content)), 0)::bigint AS total_chars
+FROM chat_message m
+JOIN chat_session cs ON cs.id = m.chat_session_id
+WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+  AND m.message_kind = 'message'
+  AND (cs.session_rollover_at IS NULL OR m.created_at > cs.session_rollover_at)
+  AND (
+    m.role <> 'user'
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+    )
+  );
+
+-- name: GetTaskContextTokenUsage :one
+-- Aggregates reported input/cache tokens for a single completed task so the
+-- idle rollover check can detect high context pressure on token-reporting
+-- providers.
+SELECT
+  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
+  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
+FROM task_usage
+WHERE task_id = sqlc.arg('task_id');
+
+-- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
+-- Finds visible assistant updates posted by isolated scheduled Project
+-- check-ins AFTER the last completed non-isolated task on this session. When
+-- the main Lead resumes its warm provider session, these concise updates are
+-- prepended so the warm session never misses an actionable check-in brief.
+WITH last_main AS (
+  SELECT MAX(q.completed_at) AS at
+  FROM agent_task_queue q
+  WHERE q.chat_session_id = sqlc.arg('chat_session_id')
+    AND q.agent_id = sqlc.arg('agent_id')
+    AND q.status = 'completed'
+    AND NOT COALESCE((q.context->>'isolated_session')::boolean, FALSE)
+), recent_briefs AS (
+  SELECT m.id, m.content, m.created_at
+  FROM chat_message m
+  JOIN agent_task_queue t ON t.id = m.task_id
+  WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+    AND m.role = 'assistant'
+    AND m.message_kind = 'message'
+    AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
+    AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
+  ORDER BY m.created_at DESC, m.id DESC
+  LIMIT 3
+)
+SELECT id, content, created_at
+FROM recent_briefs
+ORDER BY created_at ASC, id ASC;
+
 -- name: ClearChatSessionAgentStateIfMatches :exec
 UPDATE chat_session_agent_state
 SET session_id = NULL,
@@ -486,6 +645,8 @@ WHERE t.id = sqlc.arg('task_id')
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
+  AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
+  AND (cs.session_rollover_at IS NULL OR t.created_at > cs.session_rollover_at)
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
@@ -507,6 +668,7 @@ WHERE t.id = sqlc.arg('task_id')
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
+  AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
@@ -1365,6 +1527,290 @@ LIMIT $2;
 SELECT * FROM chat_message
 WHERE id = $1;
 
+-- name: SearchChatSessionMessages :many
+-- Session-scoped keyword search over visible conversation messages for
+-- `multica chat search`. Uses the existing (chat_session_id, created_at) index
+-- to scan only this session's transcript, matches all supplied ILIKE patterns
+-- (escaped by the caller with '\'), excludes all hidden/internal inputs
+-- (project_checkin, wakeup, project_kickoff, onboarding_kickoff,
+-- channel_command, no_response), compaction dividers, and queued future user
+-- turns behind the active head (regardless of whether channel_context_revision
+-- is pinned), and demotes visible automated check-in briefs (isolated, manual,
+-- and autopilot chat_turn) below interactive discussion unless excluded.
+SELECT
+  message.id,
+  message.role,
+  message.content,
+  message.message_kind,
+  message.created_at,
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  )::boolean AS is_checkin
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = sqlc.arg('chat_session_id')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (
+    sqlc.narg('channel_context_revision')::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = sqlc.arg('chat_session_id')
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+  AND (
+    NOT sqlc.arg('exclude_checkins')::boolean
+    OR NOT (
+      message.role = 'assistant'
+      AND (
+        COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+        OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+        OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+      )
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM unnest(sqlc.arg('patterns')::text[]) AS pat
+    WHERE message.content NOT ILIKE pat ESCAPE '\'
+  )
+ORDER BY
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  ) ASC,
+  message.created_at DESC,
+  message.id DESC
+LIMIT sqlc.arg('row_limit');
+
+-- name: GetVisibleChatMessageInSession :one
+-- Loads a single visible message scoped strictly to chat_session_id (and
+-- channel_context_revision when pinned) as the anchor for
+-- `multica chat history --around <message_id>`. Uses the exact same visibility
+-- filter as SearchChatSessionMessages so hidden inputs and queued future user
+-- turns fail closed with pgx.ErrNoRows (404).
+SELECT message.*
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.id = sqlc.arg('id')
+  AND message.chat_session_id = sqlc.arg('chat_session_id')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (
+    sqlc.narg('channel_context_revision')::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = sqlc.arg('chat_session_id')
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  );
+
+-- name: ListChatMessagesBeforeAnchor :many
+-- Returns visible messages strictly before an anchor (nearest-to-anchor first)
+-- for `multica chat history --around <message_id>`, applying the exact same
+-- visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
+SELECT message.*
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = sqlc.arg('chat_session_id')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (message.created_at, message.id) < (sqlc.arg('anchor_created_at')::timestamptz, sqlc.arg('anchor_id')::uuid)
+  AND (
+    sqlc.narg('channel_context_revision')::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = sqlc.arg('chat_session_id')
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+ORDER BY message.created_at DESC, message.id DESC
+LIMIT sqlc.arg('row_limit');
+
+-- name: ListChatMessagesAfterAnchor :many
+-- Returns visible messages strictly after an anchor (nearest-to-anchor first)
+-- for `multica chat history --around <message_id>`, applying the exact same
+-- visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
+SELECT message.*
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = sqlc.arg('chat_session_id')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (message.created_at, message.id) > (sqlc.arg('anchor_created_at')::timestamptz, sqlc.arg('anchor_id')::uuid)
+  AND (
+    sqlc.narg('channel_context_revision')::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+          OR (sqlc.narg('channel_context_revision')::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = sqlc.arg('chat_session_id')
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+ORDER BY message.created_at ASC, message.id ASC
+LIMIT sqlc.arg('row_limit');
+
 -- name: CreateChatTask :one
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
 -- locks the owners' workspace rows in the writer's own transaction and returns
@@ -1536,10 +1982,15 @@ WITH retired_sessions AS (
       )
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
+      AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
     ORDER BY t.session_id, t.completed_at DESC
 )
 SELECT session_id, work_dir, runtime_id FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  AND (
+    (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id')) IS NULL
+    OR completed_at > (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id'))
+  )
   AND (
     status IN ('completed', 'cancelled')
     OR (

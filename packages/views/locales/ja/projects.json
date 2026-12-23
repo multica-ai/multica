@@ -410,6 +410,12 @@
     "restore_split_tooltip": "Lead Agent チャットとの分割表示に戻る",
     "running_agents_pill_other": "{{count}} 件のタスクが実行中",
     "running_agents_title": "このプロジェクトで実行中",
-    "running_agents_agents_other": "{{count}} 件のエージェント"
+    "running_agents_agents_other": "{{count}} 件のエージェント",
+    "compact_context_action": "コンテキストを整理",
+    "compact_context_running": "コンテキストを整理中...",
+    "compact_context_done": "以前のコンテキストを整理しました。次の返信から新しいセッションで続行します。",
+    "compact_context_already": "コンテキストはすでに整理されています。",
+    "compact_context_busy": "現在の返信が完了してから整理してください。",
+    "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。"
   }
 }

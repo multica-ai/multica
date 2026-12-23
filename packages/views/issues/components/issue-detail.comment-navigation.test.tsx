@@ -26,8 +26,12 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentCollapseStore } from "@multica/core/issues/stores";
 
+const holdTimelinePositionSpy = vi.hoisted(() => vi.fn(() => () => {}));
+vi.mock("../utils/hold-timeline-position", () => ({ holdTimelinePosition: holdTimelinePositionSpy }));
+
 describe("IssueDetail (comment navigation)", () => {
   beforeEach(() => {
+    holdTimelinePositionSpy.mockClear();
     resetIssueDetailTestState();
   });
 
@@ -370,6 +374,9 @@ describe("IssueDetail (comment navigation)", () => {
       ).toBe(true));
       // The tombstone itself never renders, so nothing waits on its anchor.
       expect(document.getElementById(`comment-${target.id}`)).toBeNull();
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledWith(
+        expect.any(HTMLElement), expect.any(HTMLElement), previous.id,
+      ));
     });
 
     it("scrolls to the highlighted comment after both issue and timeline finish loading", async () => {
@@ -391,6 +398,23 @@ describe("IssueDetail (comment navigation)", () => {
           hasHighlightedComment(document.getElementById("comment-comment-2")),
         ).toBe(true);
       });
+    });
+
+    it("holds a landed comment in place while the rows above it mount (MUL-11965)", async () => {
+      renderIssueDetailWithHighlight("comment-2");
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true);
+      });
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledTimes(1));
+      expect(holdTimelinePositionSpy).toHaveBeenCalledWith(expect.any(HTMLElement), expect.any(HTMLElement), "comment-2");
+    });
+
+    it("leaves the scroll alone on a page opened without a comment", async () => {
+      renderIssueDetail();
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Past the frame and the timer that settle such a page.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(holdTimelinePositionSpy).not.toHaveBeenCalled();
     });
 
     it("clears the landed comment highlight after COMMENT_HIGHLIGHT_DURATION_MS", async () => {

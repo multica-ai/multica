@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
 import { configStore } from "@multica/core/config";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { renderWithI18n } from "../test/i18n";
 import { AccountMenu } from "./account-menu";
+import { AppShellProvider } from "./app-shell-context";
 
 const language = vi.hoisted(() => ({
   persist: vi.fn(),
@@ -41,6 +43,10 @@ vi.mock("../navigation", () => ({
       {children}
     </a>
   ),
+  useNavigation: () => ({
+    pathname: "/acme/issues",
+    searchParams: new URLSearchParams(),
+  }),
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
@@ -71,6 +77,7 @@ beforeEach(() => {
   useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
   configStore.getState().setThemeStoreEnabled(true);
   useModalStore.getState().close();
+  useV1LayoutOverrideStore.setState({ classicByUserId: {} });
 });
 
 afterEach(() => {
@@ -216,5 +223,48 @@ describe("AccountMenu language submenu", () => {
     expect(language.persist).toHaveBeenCalledWith("zh-Hans");
     expect(language.setUser).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledOnce();
+  });
+});
+
+describe("AccountMenu v1 layout toggle", () => {
+  it("hides the layout toggle when multica_v1 is not enabled on the workspace", () => {
+    renderWithI18n(
+      <AppShellProvider v1Enabled={false} workspaceV1={false}>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    expect(screen.queryByRole("menuitem", { name: /Switch to classic layout/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Switch to new layout/ })).not.toBeInTheDocument();
+  });
+
+  it("shows 'Switch to classic layout' in v1 mode and toggles the local override for the current user", () => {
+    renderWithI18n(
+      <AppShellProvider v1Enabled workspaceV1>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    const item = screen.getByRole("menuitem", { name: "Switch to classic layout" });
+    fireEvent.click(item);
+
+    expect(useV1LayoutOverrideStore.getState().classicByUserId).toEqual({ "user-1": true });
+  });
+
+  it("shows 'Switch to new layout' when the user opted into classic layout and toggles back", () => {
+    useV1LayoutOverrideStore.setState({ classicByUserId: { "user-1": true } });
+    renderWithI18n(
+      <AppShellProvider v1Enabled={false} workspaceV1>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    const item = screen.getByRole("menuitem", { name: "Switch to new layout" });
+    fireEvent.click(item);
+
+    expect(useV1LayoutOverrideStore.getState().classicByUserId).toEqual({});
   });
 });

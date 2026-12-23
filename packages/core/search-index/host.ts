@@ -216,18 +216,19 @@ export class SearchIndexHost {
     params: Parameters<WorkspaceIndex["searchIssues"]>[0],
   ): Promise<void> {
     const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    const issueParams = { ...params, issue_prefix: entry.target?.issuePrefix };
     let result: SearchResultPayload = null;
     try {
       if (indexEntry) {
         switch (kind) {
           case "issues":
-            result = await indexEntry.index.searchIssues(params);
+            result = await indexEntry.index.searchIssues(issueParams);
             break;
           case "projects":
             result = await indexEntry.index.searchProjects(params);
             break;
           case "issues-lite":
-            result = indexEntry.index.searchIssuesLite(params);
+            result = indexEntry.index.searchIssuesLite(issueParams);
             break;
           case "projects-lite":
             result = indexEntry.index.searchProjectsLite(params);
@@ -246,7 +247,7 @@ export class SearchIndexHost {
     let issue = null;
     try {
       if (indexEntry) {
-        issue = await indexEntry.index.getIssue(issueId);
+        issue = await indexEntry.index.getIssue(issueId, entry.target?.issuePrefix);
       }
     } catch {
       issue = null;

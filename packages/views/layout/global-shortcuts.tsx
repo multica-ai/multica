@@ -24,8 +24,8 @@ import {
 } from "@multica/core/shortcuts";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
@@ -108,7 +108,8 @@ export function GlobalShortcuts() {
   const workspacePaths = useWorkspacePaths();
   const workspace = useCurrentWorkspace();
   const workspaceId = workspace?.id;
-  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true || (shell?.v1Enabled ?? false);
+  const { v1LayoutEnabled } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
   const guest = useIsGuest(workspaceId);
   const reduceMotion = useReducedMotion();
   const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);

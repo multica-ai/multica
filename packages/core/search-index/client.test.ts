@@ -114,6 +114,18 @@ describe("LocalSearchIndexClient", () => {
     expect(client.isServing()).toBe(false);
   });
 
+  it("tells the worker when the workspace's issue prefix changes", () => {
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+    client.attach({ ...target, issuePrefix: "LRO" });
+    client.attach({ ...target, issuePrefix: "LRO" });
+    client.attach({ ...target, issuePrefix: "AIWORK" });
+    expect(worker.posted).toEqual([
+      { type: "attach", target: { ...target, issuePrefix: "LRO" } },
+      { type: "attach", target: { ...target, issuePrefix: "AIWORK" } },
+    ]);
+  });
+
   it("runs the worker's requests through the API with the workspace slug", async () => {
     const api = fakeApi();
     const worker = fakeChannel();

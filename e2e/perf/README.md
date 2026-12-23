@@ -51,6 +51,23 @@ asserts that all 1,000 revealed rows stay mounted while the new renderer keeps
 fewer than 50. JSON attachments report the observed row counts and cursors;
 these are rendering checks, not backend or network-throughput benchmarks.
 
+## Switching between chats
+
+`chat-switch.spec.ts` opens the top ten of fourteen synthetic chats, one of them
+long, on the Chat page (by click and by keyboard), on a phone and in the floating
+window, with 80 ms of added latency on every API response. For each switch it
+samples painted frames and reports the time until the newest message is on
+screen, frames that showed a skeleton, how far that message moved afterwards and
+the longest task. The Chat page run also reports the chat requests made after
+load, the most in flight at once, and the heap before and after. A last scenario
+reconnects the socket and finishes a turn in a chat that isn't open, and checks
+that neither requests anything for an unopened chat until it is opened.
+
+A skeleton, a shift or an extra request fails the run; the timings are samples,
+not thresholds. Run it like the other scenarios, against a build with
+`NEXT_PUBLIC_API_URL=''`. Set `CHAT_SWITCH_BASELINE=1` to measure an older build
+without those assertions.
+
 ## What it runs against
 
 The real Next.js production build, the real page, the real shell and CSS, the

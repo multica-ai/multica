@@ -36,6 +36,12 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
+import {
+  nextV1InboxRow,
+  nextV1WorkingInboxRow,
+} from "../../inbox/components/v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "../../inbox/components/use-v1-action-required-issue-ids";
+import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import { useAutoArchiveCause } from "../../inbox/components/use-auto-archive-cause";
@@ -52,13 +58,30 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
-  const { rows, kept } = useFilteredInboxRows(wsId, isSnoozedView ? null : issueId, !isSnoozedView);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const { rows, kept, notifications, activityByIssueId, activeIssueIds, agentFilter } =
+    useFilteredInboxRows(
+      wsId,
+      isSnoozedView ? null : issueId,
+      !isSnoozedView,
+    );
+  const actionRequiredIssueIds = useV1ActionRequiredIssueIds(
+    wsId,
+    notifications,
+    v1Enabled && !isSnoozedView,
+  );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
   // A row kept after it left the Inbox on its own is no longer there to act on.
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
-  const next = row ? nextInboxRow(rows, issueId) : null;
+  const next = row
+    ? v1Enabled
+      ? agentFilter === "running"
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, undefined, actionRequiredIssueIds)
+        : nextV1InboxRow(rows, issueId, activeIssueIds, undefined, actionRequiredIssueIds)
+      : nextInboxRow(rows, issueId)
+    : null;
 
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxWithUndo();

@@ -168,7 +168,7 @@ multica view delete "Urgent bugs"
 - Filter flags take names (status, label, project, member, agent) and resolve
   them before writing; `--property` takes the `issue list --property` forms,
   `--negate <filter>` makes a filter "is not". Layout flags (`--view-mode`,
-  `--grouping`, `--sort`, ...) are in `multica view create --help`.
+  `--grouping`, `--list-grouping`, `--sort`, ...) live in `view create --help`.
 - `--scope` (`workspace` default, `my`, or a project via `--project <name>`)
   is fixed at creation. Views start private and owned by the runtime owner.
 - `update` changes only what its flags name; a list flag replaces that

@@ -2806,4 +2806,43 @@ describe("UserMessageBubble steer pending state and media layout (U2/U3)", () =>
     expect(liveStatus).not.toBeNull();
     expect(liveStatus).toHaveTextContent(enChat.status_pill.stages.typing);
   });
+
+  it("renders canonical context-compacted project_notice as a localized hairline divider (MUL-11913)", () => {
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "n-compact-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Earlier context organized",
+                  task_id: null,
+                  message_kind: "project_notice",
+                  created_at: "2026-12-22T22:00:00Z",
+                },
+                {
+                  id: "n-swap-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Switched Lead Agent to Emacs.",
+                  task_id: null,
+                  message_kind: "project_notice",
+                  created_at: "2026-12-22T22:01:00Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const divider = screen.getByTestId("project-chat-context-compacted");
+    expect(divider).toHaveTextContent(enChat.message_list.context_compacted_notice);
+    expect(screen.getByTestId("project-chat-notice")).toHaveTextContent("Switched Lead Agent to Emacs.");
+  });
 });

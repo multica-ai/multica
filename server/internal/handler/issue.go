@@ -567,7 +567,8 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 	}
 }
 
-// issueListRowToResponse converts a list-query row (no description) to an IssueResponse.
+// issueListRowToResponse converts a list-query row to an IssueResponse. The
+// row's description is always NULL: the list does not return it.
 func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueResponse {
 	// Same pure built-in resolution as issueToResponse. (MUL-6243)
 	statusCategory := ""
@@ -1561,13 +1562,11 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
-	// the description column when the response will not carry it.
+	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -2025,19 +2024,17 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	descriptionColumn := "i.description"
-	if !selectDescription {
-		// The caller projected description out: skip reading the large column.
-		descriptionColumn = "NULL::text AS description"
-	}
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
+	// description is selected as NULL: the list does not return it (the detail
+	// read does), so the column of up to 64k characters per issue is never
+	// read. The key stays in the row because installed clients require it.
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2770,9 +2767,10 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	compact := parseBoolQuery(r, "compact")
-	// Determine whether this response can carry description before loading the
-	// row, so an explicit fields whitelist without it never reads the column.
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	// Determine whether this response needs the description before loading the
+	// row, so an explicit fields whitelist that does not never reads the column.
+	// attachments needs it to tell which files the description references.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description") || slices.Contains(fields, "attachments")
 	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
@@ -2781,8 +2779,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave. Skipped when description is not in
-	// the response (the flush exists for the description value).
+	// have typed, not the last autosave. Skipped when the response does not
+	// depend on the description.
 	if selectDescription {
 		issue = h.flushIssueDescriptionCollab(r, issue)
 	}
@@ -2879,10 +2877,11 @@ func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden pr
 	if isQueryCancellation(r, detail.attachmentsErr) {
 		return IssueResponse{}, detail.attachmentsErr
 	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+	if detail.attachmentsErr == nil {
+		// Only what the issue page shows. ListAttachments still returns every
+		// row, which the description editor needs to restore a file.
+		for _, a := range service.AttachmentsOnIssue(issue.Description.String, detail.attachments) {
+			resp.Attachments = append(resp.Attachments, h.attachmentToResponse(a, attachmentMode))
 		}
 	}
 

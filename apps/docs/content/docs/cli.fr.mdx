@@ -160,7 +160,15 @@ Un `@Nom` isolé dans le texte d’un commentaire reste du texte brut. La CLI af
 
 Sur une tâche déléguée par un autre agent, `issue comment add` peut renvoyer `no_agent_route: true`. La CLI indique aussi sur la sortie d’erreur qu’aucune mention ou règle d’équipe n’a déclenché d’agent. Vérifiez le lien de mention et les réveils existants uniquement si un autre agent doit prendre le relais. Les réponses directes à une demande humaine et les réveils programmés par l’agent pour lui-même ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ.
 
-Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, de la tâche, du commentaire parent, du contenu, des options `--steer` et `--steer-active` ainsi que des chemins et du contenu des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
+Seul un agent en cours d’exécution peut ajouter des [boutons d’action](/comments#reply-actions) à un commentaire. Répétez `--action` jusqu’à trois fois pour des actions distinctes. Dans cet exemple, un membre peut terminer la tâche et résoudre la discussion séparément.
+
+```bash
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**Formats acceptés** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
+
+Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, de la tâche, du commentaire parent, du contenu, des options `--steer` et `--steer-active`, des valeurs de `--action` après résolution ainsi que des chemins et du contenu des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
 
 Quand un agent a besoin de la décision d'une personne, il publie une carte de question avec `issue question ask` plutôt qu'un commentaire ordinaire. `--file` est un fichier JSON avec les questions et leurs options (le format est dans `multica issue question ask --help`), `--content-file` ajoute un texte au-dessus de la carte, et `--parent` fonctionne comme pour `issue comment add`. La question est la réponse du run dans cette discussion seulement : l'agent répond aux autres discussions que traite le run, puis termine son tour, et la réponse arrive comme une réponse qui lance son run suivant. Voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent).
 
@@ -232,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` renvoie les N fils les plus récemment actifs avec toutes leurs réponses, ce qui peut être long.
 - Les fils résolus sont repliés par défaut sur le premier commentaire et la conclusion ; ajoutez `--full` pour le texte complet.
 
-Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits.
+Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits. Une liste ne contient pas les descriptions : le champ `description` de chaque ligne vaut `null`, et `--fields` ne l'accepte pas ici. La description d'une tâche se lit avec `multica issue get`.
 
 Pour lister les tâches selon leur dernière mise à jour, fournissez ensemble `--updated-since` et `--updated-until` au format RFC3339. Le serveur renvoie les tâches dont la valeur actuelle de `updated_at` est supérieure ou égale à `since` et strictement inférieure à `until` : `[since, until)`. Ces options se combinent avec les filtres, le tri et la pagination existants. Gardez les mêmes bornes entre les pages ; des mises à jour simultanées peuvent modifier les résultats, car la pagination ne fournit pas d'instantané.
 
@@ -523,6 +531,8 @@ Les fichiers de configuration du CLI contiennent des jetons qui permettent d'acc
 
 Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelles, regroupées comme le CLI lui-même les regroupe. Toutes les commandes acceptent les options globales `--server-url`, `--workspace-id`, `--profile` et `--debug`. `--output` est déclarée commande par commande, et le format par défaut varie : les commandes `list` affichent par défaut un tableau, tandis que les commandes `get` et `create` renvoient le plus souvent du JSON. Les options complètes sont définies par `multica <command> --help`.
 
+En cas d’erreur HTTP 401, 403 ou 5xx de l’API, partagez uniquement le diagnostic en fin de message, par exemple `(HTTP 401, request_id=…)`, s’il est présent. Un proxy peut modifier l’identifiant généré par le CLI. Les journaux du serveur peuvent donc afficher un autre identifiant. Évitez de publier la sortie de `--debug`, qui peut contenir des chemins d’URL et des corps de réponse.
+
 ### Pièces jointes de tâche
 
 Pour `issue create`, `issue update` et `issue comment add`, chaque `--attachment` prend un chemin de fichier littéral, y compris les virgules ou guillemets doubles présents dans le nom du fichier. Répétez l'option pour plusieurs fichiers : `--attachment 'report,final.csv' --attachment notes.txt`. Omettre l'option n'attache aucun fichier ; un chemin explicitement vide renvoie une erreur. Tous les chemins locaux sont vérifiés avant tout téléversement.
@@ -550,7 +560,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |
 | | `pull-requests unlink <id> <pr>` | Retirer une PR associée sans qu'elle soit réassociée automatiquement | `<pr>` : URL, numéro ou id de la PR |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
 | | `question ask <issue-id>` | Publier une carte de question dont dépend le prochain run de l'agent ; voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent) | `--file` (obligatoire ; questions en JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
 | | `timeline <id>` | Lister l'activité et les commentaires dans l'ordre chronologique | `--action` (répétable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gérer les réveils de tâche ; voir [Réveils de tâche](/issue-wakeups) | `create` / `update` : `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, conditions `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file` ; `checkin` : `--note` |

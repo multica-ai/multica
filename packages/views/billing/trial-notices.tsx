@@ -44,6 +44,7 @@ import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility"
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
+import { resolveSettingsLocation } from "../settings/components/settings-navigation";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -203,14 +204,17 @@ function TrialWelcomeCard({
   const openBilling = useOpenBilling();
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
-  const { pathname } = useNavigation();
-  const chatPath = useWorkspacePaths().chat();
+  const { pathname, searchParams } = useNavigation();
+  const paths = useWorkspacePaths();
   const corner = useSessionPromptStore((s) => s.corner);
   const cornerStack = useSessionPromptStore((s) => s.cornerStack);
   const updatePending = useSessionPromptStore((s) => s.updatePending);
   const updateExiting = useSessionPromptStore((s) => s.updateExiting);
   const launcherVisible =
-    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
+    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, paths.chat());
+  // Billing opens with the trial's own section, and its plan buttons sit under this corner.
+  const onBilling =
+    pathname === paths.settings() && resolveSettingsLocation(searchParams).tab === "billing";
 
   // Join the corner notice stack whenever eligible (stacks behind higher-priority
   // update cards once mounted, yields to What's New); release once seen or unmounted.
@@ -225,10 +229,10 @@ function TrialWelcomeCard({
     corner !== null &&
     corner !== "whats-new" &&
     (corner === "trial" || cornerStack.includes("trial"));
-  const visible = !seen && inStack && !chatOpen;
+  const visible = !seen && inStack && !chatOpen && !onBilling;
   const stackSlot = useCornerNoticeStackSlot("trial", 1, cardRef, visible);
 
-  // Another exclusive card holds the corner, or the chat window covers it.
+  // Another exclusive card holds the corner, the chat window covers it, or Billing needs it clear.
   if (!visible) return null;
 
   return (

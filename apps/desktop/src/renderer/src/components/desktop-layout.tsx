@@ -5,8 +5,8 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -308,48 +308,6 @@ function DesktopV1TopBar() {
         <TabBar v1 />
       </div>
     </header>
-  );
-}
-
-/**
- * Multica 1.0 Desktop shell: restores the full native top Tab Bar (traffic
- * lights, SidebarTrigger, Back/Forward, multi-tab management) while keeping no
- * bottom bar and no floating quick chat. Beneath the 40px top bar, `V1Sidebar`
- * (expanded <-> 52px compact icon rail) and `V1CompactNavSheet` match Web 100%.
- */
-function DesktopV1ShellBody({ slug }: { slug: string }) {
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <DesktopV1TopBar />
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <V1Sidebar
-          flushTop
-          showCollapseButton={false}
-          footerSlot={<UpdateRailEntry />}
-        />
-        <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <MainCanvas
-            railMounted
-            showWorkspaceLoading={!slug}
-            v1
-            leadingSlot={
-              <>
-                <KeptRowsRelease />
-                <V1DocsTreeColumn />
-              </>
-            }
-          >
-            <NavigationProgress />
-            <WorkspaceTrialNotices />
-            <TabContent />
-            <UpdatePromptCornerCard />
-            <StarPrompt />
-            <WhatsNewDeck />
-          </MainCanvas>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -698,7 +656,8 @@ export function DesktopShell() {
     ? (workspaces.find((w) => w.slug === currentSlug) ?? null)
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
-  const v1Enabled = activeWorkspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
+  const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
 
   return (
@@ -734,7 +693,11 @@ export function DesktopShell() {
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
             <UpdatePromptProvider>
-              <AppShellProvider renderedPathname={renderedPathname} v1Enabled={v1Enabled}>
+              <AppShellProvider
+                renderedPathname={renderedPathname}
+                v1Enabled={v1Enabled}
+                workspaceV1={workspaceV1}
+              >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
                   {slug && (
@@ -744,25 +707,52 @@ export function DesktopShell() {
                     />
                   )}
                   {slug && <DesktopTrayTasksBridge slug={slug} />}
-                  {slug && v1Enabled ? (
-                    <DesktopV1ShellBody slug={slug} />
-                  ) : (
-                    <>
-                      {slug && <WindowToolbar />}
-                      {slug && (
-                        <AppRail
-                          topSlot={<RailTopSpacer />}
-                          footerSlot={<UpdateRailEntry />}
-                          // The card starts right under the top bar; 10px centres
-                          // the 28px workspace tile on the card's 48px header band.
-                          className="hidden pt-[10px] md:flex"
-                        />
+                  {/* Keep one stable tree around MainCanvas/TabContent so
+                      toggling v1 <-> classic only swaps surrounding chrome
+                      without unmounting the active page or dropping drafts. */}
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {isV1Shell ? <DesktopV1TopBar /> : null}
+                    <div className="flex min-h-0 min-w-0 flex-1">
+                      {isV1Shell ? (
+                        <>
+                          <V1Sidebar
+                            flushTop
+                            showCollapseButton={false}
+                            footerSlot={<UpdateRailEntry />}
+                          />
+                          <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
+                        </>
+                      ) : (
+                        <>
+                          {slug && <WindowToolbar />}
+                          {slug && (
+                            <AppRail
+                              topSlot={<RailTopSpacer />}
+                              footerSlot={<UpdateRailEntry />}
+                              // The card starts right under the top bar; 10px centres
+                              // the 28px workspace tile on the card's 48px header band.
+                              className="hidden pt-[10px] md:flex"
+                            />
+                          )}
+                          {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
+                        </>
                       )}
-                      {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
-                      {/* Right side: header + content card */}
-                      <div className="flex flex-1 min-w-0 flex-col">
-                        <MainTopBar railMounted={Boolean(slug)} />
-                        <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
+                      {/* Right side: header (classic) + content card + bottom bar (classic) */}
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        {!isV1Shell ? <MainTopBar railMounted={Boolean(slug)} /> : null}
+                        <MainCanvas
+                          railMounted={Boolean(slug)}
+                          showWorkspaceLoading={!slug}
+                          v1={isV1Shell}
+                          leadingSlot={
+                            isV1Shell ? (
+                              <>
+                                <KeptRowsRelease />
+                                <V1DocsTreeColumn />
+                              </>
+                            ) : null
+                          }
+                        >
                           {/* Same indicator, same anchor as web: DashboardLayout puts
                               it at the top of the content column, and this is
                               desktop's equivalent relative/overflow-hidden box.
@@ -772,15 +762,15 @@ export function DesktopShell() {
                           <NavigationProgress />
                           {slug && <WorkspaceTrialNotices />}
                           <TabContent />
-                          {slug && <FloatingChat />}
+                          {slug && !isV1Shell && <FloatingChat />}
                           {slug && <UpdatePromptCornerCard />}
                           {slug && <StarPrompt />}
                           {slug && <WhatsNewDeck />}
                         </MainCanvas>
-                        {slug && <AppBottomBar />}
+                        {slug && !isV1Shell && <AppBottomBar />}
                       </div>
-                    </>
-                  )}
+                    </div>
+                  </div>
                 </ShellRouteDataPrefetch>
               </AppShellProvider>
             </UpdatePromptProvider>

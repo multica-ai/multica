@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
@@ -66,6 +67,11 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import {
+  V1AgentSidebarMenuItem,
+  V1AgentSidebarStarCell,
+} from "../../layout/v1-agent-sidebar-toggle";
 import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
@@ -251,6 +257,7 @@ function SquadRowActions({
           <ExternalLink className="size-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
+        <V1AgentSidebarMenuItem entry={{ kind: "squad", squad }} />
         <DropdownMenuItem
           onClick={() =>
             useModalStore.getState().open("export-squad", {
@@ -420,6 +427,9 @@ export function SquadsPage() {
   const wsId = workspace?.id ?? "";
   const p = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
 
   const { data: squads = [], isLoading } = useQuery({
     ...squadListOptions(wsId),
@@ -622,8 +632,24 @@ export function SquadsPage() {
           </span>
         ),
       },
+      ...(v1Enabled && !guest
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (squad: Squad) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "squad", squad }}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale, agentsById, membersById],
+    [t, locale, agentsById, membersById, v1Enabled, guest, wsId],
   );
 
   const sort: CollectionSort = {

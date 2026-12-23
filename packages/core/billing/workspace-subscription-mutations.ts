@@ -8,7 +8,7 @@ import type {
   PreviewWorkspaceSeatPurchaseRequest,
   PurchaseWorkspaceSeatsRequest,
 } from "../types";
-import { workspaceFeatureKeys } from "./paid-features";
+import { invalidatePlanReads } from "./plan-reads";
 import { workspaceSubscriptionKeys } from "./workspace-subscription-queries";
 import { autopilotKeys } from "../autopilots/queries";
 
@@ -79,9 +79,7 @@ export function useChangeWorkspacePlan(wsId: string) {
       void queryClient.invalidateQueries({
         queryKey: workspaceSubscriptionKeys.all(wsId),
       });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceFeatureKeys.all(wsId),
-      });
+      invalidatePlanReads(queryClient, wsId);
     },
   });
 }
@@ -100,9 +98,7 @@ export function useStartWorkspaceTrial(wsId: string) {
       void queryClient.invalidateQueries({
         queryKey: workspaceSubscriptionKeys.all(wsId),
       });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceFeatureKeys.all(wsId),
-      });
+      invalidatePlanReads(queryClient, wsId);
     },
     // A refusal means the summary this client offered the trial from is out
     // of date (another manager started it, the workspace paid).

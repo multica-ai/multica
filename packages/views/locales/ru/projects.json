@@ -437,6 +437,12 @@
     "running_agents_agents_one": "{{count}} агент",
     "running_agents_agents_few": "{{count}} агента",
     "running_agents_agents_many": "{{count}} агентов",
-    "running_agents_agents_other": "{{count}} агента"
+    "running_agents_agents_other": "{{count}} агента",
+    "compact_context_action": "Упорядочить контекст",
+    "compact_context_running": "Упорядочивание контекста...",
+    "compact_context_done": "Предыдущий контекст упорядочен. Следующие ответы продолжатся в новой сессии.",
+    "compact_context_already": "Контекст уже актуален.",
+    "compact_context_busy": "Дождитесь завершения текущего ответа, прежде чем упорядочивать контекст.",
+    "compact_context_failed": "Не удалось упорядочить контекст. Попробуйте снова."
   }
 }

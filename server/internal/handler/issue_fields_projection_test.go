@@ -49,7 +49,7 @@ func TestValidateIssueFields(t *testing.T) {
 // IssueResponse keys it actually fills: a key the endpoint never populates
 // must be a 400, not a silently empty `{}` per row.
 func TestValidateIssueFields_PerEndpoint(t *testing.T) {
-	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
+	for _, f := range []string{"description", "blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
 		rec := httptest.NewRecorder()
 		if validateIssueFields(rec, []string{"id", f}, issueListUnsupportedFields) {
 			t.Errorf("list accepted %q, which it never fills", f)
@@ -274,7 +274,9 @@ func TestGetIssue_FieldsSkipsUnneededReads(t *testing.T) {
 }
 
 // TestListIssues_FieldsProjection pins server-side fields projection on the
-// list endpoint and that the default response still carries description.
+// list endpoint, and that the list never returns a description: the default
+// row keeps the key (installed clients require it) with a null value, and
+// naming it in ?fields is refused.
 func TestListIssues_FieldsProjection(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -327,8 +329,15 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 		return resp.Issues[0]
 	}
 
-	if _, ok := list("")["description"]; !ok {
-		t.Fatal("default list response missing description")
+	for _, query := range []string{"", "&open_only=true"} {
+		if got := string(list(query)["description"]); got != "null" {
+			t.Fatalf("list %q description = %s, want the key present with null", query, got)
+		}
+	}
+	// Asking for it is refused rather than answered with null in every row.
+	for _, query := range []string{"", "&open_only=true"} {
+		descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+query+"&fields=id,description", nil)
+		testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
 	}
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {

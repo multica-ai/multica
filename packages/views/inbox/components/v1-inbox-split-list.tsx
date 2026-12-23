@@ -12,30 +12,43 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { Check, ChevronRight } from "@multica/ui/icons";
+import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@multica/ui/components/ui/collapsible";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { Switch } from "@multica/ui/components/ui/switch";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
+import {
+  useV1SidebarActions,
+  useV1SidebarPrefs,
+  type V1InboxWorkingScope,
+} from "@multica/core/navigation";
+import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
 import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
+import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
+import { useInboxContextMenu } from "./inbox-context-menu";
+import { useTypeLabels } from "./inbox-detail-label";
+import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
 import { InboxList, type InboxListLiveMotion } from "./inbox-list";
-import { InboxListItem, useTimeAgo } from "./inbox-list-item";
+import { useTimeAgo } from "./inbox-list-item";
+import { InboxRowMenu } from "./inbox-row-menu";
 import {
   V1AnimatedInboxRow,
   V1CollapsedWorkingPulse,
@@ -49,6 +62,273 @@ type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
 
+function useOptionalIssueTabNavigate() {
+  const navigation = useOptionalNavigation();
+  return useCallback(
+    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
+      if (!navigation) return;
+      if (intent === "push") {
+        navigation.push(href);
+        return;
+      }
+      if (navigation.openInNewTab) {
+        if (intent === "foreground-tab") {
+          navigation.openInNewTab(href, undefined, { activate: true });
+        } else {
+          navigation.openInNewTab(href);
+        }
+        return;
+      }
+      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
+    },
+    [navigation],
+  );
+}
+
+function V1WorkingSettingsPopover({
+  compact,
+  scope,
+  canToggleWorkspaceScope,
+  onCompactChange,
+  onScopeChange,
+}: {
+  compact: boolean;
+  scope: V1InboxWorkingScope;
+  canToggleWorkspaceScope: boolean;
+  onCompactChange: (compact: boolean) => void;
+  onScopeChange: (scope: V1InboxWorkingScope) => void;
+}) {
+  const { t } = useT("inbox");
+  const label = t(($) => $.list.working_display_settings);
+
+  return (
+    <Popover>
+      <TooltipHint label={label} side="top">
+        <PopoverTrigger
+          data-slot="v1-inbox-working-settings-trigger"
+          aria-label={label}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground"
+        >
+          <SlidersHorizontal aria-hidden="true" className="size-3" />
+        </PopoverTrigger>
+      </TooltipHint>
+      <PopoverContent
+        data-slot="v1-inbox-working-settings-popover"
+        side="top"
+        align="end"
+        sideOffset={6}
+        collisionPadding={12}
+        className="w-[254px] gap-0 p-2.5"
+      >
+        <div className="mb-1.5 px-1 text-micro font-medium text-faint-foreground">
+          {t(($) => $.list.working_settings_title)}
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50">
+            <div className="min-w-0">
+              <div className="text-label font-medium text-foreground">
+                {t(($) => $.list.working_compact_label)}
+              </div>
+              <div className="text-micro text-muted-foreground">
+                {t(($) => $.list.working_compact_hint)}
+              </div>
+            </div>
+            <Switch
+              size="sm"
+              checked={compact}
+              aria-label={t(($) => $.list.working_compact_label)}
+              onCheckedChange={onCompactChange}
+            />
+          </div>
+          {canToggleWorkspaceScope && (
+            <>
+              <div className="my-1 border-t border-border" />
+              <div className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50">
+                <div className="min-w-0">
+                  <div className="text-label font-medium text-foreground">
+                    {t(($) => $.list.working_workspace_label)}
+                  </div>
+                  <div className="text-micro text-muted-foreground">
+                    {t(($) => $.list.working_workspace_hint)}
+                  </div>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={scope === "workspace"}
+                  aria-label={t(($) => $.list.working_workspace_label)}
+                  onCheckedChange={(checked) =>
+                    onScopeChange(checked ? "workspace" : "mine")
+                  }
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function V1CompactWorkingRow({
+  wsId,
+  entry,
+  isSelected,
+  onSelect,
+}: {
+  wsId: string;
+  entry: V1InboxWorkingEntry;
+  isSelected: boolean;
+  onSelect: () => void;
+}) {
+  const { t: tIssues } = useT("issues");
+  const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const openContextMenu = useInboxContextMenu();
+  const slug = useWorkspaceSlug();
+  const navigation = useOptionalNavigation();
+  const openIssueInTab = useOptionalIssueTabNavigate();
+
+  const needsIssueFallback =
+    entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
+  const { data: issue } = useQuery({
+    ...issueDetailOptions(wsId, entry.issueId),
+    enabled: needsIssueFallback,
+  });
+
+  const isInbox = entry.kind === "inbox";
+  const showUnread = isInbox && entry.item.read !== true;
+  const title = isInbox
+    ? isQuotaNotice(entry.item.type)
+      ? typeLabels[entry.item.type]
+      : getInboxDisplayTitle(entry.item)
+    : (issue?.title ?? entry.issueTitle);
+  const identifier = isInbox
+    ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
+    : (issue?.identifier ?? entry.issueIdentifier);
+  const status = entry.status ?? "running";
+  const isQueued = status === "queued";
+  const createdAt = isInbox
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
+  const actorType = entry.agentId
+    ? "agent"
+    : isInbox
+      ? (entry.item.actor_type ?? entry.item.recipient_type)
+      : null;
+  const actorId = entry.agentId
+    ? entry.agentId
+    : isInbox
+      ? (entry.item.actor_id ?? entry.item.recipient_id)
+      : null;
+
+  const issueHref = slug
+    ? paths
+        .workspace(slug)
+        .issueDetail(
+          isInbox
+            ? inboxIssueRef(entry.item, entry.issueId)
+            : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
+        )
+    : null;
+
+  const hoverTitle =
+    title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
+
+  return (
+    <div
+      data-mc="inbox-item"
+      data-testid={`working-row-${entry.issueId}`}
+      data-working-density="compact"
+      data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
+      data-read={showUnread ? "false" : "true"}
+      data-selected={isSelected ? "true" : "false"}
+      role="button"
+      tabIndex={0}
+      title={hoverTitle}
+      onClick={(e) => {
+        if (issueHref && navigation) {
+          const intent = resolveClickIntent(e);
+          if (intent !== "push") {
+            openIssueInTab(issueHref, intent);
+            return;
+          }
+        }
+        onSelect();
+      }}
+      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
+      onAuxClick={(e) => {
+        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
+        e.preventDefault();
+        openIssueInTab(issueHref, "background-tab");
+      }}
+      onContextMenu={
+        isInbox && openContextMenu
+          ? (e) => openContextMenu(entry.item, e)
+          : undefined
+      }
+      className={cn(
+        "group flex h-8 w-full cursor-default select-none items-center gap-2 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+        isSelected
+          ? "bg-accent"
+          : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
+      )}
+    >
+      {actorType && actorId ? (
+        <ActorAvatar
+          actorType={actorType}
+          actorId={actorId}
+          size="xs"
+          profileLink={false}
+          className={cn("size-[18px]", isQueued && "opacity-50")}
+        />
+      ) : (
+        <Skeleton className="size-[18px] shrink-0 rounded-full" />
+      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {showUnread && (
+          <span
+            data-mc="unread-dot"
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-brand"
+          />
+        )}
+        {title ? (
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-label transition-colors",
+              isSelected || showUnread
+                ? "font-medium text-foreground"
+                : isQueued
+                  ? "text-muted-foreground"
+                  : "text-foreground",
+            )}
+          >
+            {title}
+          </span>
+        ) : (
+          <Skeleton className="h-3.5 w-3/4" />
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <div className="relative flex shrink-0 items-center justify-end tabular-nums">
+          <span className="flex items-center">
+            {isQueued ? (
+              <span className="text-micro text-faint-foreground">
+                {tIssues(($) => $.agent_activity.status_queued)}
+              </span>
+            ) : createdAt ? (
+              <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
+            ) : null}
+          </span>
+        </div>
+        {isInbox && openContextMenu && navigation && (
+          <InboxRowMenu item={entry.item} view="inbox" />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function V1WorkingIssueRow({
   wsId,
   entry,
@@ -56,53 +336,115 @@ function V1WorkingIssueRow({
   onSelect,
 }: {
   wsId: string;
-  entry: Extract<V1InboxWorkingEntry, { kind: "issue" }>;
+  entry: V1InboxWorkingEntry;
   isSelected: boolean;
   onSelect: () => void;
 }) {
   const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const openContextMenu = useInboxContextMenu();
+  const slug = useWorkspaceSlug();
+  const navigation = useOptionalNavigation();
+  const openIssueInTab = useOptionalIssueTabNavigate();
+  const isInbox = entry.kind === "inbox";
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
   // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
   // only fall back to `issueDetailOptions` if an older server omits them.
+  const needsIssueFallback =
+    !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
     ...issueDetailOptions(wsId, entry.issueId),
-    enabled: !entry.issueTitle && !!wsId && !!entry.issueId,
+    enabled: needsIssueFallback,
   });
-  const title = issue?.title ?? entry.issueTitle;
-  const identifier = issue?.identifier ?? entry.issueIdentifier;
+  const showUnread = isInbox && entry.item.read !== true;
+  const title = isInbox
+    ? isQuotaNotice(entry.item.type)
+      ? typeLabels[entry.item.type]
+      : getInboxDisplayTitle(entry.item)
+    : (issue?.title ?? entry.issueTitle);
+  const identifier = isInbox
+    ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
+    : (issue?.identifier ?? entry.issueIdentifier);
+  const createdAt = isInbox
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
+  const issueHref = slug
+    ? paths
+        .workspace(slug)
+        .issueDetail(
+          isInbox
+            ? inboxIssueRef(entry.item, entry.issueId)
+            : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
+        )
+    : null;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
-  const statusColor = issue?.status ? colorOf(issue.status) : null;
+  const issueStatus = issue?.status ?? (isInbox ? (entry.issueStatus ?? entry.item.issue_status) : null);
+  const statusColor = issueStatus ? colorOf(issueStatus) : null;
+  const actorType = entry.agentId
+    ? "agent"
+    : isInbox
+      ? (entry.item.actor_type ?? entry.item.recipient_type)
+      : null;
+  const actorId = entry.agentId
+    ? entry.agentId
+    : isInbox
+      ? (entry.item.actor_id ?? entry.item.recipient_id)
+      : null;
 
   return (
     <div
       data-mc="inbox-item"
-      data-read="true"
+      data-testid={`working-row-${entry.issueId}`}
+      data-working-density="standard"
+      data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
+      data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
-      onClick={onSelect}
+      onClick={(e) => {
+        if (issueHref && navigation) {
+          const intent = resolveClickIntent(e);
+          if (intent !== "push") {
+            openIssueInTab(issueHref, intent);
+            return;
+          }
+        }
+        onSelect();
+      }}
       onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
+      onAuxClick={(e) => {
+        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
+        e.preventDefault();
+        openIssueInTab(issueHref, "background-tab");
+      }}
+      onContextMenu={
+        isInbox && openContextMenu
+          ? (e) => openContextMenu(entry.item, e)
+          : undefined
+      }
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
-        isSelected ? "bg-accent" : "hover:bg-accent/50",
+        isSelected
+          ? "bg-accent"
+          : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
       )}
     >
-      {entry.agentId ? (
+      {actorType && actorId ? (
         <ActorAvatar
-          actorType="agent"
-          actorId={entry.agentId}
+          actorType={actorType}
+          actorId={actorId}
           size="lg"
           enableHoverCard
         />
       ) : (
         <span className="flex size-7 shrink-0 items-center justify-center">
-          {issue?.status ? (
+          {issueStatus ? (
             <StatusIcon
-              status={issue.status}
-              category={categoryOf(issue.status)}
+              status={issueStatus}
+              category={categoryOf(issueStatus)}
               color={statusColor}
-              icon={iconOf(issue.status)}
+              icon={iconOf(issueStatus)}
               className="size-4"
             />
           ) : (
@@ -112,12 +454,29 @@ function V1WorkingIssueRow({
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          {title ? (
-            <span className="truncate text-body text-muted-foreground transition-colors">
-              {title}
-            </span>
-          ) : (
-            <Skeleton className="h-4 w-3/4" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            {showUnread && (
+              <span
+                data-mc="unread-dot"
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-brand"
+              />
+            )}
+            {title ? (
+              <span
+                className={cn(
+                  "truncate text-body transition-colors",
+                  showUnread ? "font-medium text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {title}
+              </span>
+            ) : (
+              <Skeleton className="h-4 w-3/4" />
+            )}
+          </div>
+          {isInbox && openContextMenu && navigation && (
+            <InboxRowMenu item={entry.item} view="inbox" />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -128,24 +487,25 @@ function V1WorkingIssueRow({
             <IssueAgentActivityIndicator
               issueId={entry.issueId}
               hoverCard={false}
+              dedupeActorId={entry.agentId ?? null}
             />
-            {issue?.status && (
+            {issueStatus && (
               <span
-                title={statusLabelOf(issue.status)}
+                title={statusLabelOf(issueStatus)}
                 className="flex shrink-0 items-center"
               >
                 <StatusIcon
-                  status={issue.status}
-                  category={categoryOf(issue.status)}
+                  status={issueStatus}
+                  category={categoryOf(issueStatus)}
                   color={statusColor}
-                  icon={iconOf(issue.status)}
+                  icon={iconOf(issueStatus)}
                   className="h-3.5 w-3.5 shrink-0"
                 />
               </span>
             )}
-            {entry.createdAt && (
+            {createdAt && (
               <span className="text-caption text-muted-foreground">
-                {timeAgo(entry.createdAt)}
+                {timeAgo(createdAt)}
               </span>
             )}
           </div>
@@ -156,11 +516,76 @@ function V1WorkingIssueRow({
 }
 
 /**
+ * Manages the effective open state of the nested `Workspace others` subgroup
+ * inside the V1 Inbox `Working` shelf. Shared by `InboxPage` (J/K stepping)
+ * and `V1InboxSplitList` (disclosure UI + ArrowUp/ArrowDown stepping) so both
+ * navigation paths always agree on the currently visible rows.
+ */
+export function useV1WorkspaceOthersDisclosure({
+  persistedCollapsed,
+  selectedKey,
+  workspaceEntryKeys,
+  isHydrating = false,
+  onCollapsedChange,
+}: {
+  persistedCollapsed: boolean;
+  selectedKey: string;
+  workspaceEntryKeys: readonly string[];
+  isHydrating?: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
+}) {
+  const selectionInWorkspaceOthers =
+    Boolean(selectedKey) && workspaceEntryKeys.includes(selectedKey);
+
+  const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(() =>
+    selectionInWorkspaceOthers ? selectedKey : null,
+  );
+  const [prev, setPrev] = useState({
+    key: selectedKey,
+    inWorkspaceOthers: selectionInWorkspaceOthers,
+    hydrating: isHydrating,
+  });
+
+  if (
+    selectedKey !== prev.key ||
+    selectionInWorkspaceOthers !== prev.inWorkspaceOthers ||
+    isHydrating !== prev.hydrating
+  ) {
+    const entered =
+      selectionInWorkspaceOthers &&
+      (selectedKey !== prev.key || (prev.hydrating && !prev.inWorkspaceOthers));
+    setPrev({
+      key: selectedKey,
+      inWorkspaceOthers: selectionInWorkspaceOthers,
+      hydrating: isHydrating,
+    });
+    if (entered) {
+      setAutoExpandedForKey(selectedKey);
+    } else if (!selectionInWorkspaceOthers && autoExpandedForKey !== null) {
+      setAutoExpandedForKey(null);
+    }
+  }
+
+  const open =
+    !persistedCollapsed ||
+    (selectionInWorkspaceOthers && autoExpandedForKey === selectedKey);
+
+  const onOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setAutoExpandedForKey(null);
+      onCollapsedChange(!nextOpen);
+    },
+    [onCollapsedChange],
+  );
+
+  return { open, onOpenChange, selectionInWorkspaceOthers };
+}
+
+/**
  * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
- * bottom-docked collapsible `Working` shelf below whenever any inbox or
- * subscribed issue has an active agent run (running or queued). Keeping the
- * split shell mounted across `0 ↔ 1` Working transitions keeps `Needs me`
- * scroll state intact and lets rows and the bottom shelf animate smoothly.
+ * bottom-docked collapsible `Working` shelf below whenever any eligible issue
+ * has an active agent run (running or queued). Supports compact single-line vs
+ * standard two-line display and personal vs workspace-wide scope preferences.
  */
 export function V1InboxSplitList({
   wsId,
@@ -174,7 +599,10 @@ export function V1InboxSplitList({
   emptyAction,
   workingOnlyFilter = false,
   isHydrating = false,
+  isGuest = false,
   motionScopeKey,
+  workspaceOthersOpen: controlledWorkspaceOthersOpen,
+  onWorkspaceOthersOpenChange,
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
@@ -189,22 +617,70 @@ export function V1InboxSplitList({
   workingOnlyFilter?: boolean;
   /** True while initial Working snapshot / subscriptions are still loading. */
   isHydrating?: boolean;
+  /** Guests cannot access workspace-wide agent snapshots, so hide workspace scope toggle. */
+  isGuest?: boolean;
   /** Stable key identifying the active workspace + filter state so filter changes settle silently. */
   motionScopeKey?: string;
+  /** Optional controlled open state for the nested `Workspace others` subgroup. */
+  workspaceOthersOpen?: boolean;
+  /** Optional controlled change handler for the nested `Workspace others` subgroup. */
+  onWorkspaceOthersOpenChange?: (nextOpen: boolean) => void;
 }) {
   const { t } = useT("inbox");
   const reducedMotion = useReducedMotion();
-  const { inboxWorkingCollapsed: persistedCollapsed } = useV1SidebarPrefs(wsId);
-  const { setInboxWorkingCollapsed } = useV1SidebarActions(wsId);
+  const {
+    inboxWorkingCollapsed: persistedCollapsed,
+    inboxWorkingOthersCollapsed: persistedOthersCollapsed,
+    inboxWorkingCompact: workingCompact,
+    inboxWorkingScope: persistedScope,
+  } = useV1SidebarPrefs(wsId);
+  const {
+    setInboxWorkingCollapsed,
+    setInboxWorkingOthersCollapsed,
+    setInboxWorkingCompact,
+    setInboxWorkingScope,
+  } = useV1SidebarActions(wsId);
+  const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const needsMeVirtuosoRef = useRef<VirtuosoHandle>(null);
   const workingScrollRef = useRef<HTMLDivElement>(null);
   const workingRowRefs = useRef(new Map<string, HTMLDivElement>());
 
+  const { mineEntries, workspaceEntries, workspaceEntryKeys, orderedWorkingEntries } = useMemo(() => {
+    const mine: V1InboxWorkingEntry[] = [];
+    const workspace: V1InboxWorkingEntry[] = [];
+    for (const entry of workingEntries) {
+      if (entry.kind === "issue" && entry.scope === "workspace") {
+        workspace.push(entry);
+      } else {
+        mine.push(entry);
+      }
+    }
+    return {
+      mineEntries: mine,
+      workspaceEntries: workspace,
+      workspaceEntryKeys: workspace.map((entry) => entry.key),
+      orderedWorkingEntries: [...mine, ...workspace],
+    };
+  }, [workingEntries]);
+
   const selectionInWorking =
     Boolean(selectedKey) &&
-    workingEntries.some((entry) => entry.key === selectedKey);
+    orderedWorkingEntries.some((entry) => entry.key === selectedKey);
+
+  const internalWorkspaceOthers = useV1WorkspaceOthersDisclosure({
+    persistedCollapsed: persistedOthersCollapsed,
+    selectedKey,
+    workspaceEntryKeys,
+    isHydrating,
+    onCollapsedChange: setInboxWorkingOthersCollapsed,
+  });
+  const selectionInWorkspaceOthers = internalWorkspaceOthers.selectionInWorkspaceOthers;
+  const workspaceOthersOpen =
+    controlledWorkspaceOthersOpen ?? internalWorkspaceOthers.open;
+  const handleWorkspaceOthersOpenChange =
+    onWorkspaceOthersOpenChange ?? internalWorkspaceOthers.onOpenChange;
 
   // Auto-expand the Working shelf when the user navigates/deep-links to a
   // Working selection (including right as initial data hydrates) or enables
@@ -285,13 +761,21 @@ export function V1InboxSplitList({
   }, []);
 
   // Keep the selected Working row in view when stepping with arrows or J/K,
-  // including right after the Working shelf auto-expands from collapsed.
+  // including right after the Working shelf or Workspace others auto-expands.
   useEffect(() => {
     if (!workingOpen || !selectionInWorking || !selectedKey) return;
+    if (selectionInWorkspaceOthers && !workspaceOthersOpen) return;
     scrollWorkingRowIntoView(selectedKey);
-  }, [workingOpen, selectionInWorking, selectedKey, scrollWorkingRowIntoView]);
+  }, [
+    workingOpen,
+    workspaceOthersOpen,
+    selectionInWorking,
+    selectionInWorkspaceOthers,
+    selectedKey,
+    scrollWorkingRowIntoView,
+  ]);
 
-  const hasWorking = workingEntries.length > 0;
+  const hasWorking = orderedWorkingEntries.length > 0;
   // Only hide the upper pane under the running-only filter when there are
   // Working rows to show; otherwise keep `InboxList` mounted so the empty
   // filter state and its "Clear filters" action remain reachable.
@@ -303,11 +787,13 @@ export function V1InboxSplitList({
     [needsMeItems],
   );
   const workingKeys = useMemo(
-    () => workingEntries.map((entry) => entry.key),
-    [workingEntries],
+    () => orderedWorkingEntries.map((entry) => entry.key),
+    [orderedWorkingEntries],
   );
   const motionState = useV1InboxMotion({
-    scopeKey: motionScopeKey ?? `${wsId}:${workingOnlyFilter ? "running" : "all"}`,
+    scopeKey:
+      motionScopeKey ??
+      `${wsId}:${effectiveScope}:${workingOnlyFilter ? "running" : "all"}`,
     isHydrating,
     needsMeKeys,
     workingKeys,
@@ -335,13 +821,18 @@ export function V1InboxSplitList({
           index,
           item,
         }));
-    const workingTargets: SplitNavigationTarget[] = workingEntries.map((entry) => ({
-      kind: "working",
-      key: entry.key,
-      entry,
-    }));
+    const visibleWorkingEntries = workspaceOthersOpen
+      ? orderedWorkingEntries
+      : mineEntries;
+    const workingTargets: SplitNavigationTarget[] = visibleWorkingEntries.map(
+      (entry) => ({
+        kind: "working",
+        key: entry.key,
+        entry,
+      }),
+    );
     return [...needsMeTargets, ...workingTargets];
-  }, [hideNeedsMePane, needsMeItems, workingEntries]);
+  }, [hideNeedsMePane, needsMeItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
 
   const selectWorkingEntry = useCallback(
     (entry: V1InboxWorkingEntry) => {
@@ -391,6 +882,40 @@ export function V1InboxSplitList({
       }
     }
   };
+
+  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => (
+    <V1AnimatedInboxRow
+      key={entry.key}
+      enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
+      allowExitRef={allowExitRef}
+      enterSlideY={-4}
+      exitSlideY={-4}
+      rowRef={(el) => {
+        if (el) workingRowRefs.current.set(entry.key, el);
+        else workingRowRefs.current.delete(entry.key);
+      }}
+    >
+      {workingCompact ? (
+        <V1CompactWorkingRow
+          wsId={wsId}
+          entry={entry}
+          isSelected={entry.key === selectedKey}
+          onSelect={() => selectWorkingEntry(entry)}
+        />
+      ) : (
+        <V1WorkingIssueRow
+          wsId={wsId}
+          entry={entry}
+          isSelected={entry.key === selectedKey}
+          onSelect={() => selectWorkingEntry(entry)}
+        />
+      )}
+      <V1RowArrivalHighlight
+        arrival={motionState.workingArrivals.get(entry.key)}
+        tone="info"
+      />
+    </V1AnimatedInboxRow>
+  );
 
   const caughtUpEmptyContent = hasWorking ? (
     <div
@@ -462,33 +987,62 @@ export function V1InboxSplitList({
               onOpenChange={handleWorkingOpenChange}
               render={<section aria-label={t(($) => $.list.working_title)} />}
               data-slot="v1-inbox-working"
+              data-working-density={workingCompact ? "compact" : "standard"}
+              data-working-scope={effectiveScope}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <CollapsibleTrigger
-                data-slot="v1-inbox-working-toggle"
-                className="relative flex h-9 w-full shrink-0 items-center justify-between overflow-hidden px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-              >
+              <div className="relative flex h-9 w-full shrink-0 items-center overflow-hidden pr-2 pl-3">
                 <V1CollapsedWorkingPulse pulseToken={motionState.collapsedPulseToken} />
-                <span className="relative z-10 inline-flex items-center gap-1.5">
+                <CollapsibleTrigger
+                  data-slot="v1-inbox-working-toggle"
+                  className="relative z-10 flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                >
                   <span
                     aria-hidden="true"
                     className="size-1.5 shrink-0 rounded-full bg-info"
                   />
                   <span className="text-info">{t(($) => $.list.working_title)}</span>
                   <NumberFlow
-                    value={workingEntries.length}
+                    value={orderedWorkingEntries.length}
                     format={{ maximumFractionDigits: 0 }}
                     className="tabular-nums text-faint-foreground"
                   />
-                </span>
-                <ChevronRight
-                  aria-hidden="true"
-                  className={cn(
-                    "relative z-10 size-3 text-faint-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
-                    workingOpen && "rotate-90",
+                  {effectiveScope === "workspace" && (
+                    <span
+                      data-slot="v1-inbox-working-scope-badge"
+                      className="rounded-sm bg-muted px-1.5 py-[1px] text-[10px] font-medium text-muted-foreground"
+                    >
+                      {t(($) => $.list.working_scope_all_badge)}
+                    </span>
                   )}
-                />
-              </CollapsibleTrigger>
+                </CollapsibleTrigger>
+                <div className="relative z-10 flex shrink-0 items-center gap-0.5">
+                  <V1WorkingSettingsPopover
+                    compact={workingCompact}
+                    scope={effectiveScope}
+                    canToggleWorkspaceScope={!isGuest}
+                    onCompactChange={setInboxWorkingCompact}
+                    onScopeChange={setInboxWorkingScope}
+                  />
+                  <CollapsibleTrigger
+                    data-slot="v1-inbox-working-chevron"
+                    aria-label={
+                      workingOpen
+                        ? t(($) => $.list.working_collapse_aria)
+                        : t(($) => $.list.working_expand_aria)
+                    }
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                  >
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
+                        workingOpen && "rotate-90",
+                      )}
+                    />
+                  </CollapsibleTrigger>
+                </div>
+              </div>
 
               <CollapsibleContent
                 data-slot="v1-inbox-working-content"
@@ -498,42 +1052,50 @@ export function V1InboxSplitList({
                   ref={workingScrollRef}
                   className="min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel px-1 pb-1.5"
                 >
-                  <AnimatePresence initial={false}>
-                    {workingEntries.map((entry) => (
-                      <V1AnimatedInboxRow
-                        key={entry.key}
-                        enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
-                        allowExitRef={allowExitRef}
-                        enterSlideY={-4}
-                        exitSlideY={-4}
-                        rowRef={(el) => {
-                          if (el) workingRowRefs.current.set(entry.key, el);
-                          else workingRowRefs.current.delete(entry.key);
-                        }}
+                  {mineEntries.length > 0 && (
+                    <div className={workingCompact ? "space-y-0.5" : undefined}>
+                      <AnimatePresence initial={false}>
+                        {mineEntries.map(renderWorkingEntry)}
+                      </AnimatePresence>
+                    </div>
+                  )}
+
+                  {workspaceEntries.length > 0 && (
+                    <Collapsible
+                      open={workspaceOthersOpen}
+                      onOpenChange={handleWorkspaceOthersOpenChange}
+                      data-slot="v1-inbox-working-others"
+                      className={mineEntries.length > 0 ? "mt-1.5 pt-1" : undefined}
+                    >
+                      <CollapsibleTrigger
+                        data-slot="v1-inbox-working-workspace-divider"
+                        className="group flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-micro font-medium tabular-nums text-muted-foreground transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                       >
-                        {entry.kind === "inbox" ? (
-                          <InboxListItem
-                            item={entry.item}
-                            view="inbox"
-                            isSelected={entry.key === selectedKey}
-                            onClick={() => selectWorkingEntry(entry)}
-                            onAction={() => onAction(entry.item.id)}
-                          />
-                        ) : (
-                          <V1WorkingIssueRow
-                            wsId={wsId}
-                            entry={entry}
-                            isSelected={entry.key === selectedKey}
-                            onSelect={() => selectWorkingEntry(entry)}
-                          />
-                        )}
-                        <V1RowArrivalHighlight
-                          arrival={motionState.workingArrivals.get(entry.key)}
-                          tone="info"
+                        <ChevronRight
+                          aria-hidden="true"
+                          className={cn(
+                            "size-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out group-hover:text-muted-foreground motion-reduce:transition-none",
+                            reducedMotion && "transition-none",
+                            workspaceOthersOpen && "rotate-90",
+                          )}
                         />
-                      </V1AnimatedInboxRow>
-                    ))}
-                  </AnimatePresence>
+                        <span className="shrink-0">
+                          {t(($) => $.list.working_workspace_others)} · {workspaceEntries.length}
+                        </span>
+                        <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent
+                        data-slot="v1-inbox-working-others-content"
+                        className={cn(reducedMotion && "transition-none")}
+                      >
+                        <div className={cn("pt-0.5", workingCompact && "space-y-0.5")}>
+                          <AnimatePresence initial={false}>
+                            {workspaceEntries.map(renderWorkingEntry)}
+                          </AnimatePresence>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  )}
                 </div>
               </CollapsibleContent>
             </Collapsible>

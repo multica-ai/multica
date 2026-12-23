@@ -712,16 +712,18 @@ const (
 	// the other is drained.
 	wakeupTickInputBudget = wakeupTickBudget / 2
 	wakeupTickMaxRules    = 1500
+	// Bounds one batch's scan-order write (see touchVisited).
+	wakeupTouchTimeout = 500 * time.Millisecond
 	// A pending input the scheduler could act on that is older than this is
 	// logged as a warning. Inputs a run holds are reported separately.
 	wakeupPendingWarnAge = 2 * time.Minute
 )
 
 // tickLimits are a pass's limits; zero fields take the defaults above. Tests
-// shrink them, and beforeDispatch lets a test make a dispatch slow.
+// change them, and beforeDispatch lets a test make a dispatch slow.
 type tickLimits struct {
-	budget, inputBudget time.Duration
-	beforeDispatch      func(db.IssueWakeup)
+	budget, inputBudget, touchTimeout time.Duration
+	beforeDispatch                    func(db.IssueWakeup)
 }
 
 // tick dispatches ready wakeups; nil workspaceIDs means every workspace.
@@ -740,6 +742,9 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	}
 	if lim.inputBudget <= 0 {
 		lim.inputBudget = wakeupTickInputBudget
+	}
+	if lim.touchTimeout <= 0 {
+		lim.touchTimeout = wakeupTouchTimeout
 	}
 	start := time.Now()
 	// Receipts are operational evidence, not the run history. Match the existing
@@ -761,6 +766,10 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			isClaimed[w.ID] = true
 		}
 	}
+	// visited holds the rules dispatched since the last scan-order write. The
+	// deferred call writes the last batch however the pass ends.
+	var visited []pgtype.UUID
+	defer func() { s.touchVisited(ctx, visited, start, lim.touchTimeout) }()
 	var inputQ, dueQ []db.IssueWakeup
 	// dueList holds the due lane's rules for the whole pass, oldest first. It
 	// is read once, on first use: scanning again for every batch repeated the
@@ -851,6 +860,10 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			lim.beforeDispatch(w)
 		}
 		errs = append(errs, s.dispatchFromTick(ctx, w)...)
+		if visited = append(visited, w.ID); len(visited) >= wakeupTickBatch {
+			s.touchVisited(ctx, visited, start, lim.touchTimeout)
+			visited = visited[:0]
+		}
 		if fromInput {
 			inputs++
 			inputSpent += time.Since(began)
@@ -885,18 +898,27 @@ func (s *IssueWakeupService) dispatchFromTick(ctx context.Context, w db.IssueWak
 		_ = s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}})
 		cancel()
 	}
-	// Move the rule to the back of its lane so one noisy issue cannot
-	// monopolize the batches. Only scan order depends on this write: dispatch
-	// already committed the rule's outcome, and an unfinished rule stays a
-	// candidate either way. A pass now visits many more rules than one batch,
-	// so under load this bounded write can time out without anything being
-	// wrong; that is logged, not reported as a failed pass.
-	outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	if touchErr := s.Tasks.Queries.TouchWakeupDispatch(outcomeCtx, w.ID); touchErr != nil && ctx.Err() == nil {
-		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "wakeup_id", util.UUIDToString(w.ID), "error", touchErr)
-	}
-	cancel()
 	return errs
+}
+
+// touchVisited moves the rules a pass visited to the back of their lanes so
+// one noisy issue cannot monopolize the batches. Dispatch usually did that
+// with the rule's outcome, so this writes only the rules it left untouched
+// since passStart, a batch per statement instead of a commit per rule
+// (MUL-11907). A rule is visited once per pass, so only the next pass reads
+// this order. Nothing else depends on the write: every outcome is already
+// committed, and an unfinished rule stays a candidate either way. Under load
+// it can time out without anything being wrong; that is logged, not reported
+// as a failed pass. It outlives a cancelled pass so that one keeps its order.
+func (s *IssueWakeupService) touchVisited(ctx context.Context, ids []pgtype.UUID, passStart time.Time, timeout time.Duration) {
+	if len(ids) == 0 {
+		return
+	}
+	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := s.Tasks.Queries.TouchWakeupDispatches(touchCtx, db.TouchWakeupDispatchesParams{Ids: ids, PassStartedAt: pgtype.Timestamptz{Time: passStart, Valid: true}}); err != nil {
+		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "rules", len(ids), "error", err)
+	}
 }
 
 // logTick reports one global pass: how many rules each lane visited, how long

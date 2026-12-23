@@ -141,6 +141,23 @@ describe("resolveAutopilotUsage", () => {
     ).toEqual({ kind: "unavailable" });
   });
 
+  // Right after an upgrade the usage read can still carry the old plan's limit
+  // from a cached policy (MUL-12016).
+  it("measures usage against the entitlement's limit, not the usage read's", () => {
+    expect(
+      resolveAutopilotUsage(
+        {
+          ...freeEntitlements,
+          plan: "scale",
+          status: "active",
+          limits: { autopilotRuns: { mode: "limited", limit: 50 } },
+        },
+        { ...quotaUsage, used: 7, reserved: 0, total: 7, limit: 7, reached: true },
+        false,
+      ),
+    ).toMatchObject({ kind: "metered", total: 7, limit: 50, reached: false });
+  });
+
   it("uses the explicit limited mode even when plan and status say Pro", () => {
     expect(
       resolveAutopilotUsage(
