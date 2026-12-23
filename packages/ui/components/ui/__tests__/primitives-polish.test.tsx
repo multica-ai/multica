@@ -290,4 +290,14 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     expect(baseCss).toContain(':not([class*="rounded-full"])');
     expect(baseCss).not.toContain("calc(var(--radius) * 1.25)");
   });
+
+  it("bends ::before and ::after overlays like the surface they trace", () => {
+    // `corner-shape` does not inherit: an overlay border left out of this rule
+    // keeps a circular arc and splits from its card at every corner. Nesting
+    // the pseudo-elements also keeps them out on avatars, pills and circles.
+    const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
+    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
+    expect(rule?.[1]?.split(",").map((selector) => selector.trim())).toEqual(["&", "&::before", "&::after"]);
+    expect(rule?.[2]?.trim()).toBe("corner-shape: var(--surface-corner-shape);");
+  });
 });

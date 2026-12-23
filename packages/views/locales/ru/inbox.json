@@ -60,6 +60,7 @@
       "days": "{{count}} дн"
     },
     "archived_title": "Архив",
+    "waiting_title": "Ожидание",
     "snoozed_title": "Отложенные",
     "archived_empty": "Нет архивных уведомлений",
     "unarchive_tooltip": "Восстановить из архива",
@@ -207,6 +208,7 @@
     "unarchive_failed": "Не удалось восстановить из архива",
     "archived_load_failed": "Не удалось загрузить архивные уведомления",
     "load_failed": "Не удалось загрузить уведомления",
+    "waiting_load_failed": "Не удалось загрузить ожидающие задачи",
     "filters_load_failed": "Не удалось загрузить фильтры",
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
@@ -242,6 +244,11 @@
     "subtree_many": "Эта задача и {{count}} подзадач",
     "subtree_other": "Эта задача и {{count}} подзадачи",
     "subtree_unknown": "Эта задача и её подзадачи"
+  },
+  "waiting": {
+    "resumes_at": "Продолжится {{time}}",
+    "view_empty": "Нет ожидающих задач",
+    "view_empty_description": "Когда агент ждёт слияния PR, завершения CI или заданного времени, задача ждёт здесь."
   },
   "snooze": {
     "action": "Отложить",

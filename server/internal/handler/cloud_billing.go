@@ -94,6 +94,8 @@ type cloudSubscriptionCheckoutUpstreamRequest struct {
 
 type cloudSubscriptionPlanChangePreviewRequest struct {
 	Plan string `json:"plan"`
+	// Sent by clients that can show a downgrade waiting for the period to end.
+	AcceptPeriodEnd bool `json:"accept_period_end,omitempty"`
 }
 
 type cloudSubscriptionPlanChangeRequest struct {
@@ -103,6 +105,8 @@ type cloudSubscriptionPlanChangeRequest struct {
 	AcceptedProrationAmount     int64     `json:"accepted_proration_amount"`
 	Currency                    string    `json:"currency"`
 	IdempotencyKey              string    `json:"idempotency_key,omitempty"`
+	// Set when the quote was for the end of the paid period.
+	EffectiveAt *time.Time `json:"effective_at,omitempty"`
 }
 
 type cloudSubscriptionSeatPurchasePreviewRequest struct {
@@ -525,6 +529,18 @@ func (h *Handler) refreshCloudPolicy(ctx context.Context, workspaceID string) {
 		return
 	}
 	refresher.RefreshPolicy(ctx, wsUUID)
+}
+
+// CancelCloudWorkspaceScheduledPlanChange keeps the workspace on its current
+// plan when the paid period ends. Cloud answers 204, also when nothing is
+// scheduled.
+func (h *Handler) CancelCloudWorkspaceScheduledPlanChange(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodDelete,
+		"/api/v1/subscriptions/"+workspaceID+"/plan-changes/scheduled", userID, nil, nil)
 }
 
 func isASCIICurrency(value string) bool {

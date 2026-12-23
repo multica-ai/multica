@@ -149,15 +149,13 @@ const SquadHandoffDetail = "squad_handoff"
 const ClosedByAnswerDetail = "closed_by_answer"
 
 // SquadResultDetail is the new_comment details key, set to "true", on the row
-// that delivers the final settled report of an agent/squad turn (MUL-10054,
-// MUL-10815). Only members in default/quiet mode (squad_handoffs != "all")
-// receive it; verbose opt-in members already received the comment live.
+// that delivers a request's result (MUL-10054, MUL-10815). A member who opted
+// into squad_handoffs may already have the comment as a live handoff row; that
+// row then becomes the result instead of a second one (MUL-12028).
 const SquadResultDetail = "squad_result"
 
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
-// intermediate handoff or settled-result row: an intermediate handoff row is
-// dropped unless the member opted into "all", and a settled result row is
-// dropped for members who already opted into "all".
+// intermediate handoff row: it is dropped unless the member opted into "all".
 func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {
 	if (notifType != "new_comment" && notifType != "task_failed") || len(details) == 0 {
 		return false
@@ -166,11 +164,7 @@ func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte
 	if err := json.Unmarshal(details, &d); err != nil {
 		return false
 	}
-	muted := prefs[SquadHandoffsPref] != "all"
-	if notifType == "new_comment" && d[SquadResultDetail] == "true" {
-		return !muted
-	}
-	return muted && d[SquadHandoffDetail] == "true"
+	return prefs[SquadHandoffsPref] != "all" && d[SquadHandoffDetail] == "true"
 }
 
 // Muted reports whether a member's parsed preferences mute notifType. nil

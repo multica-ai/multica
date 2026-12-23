@@ -376,11 +376,11 @@ describe("useUnarchiveInbox", () => {
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    unarchiveInbox = vi.fn(async (id: string) => item({ id, archived: false }));
+    unarchiveInbox = vi.fn(async () => ({ archived: false, count: 1 }));
     setApiInstance({ unarchiveInbox } as unknown as ApiClient);
   });
 
-  it("drops the whole issue group out of the archived list optimistically", async () => {
+  it("drops the whole issue group out of the archived list once the server confirms", async () => {
     // Archiving is issue-level, so restoring has to bring every sibling back —
     // leaving one behind would keep the issue in the archived list.
     queryClient.setQueryData<InboxItem[]>(inboxKeys.archived(WORKSPACE_ID), [
@@ -430,7 +430,24 @@ describe("useUnarchiveInbox", () => {
     });
   });
 
-  it("rolls the archived list back when the request fails", async () => {
+  it("keeps the row in the archived list until the server confirms", async () => {
+    let confirm!: (result: { archived: boolean; count: number }) => void;
+    unarchiveInbox.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
+    const original = [item({ id: "inbox-1" })];
+    queryClient.setQueryData<InboxItem[]>(inboxKeys.archived(WORKSPACE_ID), original);
+
+    const { result } = renderHook(() => useUnarchiveInbox(), { wrapper: createWrapper(queryClient) });
+    result.current.mutate("inbox-1");
+    await waitFor(() => expect(unarchiveInbox).toHaveBeenCalled());
+    expect(archivedCache(queryClient)).toEqual(original);
+
+    // A closed question stays archived, and so does its row.
+    confirm({ archived: true, count: 0 });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(archivedCache(queryClient)).toEqual(original);
+  });
+
+  it("leaves the archived list alone when the request fails", async () => {
     unarchiveInbox.mockRejectedValue(new Error("boom"));
     const original = [item({ id: "inbox-1" })];
     queryClient.setQueryData<InboxItem[]>(
