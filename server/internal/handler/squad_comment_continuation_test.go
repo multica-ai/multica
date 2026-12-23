@@ -49,7 +49,7 @@ func TestCreateComment_RootAgentMentionContinuationUsesCurrentSquadRole(t *testi
 				dbfx.Member(t, testWorkspaceID, authorID, "member")
 			}
 			issueID := dbfx.Issue(t, "Root mention role", testutil.Cols{"assignee_type": assigneeType, "assignee_id": assigneeID})
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 			rootID := dbfx.Comment(t, issueID, fmt.Sprintf("[@Owner](mention://agent/%s) please look", targetID))
 			parentID := dbfx.Comment(t, issueID, "Adding context", testutil.Cols{"parent_id": rootID})
@@ -167,7 +167,7 @@ func newSquadLeaderReplyDispatch(t *testing.T, workerID string) (key, leaderTask
 	leaderID := dbfx.Agent(t, "Delegating squad leader", runtimeID)
 	squadID := dbfx.Squad(t, "Delegating squad", leaderID)
 	issueID = dbfx.Issue(t, "Leader reply delegation", testutil.Cols{"assignee_type": "squad", "assignee_id": squadID, "status": "in_progress"})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	rootID := dbfx.Comment(t, issueID, fmt.Sprintf("[@Lead](mention://agent/%s) track this", leaderID))
 	var reply CommentResponse

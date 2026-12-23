@@ -2490,6 +2490,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/seats/reconcile", h.ReconcileCloudWorkspaceSubscriptionSeats)
 				r.Post("/plan-changes/preview", h.PreviewCloudWorkspaceSubscriptionPlanChange)
 				r.Post("/plan-changes", h.ChangeCloudWorkspaceSubscriptionPlan)
+				r.Delete("/plan-changes/scheduled", h.CancelCloudWorkspaceScheduledPlanChange)
 				r.Post("/portal-sessions", h.CreateCloudWorkspaceSubscriptionPortal)
 				r.Post("/trial", h.StartCloudWorkspaceSubscriptionTrial)
 				r.Post("/autopilot-addon/checkout-sessions", h.CreateCloudWorkspaceAutopilotAddonCheckout)
@@ -3100,6 +3101,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// overview (top-level messages + thread metadata); `thread` reads one
 			// thread (?id for a specific one, else the thread the session is in).
 			r.Get("/api/chat/history", h.GetChatChannelHistory)
+			r.Get("/api/chat/history/search", h.SearchChatHistory)
 			r.Get("/api/chat/thread", h.GetChatThread)
 			// Agent-facing chat wakeups: like history, scoped to the calling
 			// turn's own conversation through its task token.

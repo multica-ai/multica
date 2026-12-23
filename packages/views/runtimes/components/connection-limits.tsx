@@ -89,13 +89,13 @@ export function ConnectionLimitsCard(props: LimitsCardProps) {
       }
     >
       <dl className="divide-y text-body">
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-3 px-4 py-3">
           <dt className="flex-1 text-muted-foreground">
             {t(($) => $.managed_connection.concurrency)}
           </dt>
           <dd className="tabular-nums">{data.maxConcurrency}</dd>
         </div>
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-3 px-4 py-3">
           <dt className="flex-1 text-muted-foreground">
             {t(($) => $.managed_connection.page.run_timeout)}
           </dt>

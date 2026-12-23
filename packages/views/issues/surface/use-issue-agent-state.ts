@@ -48,7 +48,7 @@ type ContinuationWakeupCandidate = Pick<
  * schedule/expiry passes (ignoring any longer aggregate `waiting_until` from
  * overlapping continuations).
  */
-function wakeupOwnEndMs(wakeup: ContinuationWakeupCandidate): number | null {
+export function wakeupOwnEndMs(wakeup: ContinuationWakeupCandidate): number | null {
   if (
     wakeup.waiting_source === "child_done" ||
     wakeup.waiting_source === "blockers_done"

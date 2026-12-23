@@ -290,7 +290,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
   return (
     <div
       data-testid="lark-cli-failure-banner"
-      className="mx-4 mb-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 text-caption"
+      className="mx-4 mb-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-caption"
     >
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className="flex flex-wrap items-center gap-2">
@@ -341,7 +341,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
         </div>
 
         <CollapsibleContent>
-          <div className="mt-2.5 divide-y rounded-md border bg-card">
+          <div className="mt-3 divide-y rounded-md border bg-card">
             {failedGroups.map((group) => {
               const busy = !!retryingKeys[group.key];
               const copied = copiedKey === group.key;
@@ -351,7 +351,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
                   key={group.key}
                   className="space-y-1.5 px-3 py-2"
                 >
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <AppLink
@@ -483,7 +483,7 @@ export function AgentLarkFailureNotice({
   };
 
   return (
-    <div className="mx-3 mb-2.5 space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
+    <div className="mx-3 mb-3 space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
       <div className="flex flex-wrap items-center gap-2">
         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0 flex-1 text-foreground">
@@ -589,7 +589,7 @@ export function MachineLarkCLIRow({
   return (
     <div
       data-testid="machine-lark-cli-row"
-      className="mt-2.5 space-y-2 border-t pt-2.5"
+      className="mt-3 space-y-2 border-t pt-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">

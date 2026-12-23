@@ -63,13 +63,13 @@ func newChildDoneFixture(t *testing.T, parentStatus string) childDoneFixture {
 func cleanupChildDoneIssue(id string) {
 	ctx := context.Background()
 	for _, sql := range []string{
-		`DELETE FROM agent_task_queue WHERE issue_id = $1`,
+		testutil.DeleteTasksWhere(`issue_id = $1`),
 		`DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id = $1)`,
 		`DELETE FROM issue_wakeup WHERE issue_id = $1`,
 		`DELETE FROM issue_child_event WHERE parent_id = $1 OR child_id = $1`,
 		`DELETE FROM inbox_item WHERE issue_id = $1`,
 		`DELETE FROM activity_log WHERE issue_id = $1`,
-		`DELETE FROM issue WHERE id = $1`,
+		testutil.DeleteIssueByID,
 	} {
 		testPool.Exec(ctx, sql, id)
 	}

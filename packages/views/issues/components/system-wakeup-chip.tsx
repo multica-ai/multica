@@ -153,7 +153,7 @@ function SystemWakeupChip({
           <dd>{t(($) => $.wakeups.system.source)}</dd>
         </dl>
         <InstructionEditor rule={rule} pending={update.isPending} onSave={save} />
-        <div className="flex items-center gap-2 border-t border-border pt-2.5">
+        <div className="flex items-center gap-2 border-t border-border pt-3">
           <span className="flex-1 text-caption">{t(($) => $.wakeups.system.enable)}</span>
           <Switch
             checked={rule.enabled}

@@ -458,7 +458,7 @@ export function WorkspaceTab() {
               example: `${workspace.issue_prefix}-123`,
             })}
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2">
               <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption font-medium text-foreground">
                 {workspace.issue_prefix}
               </code>

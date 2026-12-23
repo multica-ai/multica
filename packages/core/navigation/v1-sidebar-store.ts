@@ -92,6 +92,8 @@ export interface V1WorkspaceSidebarPrefs {
   inboxWorkingCompact: boolean;
   /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
   inboxWorkingScope: V1InboxWorkingScope;
+  /** Whether the sidebar Inbox row displays the secondary Working count badge (default true). */
+  inboxWorkingShowInSidebar: boolean;
   /** Whether the top-level Docs utility link is shown beneath Inbox. */
   showDocs: boolean;
   /** Whether the top-level Automation utility link is shown beneath Inbox. */
@@ -116,6 +118,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   inboxWorkingOthersCollapsed: false,
   inboxWorkingCompact: true,
   inboxWorkingScope: "mine",
+  inboxWorkingShowInSidebar: true,
   showDocs: true,
   showAutomation: true,
   hiddenSections: [],
@@ -218,6 +221,7 @@ export function normalizeV1SidebarPrefs(
     inboxWorkingOthersCollapsed: raw.inboxWorkingOthersCollapsed ?? false,
     inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
     inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
+    inboxWorkingShowInSidebar: raw.inboxWorkingShowInSidebar ?? true,
     showDocs: raw.showDocs ?? true,
     showAutomation: raw.showAutomation ?? true,
     hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
@@ -244,6 +248,7 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     inboxWorkingOthersCollapsed: parsed.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: parsed.inboxWorkingCompact,
     inboxWorkingScope: parsed.inboxWorkingScope,
+    inboxWorkingShowInSidebar: parsed.inboxWorkingShowInSidebar,
     showDocs: parsed.showDocs,
     showAutomation: parsed.showAutomation,
     hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
@@ -271,6 +276,7 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     inboxWorkingOthersCollapsed: prefs.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: prefs.inboxWorkingCompact,
     inboxWorkingScope: prefs.inboxWorkingScope,
+    inboxWorkingShowInSidebar: prefs.inboxWorkingShowInSidebar,
     showDocs: prefs.showDocs,
     showAutomation: prefs.showAutomation,
     hiddenSections: prefs.hiddenSections,
@@ -422,6 +428,13 @@ export function computeSetInboxWorkingScope(
   scope: V1InboxWorkingScope,
 ): V1WorkspaceSidebarPrefs {
   return { ...prev, inboxWorkingScope: scope };
+}
+
+export function computeSetInboxWorkingShowInSidebar(
+  prev: V1WorkspaceSidebarPrefs,
+  showInSidebar: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingShowInSidebar: showInSidebar };
 }
 
 export function computeSetTopItemVisible(

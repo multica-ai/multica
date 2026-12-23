@@ -6,13 +6,16 @@ import { toast } from "sonner";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { configStore } from "@multica/core/config";
+import { myPendingAppRequestsOptions } from "@multica/core/connected-apps";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { type InboxBarAction, noteInboxAutoArchive, noteInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import { inboxListOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import { childIssuesOptions, issueDetailOptions, issueSubscribersOptions } from "@multica/core/issues/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, AgentTask, InboxItem, Issue, SnoozedInboxIssue } from "@multica/core/types";
+import type { Agent, AgentTask, AppRequest, InboxItem, Issue, SnoozedInboxIssue } from "@multica/core/types";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -119,6 +122,7 @@ function setup({
   issueId = "issue-1",
   snoozed = [],
   tasks = [],
+  pendingAppRequests = [],
   v1Enabled = false,
   theirs = false,
   children = [],
@@ -127,6 +131,7 @@ function setup({
   issueId?: string;
   snoozed?: SnoozedInboxIssue[];
   tasks?: AgentTask[];
+  pendingAppRequests?: AppRequest[];
   v1Enabled?: boolean;
   /** The viewer follows the issue, and someone else owns it. */
   theirs?: boolean;
@@ -149,6 +154,7 @@ function setup({
     getInboxUnreadSummary: async () => [],
     getAgentTaskSnapshot: async () => tasks,
     listChildIssues: async () => ({ issues: children }),
+    listAppRequests: async () => ({ requests: pendingAppRequests, next_before: null }),
     getBaseUrl: () => "",
   } as unknown as ApiClient);
   const qc = new QueryClient({
@@ -157,6 +163,7 @@ function setup({
   qc.setQueryData(inboxListOptions("ws").queryKey, rows);
   qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
   qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, tasks);
+  qc.setQueryData(myPendingAppRequestsOptions("ws").queryKey, pendingAppRequests);
   if (theirs) {
     qc.setQueryData(issueDetailOptions("ws", issueId).queryKey, {
       id: issueId,
@@ -1043,6 +1050,119 @@ describe("IssueInboxBar once an action is undone", () => {
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-b"));
     // Must land on A (next on-screen actionable row), never skipping A to C or landing on subscribed-only D.
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
+  });
+
+  it("advances to an active issue with an unanswered question beneath a newer comment, then skips it once the question is archived", async () => {
+    const questionRow = item({
+      id: "n-q",
+      issue_id: "issue-q",
+      type: "agent_question",
+      severity: "action_required",
+      created_at: "2026-11-12T08:00:00Z",
+    });
+    const newerCommentRow = item({
+      id: "n-q-comment",
+      issue_id: "issue-q",
+      type: "new_comment",
+      created_at: "2026-11-12T08:30:00Z",
+    });
+    const tasks = [
+      { id: "task-q", issue_id: "issue-q", agent_id: "agent-1", status: "running" } as AgentTask,
+    ];
+
+    // 1. While the earlier agent_question is still unarchived, E from issue-1 lands on issue-q.
+    const navOpen = setup({
+      rows: [
+        item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+        questionRow,
+        newerCommentRow,
+        item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+      ],
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks,
+    });
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(navOpen.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-q");
+
+    // 2. Once the question is archived (leaving only the newer comment on the active issue), E skips issue-q to issue-3.
+    cleanup();
+    state.archiveInbox.mockClear();
+    const navArchived = setup({
+      rows: [
+        item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+        { ...questionRow, archived: true },
+        newerCommentRow,
+        item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+      ],
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks,
+    });
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(navArchived.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("advances to an active issue while any pending app request remains, then skips it after the last request is decided even when old notifications stay unarchived", async () => {
+    const prevFlags = configStore.getState().featureFlags;
+    configStore.setState({
+      featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
+    });
+    const rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({
+        id: "n-app-1",
+        issue_id: "issue-app",
+        type: "app_action_requested",
+        severity: "action_required",
+        created_at: "2026-11-12T08:00:00Z",
+      }),
+      item({
+        id: "n-app-2",
+        issue_id: "issue-app",
+        type: "app_connect_requested",
+        severity: "action_required",
+        created_at: "2026-11-12T08:30:00Z",
+      }),
+      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const tasks = [
+      { id: "task-app", issue_id: "issue-app", agent_id: "agent-1", status: "running" } as AgentTask,
+    ];
+
+    try {
+      // 1. One pending request remains -> E lands on issue-app.
+      const navPending = setup({
+        rows,
+        issueId: "issue-1",
+        v1Enabled: true,
+        tasks,
+        pendingAppRequests: [
+          { id: "req-2", issue_id: "issue-app", status: "pending", can_decide: true } as AppRequest,
+        ],
+      });
+      fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(navPending.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-app");
+
+      // 2. Last pending request decided while BOTH old app notifications remain unarchived -> E skips issue-app to issue-3.
+      cleanup();
+      state.archiveInbox.mockClear();
+      const navDecided = setup({
+        rows,
+        issueId: "issue-1",
+        v1Enabled: true,
+        tasks,
+        pendingAppRequests: [],
+      });
+      fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(navDecided.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+    } finally {
+      configStore.setState({ featureFlags: prevFlags });
+    }
   });
 });
 

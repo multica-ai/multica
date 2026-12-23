@@ -270,7 +270,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       data-open-question-id={entry.id}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="mt-2.5 overflow-hidden rounded-lg border border-border bg-background outline-none"
+      className="mt-3 overflow-hidden rounded-lg border border-border bg-background outline-none"
     >
       {multi && (
         <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5" role="tablist">
@@ -314,7 +314,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
           </div>
         )}
         <div
-          className="-mx-1 mt-2.5 flex flex-col gap-0.5"
+          className="-mx-1 mt-3 flex flex-col gap-0.5"
           role={current.type === "single" ? "radiogroup" : "group"}
           aria-label={current.title}
         >
@@ -364,7 +364,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         </div>
       </div>
 
-      <div className="border-t border-border/60 bg-muted/25 transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70 dark:bg-muted/15 dark:focus-within:bg-background">
+      <div className="peer border-t border-border/60 bg-muted/25 transition-colors focus-within:border-border focus-within:bg-background dark:bg-muted/15 dark:focus-within:bg-background">
         <textarea
           ref={noteRef}
           rows={1}
@@ -382,7 +382,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         />
       </div>
 
-      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
+      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
           <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>
@@ -481,7 +481,7 @@ function OptionRow(props: {
         }
       }}
       className={cn(
-        "group/opt flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+        "group/opt flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         selected ? "bg-brand/7 dark:bg-brand/12" : "hover:bg-muted",
         props.disabled && "cursor-default opacity-70",
       )}
@@ -548,7 +548,7 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
   const [open, setOpen] = useState(false);
   const contentId = useId();
   return (
-    <div data-testid={testId} className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
+    <div data-testid={testId} className="mt-3 rounded-lg border border-border/70 bg-muted/40">
       <button
         type="button"
         aria-expanded={open}

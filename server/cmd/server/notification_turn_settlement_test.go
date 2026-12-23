@@ -1853,7 +1853,7 @@ func TestTurnSettlement_SweeperResumesPastWaitingBacklog(t *testing.T) {
 		for _, table := range []string{"issue_notify_cursor", "issue_wakeup", "comment", "agent_task_queue"} {
 			_, _ = testPool.Exec(ctx, "DELETE FROM "+table+" WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND number BETWEEN 20001 AND 21000)", testWorkspaceID)
 		}
-		_, _ = testPool.Exec(ctx, "DELETE FROM issue WHERE workspace_id = $1 AND number BETWEEN 20001 AND 21000", testWorkspaceID)
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssuesWhere("workspace_id = $1 AND number BETWEEN 20001 AND 21000"), testWorkspaceID)
 	})
 
 	idleIssue := fx.f.Issue(t, "idle behind 1000 waiting rows", testutil.Cols{
@@ -2189,7 +2189,7 @@ func TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent(t *testing.T)
 				cleanupInboxForIssue(t, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
-				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+				_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1 AND retry_of_task_id IS NOT NULL`), issueID)
 			})
 
 			root := f.Comment(t, issueID, "Please merge", testutil.Cols{"author_id": userID})
@@ -2242,7 +2242,7 @@ func TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent(t *testing.T)
 				}
 				side = util.UUIDToString(rerun.ID)
 				t.Cleanup(func() {
-					_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND id = $2`, issueID, side)
+					_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1 AND id = $2`), issueID, side)
 				})
 			}
 
@@ -2349,7 +2349,7 @@ func TestTurnSettlement_DeferredReconnectRetryHoldsPending(t *testing.T) {
 				cleanupInboxForIssue(t, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
-				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+				_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1 AND retry_of_task_id IS NOT NULL`), issueID)
 			})
 
 			sweep := func() {
@@ -2602,7 +2602,7 @@ func TestTurnSettlement_OverlappingReconnectRetryExpiry(t *testing.T) {
 				cleanupInboxForIssue(t, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
 				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
-				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+				_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1 AND retry_of_task_id IS NOT NULL`), issueID)
 			})
 
 			root := f.Comment(t, issueID, "Review this change", testutil.Cols{"author_id": userID})

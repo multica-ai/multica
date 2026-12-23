@@ -228,7 +228,7 @@ function RetryButton({ wakeup, sessionId }: { wakeup: ChatWakeup; sessionId: str
 export function WakeupIssueList({ items }: { items: NonNullable<ChatWakeup["progress"]>["items"] }) {
   const labelOf = useStatusLabel(useWorkspaceId());
   return (
-    <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto">
+    <div className="mt-3 max-h-48 space-y-1.5 overflow-y-auto">
       {items.map((item) => (
         <div key={item.issue_id} className="flex min-w-0 items-center gap-2 text-caption">
           <StatusIcon status={item.status} className="size-3.5 shrink-0" />
@@ -304,7 +304,7 @@ function WakeupRow({
 
         <WakeupIssueList items={progress.items} />
 
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-surface-border pt-2.5">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-surface-border pt-3">
           <span className={cn("inline-flex items-center gap-1 text-caption text-muted-foreground tabular-nums", urgent && "text-warning")}>
             <Clock aria-hidden className="size-3.5 shrink-0" />
             <span>{deadlineClock ? text.t(($) => $.wakeup.due, { time: deadlineClock }) : text.timing(wakeup, now)}</span>

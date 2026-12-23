@@ -35,7 +35,7 @@ export function ConnectionSection({
       </div>
       {children}
       {footer && (
-        <div className="border-t px-4 py-2.5 text-caption text-muted-foreground">
+        <div className="border-t px-4 py-3 text-caption text-muted-foreground">
           {footer}
         </div>
       )}

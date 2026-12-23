@@ -586,7 +586,7 @@ func TestChatNativeSteerComposerAttachment(t *testing.T) {
 	}
 	f.queued, f.message = sent.TaskID, sent.MessageID
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id=$1`, sent.TaskID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`id=$1`), sent.TaskID)
 	})
 	f.wantContent = []map[string]any{
 		{"type": "text", "text": f.text},

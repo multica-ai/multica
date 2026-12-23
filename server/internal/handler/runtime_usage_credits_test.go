@@ -43,7 +43,7 @@ func TestGetRuntimeUsage_SumsProviderCredits(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, taskID)
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`id = $1`), taskID)
 		})
 		return taskID
 	}

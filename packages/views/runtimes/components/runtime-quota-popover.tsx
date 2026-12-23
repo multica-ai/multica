@@ -264,7 +264,7 @@ function PopoverRuntimeCard({
   const showCredits = hasActiveRateLimitCredits(credits);
 
   return (
-    <div className="space-y-2.5 px-3.5 py-3">
+    <div className="space-y-2.5 px-4 py-3">
       <button
         type="button"
         onClick={() => onOpen(entry.runtime)}
@@ -464,7 +464,7 @@ export function RuntimeQuotaStatus({
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+          <div className="flex items-center justify-between border-b border-border/70 p-3">
             <span className="text-label font-medium text-foreground">
               {triggerLabel}
             </span>
@@ -493,7 +493,7 @@ export function RuntimeQuotaStatus({
             <div>
               {partitioned.myOffline.length > 0 && (
                 <div>
-                  <div className="bg-surface/40 px-3.5 py-1.5 text-micro font-medium text-muted-foreground">
+                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
                     {t(($) => $.rate_limits.group_my_offline)}
                   </div>
                   <div className="divide-y divide-border/50">
@@ -510,7 +510,7 @@ export function RuntimeQuotaStatus({
               )}
               {partitioned.shared.length > 0 && (
                 <div className={cn(partitioned.myOffline.length > 0 && "border-t border-border/60")}>
-                  <div className="bg-surface/40 px-3.5 py-1.5 text-micro font-medium text-muted-foreground">
+                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
                     {t(($) => $.rate_limits.group_shared)}
                   </div>
                   <div className="divide-y divide-border/50">
@@ -528,7 +528,7 @@ export function RuntimeQuotaStatus({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-3.5 py-2">
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-4 py-2">
           <span className="truncate text-micro text-muted-foreground tabular-nums">
             {syncedAt ? t(($) => $.rate_limits.synced_ago, { ago: timeAgo(syncedAt) }) : null}
           </span>

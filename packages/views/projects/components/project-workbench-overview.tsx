@@ -217,7 +217,7 @@ export function ProjectWorkbenchOverview({
             <div className="pt-1">
               <div
                 data-testid="project-overview-more-properties-panel"
-                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
+                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 p-3 @min-[460px]/workbench-overview:grid-cols-2"
               >
                 {/* Priority */}
                 <div className="flex min-h-8 items-center gap-3 text-caption">
@@ -319,7 +319,7 @@ export function ProjectWorkbenchOverview({
           <div
             data-testid="project-overview-conflict-banner"
             role="status"
-            className="space-y-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-caption"
+            className="space-y-2 rounded-lg border border-border bg-surface p-3 text-caption"
           >
             <p>{conflict
               ? t(($) => $.workbench.overview_conflict, { revision: version })

@@ -23,6 +23,10 @@ vi.mock("@multica/core/auth", () => ({
     selector({ user: { id: prefState.userId } }),
 }));
 
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+
 vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type, prefState.userId],
@@ -899,6 +903,16 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
     );
     expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
+
+    // Toggle Show count in sidebar OFF -> persists preference without hiding the Working shelf itself
+    const sidebarCountSwitch = screen.getByRole("switch", { name: /Show count in sidebar/ });
+    expect(sidebarCountSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sidebarCountSwitch);
+
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingShowInSidebar).toBe(false),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
   });
 
   it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
@@ -935,9 +949,10 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
     expect(await screen.findByText("Compact view")).toBeTruthy();
     expect(screen.queryByText("Show all workspace")).toBeNull();
+    expect(screen.queryByText("Show count in sidebar")).toBeNull();
   });
 
-  it("preserves action-required prompt, inline archive & touch row menu without selecting, and top-level issue_identifier tooltip in compact mode", () => {
+  it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {
     const onSelect = vi.fn();
     const onSelectIssue = vi.fn();
     const onAction = vi.fn();
@@ -1037,13 +1052,14 @@ describe("V1InboxSplitList", () => {
     expect(questionAvatar?.getAttribute("data-actor-type")).toBe("agent");
     expect(questionAvatar?.getAttribute("data-actor-id")).toBe("agent-1");
 
-    // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
+    // 1. Working rows never display contradictory "Waiting for your ..." pills (those items belong in Needs me).
     expect(
       questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
-    ).toHaveTextContent("Waiting for your answer");
+    ).toBeNull();
     expect(
       commentRow.querySelector('[data-slot="v1-compact-action-required"]'),
     ).toBeNull();
+    expect(screen.queryByText("Waiting for your answer")).toBeNull();
 
     // 3. Hover title uses top-level `item.issue_identifier` ("MUL-11947 · Full title").
     expect(questionRow.getAttribute("title")).toBe("MUL-11947 · Agent needs confirmation");
@@ -1240,5 +1256,140 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
     );
     expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
+  });
+
+  it("renders waiting continuation rows cleanly in both compact and standard densities including agent-less system waits", async () => {
+    const waitingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "issue",
+        key: "iss-pr-wait",
+        issueId: "iss-pr-wait",
+        agentId: "agent-1",
+        issueTitle: "Wait for CI checks",
+        issueIdentifier: "DEV-31",
+        issueStatus: "in_review",
+        status: "waiting",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "mine",
+        waitingWakeup: {
+          id: "w-pr",
+          issue_id: "iss-pr-wait",
+          waiting_source: "self",
+          agent_id: "agent-1",
+          agent_name: "Xeon",
+          kind: "event",
+          mode: "once",
+          event_types: [],
+          filter_task_id: null,
+          filter_agent_name: null,
+          filter_actor_type: null,
+          filter_actor_id: null,
+          filter_actor_name: null,
+          interval_seconds: null,
+          cron_expression: null,
+          timezone: "UTC",
+          next_fire_at: null,
+          expires_at: null,
+          condition: { type: "pull_request", event: "checks_finished" },
+          created_by_agent: true,
+          created_at: "2026-12-22T02:00:00Z",
+          waiting_until: null,
+          issue_title: "Wait for CI checks",
+          issue_identifier: "DEV-31",
+          issue_status: "in_review",
+        },
+      },
+      {
+        kind: "issue",
+        key: "iss-blockers-wait",
+        issueId: "iss-blockers-wait",
+        agentId: null,
+        issueTitle: "Blocked on upstream task",
+        issueIdentifier: "DEV-32",
+        issueStatus: "in_progress",
+        status: "waiting",
+        createdAt: "2026-12-22T01:00:00Z",
+        scope: "mine",
+        waitingWakeup: {
+          id: "w-blk",
+          issue_id: "iss-blockers-wait",
+          waiting_source: "blockers_done",
+          agent_id: "",
+          agent_name: "",
+          kind: "event",
+          mode: "continuous",
+          event_types: ["issue.status_changed"],
+          filter_task_id: null,
+          filter_agent_name: null,
+          filter_actor_type: null,
+          filter_actor_id: null,
+          filter_actor_name: null,
+          interval_seconds: null,
+          cron_expression: null,
+          timezone: "UTC",
+          next_fire_at: null,
+          expires_at: null,
+          condition: null,
+          created_by_agent: false,
+          created_at: "2026-12-22T01:00:00Z",
+          waiting_until: null,
+          issue_title: "Blocked on upstream task",
+          issue_identifier: "DEV-32",
+          issue_status: "in_progress",
+        },
+      },
+    ];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={waitingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    // Compact mode renders waiting state and quiet waiting labels without skeletons on agent-less system waits.
+    const compactPrRow = screen.getByTestId("working-row-iss-pr-wait");
+    expect(compactPrRow.getAttribute("data-working-state")).toBe("waiting");
+    expect(compactPrRow.querySelector('[data-slot="v1-working-waiting-label"]')?.textContent).toBe(
+      "Waiting for CI",
+    );
+    const compactBlockerRow = screen.getByTestId("working-row-iss-blockers-wait");
+    expect(compactBlockerRow.getAttribute("data-working-state")).toBe("waiting");
+    expect(compactBlockerRow.querySelector('[data-slot="v1-working-waiting-label"]')?.textContent).toBe(
+      "Waiting for blockers",
+    );
+
+    // Switch to standard density -> still renders waiting labels directly from waitingWakeup.
+    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
+    fireEvent.click(await screen.findByRole("switch", { name: /Compact view/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("working-row-iss-pr-wait").getAttribute("data-working-density"),
+      ).toBe("standard"),
+    );
+    expect(
+      screen
+        .getByTestId("working-row-iss-pr-wait")
+        .querySelector('[data-slot="v1-working-waiting-label"]')?.textContent,
+    ).toBe("Waiting for CI");
+    expect(
+      screen
+        .getByTestId("working-row-iss-blockers-wait")
+        .querySelector('[data-slot="v1-working-waiting-label"]')?.textContent,
+    ).toBe("Waiting for blockers");
   });
 });

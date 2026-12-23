@@ -165,7 +165,7 @@ export function QoderConnectForm({
             {t(($) => $.qoder.repositories_hint)}
           </p>
           {repos.map((row, index) => (
-            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-2.5">
+            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-3">
               <Input
                 type="url"
                 value={row.url}

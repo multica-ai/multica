@@ -1078,7 +1078,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">
             {t(($) => $.runs_timeline.detail_breakdown)}
           </div>
-          <div aria-hidden className="mb-2.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
             {COST_PARTS.map((part) =>
               breakdown[part.key] > 0 ? (
                 <span

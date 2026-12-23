@@ -40,7 +40,8 @@
       "check_status": "Comprobar estado",
       "billing_and_invoices": "Facturación y facturas",
       "compare_plans": "Comparar planes",
-      "compare_all_plans": "Comparar todos los planes"
+      "compare_all_plans": "Comparar todos los planes",
+      "keep_plan": "Mantener {{plan}}"
     },
     "errors": {
       "action_title": "La acción de facturación falló",
@@ -102,6 +103,9 @@
       "title_with_seats": "Suscripción y puestos",
       "renews_on": "Renueva el {{date}}",
       "ends_on": "Finaliza el {{date}}",
+      "scheduled_change": "Cambia a {{plan}} el {{date}}",
+      "scheduled_change_description": "{{current}} sigue activo hasta entonces. La próxima renovación se factura como {{plan}}.",
+      "scheduled_change_renewal": "La renovación cuenta los miembros y las invitaciones pendientes de ese día. Ahora mismo: {{renewal}}.",
       "dashboard_history_meta": "Historial de analítica: {{days}} días",
       "unlimited_members": "Miembros ilimitados, tarifa fija",
       "scale_savings_title": "Ahorra con Scale",
@@ -136,6 +140,7 @@
         "business_storage": "100 GB de almacenamiento de adjuntos por miembro",
         "business_dashboard": "365 días de historial de analítica",
         "business_secret_scanning": "Detección de secretos en comentarios",
+        "business_support": "Soporte prioritario por correo electrónico",
         "scale_everything": "Todo lo incluido en Business",
         "scale_members": "Miembros ilimitados, tarifa fija",
         "scale_autopilots": "{{limit}} ejecuciones de autopilot / mes (compartidas)",
@@ -283,6 +288,11 @@
       "error_title": "No se ha podido cambiar el plan",
       "success_title": "Plan cambiado",
       "success_description": "Este espacio de trabajo ahora usa {{plan}}.",
+      "scheduled_title": "Cambio de plan programado",
+      "scheduled_description": "Este espacio de trabajo cambia a {{plan}} el {{date}}.",
+      "kept_title": "Cambio programado cancelado",
+      "kept_description": "Este espacio de trabajo sigue en {{plan}}.",
+      "keep_failed": "No se ha podido cancelar el cambio programado. Vuelve a intentarlo.",
       "unresolved": "No se ha podido confirmar el cambio de plan anterior. Contacta con soporte antes de cambiar de plan.",
       "check_failed": "No se ha podido comprobar el cambio de plan. Vuelve a intentarlo.",
       "addon_downgrade_notice": "Tras el cambio, el límite de este mes será de {{limit}} ejecuciones, incluidas las compradas. Este mes se han usado {{used}}.",
@@ -290,10 +300,13 @@
       "unlimited_members": "Miembros ilimitados",
       "immediate_description": "Entra en vigor de inmediato.",
       "credit_description": "Entra en vigor de inmediato. La diferencia no utilizada se acredita en tu próxima factura.",
+      "period_end_description": "{{current}} sigue activo hasta el {{date}}; después, la próxima renovación se factura como {{plan}}. El periodo actual no se reembolsa ni se abona.",
       "next_invoice_charge_description": "Entra en vigor de inmediato. La diferencia del resto de este periodo se añadirá a tu próxima factura.",
       "business_features_retained": "La configuración de Business existente sigue funcionando; puedes quitar elementos, pero añadir nuevos requiere Business.",
       "per_seat_resumes": "La facturación vuelve a ser por puesto según los miembros actuales y las invitaciones pendientes.",
       "scale_to_business_note": "Todas las funciones de Business siguen activas y la facturación vuelve a ser por puesto según los miembros actuales y las invitaciones pendientes.",
+      "business_features_stay": "Todas las funciones de Business siguen activas.",
+      "per_seat_at_renewal": "A partir de entonces se factura por puesto. La renovación cuenta los miembros y las invitaciones pendientes de ese día, así que añadir personas antes aumenta el importe.",
       "scale_flat_note": "Incluye todas las funciones de Business con miembros ilimitados y tarifa fija.",
       "next_invoice_adjustment": "Añadido a la próxima factura"
     },
@@ -320,7 +333,8 @@
       "title": "Comparar planes",
       "description": "Los agentes y entornos de ejecución son ilimitados en todos los planes y no ocupan puestos.",
       "current_badge": "Plan actual",
-      "active_plan": "Plan actual"
+      "active_plan": "Plan actual",
+      "scheduled": "Empieza el {{date}}"
     }
   },
   "return_page": {

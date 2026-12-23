@@ -337,7 +337,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "A new update" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     const pendingCard = await waitFor(() => {
@@ -489,7 +489,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "Following up after status updates" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     await screen.findByText("Following up after status updates");
@@ -540,7 +540,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "Following up after 6 updates" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     await screen.findByText("Following up after 6 updates");
@@ -597,7 +597,7 @@ describe("IssueDetail (inbox and activity)", () => {
       fireEvent.click(screen.getByTestId("comment-composer-shell"));
       const editor = await screen.findByPlaceholderText("Leave a comment...");
       fireEvent.change(editor, { target: { value: "Sounds good!" } });
-      const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+      const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
       fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
       await screen.findByText("Sounds good!");
