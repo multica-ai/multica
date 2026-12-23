@@ -20,6 +20,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
+import { MetadataFilterSubmenu } from "../../common/metadata-filter";
 import { CollectionFilterButton } from "../../layout/collection-page";
 import { availabilityConfig } from "../presence";
 import { useT } from "../../i18n";
@@ -40,6 +41,7 @@ export function countActiveFilterDimensions(
   if (filters.owners.length > 0) count++;
   if (filters.models.length > 0) count++;
   if (filters.access.length > 0) count++;
+  if (filters.metadata.length > 0) count++;
   return count;
 }
 
@@ -260,6 +262,12 @@ export function AgentListFilterMenu({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         )}
+
+        <MetadataFilterSubmenu
+          metadatas={allRows.map((row) => row.agent.metadata)}
+          selected={filters.metadata}
+          onToggle={(token) => onToggleFilter("metadata", token)}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );

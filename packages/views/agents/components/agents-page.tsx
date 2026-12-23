@@ -34,6 +34,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { getV1LatestChatByAgent } from "@multica/core/navigation";
+import { matchesMetadataFilter } from "@multica/core/metadata";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import {
@@ -51,6 +52,7 @@ import {
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useMetadataGrouping, useMetadataGroups } from "../../common/metadata-filter";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import {
   CollectionCreateButton,
@@ -170,7 +172,7 @@ export function rowMatchesFilters(
   ) {
     return false;
   }
-  return true;
+  return matchesMetadataFilter(row.agent.metadata, filters.metadata);
 }
 
 /**
@@ -393,6 +395,8 @@ function LastActiveCell({ row }: { row: AgentListRow }) {
 
 // Page
 
+const agentRowMetadata = (row: AgentListRow) => row.agent.metadata;
+
 export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
   const locale = useLocale();
@@ -446,6 +450,8 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const toggleColumn = useAgentsViewStore((s) => s.toggleColumn);
   const toggleFilter = useAgentsViewStore((s) => s.toggleFilter);
   const clearFilters = useAgentsViewStore((s) => s.clearFilters);
+  const groupBy = useAgentsViewStore((s) => s.groupBy);
+  const setGroupBy = useAgentsViewStore((s) => s.setGroupBy);
   // Session-only, so the query survives opening an agent and coming back.
   const search = useAgentsViewStore((s) => s.search);
   const setSearch = useAgentsViewStore((s) => s.setSearch);
@@ -564,6 +570,10 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     });
     return filtered;
   }, [scopeRows, search, filters, sortField, sortDirection]);
+
+  const metadatas = useMemo(() => scopeRows.map(agentRowMetadata), [scopeRows]);
+  const grouping = useMetadataGrouping(metadatas, groupBy, setGroupBy);
+  const groups = useMetadataGroups(rows, grouping, agentRowMetadata);
 
   const noMatchText = useMemo(() => {
     const query = search.trim();
@@ -778,6 +788,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               hiddenColumns={hiddenColumns}
               onToggleColumn={(key) => toggleColumn(key as AgentColumnKey)}
               sort={sort}
+              grouping={grouping}
             />
             <CollectionCreateButton
               label={t(($) => $.page.new_agent)}
@@ -807,6 +818,8 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           columns={columns}
           hiddenColumns={hiddenColumns}
           rows={rows}
+          groups={groups}
+          collapsibleGroups
           loading={isLoading || !listReady}
           getRowId={(row) => row.agent.id}
           getRowHref={(row) => paths.agentDetail(row.agent.id)}

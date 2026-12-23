@@ -3374,6 +3374,8 @@ export const SquadSchema = z.object({
   member_preview: z.array(SquadMemberPreviewSchema).default([]),
   // Older backends predate handoff modes; they always routed through the leader.
   handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
+  // Absent on older servers; a malformed map must not cost the list.
+  metadata: IssueMetadataSchema.optional().catch(undefined),
 }).loose();
 
 export const SquadListSchema = z.array(SquadSchema);

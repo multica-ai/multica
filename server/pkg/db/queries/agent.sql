@@ -3738,3 +3738,19 @@ SET status = 'cancelled',
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
+
+-- name: SetAgentMetadataKey :one
+-- Atomically sets one metadata key, so concurrent writers of different keys
+-- never overwrite each other.
+UPDATE agent SET
+    metadata = jsonb_set(metadata, ARRAY[sqlc.arg('key')::text], sqlc.arg('value')::jsonb),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: DeleteAgentMetadataKey :one
+UPDATE agent SET
+    metadata = metadata - sqlc.arg('key')::text,
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;

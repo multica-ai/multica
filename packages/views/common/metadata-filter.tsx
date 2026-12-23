@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import type { IssueMetadata } from "@multica/core/types";
-import { collectMetadataKeys } from "@multica/core/metadata";
+import { collectMetadataKeys, groupByMetadata } from "@multica/core/metadata";
 import {
   DropdownMenuCheckboxItem,
   DropdownMenuGroup,
@@ -12,7 +12,7 @@ import {
   DropdownMenuSubTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useT } from "../i18n";
-import type { CollectionGrouping } from "../layout/collection-list";
+import type { CollectionGroup, CollectionGrouping } from "../layout/collection-list";
 import { FILTER_ITEM_CLASS, HoverCheck } from "./hover-check";
 
 /** The Metadata entry of a list's filter menu; absent while no row has any. */
@@ -82,4 +82,26 @@ export function useMetadataGrouping(
       ],
     };
   }, [metadatas, value, onChange, t]);
+}
+
+/** The list sections for the active grouping; undefined while ungrouped. */
+export function useMetadataGroups<T>(
+  rows: readonly T[],
+  grouping: CollectionGrouping | undefined,
+  getMetadata: (row: T) => IssueMetadata | undefined,
+): CollectionGroup<T>[] | undefined {
+  const { t } = useT("common");
+  const key = grouping?.value;
+  return useMemo(
+    () =>
+      key
+        ? groupByMetadata(rows, key, getMetadata).map((group) => ({
+            key: group.token,
+            label: group.label ?? t(($) => $.metadata.no_value),
+            count: group.rows.length,
+            rows: group.rows,
+          }))
+        : undefined,
+    [rows, key, getMetadata, t],
+  );
 }

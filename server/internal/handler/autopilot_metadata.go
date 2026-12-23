@@ -1,13 +1,9 @@
 package handler
 
 import (
-	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -75,15 +71,7 @@ func (h *Handler) mutateAutopilotMetadata(
 		return
 	}
 	if err != nil {
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			writeError(w, http.StatusNotFound, "autopilot not found")
-		case isCheckViolation(err):
-			writeError(w, http.StatusBadRequest, "metadata exceeds the 8KB size limit")
-		default:
-			slog.Warn("autopilot metadata write failed", append(logger.RequestAttrs(r), "error", err, "autopilot_id", uuidToString(autopilot.ID))...)
-			writeError(w, http.StatusInternalServerError, "failed to update autopilot metadata")
-		}
+		writeMetadataMutationError(w, r, err, "autopilot", uuidToString(autopilot.ID))
 		return
 	}
 	// Clients refetch on this event, so the payload only identifies the row.

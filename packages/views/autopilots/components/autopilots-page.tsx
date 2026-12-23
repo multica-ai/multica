@@ -19,7 +19,6 @@ import {
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { groupByMetadata } from "@multica/core/metadata";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot } from "@multica/core/types";
@@ -27,7 +26,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { WorkspaceWakeups } from "./workspace-wakeups";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { useMetadataGrouping } from "../../common/metadata-filter";
+import { useMetadataGrouping, useMetadataGroups } from "../../common/metadata-filter";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
 import {
   CollectionCreateButton,
@@ -220,10 +219,11 @@ export function AutopilotsPage() {
   return <AutopilotList />;
 }
 
+const autopilotMetadata = (autopilot: Autopilot) => autopilot.metadata;
+
 function AutopilotList() {
   const { t } = useT("autopilots");
   const { t: tLayout } = useT("layout");
-  const { t: tCommon } = useT("common");
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
@@ -322,18 +322,7 @@ function AutopilotList() {
 
   const metadatas = useMemo(() => scopeRows.map((a) => a.metadata), [scopeRows]);
   const grouping = useMetadataGrouping(metadatas, groupBy, setGroupBy);
-  const groups = useMemo(
-    () =>
-      grouping?.value
-        ? groupByMetadata(rows, grouping.value, (a) => a.metadata).map((group) => ({
-            key: group.token,
-            label: group.label ?? tCommon(($) => $.metadata.no_value),
-            count: group.rows.length,
-            rows: group.rows,
-          }))
-        : undefined,
-    [rows, grouping?.value, tCommon],
-  );
+  const groups = useMetadataGroups(rows, grouping, autopilotMetadata);
 
   const columns = useMemo<CollectionColumn<Autopilot>[]>(
     () => [

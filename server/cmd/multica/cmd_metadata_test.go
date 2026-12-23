@@ -8,7 +8,17 @@ import (
 	"testing"
 )
 
-func TestAutopilotMetadataCommandsAndListFilter(t *testing.T) {
+func TestMetadataCommandsAndListFilter(t *testing.T) {
+	for noun, basePath := range map[string]string{
+		"autopilot": "/api/autopilots",
+		"agent":     "/api/agents",
+		"squad":     "/api/squads",
+	} {
+		t.Run(noun, func(t *testing.T) { testMetadataCommands(t, noun, basePath) })
+	}
+}
+
+func testMetadataCommands(t *testing.T, noun, basePath string) {
 	const id = "11111111-1111-4111-8111-111111111111"
 	var calls []string
 	var setBody, listFilter string
@@ -18,9 +28,13 @@ func TestAutopilotMetadataCommandsAndListFilter(t *testing.T) {
 		case r.Method == http.MethodPut:
 			raw, _ := io.ReadAll(r.Body)
 			setBody = string(raw)
-		case r.URL.Path == "/api/autopilots":
+		case r.URL.Path == basePath:
 			listFilter = r.URL.Query().Get("metadata")
-			_ = json.NewEncoder(w).Encode(map[string]any{"autopilots": []any{}, "total": 0})
+			if noun == "autopilot" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"autopilots": []any{}, "total": 0})
+			} else {
+				_ = json.NewEncoder(w).Encode([]any{})
+			}
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"tier": 1}})
@@ -38,9 +52,9 @@ func TestAutopilotMetadataCommandsAndListFilter(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	run("autopilot", "metadata", "set", id, "--key", "tier", "--value", "1")
-	run("autopilot", "metadata", "delete", id, "--key", "tier")
-	run("autopilot", "list", "--metadata", "team=payments", "--metadata", "tier=1", "--output", "json")
+	run(noun, "metadata", "set", id, "--key", "tier", "--value", "1")
+	run(noun, "metadata", "delete", id, "--key", "tier")
+	run(noun, "list", "--metadata", "team=payments", "--metadata", "tier=1", "--output", "json")
 
 	if setBody != `{"value":1}` {
 		t.Errorf("set body = %s, want a typed number", setBody)
@@ -49,8 +63,8 @@ func TestAutopilotMetadataCommandsAndListFilter(t *testing.T) {
 		t.Errorf("list filter = %s", listFilter)
 	}
 	for _, want := range []string{
-		"PUT /api/autopilots/" + id + "/metadata/tier",
-		"DELETE /api/autopilots/" + id + "/metadata/tier",
+		"PUT " + basePath + "/" + id + "/metadata/tier",
+		"DELETE " + basePath + "/" + id + "/metadata/tier",
 	} {
 		found := false
 		for _, call := range calls {

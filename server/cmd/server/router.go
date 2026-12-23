@@ -2763,6 +2763,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetSquad)
 					r.Put("/", h.UpdateSquad)
+					r.Get("/metadata", h.ListSquadMetadata)
+					r.Put("/metadata/{key}", h.SetSquadMetadataKey)
+					r.Delete("/metadata/{key}", h.DeleteSquadMetadataKey)
 					r.Delete("/", h.DeleteSquad)
 					r.Get("/export-preview", h.GetSquadExportPreview)
 					r.Post("/export", h.ExportSquad)
@@ -2888,6 +2891,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetAgent)
 					r.Put("/", h.UpdateAgent)
+					r.Get("/metadata", h.ListAgentMetadata)
+					r.Put("/metadata/{key}", h.SetAgentMetadataKey)
+					r.Delete("/metadata/{key}", h.DeleteAgentMetadataKey)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
 					r.Post("/archive", h.ArchiveAgent)

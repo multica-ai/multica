@@ -30,7 +30,7 @@ func newMetadataCmd(res metadataResource) *cobra.Command {
 
 	list := &cobra.Command{
 		Use:   "list " + idArg,
-		Short: fmt.Sprintf("List all metadata keys on an %s", res.noun),
+		Short: "List all metadata keys",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			metadata, err := res.fetch(cmd, args[0])
@@ -189,6 +189,25 @@ func printMetadata(cmd *cobra.Command, metadata map[string]any) error {
 	}
 	printMetadataTable(metadata)
 	return nil
+}
+
+// setMetadataFilterParam adds the --metadata flag's pairs to a list request.
+func setMetadataFilterParam(cmd *cobra.Command, params url.Values) error {
+	pairs, _ := cmd.Flags().GetStringSlice("metadata")
+	if len(pairs) == 0 {
+		return nil
+	}
+	filter, err := buildMetadataFilterQueryParam(pairs)
+	if err != nil {
+		return err
+	}
+	params.Set("metadata", filter)
+	return nil
+}
+
+// literalID is the resolver for resources the CLI addresses by full ID only.
+func literalID(_ context.Context, _ *cli.APIClient, input string) (string, error) {
+	return input, nil
 }
 
 const metadataFilterUsage = "Filter by metadata key=value (repeatable; combined with AND). Value is JSON-parsed: 'true'/'false' → bool, numbers → number, otherwise string. Wrap as '\"42\"' to force a string when the value would otherwise sniff as a number."

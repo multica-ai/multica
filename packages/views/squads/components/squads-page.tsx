@@ -23,6 +23,7 @@ import {
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
+import { matchesMetadataFilter } from "@multica/core/metadata";
 import { useModalStore } from "@multica/core/modals";
 import {
   useSquadImportHandoffStore,
@@ -58,6 +59,11 @@ import {
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
+import {
+  MetadataFilterSubmenu,
+  useMetadataGrouping,
+  useMetadataGroups,
+} from "../../common/metadata-filter";
 import { useIntentNavigate } from "../../navigation";
 import {
   CollectionCreateButton,
@@ -338,10 +344,13 @@ interface ActorOption {
   count: number;
 }
 
+const squadMetadata = (squad: Squad) => squad.metadata;
+
 function countActiveFilters(filters: SquadListFilters): number {
   return (
     (filters.leaders.length > 0 ? 1 : 0) +
-    (filters.creators.length > 0 ? 1 : 0)
+    (filters.creators.length > 0 ? 1 : 0) +
+    (filters.metadata.length > 0 ? 1 : 0)
   );
 }
 
@@ -350,11 +359,13 @@ function SquadFilterMenu({
   onToggleFilter,
   leaderOptions,
   creatorOptions,
+  metadatas,
 }: {
   filters: SquadListFilters;
   onToggleFilter: (key: keyof SquadListFilters, value: string) => void;
   leaderOptions: ActorOption[];
   creatorOptions: ActorOption[];
+  metadatas: readonly Squad["metadata"][];
 }) {
   const { t } = useT("squads");
   const countBadge = (n: number) => (
@@ -413,6 +424,11 @@ function SquadFilterMenu({
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        <MetadataFilterSubmenu
+          metadatas={metadatas}
+          selected={filters.metadata}
+          onToggle={(token) => onToggleFilter("metadata", token)}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -468,6 +484,8 @@ export function SquadsPage() {
   const filters = useSquadsViewStore((s) => s.filters);
   const toggleFilter = useSquadsViewStore((s) => s.toggleFilter);
   const clearFilters = useSquadsViewStore((s) => s.clearFilters);
+  const groupBy = useSquadsViewStore((s) => s.groupBy);
+  const setGroupBy = useSquadsViewStore((s) => s.setGroupBy);
 
   const hasActiveFilters = countActiveFilters(filters) > 0;
   const openCreateSquad = () => useModalStore.getState().open("create-squad");
@@ -552,7 +570,7 @@ export function SquadsPage() {
       ) {
         return false;
       }
-      return true;
+      return matchesMetadataFilter(s.metadata, filters.metadata);
     });
     const dir = sortDirection === "asc" ? 1 : -1;
     const sorted = [...inScope];
@@ -571,6 +589,10 @@ export function SquadsPage() {
     });
     return sorted;
   }, [scopeRows, filters, sortField, sortDirection]);
+
+  const metadatas = useMemo(() => scopeRows.map(squadMetadata), [scopeRows]);
+  const grouping = useMetadataGrouping(metadatas, groupBy, setGroupBy);
+  const groups = useMetadataGroups(rows, grouping, squadMetadata);
 
   const canManage = (squad: Squad) =>
     isWorkspaceAdmin || (!!currentUser && squad.creator_id === currentUser.id);
@@ -684,6 +706,7 @@ export function SquadsPage() {
               onToggleFilter={toggleFilter}
               leaderOptions={leaderOptions}
               creatorOptions={creatorOptions}
+              metadatas={metadatas}
             />
             {hasActiveFilters ? <CollectionResetButton onClick={clearFilters} /> : null}
           </>
@@ -695,6 +718,7 @@ export function SquadsPage() {
               hiddenColumns={hiddenColumns}
               onToggleColumn={(key) => toggleColumn(key as SquadColumnKey)}
               sort={sort}
+              grouping={grouping}
             />
             <SquadCreateMenu
               onCreate={openCreateSquad}
@@ -712,6 +736,8 @@ export function SquadsPage() {
           columns={columns}
           hiddenColumns={hiddenColumns}
           rows={rows}
+          groups={groups}
+          collapsibleGroups
           loading={isLoading}
           getRowId={(squad) => squad.id}
           getRowHref={(squad) => p.squadDetail(squad.id)}

@@ -231,12 +231,8 @@ func runAutopilotList(cmd *cobra.Command, _ []string) error {
 	if status, _ := cmd.Flags().GetString("status"); status != "" {
 		params.Set("status", status)
 	}
-	if pairs, _ := cmd.Flags().GetStringSlice("metadata"); len(pairs) > 0 {
-		filter, err := buildMetadataFilterQueryParam(pairs)
-		if err != nil {
-			return err
-		}
-		params.Set("metadata", filter)
+	if err := setMetadataFilterParam(cmd, params); err != nil {
+		return err
 	}
 	path := "/api/autopilots"
 	if len(params) > 0 {

@@ -184,3 +184,19 @@ LEFT JOIN issue i
        ON i.id = atq.issue_id
 WHERE sm.squad_id = $1
 ORDER BY sm.created_at ASC, atq.dispatched_at DESC NULLS LAST;
+
+-- name: SetSquadMetadataKey :one
+-- Atomically sets one metadata key, so concurrent writers of different keys
+-- never overwrite each other.
+UPDATE squad SET
+    metadata = jsonb_set(metadata, ARRAY[sqlc.arg('key')::text], sqlc.arg('value')::jsonb),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: DeleteSquadMetadataKey :one
+UPDATE squad SET
+    metadata = metadata - sqlc.arg('key')::text,
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;

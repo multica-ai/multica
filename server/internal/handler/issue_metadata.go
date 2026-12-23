@@ -116,6 +116,31 @@ func requireMetadataCapacity(w http.ResponseWriter, raw []byte, key string) bool
 	return true
 }
 
+// metadataContains reports whether raw holds every pair of a filter built by
+// parseMetadataFilterParam, matching what `metadata @> filter` does in SQL.
+func metadataContains(raw, filter []byte) bool {
+	metadata := parseIssueMetadata(raw)
+	for key, want := range parseIssueMetadata(filter) {
+		if got, ok := metadata[key]; !ok || got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// writeMetadataMutationError maps a failed single-key write to a response.
+func writeMetadataMutationError(w http.ResponseWriter, r *http.Request, err error, noun, id string) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusNotFound, noun+" not found")
+	case isCheckViolation(err):
+		writeError(w, http.StatusBadRequest, "metadata exceeds the 8KB size limit")
+	default:
+		slog.Warn(noun+" metadata write failed", append(logger.RequestAttrs(r), "error", err, noun+"_id", id)...)
+		writeError(w, http.StatusInternalServerError, "failed to update "+noun+" metadata")
+	}
+}
+
 // parseIssueMetadata decodes the JSONB bytes from db.Issue.Metadata into a
 // Go map suitable for response serialization. Empty or unparseable blobs
 // degrade to an empty map — the DB CHECK guarantees object shape, so this
