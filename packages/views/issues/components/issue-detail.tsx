@@ -281,6 +281,7 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealPostedComment } from "../utils/reveal-posted-comment";
+import { holdTimelinePosition } from "../utils/hold-timeline-position";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
@@ -2774,7 +2775,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [holdingWithoutTarget, releaseLandingChrome, releaseLandingOverscan]);
   // Capture the initial target. Consuming a highlight updates the memento
   // synchronously, while its virtual row may still be settling.
-  const [opensOnComment] = useState(() => desktopPage && (landingAtMount || !!readingAnchor));
+  const [landsOnComment] = useState(() => landingAtMount || !!readingAnchor);
+  // Keep the resolved target after the highlight or reading anchor is consumed.
+  const landedCommentIdRef = useRef<string | undefined>(undefined);
+  const opensOnComment = desktopPage && landsOnComment;
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
   // Virtuoso can spend a frame with no rows. If the timeline fits above
   // the composer, show the column immediately. The normal landing still
@@ -2833,17 +2837,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const list = virtualTimelineRef.current;
       return list ? revealTimelineList(container, list, completeAnchorRestore) : undefined;
     }
+    const landingId = commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
     return scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current, index,
-      commentId: commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES),
+      commentId: landingId,
       offset: readingAnchor.offset,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
       },
+      onUserCancel: () => { landedCommentIdRef.current = undefined; },
       onComplete: completeAnchorRestore,
     });
   }, [readingAnchor, scrollContainerEl, issueLoading, timelineLoading, commentTasksLoading, replyToRoot, commentRuns, items, timelineSized, timelineView.threadReplies, completeAnchorRestore, releaseLandingChrome]);
+  // Once landed, the overscan grows back; the rows it mounts above the target
+  // must not push it away. A layout effect, so the hold is in place before the
+  // first step, which waits for an idle period.
+  useLayoutEffect(() => {
+    const timeline = virtualTimelineRef.current;
+    if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
+    return holdTimelinePosition(scrollContainerEl, timeline, landedCommentIdRef.current);
+  }, [landsOnComment, landingSettled, scrollContainerEl]);
   // Reveal a freshly posted comment or reply only if it sits outside the
   // unobstructed viewport, using a single measured scroll instead of forcing
   // visible threads down to the composer or running a blind 100ms second jump.
@@ -3543,6 +3558,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      landedCommentIdRef.current = undefined;
       cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
@@ -3574,6 +3590,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container, virtualizer: virtuosoRef.current,
       index: targetIdx, commentId: landingId,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         // After the frame that paints the target, not inside it.
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
