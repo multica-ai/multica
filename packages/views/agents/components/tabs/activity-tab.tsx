@@ -23,7 +23,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import type { Agent, AgentTask } from "@multica/core/types";
+import type { Agent, AgentTask, AgentTaskHistoryRow } from "@multica/core/types";
 import {
   agentTaskSnapshotOptions,
   agentTasksOptions,
@@ -70,7 +70,7 @@ const RECENT_LIST_COMPONENTS = {
   List: RecentWorkList,
   ScrollSeekPlaceholder: RecentWorkScrollPlaceholder,
 };
-const recentTaskKey = (_index: number, task: AgentTask) => task.id;
+const recentTaskKey = (_index: number, task: AgentTaskHistoryRow) => task.id;
 
 // Placeholder rows shown while the lazily-loaded per-agent task list is
 // still in flight, so first paint is a skeleton rather than the "nothing
@@ -112,7 +112,7 @@ export function AgentWorkSections({
     isFetchNextPageError,
   } = useInfiniteQuery(agentTasksOptions(wsId, agent.id));
   const agentTasks = useMemo(() => {
-    const tasks = new Map<string, AgentTask>();
+    const tasks = new Map<string, AgentTaskHistoryRow>();
     for (const page of data?.pages ?? []) {
       for (const task of page.tasks) tasks.set(task.id, task);
     }
@@ -128,7 +128,7 @@ export function AgentWorkSections({
   // (list / detail / activity). They have their own UI in the chat
   // experience; mixing them in here muddies "what is this agent doing
   // for the team" with "what is this agent doing in private chat".
-  const isWorkflowTask = (t: AgentTask) => !t.chat_session_id;
+  const isWorkflowTask = (t: AgentTaskHistoryRow) => !t.chat_session_id;
 
   const activeTasks = useMemo(() => {
     const statusRank: Partial<Record<AgentTask["status"], number>> = {
@@ -362,7 +362,7 @@ function RecentWorkSection({
   scrollParent,
 }: {
   scrollParent: HTMLElement | null;
-  tasks: AgentTask[];
+  tasks: AgentTaskHistoryRow[];
   /** Runs in the last 7 days; `null` until the activity window has loaded. */
   weekRuns: number | null;
   hasMore: boolean;
@@ -375,17 +375,17 @@ function RecentWorkSection({
 }) {
   const { t } = useT("agents");
   const [transcript, setTranscript] = useState<{
-    task: AgentTask;
+    task: AgentTaskHistoryRow;
     items: TimelineItem[];
     fromKeyboard: boolean;
   } | null>(null);
-  const openTranscript = useCallback((task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => {
+  const openTranscript = useCallback((task: AgentTaskHistoryRow, items: TimelineItem[], fromKeyboard: boolean) => {
     setTranscript({ task, items, fromKeyboard });
   }, []);
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
   }, []);
-  const renderRow = useCallback((_index: number, task: AgentTask) => (
+  const renderRow = useCallback((_index: number, task: AgentTaskHistoryRow) => (
     <RecentTaskRow task={task} agentName={agent.name} onOpenTranscript={openTranscript} />
   ), [agent.name, openTranscript]);
   return (
@@ -500,7 +500,7 @@ type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 type TimeAgoFn = (dateStr: string) => string;
 
 /** What every task row shows, whichever section it sits in. */
-function useTaskRowModel(task: AgentTask) {
+function useTaskRowModel(task: AgentTaskHistoryRow) {
   const { t } = useT("agents");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
   const paths = useWorkspacePaths();
@@ -580,7 +580,7 @@ function useTaskRowModel(task: AgentTask) {
 }
 
 /** The task title; hovering it says why the task ran. */
-function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
+function TaskTitle({ task, title }: { task: AgentTaskHistoryRow; title: string }) {
   const { t } = useT("agents");
   if (!task.trigger_summary) {
     return <span className="min-w-0 truncate text-body">{title}</span>;
@@ -750,9 +750,9 @@ const RecentTaskRow = memo(function RecentTaskRow({
   agentName,
   onOpenTranscript,
 }: {
-  task: AgentTask;
+  task: AgentTaskHistoryRow;
   agentName: string;
-  onOpenTranscript: (task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => void;
+  onOpenTranscript: (task: AgentTaskHistoryRow, items: TimelineItem[], fromKeyboard: boolean) => void;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();

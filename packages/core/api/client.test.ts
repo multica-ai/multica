@@ -3,6 +3,7 @@ import { createAuthStore } from "../auth";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
+import { AGENT_TASK_HISTORY_FIELDS } from "../types/agent";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
 import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
@@ -1475,9 +1476,13 @@ describe("ApiClient", () => {
     expect(tasks.map((task) => task.id)).toEqual(["task-1", "task-2"]);
     expect(nextCursor).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "https://api.example.test/api/agents/agent-1/tasks?limit=50",
-    );
+    const request = new URL(fetchMock.mock.calls[0]![0]);
+    expect(request.pathname).toBe("/api/agents/agent-1/tasks");
+    expect(request.searchParams.get("limit")).toBe("50");
+    // The history list and its run detail dialog never show the final output.
+    const fields = request.searchParams.get("fields")!.split(",");
+    expect(fields).toEqual([...AGENT_TASK_HISTORY_FIELDS]);
+    expect(fields).not.toContain("result");
   });
 
   it("reads a lossless task cursor and passes it to the next bounded request", async () => {

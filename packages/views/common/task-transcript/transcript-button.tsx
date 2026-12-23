@@ -21,13 +21,12 @@ import {
   useTaskMessageSubscription,
   type WSStatus,
 } from "@multica/core/realtime";
-import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
-import { AgentTranscriptDialog } from "./agent-transcript-dialog";
+import { AgentTranscriptDialog, type TranscriptTask } from "./agent-transcript-dialog";
 import { buildTimeline, type TimelineItem } from "./build-timeline";
 
 interface TranscriptButtonProps {
-  task: AgentTask;
+  task: TranscriptTask;
   agentName: string;
   /**
    * Pre-loaded timeline. When provided the button skips the fetch and opens
@@ -230,7 +229,7 @@ export function TranscriptButton({
 }
 
 interface LiveTranscriptDialogProps {
-  task: AgentTask;
+  task: TranscriptTask;
   agentName: string;
   isLive: boolean;
   onOpenChange: (open: boolean) => void;

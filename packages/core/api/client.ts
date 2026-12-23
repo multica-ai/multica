@@ -1,5 +1,6 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
+import { AGENT_TASK_HISTORY_FIELDS } from "../types/agent";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -78,6 +79,7 @@ import type {
   BatchUpdateAgentEnvRequest,
   BatchUpdateAgentEnvResponse,
   AgentTask,
+  AgentTaskHistoryRow,
   ReassignTaskResponse,
   AgentActivityBucket,
   AgentRunCount,
@@ -3843,8 +3845,12 @@ export class ApiClient {
   async listAgentTasksPage(
     agentId: string,
     options: { limit?: number; before?: string; signal?: AbortSignal } = {},
-  ): Promise<{ tasks: AgentTask[]; nextCursor: string | null }> {
-    const search = new URLSearchParams({ limit: String(options.limit ?? 50) });
+  ): Promise<{ tasks: AgentTaskHistoryRow[]; nextCursor: string | null }> {
+    // Servers without the fields parameter ignore it and send complete rows.
+    const search = new URLSearchParams({
+      limit: String(options.limit ?? 50),
+      fields: AGENT_TASK_HISTORY_FIELDS.join(","),
+    });
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,

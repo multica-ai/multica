@@ -494,6 +494,52 @@ export interface AgentTask {
 }
 
 /**
+ * The run fields the agent page's history list asks the server for. It has to
+ * cover the list rows and the run detail dialog opened from them, which reads
+ * the same cached row. `result` stays out: it holds the run's complete final
+ * output, which neither shows.
+ *
+ * Both read their rows as `AgentTaskHistoryRow`, so using a field that is not
+ * listed here is a type error rather than a value that is silently missing.
+ */
+export const AGENT_TASK_HISTORY_FIELDS = [
+  "id",
+  "agent_id",
+  "runtime_id",
+  "issue_id",
+  "issue_identifier",
+  "kind",
+  "status",
+  "created_at",
+  "dispatched_at",
+  "started_at",
+  "completed_at",
+  "error",
+  "failure_reason",
+  "cancelled_by",
+  "parent_task_id",
+  "chat_session_id",
+  "autopilot_run_id",
+  "doc_id",
+  "wakeup_id",
+  "trigger_comment_id",
+  "trigger_summary",
+  "attribution",
+  "branch_name",
+  "work_dir",
+  "relative_work_dir",
+  "durable_work_dir",
+  "relative_durable_work_dir",
+  "transcript_purged_at",
+  "transcript_purged_by",
+] as const satisfies readonly (keyof AgentTask)[];
+
+export type AgentTaskHistoryRow = Pick<
+  AgentTask,
+  (typeof AGENT_TASK_HISTORY_FIELDS)[number]
+>;
+
+/**
  * One (provider, model) slice of a single run's token usage.
  *
  * Field names deliberately match {@link RuntimeUsage} so the same

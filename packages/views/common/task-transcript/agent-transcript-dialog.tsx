@@ -90,7 +90,7 @@ import {
   type TranscriptSortDirection,
 } from "@multica/core/agents/stores";
 import type { TimelineEntry } from "@multica/core/types";
-import type { AgentTask, Agent, AgentRuntime } from "@multica/core/types/agent";
+import type { AgentTask, AgentTaskHistoryRow, Agent, AgentRuntime } from "@multica/core/types/agent";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
 import { runtimeDisplayName, providerDisplayName } from "@multica/core/runtimes";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
@@ -173,10 +173,17 @@ import "./task-transcript.css";
 //      axis with inline dual-pane details below the active row (no right
 //      drawer squeezing the list). Agent prose stays open at reading measure.
 
+/**
+ * The run fields this dialog may read. The agent page opens it from a history
+ * row that carries only `AGENT_TASK_HISTORY_FIELDS`, so a new field belongs in
+ * that list. `usage` is the exception: the dialog fetches it when absent.
+ */
+export type TranscriptTask = AgentTaskHistoryRow & Pick<AgentTask, "usage">;
+
 interface AgentTranscriptDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  task: AgentTask;
+  task: TranscriptTask;
   items: TimelineItem[];
   /** Delivered replies already collected by the issue timeline. */
   steers?: readonly DeliveredSteer[];
