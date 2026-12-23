@@ -1073,10 +1073,10 @@ describe("IssueInboxBar once an action is undone", () => {
     // 1. While the earlier agent_question is still unarchived, E from issue-1 lands on issue-q.
     const navOpen = setup({
       rows: [
-        item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+        item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
         questionRow,
         newerUpdateRow,
-        item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+        item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
       ],
       issueId: "issue-1",
       v1Enabled: true,
@@ -1091,10 +1091,10 @@ describe("IssueInboxBar once an action is undone", () => {
     state.archiveInbox.mockClear();
     const navArchived = setup({
       rows: [
-        item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+        item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
         { ...questionRow, archived: true },
         newerUpdateRow,
-        item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+        item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
       ],
       issueId: "issue-1",
       v1Enabled: true,
@@ -1111,7 +1111,7 @@ describe("IssueInboxBar once an action is undone", () => {
       featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
     });
     const rows = [
-      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
       item({
         id: "n-app-1",
         issue_id: "issue-app",
@@ -1126,7 +1126,7 @@ describe("IssueInboxBar once an action is undone", () => {
         severity: "action_required",
         created_at: "2026-11-12T08:30:00Z",
       }),
-      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+      item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
     ];
     const tasks = [
       { id: "task-app", issue_id: "issue-app", agent_id: "agent-1", status: "running" } as AgentTask,

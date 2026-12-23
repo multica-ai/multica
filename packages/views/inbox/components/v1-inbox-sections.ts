@@ -1,9 +1,11 @@
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
-import { isInboxItemSnoozed } from "@multica/core/inbox/snooze";
+import type { OpenInboxRowSection } from "@multica/core/inbox/selection-store";
+import { inboxSnoozeReturnedAt, isInboxItemSnoozed } from "@multica/core/inbox/snooze";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
 import type {
   AppRequest,
   InboxItem,
+  InboxItemType,
   IssueStatus,
   IssueWaitingSummaryRow,
 } from "@multica/core/types";
@@ -13,10 +15,39 @@ export type V1InboxWorkingStatus = "running" | "queued";
 
 const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
 
+/**
+ * Where a notification shows in the Multica 1.0 Inbox. An issue is in exactly
+ * one place, the first of these that applies:
+ *
+ * 1. `needs_me`: it holds something only the viewer can settle. It stays until
+ *    they do, whatever else runs or waits on the issue.
+ * 2. `updates`: it holds a finished result they have not read. Shown once, and
+ *    likewise never hidden behind other work on the issue.
+ * 3. `working`: an agent runs or is queued on it.
+ * 4. `waiting`: an agent stopped until something happens and starts again by
+ *    itself. The Waiting tab lists it (`buildV1WaitingEntries`).
+ * 5. `updates` again: everything else is news, read or not.
+ */
+export type V1InboxSection = "needs_me" | "updates" | "working" | "waiting";
+
+export interface V1InboxPlacement {
+  /** Issues with a running or queued agent. */
+  activeIssueIds: ReadonlySet<string>;
+  /** Issues whose agent waits for something. */
+  waitingIssueIds: ReadonlySet<string>;
+  /** Issues holding something only the viewer can settle. */
+  needsMeIssueIds: ReadonlySet<string>;
+  /** Issues that stay out of Working and Waiting: `needsMeIssueIds` and those with an unread result. */
+  heldIssueIds: ReadonlySet<string>;
+  /** Issues with a live (unarchived, non-snoozed) notification. */
+  liveIssueIds: ReadonlySet<string>;
+  openRow?: OpenInboxRowSection | null;
+}
+
 export interface V1InboxPartition {
-  /** Notifications for the viewer to handle: everything that is not in `working`. */
   needsMe: InboxItem[];
-  /** Issue-backed notifications whose issue has an active agent run and nothing for the viewer. */
+  updates: InboxItem[];
+  /** Notifications whose issue has an active agent run and nothing for the viewer. */
   working: InboxItem[];
 }
 
@@ -54,232 +85,217 @@ export type V1InboxWorkingEntry =
     };
 
 /**
- * Notification types where an agent is explicitly waiting on human input or
- * confirmation. Even if an agent run is still finishing its turn or another
- * run/wakeup is active on the same issue, these belong in `Needs me` rather
- * than `Working` so the user never sees a "Waiting for your ..." item hidden
- * inside the `Working` shelf.
+ * What each notification type is to its recipient: something they have to do
+ * (`ask`), or something to know (`news`). Every type has to be listed, so a new
+ * one gets a decision instead of a default.
  */
-export const V1_APP_ACTION_INBOX_TYPES: ReadonlySet<InboxItem["type"]> = new Set([
+const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
+  // An agent stopped until the viewer answers.
+  agent_question: "ask",
+  app_action_requested: "ask",
+  app_action_reminder: "ask",
+  app_connect_requested: "ask",
+  // Someone called the viewer by name.
+  mentioned: "ask",
+  doc_mentioned: "ask",
+  // It stays broken until someone steps in.
+  task_failed: "ask",
+  quick_create_failed: "ask",
+  quick_create_unconfirmed: "ask",
+  autopilot_paused: "ask",
+  autopilot_quota_exceeded: "ask",
+  app_tool_calls_quota_exceeded: "ask",
+  // The issue is the viewer's own, and it is their turn.
+  issue_assigned: "ask",
+  children_done: "ask",
+  blockers_done: "ask",
+  issue_snoozed: "ask",
+  review_requested: "ask",
+  agent_blocked: "ask",
+
+  new_comment: "news",
+  doc_comment: "news",
+  issue_subscribed: "news",
+  issue_created: "news",
+  unassigned: "news",
+  assignee_changed: "news",
+  status_changed: "news",
+  priority_changed: "news",
+  start_date_changed: "news",
+  due_date_changed: "news",
+  reaction_added: "news",
+  task_completed: "news",
+  agent_completed: "news",
+  quick_create_done: "news",
+  project_owner_joined: "news",
+  app_action_result: "news",
+};
+
+const V1_APP_ACTION_INBOX_TYPES: ReadonlySet<InboxItemType> = new Set([
   "app_action_requested",
   "app_action_reminder",
   "app_connect_requested",
 ]);
 
-export const V1_ACTION_REQUIRED_INBOX_TYPES: ReadonlySet<InboxItem["type"]> = new Set([
-  "agent_question",
-  ...V1_APP_ACTION_INBOX_TYPES,
-]);
+type ClassifiedItem = Pick<
+  InboxItem,
+  "type" | "severity" | "details" | "created_at" | "snoozed_until"
+>;
 
-export function isV1AppActionInboxItem(
-  item: Pick<InboxItem, "type">,
-): boolean {
-  return V1_APP_ACTION_INBOX_TYPES.has(item.type);
-}
-
-export function isV1ActionRequiredInboxItem(
-  item: Pick<InboxItem, "type">,
-): boolean {
-  return V1_ACTION_REQUIRED_INBOX_TYPES.has(item.type);
+/**
+ * Whether the viewer has to act on this notification. An agent handoff they
+ * follow live (`squad_handoffs`) is progress whatever its type, and an issue
+ * back from a snooze is one they asked to be reminded of.
+ */
+export function isV1NeedsMeInboxItem(item: ClassifiedItem, now = Date.now()): boolean {
+  if (item.details?.squad_handoff === "true") return false;
+  if (inboxSnoozeReturnedAt(item, now) !== null) return true;
+  // A newer server can send a type this client does not know.
+  const kind: "ask" | "news" | undefined = V1_INBOX_ITEM_KIND[item.type];
+  return kind ? kind === "ask" : item.severity === "action_required";
 }
 
 /**
- * Notifications that bring the viewer something to read or act on: an agent's
- * result or failure, a mention, or a teammate's comment. Agent handoffs shown
- * live by the `squad_handoffs` setting are progress, not a result.
+ * Whether this is a finished answer: an agent's report on what someone asked, or
+ * a person's comment. Not a live handoff, and not a report whose request still
+ * waits for something such as CI (`request_waiting`): that one is where the
+ * work stands, and the issue belongs to Waiting.
  */
-export function isV1ResultInboxItem(
-  item: Pick<InboxItem, "type" | "details">,
-): boolean {
-  switch (item.type) {
-    case "mentioned":
-    case "task_failed":
-      return true;
-    case "new_comment":
-      return item.details?.squad_handoff !== "true";
-    default:
-      return false;
-  }
+export function isV1ResultInboxItem(item: Pick<InboxItem, "type" | "details">): boolean {
+  return (
+    item.type === "new_comment" &&
+    item.details?.squad_handoff !== "true" &&
+    item.details?.request_waiting !== "true"
+  );
 }
 
-/**
- * Collects issues that hold a live (unarchived, non-snoozed) result for the
- * viewer. They stay in `Needs me` whatever else runs or waits on the issue: a
- * result answers one request, and another request being open says nothing about
- * it. Independent of `read`, so reading a row never moves it to `Working`.
- *
- * Asking for more work on the issue settles its earlier results, as
- * `auto_archive_on_comment` does by archiving them: while a run the viewer
- * started after the notification is active, the issue belongs to `Working`.
- */
-export function collectV1ResultIssueIds(
-  items: readonly Pick<
-    InboxItem,
-    "issue_id" | "type" | "details" | "recipient_id" | "created_at" | "archived" | "snoozed_until"
-  >[],
-  activityByIssueId: ReadonlyMap<string, IssueActivityState>,
-  now = Date.now(),
-): Set<string> {
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (!item.issue_id || item.archived || ids.has(item.issue_id)) continue;
-    if (!isV1ResultInboxItem(item) || isInboxItemSnoozed(item, now)) continue;
-    const activity = activityByIssueId.get(item.issue_id);
-    const askedAgain =
-      activity !== undefined &&
-      [...activity.runningTasks, ...activity.queuedTasks].some(
-        ({ attribution, created_at }) =>
-          attribution?.source === "direct_human" &&
-          attribution.originator?.id === item.recipient_id &&
-          parseTimestampMs(created_at) > parseTimestampMs(item.created_at),
-      );
-    if (!askedAgain) ids.add(item.issue_id);
-  }
-  return ids;
-}
-
-/** Combines actively running/queued issue IDs with active continuation-waiting issue IDs. */
-export function combineV1WorkingIssueIds(
-  activeIssueIds: ReadonlySet<string>,
-  waitingIssueIds?: ReadonlySet<string>,
-): ReadonlySet<string> {
-  if (!waitingIssueIds || waitingIssueIds.size === 0) return activeIssueIds;
-  if (activeIssueIds.size === 0) return waitingIssueIds;
-  const combined = new Set<string>(activeIssueIds);
-  for (const issueId of waitingIssueIds) {
-    combined.add(issueId);
-  }
-  return combined;
-}
-
-export interface CollectV1ActionRequiredOptions {
+export interface V1InboxPlacementInput {
+  /** The viewer's notifications, not deduplicated: an older one can still need them. */
+  items: readonly InboxItem[];
+  activityByIssueId: ReadonlyMap<string, IssueActivityState>;
+  waitingIssueIds?: ReadonlySet<string>;
   /**
-   * Caller's live pending Connected Apps requests from `myPendingAppRequestsOptions`.
-   * - When provided (loaded array), app-request prompts are judged strictly by
-   *   whether the issue still has a decidable `pending` request here — so
-   *   approving/rejecting/expiring a request immediately allows the issue to
-   *   return to `Working` even when the user keeps old inbox notifications
-   *   unarchived.
-   * - When omitted (`undefined`), falls back to checking live unarchived
-   *   `V1_APP_ACTION_INBOX_TYPES` notifications (e.g. while loading).
+   * The caller's pending Connected Apps requests (`myPendingAppRequestsOptions`).
+   * Once loaded they decide alone whether an app request still needs the viewer:
+   * a decided or expired one does not, even with its notification unarchived.
+   * While `undefined`, the live notifications stand in for them.
    */
-  pendingAppRequests?: readonly Pick<
-    AppRequest,
-    "issue_id" | "status" | "can_decide"
-  >[];
+  pendingAppRequests?: readonly Pick<AppRequest, "issue_id" | "status" | "can_decide">[];
+  /** The open row, which stays in the section it was opened in. */
+  openRow?: OpenInboxRowSection | null;
   now?: number;
 }
 
-/**
- * Collects issue IDs that currently hold at least one live (unarchived,
- * non-snoozed) action-required prompt for the viewer:
- * - Any unarchived, non-snoozed `agent_question` notification;
- * - Any live issue that still has a decidable `pending` Connected Apps request
- *   (or, while `pendingAppRequests` is omitted/loading, an unarchived
- *   `V1_APP_ACTION_INBOX_TYPES` notification).
- *
- * Always a subset of issues that have at least one live (unarchived,
- * non-snoozed) inbox notification so `Needs me` and `Working` counts stay in
- * 1:1 sync across list, sidebar, and triage advancement.
- */
-export function collectV1ActionRequiredIssueIds(
-  items: readonly Pick<InboxItem, "issue_id" | "type" | "archived" | "snoozed_until">[],
-  optionsOrNow?: CollectV1ActionRequiredOptions | number,
-): Set<string> {
-  const options: CollectV1ActionRequiredOptions =
-    typeof optionsOrNow === "number" ? { now: optionsOrNow } : (optionsOrNow ?? {});
-  const now = options.now ?? Date.now();
-  const { pendingAppRequests } = options;
+/** Works out what every issue's notifications hold for the viewer (`placeV1InboxItem`). */
+export function buildV1InboxPlacement({
+  items,
+  activityByIssueId,
+  waitingIssueIds = NO_ISSUE_IDS,
+  pendingAppRequests,
+  openRow = null,
+  now = Date.now(),
+}: V1InboxPlacementInput): V1InboxPlacement {
   const liveIssueIds = new Set<string>();
-  const ids = new Set<string>();
+  const needsMeIssueIds = new Set<string>();
+  const resultIssueIds = new Set<string>();
 
   for (const item of items) {
-    if (!item.issue_id || item.archived) continue;
-    if (isInboxItemSnoozed(item, now)) continue;
+    if (!item.issue_id || item.archived || isInboxItemSnoozed(item, now)) continue;
     liveIssueIds.add(item.issue_id);
-    if (item.type === "agent_question") {
-      ids.add(item.issue_id);
-    } else if (pendingAppRequests === undefined && isV1AppActionInboxItem(item)) {
-      ids.add(item.issue_id);
+    if (V1_APP_ACTION_INBOX_TYPES.has(item.type) && pendingAppRequests) continue;
+    // The server archives a question once it is answered or dismissed, so a new
+    // run does not settle one that is still here.
+    if (item.type !== "agent_question" && askedAgain(item, activityByIssueId.get(item.issue_id))) continue;
+    if (isV1NeedsMeInboxItem(item, now)) {
+      needsMeIssueIds.add(item.issue_id);
+    } else if (isV1ResultInboxItem(item)) {
+      const stillOpen = openRow?.section === "updates" && openRow.key === item.issue_id;
+      if (item.read !== true || stillOpen) resultIssueIds.add(item.issue_id);
     }
   }
-
-  if (pendingAppRequests) {
-    for (const req of pendingAppRequests) {
-      if (!req.issue_id) continue;
-      if (req.status !== "pending") continue;
-      if (req.can_decide === false) continue;
-      if (liveIssueIds.has(req.issue_id)) {
-        ids.add(req.issue_id);
-      }
-    }
+  for (const request of pendingAppRequests ?? []) {
+    if (request.status !== "pending" || request.can_decide === false) continue;
+    // Without a notification there is no row to show it on.
+    if (request.issue_id && liveIssueIds.has(request.issue_id)) needsMeIssueIds.add(request.issue_id);
   }
 
-  return ids;
-}
-
-export function isV1WorkingInboxItem(
-  item: Pick<InboxItem, "issue_id" | "type" | "details">,
-  activeIssueIds: ReadonlySet<string>,
-  heldIssueIds?: ReadonlySet<string>,
-): boolean {
-  if (!item.issue_id || !activeIssueIds.has(item.issue_id)) return false;
-  if (heldIssueIds !== undefined) return !heldIssueIds.has(item.issue_id);
-  return !isV1ActionRequiredInboxItem(item) && !isV1ResultInboxItem(item);
+  return {
+    activeIssueIds: new Set(activityByIssueId.keys()),
+    waitingIssueIds,
+    needsMeIssueIds,
+    heldIssueIds: new Set([...needsMeIssueIds, ...resultIssueIds]),
+    liveIssueIds,
+    openRow,
+  };
 }
 
 /**
- * Splits visible Multica 1.0 Inbox items into `Needs me` and `Working` shelves.
- * An item whose issue is only waiting (`waitingIssueIds`) is in neither: the
- * Waiting tab lists that issue (`buildV1WaitingEntries`).
- *
- * Strictly scoped to issues: non-issue notifications stay in `Needs me` per the
- * user's notification settings, and any issue-backed item automatically moves
- * into `Working` while an agent run is active (running or queued) — unless the
- * issue still holds something for the viewer (`heldIssueIds`, from
- * `useV1NeedsMeIssueIds`), in which case `Needs me` takes precedence.
+ * Asking for more work on an issue settles what it held before, as
+ * `auto_archive_on_comment` does by archiving it: while a run the viewer started
+ * after the notification is active, the issue belongs to Working.
  */
+function askedAgain(
+  item: Pick<InboxItem, "recipient_id" | "created_at">,
+  activity: IssueActivityState | undefined,
+): boolean {
+  if (!activity) return false;
+  return [...activity.runningTasks, ...activity.queuedTasks].some(
+    ({ attribution, created_at }) =>
+      attribution?.source === "direct_human" &&
+      attribution.originator?.id === item.recipient_id &&
+      parseTimestampMs(created_at) > parseTimestampMs(item.created_at),
+  );
+}
+
+/** The one section a row belongs to. See `V1InboxSection` for the order. */
+export function placeV1InboxItem(
+  item: ClassifiedItem & Pick<InboxItem, "issue_id">,
+  placement: V1InboxPlacement,
+): V1InboxSection {
+  const issueId = item.issue_id;
+  if (!issueId) return isV1NeedsMeInboxItem(item) ? "needs_me" : "updates";
+  if (placement.needsMeIssueIds.has(issueId)) return "needs_me";
+  if (!placement.heldIssueIds.has(issueId)) {
+    if (placement.activeIssueIds.has(issueId)) return "working";
+    if (placement.waitingIssueIds.has(issueId)) return "waiting";
+  }
+  if (!placement.liveIssueIds.has(issueId)) {
+    // The open row, kept although its notifications were just archived.
+    if (placement.openRow?.key === issueId) return placement.openRow.section;
+    return isV1NeedsMeInboxItem(item) ? "needs_me" : "updates";
+  }
+  return "updates";
+}
+
+/** Splits the visible rows into the sections of the Inbox tab, leaving out the Waiting tab's. */
 export function partitionV1InboxItems(
   items: readonly InboxItem[],
-  activeIssueIds: ReadonlySet<string>,
-  heldIssueIds?: ReadonlySet<string>,
-  waitingIssueIds: ReadonlySet<string> = NO_ISSUE_IDS,
+  placement: V1InboxPlacement,
 ): V1InboxPartition {
-  const needsMe: InboxItem[] = [];
-  const working: InboxItem[] = [];
-  for (const item of items) {
-    if (isV1WorkingInboxItem(item, activeIssueIds, heldIssueIds)) {
-      working.push(item);
-    } else if (!isV1WorkingInboxItem(item, waitingIssueIds, heldIssueIds)) {
-      needsMe.push(item);
-    }
-  }
-  return { needsMe, working };
+  const split: Record<V1InboxSection, InboxItem[]> = { needs_me: [], updates: [], working: [], waiting: [] };
+  for (const item of items) split[placeV1InboxItem(item, placement)].push(item);
+  return { needsMe: split.needs_me, updates: split.updates, working: split.working };
 }
 
 /**
- * Computes the next notification to advance to in Multica 1.0 Inbox after
- * leaving `key` (archive, snooze, mark done, unsubscribe, or moving on from a
- * settled row).
- *
- * Keeps triage strictly inside `Needs me` so finishing a `Needs me` row — or
- * moving on after triggering an agent on it — never jumps into the bottom
- * `Working` shelf or pops open a collapsed shelf.
+ * The row to open after leaving `key` (archive, snooze, mark done, unsubscribe,
+ * or moving on from a settled row): the next one in its section, then in the
+ * other of Needs me and Updates. Never one from Working, whose shelf can be
+ * collapsed and holds nothing to handle.
  */
 export function nextV1InboxRow(
   rows: readonly InboxItem[],
   key: string,
-  activeIssueIds: ReadonlySet<string>,
+  placement: V1InboxPlacement,
   leaving: (item: InboxItem) => boolean = () => false,
-  heldIssueIds?: ReadonlySet<string>,
 ): InboxItem | null {
-  return nextInboxRow(
-    rows,
-    key,
-    (item) =>
-      isV1WorkingInboxItem(item, activeIssueIds, heldIssueIds) ||
-      leaving(item),
-  );
+  const current = rows.find((row) => inboxRowKey(row) === key);
+  if (!current) return null;
+  const nextIn = (section: V1InboxSection) =>
+    nextInboxRow(rows, key, (item) => placeV1InboxItem(item, placement) !== section || leaving(item));
+  return placeV1InboxItem(current, placement) === "updates"
+    ? (nextIn("updates") ?? nextIn("needs_me"))
+    : (nextIn("needs_me") ?? nextIn("updates"));
 }
 
 function primaryTaskOf(activity: IssueActivityState | undefined) {
@@ -340,30 +356,22 @@ export function orderV1WorkingInboxItems(
 
 /**
  * Computes the next actionable notification to advance to in Multica 1.0 Inbox
- * while filtered to `agent = running`: follows the `Working` shelf's active-task
- * recency order and steps only across actionable inbox notifications (skipping
- * subscribed-only running issues that have no inbox notification).
+ * while filtered to `agent = running`: follows the on-screen order, with the
+ * `Working` shelf by active-task recency, and steps only across actionable inbox
+ * notifications (skipping subscribed-only running issues that have none).
  */
 export function nextV1WorkingInboxRow(
   rows: readonly InboxItem[],
   key: string,
   activityByIssueId: ReadonlyMap<string, IssueActivityState>,
+  placement: V1InboxPlacement,
   leaving: (item: InboxItem) => boolean = () => false,
-  heldIssueIds?: ReadonlySet<string>,
 ): InboxItem | null {
-  const activeIssueIds = new Set(activityByIssueId.keys());
-  const activeHeld = rows.filter(
-    (item) =>
-      Boolean(item.issue_id && activeIssueIds.has(item.issue_id)) &&
-      !isV1WorkingInboxItem(item, activeIssueIds, heldIssueIds),
+  const { needsMe, updates, working } = partitionV1InboxItems(
+    rows.filter((item) => item.issue_id && activityByIssueId.has(item.issue_id)),
+    placement,
   );
-  const activeWorking = orderV1WorkingInboxItems(
-    rows.filter((item) =>
-      isV1WorkingInboxItem(item, activeIssueIds, heldIssueIds),
-    ),
-    activityByIssueId,
-  );
-  const ordered = [...activeHeld, ...activeWorking];
+  const ordered = [...needsMe, ...updates, ...orderV1WorkingInboxItems(working, activityByIssueId)];
   if (ordered.some((item) => inboxRowKey(item) === key)) {
     return nextInboxRow(ordered, key, leaving);
   }
@@ -382,9 +390,8 @@ export function nextV1WorkingInboxRow(
  *    workspace (excluding snoozed issues), tagged `scope: "workspace"` and
  *    sorted newest-first below personal items.
  *
- * Issues already surfaced in `Needs me` (`excludedIssueIds`) and action-required
- * notifications (`V1_ACTION_REQUIRED_INBOX_TYPES`) are excluded so an issue
- * holding something for the viewer never duplicates into `Working`.
+ * Issues listed in `Needs me` or `Updates` (`excludedIssueIds`) are left out, so
+ * no issue is listed twice.
  */
 export function buildV1WorkingEntries(input: {
   workingInboxItems: readonly InboxItem[];
@@ -400,22 +407,17 @@ export function buildV1WorkingEntries(input: {
     activityByIssueId,
     subscribedIssueIds,
     snoozedIssueIds,
-    excludedIssueIds,
+    excludedIssueIds = NO_ISSUE_IDS,
     includeSubscribedActive,
     scope = "mine",
   } = input;
 
   const mineEntries: V1InboxWorkingEntry[] = [];
   const seenIssueIds = new Set<string>();
-  const excluded = new Set(excludedIssueIds);
 
   for (const item of workingInboxItems) {
     if (!item.issue_id || seenIssueIds.has(item.issue_id)) continue;
-    if (excludedIssueIds === undefined && isV1ActionRequiredInboxItem(item)) {
-      excluded.add(item.issue_id);
-      continue;
-    }
-    if (excluded.has(item.issue_id)) continue;
+    if (excludedIssueIds.has(item.issue_id)) continue;
     seenIssueIds.add(item.issue_id);
     const activity = activityByIssueId.get(item.issue_id);
     const primaryTask = primaryTaskOf(activity);
@@ -442,7 +444,7 @@ export function buildV1WorkingEntries(input: {
   if (includeSubscribedActive && (scope === "workspace" || subscribedIssueIds.size > 0)) {
     for (const [issueId, activity] of activityByIssueId) {
       if (seenIssueIds.has(issueId)) continue;
-      if (excluded.has(issueId)) continue;
+      if (excludedIssueIds.has(issueId)) continue;
       if (snoozedIssueIds.has(issueId)) continue;
       const isSubscribed = subscribedIssueIds.has(issueId);
       if (!isSubscribed && scope !== "workspace") continue;
@@ -480,22 +482,21 @@ export function buildV1WorkingEntries(input: {
  * Only issues the user holds a live notification on or subscribes to: the rest
  * of the team's waits need nothing from them, so `inboxWorkingScope` does not
  * apply here. A running issue belongs to `Working`, one still holding something
- * for the user (`heldIssueIds`) to `Needs me`, and a snoozed one to the Snoozed
- * tab, so no issue is listed twice.
+ * for the user (`heldIssueIds`) to `Needs me` or `Updates`, and a snoozed one to
+ * the Snoozed tab, so no issue is listed twice.
  */
 export function buildV1WaitingEntries(input: {
   waitingByIssueId: ReadonlyMap<string, IssueWaitingSummaryRow>;
   inboxItems: readonly InboxItem[];
-  activeIssueIds: ReadonlySet<string>;
+  placement: Pick<V1InboxPlacement, "activeIssueIds" | "heldIssueIds">;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
-  heldIssueIds?: ReadonlySet<string>;
 }): V1InboxWaitingEntry[] {
-  const { waitingByIssueId, inboxItems, activeIssueIds, subscribedIssueIds, snoozedIssueIds, heldIssueIds } = input;
+  const { waitingByIssueId, inboxItems, placement, subscribedIssueIds, snoozedIssueIds } = input;
   const itemByIssueId = new Map(inboxItems.map((item) => [item.issue_id, item]));
   const entries: V1InboxWaitingEntry[] = [];
   for (const [issueId, wait] of waitingByIssueId) {
-    if (activeIssueIds.has(issueId) || heldIssueIds?.has(issueId)) continue;
+    if (placement.activeIssueIds.has(issueId) || placement.heldIssueIds.has(issueId)) continue;
     const item = itemByIssueId.get(issueId) ?? null;
     if (!item && (snoozedIssueIds.has(issueId) || !subscribedIssueIds.has(issueId))) continue;
     entries.push({ ...wait, item });
@@ -508,22 +509,18 @@ export function buildV1WaitingEntries(input: {
 }
 
 /**
- * Counts unread items in `Needs me`, so the Inbox badge reflects items awaiting
- * the user's attention. `inFlightIssueIds` are the issues that run or wait,
- * whose items are elsewhere unless `heldIssueIds` keeps them here.
+ * Counts the unread rows of `Needs me`, the number the Inbox badge shows, and of
+ * `Updates`, which only lights a dot.
  */
-export function countV1NeedsMeUnread(
+export function countV1InboxUnread(
   items: readonly InboxItem[],
-  inFlightIssueIds: ReadonlySet<string>,
-  heldIssueIds?: ReadonlySet<string>,
-): number {
-  let count = 0;
-  for (const item of items) {
-    if (item.read === true) continue;
-    if (isV1WorkingInboxItem(item, inFlightIssueIds, heldIssueIds)) continue;
-    count += 1;
-  }
-  return count;
+  placement: V1InboxPlacement,
+): { needsMe: number; updates: number } {
+  const { needsMe, updates } = partitionV1InboxItems(
+    items.filter((item) => item.read !== true),
+    placement,
+  );
+  return { needsMe: needsMe.length, updates: updates.length };
 }
 
 /**
@@ -534,35 +531,18 @@ export function countV1NeedsMeUnread(
  */
 export function countV1InboxWorking(input: {
   inboxItems: readonly InboxItem[];
-  activeIssueIds: ReadonlySet<string>;
+  placement: V1InboxPlacement;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
-  heldIssueIds?: ReadonlySet<string>;
   scope?: V1InboxWorkingScope;
 }): number {
-  const {
-    inboxItems,
-    activeIssueIds,
-    subscribedIssueIds,
-    snoozedIssueIds,
-    heldIssueIds,
-    scope = "mine",
-  } = input;
-  if (activeIssueIds.size === 0) return 0;
-  const heldInNeedsMe = new Set(heldIssueIds);
+  const { inboxItems, placement, subscribedIssueIds, snoozedIssueIds, scope = "mine" } = input;
   const working = new Set<string>();
   for (const item of inboxItems) {
-    if (!item.issue_id) continue;
-    if (heldIssueIds === undefined && (isV1ActionRequiredInboxItem(item) || isV1ResultInboxItem(item))) {
-      heldInNeedsMe.add(item.issue_id);
-    }
-    if (activeIssueIds.has(item.issue_id) && !heldInNeedsMe.has(item.issue_id)) {
-      working.add(item.issue_id);
-    }
+    if (item.issue_id && placeV1InboxItem(item, placement) === "working") working.add(item.issue_id);
   }
-  for (const issueId of activeIssueIds) {
-    if (heldInNeedsMe.has(issueId)) continue;
-    if (snoozedIssueIds.has(issueId)) continue;
+  for (const issueId of placement.activeIssueIds) {
+    if (placement.heldIssueIds.has(issueId) || snoozedIssueIds.has(issueId)) continue;
     if (scope === "workspace" || subscribedIssueIds.has(issueId)) working.add(issueId);
   }
   return working.size;

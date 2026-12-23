@@ -101,6 +101,7 @@ import {
   refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
+import { isWorkspaceMulticaV1Enabled, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
 import {
   notificationPreferenceOptions,
   notificationPreferenceKeys,
@@ -641,6 +642,17 @@ export async function resolveInboxSourceSlug(
   }
 }
 
+/** Whether the recipient sees the item's workspace in the Multica 1.0 layout. */
+async function showsV1Inbox(qc: QueryClient, item: InboxItem): Promise<boolean> {
+  if (useV1LayoutOverrideStore.getState().classicByUserId[item.recipient_id]) return false;
+  try {
+    const workspaces = await qc.ensureQueryData(workspaceListOptions());
+    return isWorkspaceMulticaV1Enabled(workspaces?.find((w) => w.id === item.workspace_id));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Handles an `inbox:new` event end-to-end: inbox cache invalidation, the
  * focus / mute checks, and the native OS banner. Exported so the handler
@@ -670,6 +682,10 @@ export async function handleInboxNew(
   // styling is enough — no need to interrupt with a banner. `desktopAPI`
   // is injected by the preload script; its absence (web app) skips silently.
   if (systemNotificationSuppressedByFocus()) return;
+  // "Approved, waiting for CI" is where the work stands, not its result. The
+  // Multica 1.0 Inbox keeps it on the Waiting tab; the banner comes with the
+  // result. The classic Inbox has no such tab, so it still announces it.
+  if (item.details?.request_waiting === "true" && (await showsV1Inbox(qc, item))) return;
   // Resolve the source workspace's slug once: it pins BOTH the mute check
   // and the deep link to the workspace the inbox item BELONGS to, never the
   // currently active one. Reading `getCurrentSlug()` here was the source of

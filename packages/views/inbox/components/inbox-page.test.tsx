@@ -2081,7 +2081,7 @@ describe("InboxPage", () => {
     }
   });
 
-  it("keeps an agent's result and an explicit mention in Needs me while another agent runs on the issue", () => {
+  it("lists a mention in Needs me and a finished result below it while other agents run, and counts only the mention", () => {
     reset();
     layout.width = DESKTOP;
     listData.active = [
@@ -2102,12 +2102,52 @@ describe("InboxPage", () => {
       );
 
       const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
-      expect(needsMePane.textContent).toContain("inbox-result");
-      expect(needsMePane.textContent).toContain("inbox-mention");
+      expect([...needsMePane.querySelectorAll('[data-testid="row"]')].map((row) => row.textContent)).toEqual([
+        "inbox-mention",
+        "inbox-result",
+      ]);
       expect(container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
-      expect(container.querySelector('[data-inbox-tab="inbox"]')?.textContent).toContain("2");
+      expect(container.querySelector('[data-inbox-tab="inbox"]')?.textContent).toContain("1");
     } finally {
       listData.tasks = [];
+    }
+  });
+
+  it("keeps a result where it was opened, and moves it to Working once the reader leaves", () => {
+    reset();
+    layout.width = DESKTOP;
+    const result = item({ id: "inbox-result", issue_id: "issue-result", type: "new_comment", actor_type: "agent", read: false });
+    const other = item({ id: "inbox-other", issue_id: "issue-other", type: "mentioned", actor_type: "member", read: true });
+    listData.active = [result, other];
+    listData.tasks = [
+      { id: "task-1", issue_id: "issue-result", agent_id: "agent-2", status: "running", issue_title: "Running on" } as AgentTask,
+    ];
+    const page = () => (
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>
+    );
+    const upper = () => document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent ?? "";
+    const working = () => document.querySelector('[data-slot="v1-inbox-working"]');
+
+    try {
+      searchParams = new URLSearchParams("issue=issue-result");
+      const view = render(page());
+      expect(markReadMutate).toHaveBeenCalledWith("inbox-result", expect.anything());
+
+      listData.active = [{ ...result, read: true }, other];
+      view.rerender(page());
+      expect(upper()).toContain("inbox-result");
+      expect(working()).toBeNull();
+
+      act(() => (screen.getByText("inbox-other") as HTMLElement).click());
+      expect(upper()).not.toContain("inbox-result");
+      expect(working()).not.toBeNull();
+    } finally {
+      listData.tasks = [];
+      searchParams = new URLSearchParams();
     }
   });
 
@@ -2482,7 +2522,7 @@ describe("InboxPage", () => {
       expect(tab("inbox")).not.toHaveTextContent("1");
     });
 
-    it("keeps an agent's result in Needs me while the issue waits, and lists the wait once it is archived", () => {
+    it("shows a finished result once while the issue waits, then lists the wait", () => {
       const result = item({ id: "n-result", issue_id: "iss-ci", type: "new_comment", actor_type: "agent", read: false });
       listData.subscribed = ["iss-ci"];
       listData.active = [result];
@@ -2490,22 +2530,40 @@ describe("InboxPage", () => {
       const view = render(page());
       const needsMe = () => document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent ?? "";
       expect(needsMe()).toContain("n-result");
-      expect(tab("inbox")).toHaveTextContent("1");
+      expect(tab("inbox")).not.toHaveTextContent("1");
       expect(tab("waiting")).not.toHaveTextContent("1");
 
-      // Reading it is not handling it.
+      // Read, elsewhere or here: there is nothing left to tell.
       listData.active = [{ ...result, read: true }];
-      view.rerender(page());
-      expect(needsMe()).toContain("n-result");
-      expect(tab("waiting")).not.toHaveTextContent("1");
-
-      listData.active = [];
-      listData.archived = [{ ...result, read: true, archived: true }];
       view.rerender(page());
       expect(needsMe()).not.toContain("n-result");
       expect(tab("waiting")).toHaveTextContent("1");
       act(openTab);
       expect(waitingRows()).toEqual([expect.stringContaining("Waiting iss-ci")]);
+    });
+
+    it("lists a report whose request still waits only there, however unread", () => {
+      listData.subscribed = ["iss-ci"];
+      listData.active = [
+        item({
+          id: "n-approved",
+          issue_id: "iss-ci",
+          type: "new_comment",
+          actor_type: "agent",
+          read: false,
+          details: { squad_result: "true", request_waiting: "true" },
+        }),
+      ];
+      listData.waiting = [waitOn("iss-ci")];
+      const view = render(page());
+      expect(document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent).not.toContain("n-approved");
+      expect(tab("inbox")).not.toHaveTextContent("1");
+      expect(tab("waiting")).toHaveTextContent("1");
+
+      // The wait ended without a run: the report is all there is to show.
+      listData.waiting = [];
+      view.rerender(page());
+      expect(document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent).toContain("n-approved");
     });
 
     it("keeps both counts the same on every tab and under a filter", () => {

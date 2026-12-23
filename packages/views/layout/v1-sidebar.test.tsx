@@ -1182,11 +1182,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   it("shows working inbox issue count beside the Needs me unread badge and hides it for guests", async () => {
     navState.inboxItems = [
       { id: "n-1", issue_id: "iss-running", read: false, archived: false },
-      { id: "n-2", issue_id: "iss-idle", read: false, archived: false },
-      { id: "n-3", issue_id: null, read: false, archived: false },
+      { id: "n-2", issue_id: "iss-idle", type: "mentioned", read: false, archived: false },
+      { id: "n-3", issue_id: null, type: "doc_mentioned", read: false, archived: false },
+      { id: "n-4", issue_id: "iss-news", type: "new_comment", read: false, archived: false },
     ];
     navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
-    navState.inboxUnread = 3;
+    navState.inboxUnread = 4;
 
     const { unmount } = renderV1Sidebar();
     await screen.findByText("JSquad");
@@ -1211,6 +1212,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
     const inboxLink = workingBadge?.closest("a");
     expect(inboxLink?.textContent).toContain("2");
+    // The number is only what needs the viewer; news waits for a quieter moment.
+    expect(document.querySelector('[data-slot="v1-inbox-updates-dot"]')).toBeNull();
 
     unmount();
     navState.isGuest = true;
@@ -1218,7 +1221,27 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
   });
 
-  it("aligns collapsed 52px rail Inbox dot to Needs me only and summarizes counts in its label", async () => {
+  it("shows a dot instead of a number when only updates are unread", async () => {
+    navState.inboxItems = [
+      { id: "n-1", issue_id: "iss-1", type: "new_comment", read: false, archived: false },
+      { id: "n-2", issue_id: "iss-2", type: "mentioned", read: true, archived: false },
+    ];
+    navState.inboxUnread = 1;
+
+    const expanded = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(document.querySelector('[data-slot="v1-inbox-unread-badge"]')).toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-updates-dot"]')?.getAttribute("aria-label")).toBe("Updates 1");
+    expanded.unmount();
+
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const railInbox = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"] a[href="/acme/inbox"]');
+    expect(railInbox?.getAttribute("aria-label")).toBe("Inbox · Updates 1");
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+  });
+
+  it("leaves running issues out of the collapsed 52px rail Inbox dot and summarizes counts in its label", async () => {
     // 1. Only a running issue has an unread notification -> Needs me=0, Working=1 -> no rail unread dot
     navState.inboxItems = [
       { id: "n-running", issue_id: "iss-running", read: false, archived: false },
@@ -1237,8 +1260,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     // 2. Both Needs me (2) and Working (1) -> lights brand dot and summarizes both
     navState.inboxItems = [
       { id: "n-running", issue_id: "iss-running", read: false, archived: false },
-      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
-      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", type: "mentioned", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", type: "mentioned", read: false, archived: false },
     ];
     navState.inboxUnread = 3;
 
@@ -1258,7 +1281,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await screen.findByText("Inbox");
     const rail3 = guestRail.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     const railInbox3 = rail3.querySelector('a[href="/acme/inbox"]');
-    expect(railInbox3?.getAttribute("aria-label")).toBe("Inbox · Needs me 3");
+    expect(railInbox3?.getAttribute("aria-label")).toBe("Inbox · Needs me 2 · Updates 1");
     expect(railInbox3?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
     guestRail.unmount();
   });
@@ -1266,8 +1289,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   it("hides expanded Inbox working badge and collapsed rail working summary when inboxWorkingShowInSidebar is false", async () => {
     navState.inboxItems = [
       { id: "n-running", issue_id: "iss-running", read: false, archived: false },
-      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
-      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", type: "mentioned", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", type: "mentioned", read: false, archived: false },
     ];
     navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
     navState.inboxUnread = 3;
