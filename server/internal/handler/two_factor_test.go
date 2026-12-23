@@ -40,7 +40,9 @@ func enableTwoFactor(t *testing.T) {
 	t.Cleanup(func() { testHandler.TwoFactorSecretBox = prev })
 }
 
-var twoFactorTables = []string{"user_two_factor", "user_totp", "user_recovery_code", "auth_login_challenge"}
+var twoFactorTables = []string{
+	"user_two_factor", "user_totp", "user_recovery_code", "auth_login_challenge", "user_passkey", "user_passkey_ceremony",
+}
 
 // newTwoFactorUser creates an account and arranges for every row two-step
 // verification stores for it to be removed after the test.
@@ -505,8 +507,10 @@ func TestTwoFactorWithoutSecretKey(t *testing.T) {
 	wantTwoFactorError(t, testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(newcomer, http.MethodPost, "/api/me/two-factor/totp/setup",
 		map[string]string{"email_code": "123456"})), http.StatusForbidden, twoFactorNotAvailableCode)
 
-	if status := twoFactorStatusOf(t, userID); status.Available || !status.Enabled {
-		t.Fatalf("status of an enrolled account without a key = %+v, want on and unavailable", status)
+	// An account that has it on keeps its settings, so a recovery code can
+	// still turn it off; only the authenticator app is reported as gone.
+	if status := twoFactorStatusOf(t, userID); !status.Available || !status.Enabled || status.TOTPAvailable || !status.TOTPEnabled {
+		t.Fatalf("status of an enrolled account without a key = %+v, want on with the authenticator app unavailable", status)
 	}
 	completeSignIn(t, startSignIn(t, email), twoFactorMethodTOTP, "123456").Want(http.StatusInternalServerError)
 	completeSignIn(t, startSignIn(t, email), twoFactorMethodRecoveryCode, recoveryCodes[0]).Want(http.StatusOK)
@@ -534,6 +538,12 @@ func TestTwoFactorSettingsRequireASession(t *testing.T) {
 		{"confirm", testHandler.ConfirmTOTPSetup, http.MethodPost, "/api/me/two-factor/totp/confirm", map[string]string{"code": "123456"}},
 		{"recovery-codes", testHandler.RegenerateRecoveryCodes, http.MethodPost, "/api/me/two-factor/recovery-codes", map[string]string{"method": "totp", "code": "123456"}},
 		{"disable", testHandler.DisableTwoFactor, http.MethodPost, "/api/me/two-factor/disable", map[string]string{"method": "totp", "code": "123456"}},
+		{"totp-remove", testHandler.RemoveTOTP, http.MethodPost, "/api/me/two-factor/totp/remove", map[string]string{"method": "totp", "code": "123456"}},
+		{"passkey-register-begin", testHandler.BeginPasskeyRegistration, http.MethodPost, "/api/me/two-factor/passkeys/register/begin", map[string]string{"email_code": "123456"}},
+		{"passkey-register-finish", testHandler.FinishPasskeyRegistration, http.MethodPost, "/api/me/two-factor/passkeys/register/finish", map[string]string{"ceremony": "x"}},
+		{"passkey-verify-begin", testHandler.BeginPasskeyVerification, http.MethodPost, "/api/me/two-factor/passkeys/verify/begin", nil},
+		{"passkey-rename", testHandler.RenamePasskey, http.MethodPatch, "/api/me/two-factor/passkeys/x", map[string]string{"name": "x"}},
+		{"passkey-remove", testHandler.RemovePasskey, http.MethodPost, "/api/me/two-factor/passkeys/x/remove", map[string]string{"method": "totp", "code": "123456"}},
 	} {
 		t.Run(call.name, func(t *testing.T) {
 			serve := middleware.Auth(testHandler.Queries, nil, nil)(call.h)

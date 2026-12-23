@@ -5,10 +5,19 @@
 SELECT * FROM user_two_factor
 WHERE user_id = $1;
 
--- name: CreateUserTwoFactor :exec
+-- name: CreateUserTwoFactor :execrows
+-- Turns two-step verification on. Changes nothing (0 rows) when it is already
+-- on, which is how the caller tells the first method from one added later.
 INSERT INTO user_two_factor (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
+
+-- name: LockUserTwoFactor :one
+-- Serializes changes to an account's methods, so two removals cannot each see
+-- the other's method as the one that remains.
+SELECT * FROM user_two_factor
+WHERE user_id = $1
+FOR UPDATE;
 
 -- name: DeleteUserTwoFactor :execrows
 DELETE FROM user_two_factor
@@ -47,8 +56,7 @@ WHERE user_id = $1;
 
 -- name: UpsertPendingUserTOTP :execrows
 -- Starts (or restarts) authenticator setup. Changes nothing (0 rows) when a
--- confirmed secret exists: that one is only removed by turning two-step
--- verification off.
+-- confirmed secret exists: that one has to be removed first.
 INSERT INTO user_totp (user_id, secret_sealed)
 VALUES (sqlc.arg(user_id), sqlc.arg(secret_sealed))
 ON CONFLICT (user_id) DO UPDATE
@@ -81,6 +89,12 @@ WHERE user_id = sqlc.arg(user_id)
 DELETE FROM user_totp
 WHERE user_id = $1;
 
+-- name: DeletePendingUserTOTP :exec
+-- Drops an authenticator setup that was started but not confirmed.
+DELETE FROM user_totp
+WHERE user_id = $1
+  AND confirmed_at IS NULL;
+
 -- name: CreateUserRecoveryCodes :exec
 INSERT INTO user_recovery_code (user_id, code_hash)
 SELECT sqlc.arg(user_id), unnest(sqlc.arg(code_hashes)::text[]);
@@ -110,6 +124,14 @@ VALUES (
     now() + make_interval(secs => sqlc.arg(ttl_seconds)::double precision)
 );
 
+-- name: GetLiveLoginChallenge :one
+-- Reads a pending sign-in without using up one of its attempts.
+SELECT * FROM auth_login_challenge
+WHERE token_hash = sqlc.arg(token_hash)
+  AND consumed_at IS NULL
+  AND expires_at > now()
+  AND attempts < sqlc.arg(max_attempts)::integer;
+
 -- name: ConsumeLoginChallengeAttempt :one
 -- Claims one attempt on a live pending sign-in before the second factor is
 -- checked, so concurrent requests cannot exceed the attempt ceiling.
@@ -135,4 +157,97 @@ WHERE expires_at < now() - interval '1 hour';
 
 -- name: DeleteLoginChallengesByUser :exec
 DELETE FROM auth_login_challenge
+WHERE user_id = $1;
+
+-- name: ListUserPasskeys :many
+-- The passkeys an account can use with this relying party, oldest first.
+SELECT * FROM user_passkey
+WHERE user_id = sqlc.arg(user_id)
+  AND rp_id = sqlc.arg(rp_id)
+ORDER BY created_at, id;
+
+-- name: CreateUserPasskey :one
+-- Returns no row when the credential is already registered, to this account
+-- or to another.
+INSERT INTO user_passkey (user_id, rp_id, credential_id, credential, name)
+VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(rp_id),
+    sqlc.arg(credential_id),
+    sqlc.arg(credential),
+    sqlc.arg(name)
+)
+ON CONFLICT (credential_id) DO NOTHING
+RETURNING *;
+
+-- name: RecordUserPasskeyUse :execrows
+-- Stores the credential record as it stands after an accepted assertion
+-- (signature counter, backup state).
+UPDATE user_passkey
+SET credential = sqlc.arg(credential),
+    last_used_at = now()
+WHERE id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id);
+
+-- name: RenameUserPasskey :one
+UPDATE user_passkey
+SET name = sqlc.arg(name)
+WHERE id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id)
+RETURNING *;
+
+-- name: DeleteUserPasskey :execrows
+DELETE FROM user_passkey
+WHERE id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id);
+
+-- name: DeleteUserPasskeys :exec
+DELETE FROM user_passkey
+WHERE user_id = $1;
+
+-- name: CreatePasskeyCeremony :one
+INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, session, expires_at)
+VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(purpose),
+    sqlc.narg(login_token_hash),
+    sqlc.arg(session),
+    now() + make_interval(secs => sqlc.arg(ttl_seconds)::double precision)
+)
+RETURNING id;
+
+-- name: TakePasskeyCeremony :one
+-- Single use: the request that deletes the row is the one that gets to answer
+-- its challenge. It has to name the account, the purpose and, for a sign-in,
+-- the pending sign-in the ceremony was started for.
+DELETE FROM user_passkey_ceremony
+WHERE id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id)
+  AND purpose = sqlc.arg(purpose)
+  AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash)
+  AND expires_at > now()
+RETURNING *;
+
+-- name: ReplacePasskeyCeremonies :exec
+-- Run before starting a ceremony: drops the one it replaces (same account,
+-- purpose and pending sign-in) and the account's expired ones.
+DELETE FROM user_passkey_ceremony
+WHERE user_id = sqlc.arg(user_id)
+  AND (
+    expires_at <= now()
+    OR (purpose = sqlc.arg(purpose)
+        AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash))
+  );
+
+-- name: DeletePasskeyCeremoniesByPurpose :exec
+DELETE FROM user_passkey_ceremony
+WHERE user_id = sqlc.arg(user_id)
+  AND purpose = sqlc.arg(purpose);
+
+-- name: DeleteExpiredPasskeyCeremonies :exec
+DELETE FROM user_passkey_ceremony
+WHERE expires_at < now() - interval '1 hour';
+
+-- name: DeletePasskeyCeremoniesByUser :exec
+DELETE FROM user_passkey_ceremony
 WHERE user_id = $1;

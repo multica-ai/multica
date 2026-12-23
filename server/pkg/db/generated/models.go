@@ -2501,6 +2501,27 @@ type UserComposioConnection struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 }
 
+type UserPasskey struct {
+	ID           pgtype.UUID        `json:"id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	RpID         string             `json:"rp_id"`
+	CredentialID []byte             `json:"credential_id"`
+	Credential   []byte             `json:"credential"`
+	Name         string             `json:"name"`
+	LastUsedAt   pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type UserPasskeyCeremony struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	Purpose        string             `json:"purpose"`
+	LoginTokenHash pgtype.Text        `json:"login_token_hash"`
+	Session        []byte             `json:"session"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
 type UserRecoveryCode struct {
 	ID        pgtype.UUID        `json:"id"`
 	UserID    pgtype.UUID        `json:"user_id"`

@@ -149,6 +149,84 @@ func (q *Queries) CreateLoginChallenge(ctx context.Context, arg CreateLoginChall
 	return err
 }
 
+const createPasskeyCeremony = `-- name: CreatePasskeyCeremony :one
+INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, session, expires_at)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    now() + make_interval(secs => $5::double precision)
+)
+RETURNING id
+`
+
+type CreatePasskeyCeremonyParams struct {
+	UserID         pgtype.UUID `json:"user_id"`
+	Purpose        string      `json:"purpose"`
+	LoginTokenHash pgtype.Text `json:"login_token_hash"`
+	Session        []byte      `json:"session"`
+	TtlSeconds     float64     `json:"ttl_seconds"`
+}
+
+func (q *Queries) CreatePasskeyCeremony(ctx context.Context, arg CreatePasskeyCeremonyParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, createPasskeyCeremony,
+		arg.UserID,
+		arg.Purpose,
+		arg.LoginTokenHash,
+		arg.Session,
+		arg.TtlSeconds,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createUserPasskey = `-- name: CreateUserPasskey :one
+INSERT INTO user_passkey (user_id, rp_id, credential_id, credential, name)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5
+)
+ON CONFLICT (credential_id) DO NOTHING
+RETURNING id, user_id, rp_id, credential_id, credential, name, last_used_at, created_at
+`
+
+type CreateUserPasskeyParams struct {
+	UserID       pgtype.UUID `json:"user_id"`
+	RpID         string      `json:"rp_id"`
+	CredentialID []byte      `json:"credential_id"`
+	Credential   []byte      `json:"credential"`
+	Name         string      `json:"name"`
+}
+
+// Returns no row when the credential is already registered, to this account
+// or to another.
+func (q *Queries) CreateUserPasskey(ctx context.Context, arg CreateUserPasskeyParams) (UserPasskey, error) {
+	row := q.db.QueryRow(ctx, createUserPasskey,
+		arg.UserID,
+		arg.RpID,
+		arg.CredentialID,
+		arg.Credential,
+		arg.Name,
+	)
+	var i UserPasskey
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.RpID,
+		&i.CredentialID,
+		&i.Credential,
+		&i.Name,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createUserRecoveryCodes = `-- name: CreateUserRecoveryCodes :exec
 INSERT INTO user_recovery_code (user_id, code_hash)
 SELECT $1, unnest($2::text[])
@@ -164,15 +242,20 @@ func (q *Queries) CreateUserRecoveryCodes(ctx context.Context, arg CreateUserRec
 	return err
 }
 
-const createUserTwoFactor = `-- name: CreateUserTwoFactor :exec
+const createUserTwoFactor = `-- name: CreateUserTwoFactor :execrows
 INSERT INTO user_two_factor (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING
 `
 
-func (q *Queries) CreateUserTwoFactor(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, createUserTwoFactor, userID)
-	return err
+// Turns two-step verification on. Changes nothing (0 rows) when it is already
+// on, which is how the caller tells the first method from one added later.
+func (q *Queries) CreateUserTwoFactor(ctx context.Context, userID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, createUserTwoFactor, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteExpiredLoginChallenges = `-- name: DeleteExpiredLoginChallenges :exec
@@ -185,6 +268,16 @@ func (q *Queries) DeleteExpiredLoginChallenges(ctx context.Context) error {
 	return err
 }
 
+const deleteExpiredPasskeyCeremonies = `-- name: DeleteExpiredPasskeyCeremonies :exec
+DELETE FROM user_passkey_ceremony
+WHERE expires_at < now() - interval '1 hour'
+`
+
+func (q *Queries) DeleteExpiredPasskeyCeremonies(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredPasskeyCeremonies)
+	return err
+}
+
 const deleteLoginChallengesByUser = `-- name: DeleteLoginChallengesByUser :exec
 DELETE FROM auth_login_challenge
 WHERE user_id = $1
@@ -192,6 +285,73 @@ WHERE user_id = $1
 
 func (q *Queries) DeleteLoginChallengesByUser(ctx context.Context, userID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteLoginChallengesByUser, userID)
+	return err
+}
+
+const deletePasskeyCeremoniesByPurpose = `-- name: DeletePasskeyCeremoniesByPurpose :exec
+DELETE FROM user_passkey_ceremony
+WHERE user_id = $1
+  AND purpose = $2
+`
+
+type DeletePasskeyCeremoniesByPurposeParams struct {
+	UserID  pgtype.UUID `json:"user_id"`
+	Purpose string      `json:"purpose"`
+}
+
+func (q *Queries) DeletePasskeyCeremoniesByPurpose(ctx context.Context, arg DeletePasskeyCeremoniesByPurposeParams) error {
+	_, err := q.db.Exec(ctx, deletePasskeyCeremoniesByPurpose, arg.UserID, arg.Purpose)
+	return err
+}
+
+const deletePasskeyCeremoniesByUser = `-- name: DeletePasskeyCeremoniesByUser :exec
+DELETE FROM user_passkey_ceremony
+WHERE user_id = $1
+`
+
+func (q *Queries) DeletePasskeyCeremoniesByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePasskeyCeremoniesByUser, userID)
+	return err
+}
+
+const deletePendingUserTOTP = `-- name: DeletePendingUserTOTP :exec
+DELETE FROM user_totp
+WHERE user_id = $1
+  AND confirmed_at IS NULL
+`
+
+// Drops an authenticator setup that was started but not confirmed.
+func (q *Queries) DeletePendingUserTOTP(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePendingUserTOTP, userID)
+	return err
+}
+
+const deleteUserPasskey = `-- name: DeleteUserPasskey :execrows
+DELETE FROM user_passkey
+WHERE id = $1
+  AND user_id = $2
+`
+
+type DeleteUserPasskeyParams struct {
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteUserPasskey(ctx context.Context, arg DeleteUserPasskeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserPasskey, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUserPasskeys = `-- name: DeleteUserPasskeys :exec
+DELETE FROM user_passkey
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteUserPasskeys(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserPasskeys, userID)
 	return err
 }
 
@@ -228,6 +388,35 @@ func (q *Queries) DeleteUserTwoFactor(ctx context.Context, userID pgtype.UUID) (
 	return result.RowsAffected(), nil
 }
 
+const getLiveLoginChallenge = `-- name: GetLiveLoginChallenge :one
+SELECT token_hash, user_id, first_factor, attempts, expires_at, consumed_at, created_at FROM auth_login_challenge
+WHERE token_hash = $1
+  AND consumed_at IS NULL
+  AND expires_at > now()
+  AND attempts < $2::integer
+`
+
+type GetLiveLoginChallengeParams struct {
+	TokenHash   string `json:"token_hash"`
+	MaxAttempts int32  `json:"max_attempts"`
+}
+
+// Reads a pending sign-in without using up one of its attempts.
+func (q *Queries) GetLiveLoginChallenge(ctx context.Context, arg GetLiveLoginChallengeParams) (AuthLoginChallenge, error) {
+	row := q.db.QueryRow(ctx, getLiveLoginChallenge, arg.TokenHash, arg.MaxAttempts)
+	var i AuthLoginChallenge
+	err := row.Scan(
+		&i.TokenHash,
+		&i.UserID,
+		&i.FirstFactor,
+		&i.Attempts,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getUserTOTP = `-- name: GetUserTOTP :one
 SELECT user_id, secret_sealed, confirmed_at, last_used_step, created_at FROM user_totp
 WHERE user_id = $1
@@ -256,6 +445,70 @@ WHERE user_id = $1
 // server/internal/handler/two_factor.go for the flows.
 func (q *Queries) GetUserTwoFactor(ctx context.Context, userID pgtype.UUID) (UserTwoFactor, error) {
 	row := q.db.QueryRow(ctx, getUserTwoFactor, userID)
+	var i UserTwoFactor
+	err := row.Scan(
+		&i.UserID,
+		&i.EnabledAt,
+		&i.ConsecutiveFailures,
+		&i.LockedUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listUserPasskeys = `-- name: ListUserPasskeys :many
+SELECT id, user_id, rp_id, credential_id, credential, name, last_used_at, created_at FROM user_passkey
+WHERE user_id = $1
+  AND rp_id = $2
+ORDER BY created_at, id
+`
+
+type ListUserPasskeysParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	RpID   string      `json:"rp_id"`
+}
+
+// The passkeys an account can use with this relying party, oldest first.
+func (q *Queries) ListUserPasskeys(ctx context.Context, arg ListUserPasskeysParams) ([]UserPasskey, error) {
+	rows, err := q.db.Query(ctx, listUserPasskeys, arg.UserID, arg.RpID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UserPasskey{}
+	for rows.Next() {
+		var i UserPasskey
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.RpID,
+			&i.CredentialID,
+			&i.Credential,
+			&i.Name,
+			&i.LastUsedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserTwoFactor = `-- name: LockUserTwoFactor :one
+SELECT user_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at FROM user_two_factor
+WHERE user_id = $1
+FOR UPDATE
+`
+
+// Serializes changes to an account's methods, so two removals cannot each see
+// the other's method as the one that remains.
+func (q *Queries) LockUserTwoFactor(ctx context.Context, userID pgtype.UUID) (UserTwoFactor, error) {
+	row := q.db.QueryRow(ctx, lockUserTwoFactor, userID)
 	var i UserTwoFactor
 	err := row.Scan(
 		&i.UserID,
@@ -299,6 +552,30 @@ func (q *Queries) RecordSecondFactorFailure(ctx context.Context, arg RecordSecon
 	return err
 }
 
+const recordUserPasskeyUse = `-- name: RecordUserPasskeyUse :execrows
+UPDATE user_passkey
+SET credential = $1,
+    last_used_at = now()
+WHERE id = $2
+  AND user_id = $3
+`
+
+type RecordUserPasskeyUseParams struct {
+	Credential []byte      `json:"credential"`
+	ID         pgtype.UUID `json:"id"`
+	UserID     pgtype.UUID `json:"user_id"`
+}
+
+// Stores the credential record as it stands after an accepted assertion
+// (signature counter, backup state).
+func (q *Queries) RecordUserPasskeyUse(ctx context.Context, arg RecordUserPasskeyUseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordUserPasskeyUse, arg.Credential, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const redeemUserRecoveryCode = `-- name: RedeemUserRecoveryCode :execrows
 UPDATE user_recovery_code
 SET used_at = now()
@@ -320,6 +597,59 @@ func (q *Queries) RedeemUserRecoveryCode(ctx context.Context, arg RedeemUserReco
 	return result.RowsAffected(), nil
 }
 
+const renameUserPasskey = `-- name: RenameUserPasskey :one
+UPDATE user_passkey
+SET name = $1
+WHERE id = $2
+  AND user_id = $3
+RETURNING id, user_id, rp_id, credential_id, credential, name, last_used_at, created_at
+`
+
+type RenameUserPasskeyParams struct {
+	Name   string      `json:"name"`
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) RenameUserPasskey(ctx context.Context, arg RenameUserPasskeyParams) (UserPasskey, error) {
+	row := q.db.QueryRow(ctx, renameUserPasskey, arg.Name, arg.ID, arg.UserID)
+	var i UserPasskey
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.RpID,
+		&i.CredentialID,
+		&i.Credential,
+		&i.Name,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const replacePasskeyCeremonies = `-- name: ReplacePasskeyCeremonies :exec
+DELETE FROM user_passkey_ceremony
+WHERE user_id = $1
+  AND (
+    expires_at <= now()
+    OR (purpose = $2
+        AND login_token_hash IS NOT DISTINCT FROM $3)
+  )
+`
+
+type ReplacePasskeyCeremoniesParams struct {
+	UserID         pgtype.UUID `json:"user_id"`
+	Purpose        string      `json:"purpose"`
+	LoginTokenHash pgtype.Text `json:"login_token_hash"`
+}
+
+// Run before starting a ceremony: drops the one it replaces (same account,
+// purpose and pending sign-in) and the account's expired ones.
+func (q *Queries) ReplacePasskeyCeremonies(ctx context.Context, arg ReplacePasskeyCeremoniesParams) error {
+	_, err := q.db.Exec(ctx, replacePasskeyCeremonies, arg.UserID, arg.Purpose, arg.LoginTokenHash)
+	return err
+}
+
 const resetSecondFactorFailures = `-- name: ResetSecondFactorFailures :exec
 UPDATE user_two_factor
 SET consecutive_failures = 0,
@@ -332,6 +662,46 @@ WHERE user_id = $1
 func (q *Queries) ResetSecondFactorFailures(ctx context.Context, userID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, resetSecondFactorFailures, userID)
 	return err
+}
+
+const takePasskeyCeremony = `-- name: TakePasskeyCeremony :one
+DELETE FROM user_passkey_ceremony
+WHERE id = $1
+  AND user_id = $2
+  AND purpose = $3
+  AND login_token_hash IS NOT DISTINCT FROM $4
+  AND expires_at > now()
+RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at
+`
+
+type TakePasskeyCeremonyParams struct {
+	ID             pgtype.UUID `json:"id"`
+	UserID         pgtype.UUID `json:"user_id"`
+	Purpose        string      `json:"purpose"`
+	LoginTokenHash pgtype.Text `json:"login_token_hash"`
+}
+
+// Single use: the request that deletes the row is the one that gets to answer
+// its challenge. It has to name the account, the purpose and, for a sign-in,
+// the pending sign-in the ceremony was started for.
+func (q *Queries) TakePasskeyCeremony(ctx context.Context, arg TakePasskeyCeremonyParams) (UserPasskeyCeremony, error) {
+	row := q.db.QueryRow(ctx, takePasskeyCeremony,
+		arg.ID,
+		arg.UserID,
+		arg.Purpose,
+		arg.LoginTokenHash,
+	)
+	var i UserPasskeyCeremony
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Purpose,
+		&i.LoginTokenHash,
+		&i.Session,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const upsertPendingUserTOTP = `-- name: UpsertPendingUserTOTP :execrows
@@ -350,8 +720,7 @@ type UpsertPendingUserTOTPParams struct {
 }
 
 // Starts (or restarts) authenticator setup. Changes nothing (0 rows) when a
-// confirmed secret exists: that one is only removed by turning two-step
-// verification off.
+// confirmed secret exists: that one has to be removed first.
 func (q *Queries) UpsertPendingUserTOTP(ctx context.Context, arg UpsertPendingUserTOTPParams) (int64, error) {
 	result, err := q.db.Exec(ctx, upsertPendingUserTOTP, arg.UserID, arg.SecretSealed)
 	if err != nil {

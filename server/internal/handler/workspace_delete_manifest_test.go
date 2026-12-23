@@ -192,6 +192,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"user_totp":                          workspaceDeleteKeep, // Account-scoped authenticator secret; account deletion removes it.
 	"user_recovery_code":                 workspaceDeleteKeep, // Account-scoped recovery codes; account deletion removes them.
 	"auth_login_challenge":               workspaceDeleteKeep, // Account-scoped pending sign-ins; account deletion removes them.
+	"user_passkey":                       workspaceDeleteKeep, // Account-scoped passkeys; account deletion removes them.
+	"user_passkey_ceremony":              workspaceDeleteKeep, // Account-scoped pending passkey ceremonies; account deletion removes them.
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

@@ -10,13 +10,20 @@ import (
 )
 
 // Remove deletes everything two-step verification stores for an account: its
-// authenticator secret, recovery codes, lockout state and sign-ins waiting
-// for a second factor. It reports whether two-step verification was on.
+// passkeys, authenticator secret, recovery codes, lockout state, and the
+// sign-ins and passkey ceremonies still waiting for an answer. It reports
+// whether two-step verification was on.
 //
 // Call it inside a transaction so the account is never left with a second
 // factor required and no way to pass it.
 func Remove(ctx context.Context, q *db.Queries, userID pgtype.UUID) (wasEnabled bool, err error) {
 	if err := q.DeleteLoginChallengesByUser(ctx, userID); err != nil {
+		return false, err
+	}
+	if err := q.DeletePasskeyCeremoniesByUser(ctx, userID); err != nil {
+		return false, err
+	}
+	if err := q.DeleteUserPasskeys(ctx, userID); err != nil {
 		return false, err
 	}
 	if err := q.DeleteUserRecoveryCodes(ctx, userID); err != nil {

@@ -21,6 +21,12 @@ const (
 	TwoFactorDisabled             TwoFactorEvent = "disabled"
 	TwoFactorRecoveryCodesRenewed TwoFactorEvent = "recovery_codes_renewed"
 	TwoFactorRecoveryCodeUsed     TwoFactorEvent = "recovery_code_used"
+	// The four below report a method added to, or removed from, an account
+	// that keeps two-step verification on.
+	TwoFactorPasskeyAdded         TwoFactorEvent = "passkey_added"
+	TwoFactorPasskeyRemoved       TwoFactorEvent = "passkey_removed"
+	TwoFactorAuthenticatorAdded   TwoFactorEvent = "authenticator_added"
+	TwoFactorAuthenticatorRemoved TwoFactorEvent = "authenticator_removed"
 )
 
 // TwoFactorCodeEmail is the input of SendTwoFactorSetupCode.
@@ -119,12 +125,12 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 		TwoFactorEnabled: {
 			subject: "Two-step verification is on for your Multica account",
 			title:   "Two-step verification is on",
-			body:    "Signing in to %s now asks for a code from your authenticator app after your email code or Google sign-in. Keep your recovery codes somewhere safe: they are how you get back in if you lose your authenticator.",
+			body:    "Signing in to %s now asks for a second step after your email code or Google sign-in: your passkey or a code from your authenticator app. Keep your recovery codes somewhere safe: they are how you get back in when you cannot do that step.",
 		},
 		TwoFactorDisabled: {
 			subject: "Two-step verification was turned off for your Multica account",
 			title:   "Two-step verification was turned off",
-			body:    "Signing in to %s no longer asks for a second step. Your authenticator and recovery codes for this account no longer work.",
+			body:    "Signing in to %s no longer asks for a second step. The passkeys, authenticator app and recovery codes for this account no longer work.",
 		},
 		TwoFactorRecoveryCodesRenewed: {
 			subject: "Your Multica recovery codes were replaced",
@@ -134,7 +140,27 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "A recovery code was used on your Multica account",
 			title:   "A recovery code was used",
-			body:    "A recovery code was used in place of an authenticator code for %s. Each recovery code works once.",
+			body:    "A recovery code was used as the second step for %s. Each recovery code works once.",
+		},
+		TwoFactorPasskeyAdded: {
+			subject: "A passkey was added to your Multica account",
+			title:   "A passkey was added",
+			body:    "A new passkey can now be used as the second step when signing in to %s.",
+		},
+		TwoFactorPasskeyRemoved: {
+			subject: "A passkey was removed from your Multica account",
+			title:   "A passkey was removed",
+			body:    "One of the passkeys for %s was removed. It can no longer be used to sign in.",
+		},
+		TwoFactorAuthenticatorAdded: {
+			subject: "An authenticator app was added to your Multica account",
+			title:   "An authenticator app was added",
+			body:    "Codes from an authenticator app can now be used as the second step when signing in to %s.",
+		},
+		TwoFactorAuthenticatorRemoved: {
+			subject: "The authenticator app was removed from your Multica account",
+			title:   "The authenticator app was removed",
+			body:    "Codes from the authenticator app for %s no longer work.",
 		},
 	},
 	codesLeft:      "You have %d recovery codes left.",
@@ -162,12 +188,12 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 		TwoFactorEnabled: {
 			subject: "你的 Multica 账号已开启两步验证",
 			title:   "两步验证已开启",
-			body:    "之后登录 %s 时，在邮箱验证码或 Google 登录之后，还需要输入身份验证器应用里的验证码。请妥善保存恢复码：无法使用身份验证器时，只有恢复码能让你重新登录。",
+			body:    "之后登录 %s 时，在邮箱验证码或 Google 登录之后，还需要完成第二步：使用通行密钥，或输入身份验证器应用里的验证码。请妥善保存恢复码：无法完成第二步时，只有恢复码能让你重新登录。",
 		},
 		TwoFactorDisabled: {
 			subject: "你的 Multica 账号已关闭两步验证",
 			title:   "两步验证已关闭",
-			body:    "之后登录 %s 不再需要第二步。这个账号的身份验证器和恢复码已失效。",
+			body:    "之后登录 %s 不再需要第二步。这个账号的通行密钥、身份验证器应用和恢复码已失效。",
 		},
 		TwoFactorRecoveryCodesRenewed: {
 			subject: "你的 Multica 恢复码已更换",
@@ -177,7 +203,27 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "你的 Multica 账号使用了一个恢复码",
 			title:   "有一个恢复码被使用",
-			body:    "%s 用恢复码代替了身份验证器验证码。每个恢复码只能使用一次。",
+			body:    "%s 在登录的第二步使用了一个恢复码。每个恢复码只能使用一次。",
+		},
+		TwoFactorPasskeyAdded: {
+			subject: "你的 Multica 账号添加了一个通行密钥",
+			title:   "已添加通行密钥",
+			body:    "登录 %s 时，现在可以用新的通行密钥完成第二步。",
+		},
+		TwoFactorPasskeyRemoved: {
+			subject: "你的 Multica 账号移除了一个通行密钥",
+			title:   "已移除通行密钥",
+			body:    "%s 的一个通行密钥已被移除，不能再用它登录。",
+		},
+		TwoFactorAuthenticatorAdded: {
+			subject: "你的 Multica 账号添加了身份验证器应用",
+			title:   "已添加身份验证器应用",
+			body:    "登录 %s 时，现在可以用身份验证器应用里的验证码完成第二步。",
+		},
+		TwoFactorAuthenticatorRemoved: {
+			subject: "你的 Multica 账号移除了身份验证器应用",
+			title:   "已移除身份验证器应用",
+			body:    "%s 的身份验证器应用验证码已失效。",
 		},
 	},
 	codesLeft:      "你还剩 %d 个恢复码。",
@@ -204,12 +250,12 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 		TwoFactorEnabled: {
 			subject: "你的 Multica 帳號已開啟兩步驟驗證",
 			title:   "兩步驟驗證已開啟",
-			body:    "之後登入 %s 時，在信箱驗證碼或 Google 登入之後，還需要輸入驗證器應用裡的驗證碼。請妥善保存復原碼：無法使用驗證器時，只有復原碼能讓你重新登入。",
+			body:    "之後登入 %s 時，在信箱驗證碼或 Google 登入之後，還需要完成第二步：使用通行密鑰，或輸入驗證器應用裡的驗證碼。請妥善保存復原碼：無法完成第二步時，只有復原碼能讓你重新登入。",
 		},
 		TwoFactorDisabled: {
 			subject: "你的 Multica 帳號已關閉兩步驟驗證",
 			title:   "兩步驟驗證已關閉",
-			body:    "之後登入 %s 不再需要第二步。這個帳號的驗證器和復原碼已失效。",
+			body:    "之後登入 %s 不再需要第二步。這個帳號的通行密鑰、驗證器應用和復原碼已失效。",
 		},
 		TwoFactorRecoveryCodesRenewed: {
 			subject: "你的 Multica 復原碼已更換",
@@ -219,7 +265,27 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "你的 Multica 帳號使用了一個復原碼",
 			title:   "有一個復原碼被使用",
-			body:    "%s 用復原碼代替了驗證器驗證碼。每個復原碼只能使用一次。",
+			body:    "%s 在登入的第二步使用了一個復原碼。每個復原碼只能使用一次。",
+		},
+		TwoFactorPasskeyAdded: {
+			subject: "你的 Multica 帳號新增了一個通行密鑰",
+			title:   "已新增通行密鑰",
+			body:    "登入 %s 時，現在可以用新的通行密鑰完成第二步。",
+		},
+		TwoFactorPasskeyRemoved: {
+			subject: "你的 Multica 帳號移除了一個通行密鑰",
+			title:   "已移除通行密鑰",
+			body:    "%s 的一個通行密鑰已被移除，不能再用它登入。",
+		},
+		TwoFactorAuthenticatorAdded: {
+			subject: "你的 Multica 帳號新增了驗證器應用",
+			title:   "已新增驗證器應用",
+			body:    "登入 %s 時，現在可以用驗證器應用裡的驗證碼完成第二步。",
+		},
+		TwoFactorAuthenticatorRemoved: {
+			subject: "你的 Multica 帳號移除了驗證器應用",
+			title:   "已移除驗證器應用",
+			body:    "%s 的驗證器應用驗證碼已失效。",
 		},
 	},
 	codesLeft:      "你還剩 %d 個復原碼。",

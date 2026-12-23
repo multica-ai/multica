@@ -26,19 +26,22 @@ import (
 // Two-step verification (MUL-11964).
 //
 // An account with two-step verification on needs a second factor after its
-// email code or Google sign-in: a code from an authenticator app (TOTP), or
-// one of its recovery codes. The flows are:
+// email code or Google sign-in: a passkey, a code from an authenticator app
+// (TOTP), or one of its recovery codes. Passkeys are in
+// two_factor_passkey.go. The flows are:
 //
 // Turning it on (a signed-in session only, never a token):
 //
 //  1. POST /api/me/two-factor/email-code — a code is emailed, under its own
 //     purpose. Asking for the email again stops a stolen session from binding
-//     someone else's authenticator to the account.
-//  2. POST /api/me/two-factor/totp/setup — the email code is redeemed and a
-//     new authenticator secret is returned. Nothing is on yet.
-//  3. POST /api/me/two-factor/totp/confirm — a code from the authenticator
-//     proves it holds the secret. Two-step verification turns on and the
-//     recovery codes are returned, once.
+//     someone else's authenticator or passkey to the account.
+//  2. The email code is redeemed to start setting up one method: an
+//     authenticator app (POST /api/me/two-factor/totp/setup) or a passkey
+//     (POST /api/me/two-factor/passkeys/register/begin). Nothing is on yet.
+//  3. The method proves itself: a code from the authenticator
+//     (POST .../totp/confirm) or the new passkey's signature
+//     (POST .../passkeys/register/finish). Two-step verification turns on
+//     and the recovery codes are returned, once.
 //
 // Signing in:
 //
@@ -53,11 +56,12 @@ import (
 // carries a subject, so a signed "pending" token could be mistaken for a
 // session by a replica that has not been upgraded.
 //
-// Changing it (new recovery codes, turning it off) takes a second factor in
-// the same request.
+// Changing it (another method, removing one, new recovery codes, turning it
+// off) takes a second factor in the same request.
 //
-// Every failed second factor counts toward one per-account lockout, whichever
-// method was tried and whichever flow it was tried in.
+// A wrong code counts toward one per-account lockout, whichever kind of code
+// it was and whichever flow it was tried in. A passkey cannot be guessed, so
+// it neither counts toward that lockout nor is held back by it.
 
 const (
 	twoFactorRequiredCode         = "two_factor_required"
@@ -68,7 +72,9 @@ const (
 	twoFactorAlreadyEnabledCode   = "two_factor_already_enabled"
 	twoFactorNotEnabledCode       = "two_factor_not_enabled"
 	twoFactorSetupExpiredCode     = "two_factor_setup_expired"
+	twoFactorLastMethodCode       = "two_factor_last_method"
 
+	twoFactorMethodPasskey      = "passkey"
 	twoFactorMethodTOTP         = "totp"
 	twoFactorMethodRecoveryCode = "recovery_code"
 
@@ -93,21 +99,40 @@ const (
 	// verification shows, so it says how to get in.
 	twoFactorRequiredMessage     = "This account uses two-step verification. Update Multica, or sign in from your browser."
 	twoFactorNotAvailableMessage = "two-step verification is not available on this server"
+	totpNotAvailableMessage      = "authenticator apps are not available on this server"
+	twoFactorLastMethodMessage   = "this is the only way left to pass the second step; turn two-step verification off instead"
 )
 
-var errTwoFactorSetupChanged = errors.New("authenticator setup changed")
+var (
+	errTwoFactorSetupChanged = errors.New("authenticator setup changed")
+	errTwoFactorLastMethod   = errors.New("last second-factor method")
+	errTwoFactorMethodGone   = errors.New("second-factor method not found")
+)
 
 type TwoFactorStatusResponse struct {
 	// Available is false when the server has two-step verification switched
-	// off or has no key to seal authenticator secrets with.
+	// off, or when the account has it off and the server can set up neither
+	// method.
 	Available              bool    `json:"available"`
 	Enabled                bool    `json:"enabled"`
 	EnabledAt              *string `json:"enabled_at"`
 	RecoveryCodesRemaining int64   `json:"recovery_codes_remaining"`
+	// TOTPAvailable is false when the server has no key to seal
+	// authenticator secrets with.
+	TOTPAvailable bool    `json:"totp_available"`
+	TOTPEnabled   bool    `json:"totp_enabled"`
+	TOTPEnabledAt *string `json:"totp_enabled_at"`
+	// PasskeysAvailable is false when the app is not served from an address
+	// passkeys work on.
+	PasskeysAvailable bool              `json:"passkeys_available"`
+	Passkeys          []PasskeyResponse `json:"passkeys"`
 }
 
-type TOTPSetupRequest struct {
+// MethodSetupRequest starts adding a method. While two-step verification is
+// off it carries the emailed code; once it is on, a second factor.
+type MethodSetupRequest struct {
 	EmailCode string `json:"email_code"`
+	SecondFactorRequest
 }
 
 type TOTPSetupResponse struct {
@@ -124,17 +149,31 @@ type RecoveryCodesResponse struct {
 	RecoveryCodes []string `json:"recovery_codes"`
 }
 
-// SecondFactorRequest carries a second factor: a code and which method it
-// belongs to.
+// SecondFactorRequest carries a second factor: a code and the kind of code it
+// is, or a passkey's answer (credential) to the challenge of a ceremony that
+// a "begin" request started.
 type SecondFactorRequest struct {
-	Method string `json:"method"`
-	Code   string `json:"code"`
+	Method     string          `json:"method"`
+	Code       string          `json:"code"`
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
+}
+
+// complete reports whether the request names a method and carries what that
+// method needs.
+func (p SecondFactorRequest) complete() bool {
+	switch p.Method {
+	case twoFactorMethodTOTP, twoFactorMethodRecoveryCode:
+		return strings.TrimSpace(p.Code) != ""
+	case twoFactorMethodPasskey:
+		return strings.TrimSpace(p.Ceremony) != "" && len(p.Credential) > 0
+	}
+	return false
 }
 
 type TwoFactorLoginRequest struct {
 	Challenge string `json:"challenge"`
-	Method    string `json:"method"`
-	Code      string `json:"code"`
+	SecondFactorRequest
 }
 
 // requireTwoFactorSession admits only a person signed in through a session.
@@ -153,25 +192,47 @@ func (h *Handler) twoFactorSwitchedOn(ctx context.Context) bool {
 	return featureflags.TwoFactorAuthEnabled(ctx, h.FeatureFlags)
 }
 
-// twoFactorAvailable reports whether two-step verification can be set up
-// here: switched on, and with a key to seal authenticator secrets.
-func (h *Handler) twoFactorAvailable(ctx context.Context) bool {
-	return h.twoFactorSwitchedOn(ctx) && h.TwoFactorSecretBox != nil
-}
-
-func (h *Handler) requireTwoFactorAvailable(w http.ResponseWriter, r *http.Request) bool {
-	if h.twoFactorAvailable(r.Context()) {
+// requireTwoFactorSwitchedOn refuses the request when the server has two-step
+// verification switched off.
+func (h *Handler) requireTwoFactorSwitchedOn(w http.ResponseWriter, r *http.Request) bool {
+	if h.twoFactorSwitchedOn(r.Context()) {
 		return true
 	}
 	writeFeatureDisabled(w, twoFactorNotAvailableCode, twoFactorNotAvailableMessage)
 	return false
 }
 
-func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoFactorStatusResponse, error) {
-	if !h.twoFactorSwitchedOn(ctx) {
-		return TwoFactorStatusResponse{}, nil
+// requireTOTPAvailable refuses the request unless authenticator apps can be
+// set up here: switched on, and with a key to seal their secrets.
+func (h *Handler) requireTOTPAvailable(w http.ResponseWriter, r *http.Request) bool {
+	if !h.requireTwoFactorSwitchedOn(w, r) {
+		return false
 	}
-	status := TwoFactorStatusResponse{Available: h.TwoFactorSecretBox != nil}
+	if h.TwoFactorSecretBox == nil {
+		writeFeatureDisabled(w, twoFactorNotAvailableCode, totpNotAvailableMessage)
+		return false
+	}
+	return true
+}
+
+// twoFactorOffStatus is the status of an account with two-step verification
+// off: only what the server offers.
+func (h *Handler) twoFactorOffStatus(ctx context.Context) TwoFactorStatusResponse {
+	status := TwoFactorStatusResponse{Passkeys: []PasskeyResponse{}}
+	if !h.twoFactorSwitchedOn(ctx) {
+		return status
+	}
+	status.TOTPAvailable = h.TwoFactorSecretBox != nil
+	status.PasskeysAvailable = h.Passkeys != nil
+	status.Available = status.TOTPAvailable || status.PasskeysAvailable
+	return status
+}
+
+func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoFactorStatusResponse, error) {
+	status := h.twoFactorOffStatus(ctx)
+	if !h.twoFactorSwitchedOn(ctx) {
+		return status, nil
+	}
 	row, err := h.Queries.GetUserTwoFactor(ctx, userID)
 	if isNotFound(err) {
 		return status, nil
@@ -183,10 +244,44 @@ func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoF
 	if err != nil {
 		return status, err
 	}
+	totp, err := h.confirmedTOTP(ctx, userID)
+	if err != nil {
+		return status, err
+	}
+	passkeys, err := h.listPasskeys(ctx, userID)
+	if err != nil {
+		return status, err
+	}
+	// An account that has it on always sees its settings, so it can turn it
+	// off with a recovery code on a server that can no longer set it up.
+	status.Available = true
 	status.Enabled = true
 	status.EnabledAt = timestampToPtr(row.EnabledAt)
 	status.RecoveryCodesRemaining = remaining
+	if totp != nil {
+		status.TOTPEnabled = true
+		status.TOTPEnabledAt = timestampToPtr(totp.ConfirmedAt)
+	}
+	for _, passkey := range passkeys {
+		status.Passkeys = append(status.Passkeys, passkeyToResponse(passkey.row))
+	}
 	return status, nil
+}
+
+// confirmedTOTP returns the account's authenticator app, or nil when it has
+// none or only a setup that was never confirmed.
+func (h *Handler) confirmedTOTP(ctx context.Context, userID pgtype.UUID) (*db.UserTotp, error) {
+	row, err := h.Queries.GetUserTOTP(ctx, userID)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !row.ConfirmedAt.Valid {
+		return nil, nil
+	}
+	return &row, nil
 }
 
 // GetTwoFactorStatus — GET /api/me/two-factor
@@ -232,7 +327,8 @@ func (h *Handler) SendTwoFactorEmailCode(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !h.requireTwoFactorAvailable(w, r) {
+	if !h.twoFactorOffStatus(r.Context()).Available {
+		writeFeatureDisabled(w, twoFactorNotAvailableCode, twoFactorNotAvailableMessage)
 		return
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
@@ -338,43 +434,64 @@ func (h *Handler) redeemTwoFactorEmailCode(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
+// authorizeMethodSetup decides who may start adding a method. While two-step
+// verification is off that is whoever can read the account's mailbox right
+// now, shown by the emailed code. Once it is on, it is whoever holds one of
+// the account's factors: the mailbox alone must not be enough to add one.
+func (h *Handler) authorizeMethodSetup(w http.ResponseWriter, r *http.Request, user db.User, req MethodSetupRequest) bool {
+	enabled, ok := h.twoFactorEnabled(w, r, user.ID)
+	if !ok {
+		return false
+	}
+	if enabled {
+		if !req.SecondFactorRequest.complete() {
+			writeError(w, http.StatusBadRequest, "a second factor is required")
+			return false
+		}
+		return h.checkSecondFactor(w, r, user, req.SecondFactorRequest)
+	}
+	emailCode := strings.TrimSpace(req.EmailCode)
+	if emailCode == "" {
+		writeError(w, http.StatusBadRequest, "email_code is required")
+		return false
+	}
+	return h.redeemTwoFactorEmailCode(w, r, normalizeEmail(user.Email), emailCode)
+}
+
 // StartTOTPSetup — POST /api/me/two-factor/totp/setup
 //
-// Redeems the emailed code and returns a new authenticator secret. The secret
-// is stored unconfirmed: two-step verification stays off until
-// ConfirmTOTPSetup sees a code generated from it.
+// Returns a new authenticator secret. The secret is stored unconfirmed: it
+// counts for nothing until ConfirmTOTPSetup sees a code generated from it.
 func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
 		return
 	}
-	if !h.requireTwoFactorAvailable(w, r) {
+	if !h.requireTOTPAvailable(w, r) {
 		return
 	}
-	var req TOTPSetupRequest
+	var req MethodSetupRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	emailCode := strings.TrimSpace(req.EmailCode)
-	if emailCode == "" {
-		writeError(w, http.StatusBadRequest, "email_code is required")
 		return
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
 	if !ok {
 		return
 	}
-	enabled, ok := h.twoFactorEnabled(w, r, user.ID)
-	if !ok {
+	// Checked before the code or factor is spent on a request that cannot
+	// succeed.
+	existing, err := h.confirmedTOTP(r.Context(), user.ID)
+	if err != nil {
+		slog.Warn("two-step verification lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to start setup")
 		return
 	}
-	if enabled {
-		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "two-step verification is already on")
+	if existing != nil {
+		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "an authenticator app is already set up")
 		return
 	}
-	email := normalizeEmail(user.Email)
-	if !h.redeemTwoFactorEmailCode(w, r, email, emailCode) {
+	if !h.authorizeMethodSetup(w, r, user, req) {
 		return
 	}
 
@@ -399,7 +516,7 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if stored == 0 {
 		// A confirmed secret appeared since the check above.
-		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "two-step verification is already on")
+		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "an authenticator app is already set up")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -413,14 +530,16 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 // ConfirmTOTPSetup — POST /api/me/two-factor/totp/confirm
 //
 // A code from the authenticator proves it holds the secret. One transaction
-// then confirms the secret, turns two-step verification on and stores a fresh
-// set of recovery codes, which are returned here and nowhere else.
+// then confirms the secret and, when this is the account's first method,
+// turns two-step verification on and stores a fresh set of recovery codes,
+// which are returned here and nowhere else. For a method added later the list
+// is empty.
 func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
 		return
 	}
-	if !h.requireTwoFactorAvailable(w, r) {
+	if !h.requireTOTPAvailable(w, r) {
 		return
 	}
 	var req TOTPConfirmRequest
@@ -444,7 +563,7 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err == nil && pending.ConfirmedAt.Valid {
-		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "two-step verification is already on")
+		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "an authenticator app is already set up")
 		return
 	}
 	if err != nil || time.Since(pending.CreatedAt.Time) > totpSetupTTL {
@@ -468,31 +587,35 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codes, err := auth.GenerateRecoveryCodes()
+	codes, err := h.confirmTOTP(r.Context(), user.ID, pending.SecretSealed, step)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to confirm setup")
-		return
-	}
-	if err := h.enableTwoFactor(r.Context(), user.ID, pending.SecretSealed, step, codes); err != nil {
 		if errors.Is(err, errTwoFactorSetupChanged) {
 			writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
 			return
 		}
-		slog.Warn("two-step verification: enable failed", append(logger.RequestAttrs(r), "error", err)...)
+		slog.Warn("two-step verification: confirm authenticator failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to confirm setup")
 		return
 	}
 
-	slog.Info("two-step verification enabled", append(logger.RequestAttrs(r), "user_id", userID)...)
-	h.notifyTwoFactor(user, service.TwoFactorEnabled, 0)
+	if len(codes) > 0 {
+		slog.Info("two-step verification enabled", append(logger.RequestAttrs(r), "user_id", userID, "method", twoFactorMethodTOTP)...)
+		h.notifyTwoFactor(user, service.TwoFactorEnabled, 0)
+	} else {
+		slog.Info("two-step verification authenticator added", append(logger.RequestAttrs(r), "user_id", userID)...)
+		h.notifyTwoFactor(user, service.TwoFactorAuthenticatorAdded, 0)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
 }
 
-func (h *Handler) enableTwoFactor(ctx context.Context, userID pgtype.UUID, sealed []byte, step int64, codes []string) error {
+// confirmTOTP confirms the authenticator setup and turns two-step
+// verification on when it was off. It returns the recovery codes of an
+// account that was just turned on, and an empty list otherwise.
+func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []byte, step int64) ([]string, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
@@ -501,18 +624,53 @@ func (h *Handler) enableTwoFactor(ctx context.Context, userID pgtype.UUID, seale
 		Step: step, UserID: userID, SecretSealed: sealed,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if confirmed == 0 {
-		return errTwoFactorSetupChanged
+		return nil, errTwoFactorSetupChanged
 	}
-	if err := qtx.CreateUserTwoFactor(ctx, userID); err != nil {
-		return err
+	codes, err := turnOnTwoFactor(ctx, qtx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// turnOnTwoFactor runs in the transaction that confirms a method. For an
+// account's first method it turns two-step verification on and returns its
+// new recovery codes; for a later one it changes nothing and returns an empty
+// list.
+//
+// Turning it on also drops every other setup still in progress. Those were
+// started with the emailed code alone, and from here on adding a method takes
+// a second factor.
+func turnOnTwoFactor(ctx context.Context, qtx *db.Queries, userID pgtype.UUID) ([]string, error) {
+	created, err := qtx.CreateUserTwoFactor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if created == 0 {
+		return []string{}, nil
+	}
+	if err := qtx.DeletePendingUserTOTP(ctx, userID); err != nil {
+		return nil, err
+	}
+	if err := qtx.DeletePasskeyCeremoniesByPurpose(ctx, db.DeletePasskeyCeremoniesByPurposeParams{
+		UserID: userID, Purpose: passkeyCeremonyRegister,
+	}); err != nil {
+		return nil, err
+	}
+	codes, err := auth.GenerateRecoveryCodes()
+	if err != nil {
+		return nil, err
 	}
 	if err := replaceRecoveryCodes(ctx, qtx, userID, codes); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit(ctx)
+	return codes, nil
 }
 
 func replaceRecoveryCodes(ctx context.Context, q *db.Queries, userID pgtype.UUID, codes []string) error {
@@ -531,6 +689,7 @@ type secondFactorOutcome int
 const (
 	secondFactorAccepted secondFactorOutcome = iota
 	secondFactorRejected
+	secondFactorPasskeyRejected
 	secondFactorLocked
 	secondFactorNotEnabled
 )
@@ -543,11 +702,14 @@ type secondFactorResult struct {
 	usedRecoveryCode bool
 }
 
-// verifySecondFactor checks one second factor for an account and keeps the
-// per-account lockout. A rejected attempt is counted; an accepted one clears
-// the count. During a lockout nothing is checked, so the lock cannot be used
-// to test codes.
-func (h *Handler) verifySecondFactor(ctx context.Context, userID pgtype.UUID, method, code string) (secondFactorResult, error) {
+// verifySecondFactor checks one second factor for an account. scope says
+// which passkey ceremony the request may answer.
+//
+// For a code it also keeps the per-account lockout: a rejected code is
+// counted, an accepted one clears the count, and during a lockout no code is
+// checked, so the lock cannot be used to test codes. A passkey stays outside
+// the lockout in both directions; see the file comment.
+func (h *Handler) verifySecondFactor(ctx context.Context, userID pgtype.UUID, proof SecondFactorRequest, scope passkeyCeremonyScope) (secondFactorResult, error) {
 	state, err := h.Queries.GetUserTwoFactor(ctx, userID)
 	if isNotFound(err) {
 		return secondFactorResult{outcome: secondFactorNotEnabled}, nil
@@ -555,12 +717,23 @@ func (h *Handler) verifySecondFactor(ctx context.Context, userID pgtype.UUID, me
 	if err != nil {
 		return secondFactorResult{}, err
 	}
+	if proof.Method == twoFactorMethodPasskey {
+		accepted, err := h.acceptPasskey(ctx, userID, scope, proof)
+		if err != nil {
+			return secondFactorResult{}, err
+		}
+		if !accepted {
+			return secondFactorResult{outcome: secondFactorPasskeyRejected}, nil
+		}
+		return secondFactorResult{outcome: secondFactorAccepted}, nil
+	}
 	if state.LockedUntil.Valid && state.LockedUntil.Time.After(time.Now()) {
 		return secondFactorResult{outcome: secondFactorLocked, retryAfter: time.Until(state.LockedUntil.Time)}, nil
 	}
 
+	code := strings.TrimSpace(proof.Code)
 	var accepted bool
-	switch method {
+	switch proof.Method {
 	case twoFactorMethodTOTP:
 		accepted, err = h.acceptTOTP(ctx, userID, code)
 	case twoFactorMethodRecoveryCode:
@@ -585,7 +758,7 @@ func (h *Handler) verifySecondFactor(ctx context.Context, userID pgtype.UUID, me
 	}
 	return secondFactorResult{
 		outcome:          secondFactorAccepted,
-		usedRecoveryCode: method == twoFactorMethodRecoveryCode,
+		usedRecoveryCode: proof.Method == twoFactorMethodRecoveryCode,
 	}, nil
 }
 
@@ -632,10 +805,6 @@ func (h *Handler) redeemRecoveryCode(ctx context.Context, userID pgtype.UUID, co
 	return redeemed == 1, nil
 }
 
-func validSecondFactorMethod(method string) bool {
-	return method == twoFactorMethodTOTP || method == twoFactorMethodRecoveryCode
-}
-
 func writeRetryAfter(w http.ResponseWriter, wait time.Duration) {
 	seconds := int(math.Ceil(wait.Seconds()))
 	if seconds < 1 {
@@ -652,6 +821,8 @@ func writeSecondFactorFailure(w http.ResponseWriter, result secondFactorResult) 
 		writeErrorCode(w, http.StatusTooManyRequests, twoFactorLockedCode, "too many failed attempts, please try again later")
 	case secondFactorNotEnabled:
 		writeErrorCode(w, http.StatusConflict, twoFactorNotEnabledCode, "two-step verification is not on")
+	case secondFactorPasskeyRejected:
+		writeErrorCode(w, http.StatusBadRequest, passkeyFailedCode, "the passkey could not be verified")
 	default:
 		writeErrorCode(w, http.StatusBadRequest, twoFactorInvalidCode, "invalid code")
 	}
@@ -659,14 +830,13 @@ func writeSecondFactorFailure(w http.ResponseWriter, result secondFactorResult) 
 
 // confirmSecondFactor reads a second factor from the request body and checks
 // it for the signed-in account. It is the gate in front of every change to
-// two-step verification.
+// two-step verification whose request carries nothing else.
 func (h *Handler) confirmSecondFactor(w http.ResponseWriter, r *http.Request) (db.User, bool) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
 		return db.User{}, false
 	}
-	if !h.twoFactorSwitchedOn(r.Context()) {
-		writeFeatureDisabled(w, twoFactorNotAvailableCode, twoFactorNotAvailableMessage)
+	if !h.requireTwoFactorSwitchedOn(w, r) {
 		return db.User{}, false
 	}
 	var req SecondFactorRequest
@@ -674,28 +844,38 @@ func (h *Handler) confirmSecondFactor(w http.ResponseWriter, r *http.Request) (d
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return db.User{}, false
 	}
-	code := strings.TrimSpace(req.Code)
-	if !validSecondFactorMethod(req.Method) || code == "" {
-		writeError(w, http.StatusBadRequest, "method and code are required")
+	if !req.complete() {
+		writeError(w, http.StatusBadRequest, "a second factor is required")
 		return db.User{}, false
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
 	if !ok {
 		return db.User{}, false
 	}
-	result, err := h.verifySecondFactor(r.Context(), user.ID, req.Method, code)
+	if !h.checkSecondFactor(w, r, user, req) {
+		return db.User{}, false
+	}
+	return user, true
+}
+
+// checkSecondFactor checks a second factor for a change the signed-in account
+// is making to its own two-step verification, and answers the request when
+// the factor is not accepted.
+//
+// A recovery code spent here gets no notice of its own: the change it
+// authorizes sends one.
+func (h *Handler) checkSecondFactor(w http.ResponseWriter, r *http.Request, user db.User, proof SecondFactorRequest) bool {
+	result, err := h.verifySecondFactor(r.Context(), user.ID, proof, passkeyCeremonyScope{purpose: passkeyCeremonyVerify})
 	if err != nil {
 		slog.Error("two-step verification: second factor check failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to verify code")
-		return db.User{}, false
+		writeError(w, http.StatusInternalServerError, "failed to verify the second factor")
+		return false
 	}
 	if result.outcome != secondFactorAccepted {
 		writeSecondFactorFailure(w, result)
-		return db.User{}, false
+		return false
 	}
-	// A recovery code spent here gets no notice of its own: the change it
-	// authorizes sends one, and that change replaces or removes the codes.
-	return user, true
+	return true
 }
 
 // RegenerateRecoveryCodes — POST /api/me/two-factor/recovery-codes
@@ -748,7 +928,143 @@ func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
 	status, err := h.twoFactorStatus(r.Context(), user.ID)
 	if err != nil {
 		// It is off; only the summary could not be read back.
-		status = TwoFactorStatusResponse{Available: h.TwoFactorSecretBox != nil}
+		status = h.twoFactorOffStatus(r.Context())
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+// RemoveTOTP — POST /api/me/two-factor/totp/remove
+//
+// Removes the authenticator app from an account that keeps a passkey. The
+// last method cannot be removed this way: that is turning two-step
+// verification off, which also clears the recovery codes.
+func (h *Handler) RemoveTOTP(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireTwoFactorSession(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireTwoFactorSwitchedOn(w, r) {
+		return
+	}
+	var req SecondFactorRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !req.complete() {
+		writeError(w, http.StatusBadRequest, "a second factor is required")
+		return
+	}
+	user, ok := h.loadLiveUser(w, r, userID)
+	if !ok {
+		return
+	}
+	// decide refuses a removal that cannot go ahead. It runs before the
+	// factor is spent, and again under the lock.
+	decide := func(methods accountMethods) error {
+		switch {
+		case !methods.totp:
+			return errTwoFactorMethodGone
+		case len(methods.passkeys) == 0:
+			return errTwoFactorLastMethod
+		}
+		return nil
+	}
+	current, err := h.accountMethods(r.Context(), h.Queries, user.ID)
+	if err == nil {
+		err = decide(current)
+	}
+	if !h.writeRemoveMethodError(w, r, err) {
+		return
+	}
+	if !h.checkSecondFactor(w, r, user, req) {
+		return
+	}
+
+	err = h.removeMethod(r.Context(), user.ID, func(qtx *db.Queries, methods accountMethods) error {
+		if err := decide(methods); err != nil {
+			return err
+		}
+		return qtx.DeleteUserTOTP(r.Context(), user.ID)
+	})
+	if !h.writeRemoveMethodError(w, r, err) {
+		return
+	}
+	slog.Info("two-step verification authenticator removed", append(logger.RequestAttrs(r), "user_id", userID)...)
+	h.notifyTwoFactor(user, service.TwoFactorAuthenticatorRemoved, 0)
+	h.writeTwoFactorStatus(w, r, user.ID)
+}
+
+// accountMethods is what an account can pass the second step with, apart
+// from recovery codes.
+type accountMethods struct {
+	totp     bool
+	passkeys []storedPasskey
+}
+
+// removeMethod runs remove with the account's methods as they stand under a
+// lock on its two-step verification row, so two removals cannot each count
+// the other's method as the one that stays.
+func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, remove func(qtx *db.Queries, methods accountMethods) error) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	if _, err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
+		if isNotFound(err) {
+			return errTwoFactorMethodGone
+		}
+		return err
+	}
+	methods, err := h.accountMethods(ctx, qtx, userID)
+	if err != nil {
+		return err
+	}
+	if err := remove(qtx, methods); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (h *Handler) accountMethods(ctx context.Context, q *db.Queries, userID pgtype.UUID) (accountMethods, error) {
+	var methods accountMethods
+	totp, err := q.GetUserTOTP(ctx, userID)
+	if err != nil && !isNotFound(err) {
+		return methods, err
+	}
+	methods.totp = err == nil && totp.ConfirmedAt.Valid
+	methods.passkeys, err = h.listPasskeysWith(ctx, q, userID)
+	return methods, err
+}
+
+// writeRemoveMethodError answers a failed removal and reports whether the
+// removal succeeded.
+func (h *Handler) writeRemoveMethodError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errTwoFactorLastMethod):
+		writeErrorCode(w, http.StatusConflict, twoFactorLastMethodCode, twoFactorLastMethodMessage)
+	case errors.Is(err, errTwoFactorMethodGone):
+		writeError(w, http.StatusNotFound, "not found")
+	default:
+		slog.Warn("two-step verification: remove method failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to remove")
+	}
+	return false
+}
+
+// writeTwoFactorStatus answers a change that already happened with the
+// account's status after it.
+func (h *Handler) writeTwoFactorStatus(w http.ResponseWriter, r *http.Request, userID pgtype.UUID) {
+	status, err := h.twoFactorStatus(r.Context(), userID)
+	if err != nil {
+		slog.Warn("two-step verification status failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to load two-step verification")
+		return
 	}
 	writeJSON(w, http.StatusOK, status)
 }
@@ -807,6 +1123,13 @@ func (h *Handler) requireSecondFactorForLogin(w http.ResponseWriter, r *http.Req
 		return false
 	}
 
+	methods, err := h.signInMethods(r.Context(), user.ID)
+	if err != nil {
+		slog.Warn("two-step verification lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to start two-step verification")
+		return true
+	}
+
 	raw := make([]byte, loginChallengeBytes)
 	if _, err := rand.Read(raw); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to start two-step verification")
@@ -835,10 +1158,31 @@ func (h *Handler) requireSecondFactorForLogin(w http.ResponseWriter, r *http.Req
 		"error":      twoFactorRequiredMessage,
 		"code":       twoFactorRequiredCode,
 		"challenge":  challenge,
-		"methods":    []string{twoFactorMethodTOTP, twoFactorMethodRecoveryCode},
+		"methods":    methods,
 		"expires_in": int(loginChallengeTTL / time.Second),
 	})
 	return true
+}
+
+// signInMethods lists what the account can pass the second step with, the
+// preferred method first. A recovery code always works.
+func (h *Handler) signInMethods(ctx context.Context, userID pgtype.UUID) ([]string, error) {
+	methods := make([]string, 0, 3)
+	passkeys, err := h.listPasskeys(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(passkeys) > 0 {
+		methods = append(methods, twoFactorMethodPasskey)
+	}
+	totp, err := h.confirmedTOTP(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if totp != nil {
+		methods = append(methods, twoFactorMethodTOTP)
+	}
+	return append(methods, twoFactorMethodRecoveryCode), nil
 }
 
 func writeLoginChallengeExpired(w http.ResponseWriter) {
@@ -856,9 +1200,8 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	challenge := strings.TrimSpace(req.Challenge)
-	code := strings.TrimSpace(req.Code)
-	if challenge == "" || code == "" || !validSecondFactorMethod(req.Method) {
-		writeError(w, http.StatusBadRequest, "challenge, method and code are required")
+	if challenge == "" || !req.SecondFactorRequest.complete() {
+		writeError(w, http.StatusBadRequest, "challenge and a second factor are required")
 		return
 	}
 	if !h.twoFactorSwitchedOn(r.Context()) {
@@ -900,7 +1243,8 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	result, err := h.verifySecondFactor(r.Context(), user.ID, req.Method, code)
+	result, err := h.verifySecondFactor(r.Context(), user.ID, req.SecondFactorRequest,
+		passkeyCeremonyScope{purpose: passkeyCeremonySignIn, loginTokenHash: tokenHash})
 	if err != nil {
 		slog.Error("two-step verification: second factor check failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to verify code")

@@ -5,7 +5,7 @@
 --
 -- The wider CHECK is added NOT VALID so no table scan runs under ACCESS
 -- EXCLUSIVE: every existing row already satisfies the narrower check it
--- replaces. 993 validates it in its own transaction.
+-- replaces. 995 validates it in its own transaction.
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '10s';
 

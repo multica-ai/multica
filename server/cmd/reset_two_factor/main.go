@@ -1,12 +1,12 @@
 // reset_two_factor turns two-step verification off for one account, for a
-// person who lost their authenticator and every recovery code.
+// person who lost their passkeys, their authenticator and every recovery code.
 //
 //	reset_two_factor --email person@example.com
 //
-// It removes the account's authenticator secret, recovery codes and lockout
-// state, so the next sign-in needs only the first factor and the person can
-// set two-step verification up again. It does not sign the account out
-// anywhere and sends no email. DATABASE_URL is required.
+// It removes the account's passkeys, authenticator secret, recovery codes and
+// lockout state, so the next sign-in needs only the first factor and the
+// person can set two-step verification up again. It does not sign the account
+// out anywhere and sends no email. DATABASE_URL is required.
 //
 // Only run it after confirming, outside Multica, that the request comes from
 // the account's owner: it removes the protection two-step verification adds.

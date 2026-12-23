@@ -42,6 +42,10 @@ func TestTwoFactorNoticeEmailsSayWhatHappened(t *testing.T) {
 		{TwoFactorDisabled, "Two-step verification was turned off for your Multica account", "no longer asks for a second step"},
 		{TwoFactorRecoveryCodesRenewed, "Your Multica recovery codes were replaced", "The previous codes no longer work."},
 		{TwoFactorRecoveryCodeUsed, "A recovery code was used on your Multica account", "You have 4 recovery codes left."},
+		{TwoFactorPasskeyAdded, "A passkey was added to your Multica account", "A new passkey can now be used as the second step"},
+		{TwoFactorPasskeyRemoved, "A passkey was removed from your Multica account", "It can no longer be used to sign in."},
+		{TwoFactorAuthenticatorAdded, "An authenticator app was added to your Multica account", "Codes from an authenticator app can now be used"},
+		{TwoFactorAuthenticatorRemoved, "The authenticator app was removed from your Multica account", "no longer work."},
 	} {
 		subject, body := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{
 			To: "alex@example.com", Event: tc.event, At: at, RecoveryCodesLeft: 4,
@@ -98,12 +102,19 @@ func TestTwoFactorEmailsFollowTheUsersLanguage(t *testing.T) {
 			t.Errorf("%q: subjects = %q / %q", tc.lang, codeSubject, enabledSubject)
 		}
 	}
-	// Every locale words every notice.
+	// Every locale words every notice, and no notice exists in one locale only.
+	events := []TwoFactorEvent{
+		TwoFactorEnabled, TwoFactorDisabled, TwoFactorRecoveryCodesRenewed, TwoFactorRecoveryCodeUsed,
+		TwoFactorPasskeyAdded, TwoFactorPasskeyRemoved, TwoFactorAuthenticatorAdded, TwoFactorAuthenticatorRemoved,
+	}
 	for _, c := range []twoFactorEmailCopy{twoFactorEmailEn, twoFactorEmailZhHans, twoFactorEmailZhHant} {
-		for _, event := range []TwoFactorEvent{TwoFactorEnabled, TwoFactorDisabled, TwoFactorRecoveryCodesRenewed, TwoFactorRecoveryCodeUsed} {
+		for _, event := range events {
 			if n := c.notices[event]; n.subject == "" || n.title == "" || !strings.Contains(n.body, "%s") {
 				t.Errorf("%s: notice %q is incomplete", c.lang, event)
 			}
+		}
+		if len(c.notices) != len(events) {
+			t.Errorf("%s: %d notices, want %d", c.lang, len(c.notices), len(events))
 		}
 	}
 }
