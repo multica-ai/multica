@@ -1,5 +1,5 @@
 -- Passkeys as a second factor (MUL-11964), next to the authenticator codes
--- and recovery codes of 991.
+-- and recovery codes of 993.
 --
 -- No foreign keys (repo rule): account deletion removes a user's rows in
 -- application code.
