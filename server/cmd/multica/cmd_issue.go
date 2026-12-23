@@ -2971,7 +2971,7 @@ func floatVal(m map[string]any, key string) float64 {
 	return 0
 }
 
-func issueTableTime(raw string) string {
+func tableTime(raw string) string {
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
 		return raw
@@ -3131,7 +3131,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 			runes := []rune(content)
 			content = string(runes[:77]) + "..."
 		}
-		created := issueTableTime(strVal(c, "created_at"))
+		created := tableTime(strVal(c, "created_at"))
 		parentID := strVal(c, "parent_id")
 		if parentID == "" {
 			parentID = "—"
@@ -3598,7 +3598,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 		headers := []string{"RUN", "ISSUE", "AGENT", "STATUS", "STARTED"}
 		rows := make([][]string, 0, len(runs))
 		for _, r := range runs {
-			started := issueTableTime(strVal(r, "started_at"))
+			started := tableTime(strVal(r, "started_at"))
 			rows = append(rows, []string{
 				displayID(strVal(r, "task_id"), fullID),
 				strVal(r, "issue_identifier"),
@@ -3614,8 +3614,8 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	headers := []string{"ID", "AGENT", "STATUS", "STARTED", "COMPLETED", "ERROR"}
 	rows := make([][]string, 0, len(runs))
 	for _, r := range runs {
-		started := issueTableTime(strVal(r, "started_at"))
-		completed := issueTableTime(strVal(r, "completed_at"))
+		started := tableTime(strVal(r, "started_at"))
+		completed := tableTime(strVal(r, "completed_at"))
 		errMsg := strVal(r, "error")
 		if utf8.RuneCountInString(errMsg) > 50 {
 			runes := []rune(errMsg)
@@ -3977,7 +3977,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	headers := []string{"USER", "REASON", "CREATED"}
 	rows := make([][]string, 0, len(subscribers))
 	for _, s := range subscribers {
-		created := issueTableTime(strVal(s, "created_at"))
+		created := tableTime(strVal(s, "created_at"))
 		rows = append(rows, []string{
 			actors.actor(strVal(s, "user_type"), strVal(s, "user_id")),
 			strVal(s, "reason"),

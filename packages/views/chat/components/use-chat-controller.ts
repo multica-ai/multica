@@ -28,10 +28,20 @@ import {
   useChatSessionMessages,
   type SendAcceptedContext,
 } from "./use-chat-conversation";
+import {
+  agentEntryKey,
+  resolveV1SidebarAgents,
+  useV1SidebarActions,
+  useV1SidebarPrefs,
+} from "@multica/core/navigation";
+import { useAppShell } from "../../layout/app-shell-context";
 import { createLogger } from "@multica/core/logger";
-import type { Agent, ChatPendingTask } from "@multica/core/types";
+import type { AgentPresenceDetail } from "@multica/core/agents";
+import type { Agent, ChatPendingTask, Squad } from "@multica/core/types";
 
 const uiLogger = createLogger("chat.ui");
+const EMPTY_SQUADS: Squad[] = [];
+const EMPTY_PRESENCE_MAP: ReadonlyMap<string, AgentPresenceDetail> = new Map();
 
 export { seedAcceptedPendingTask };
 
@@ -138,6 +148,10 @@ export function useChatWorkspaceController(opts?: {
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
   const setSelectedProjectId = useChatStore((s) => s.setSelectedProjectId);
   const user = useAuthStore((s) => s.user);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { enabled: v1Enabled });
+  const v1SidebarActions = useV1SidebarActions(wsId, { enabled: v1Enabled });
   const { data: agents = [], isSuccess: agentsLoaded } = useQuery(
     agentListOptions(wsId),
   );
@@ -260,9 +274,39 @@ export function useChatWorkspaceController(opts?: {
   }, [wsId, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession]);
 
   const onSendAccepted = useCallback(
-    ({ sessionId, sentFromSessionId, stillInSourceWorkspace, commitInput }: SendAcceptedContext) => {
-      if (sessionId !== sentFromSessionId) {
+    ({
+      sessionId,
+      sentFromSessionId,
+      agentId,
+      stillInSourceWorkspace,
+      commitInput,
+    }: SendAcceptedContext) => {
+      const isNewSession = sessionId !== sentFromSessionId;
+      if (isNewSession) {
         void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+      }
+      if (isNewSession && v1Enabled && memberRole !== "guest" && agentId) {
+        const targetAgent = agents.find((a) => a.id === agentId);
+        if (targetAgent && !targetAgent.archived_at) {
+          const cachedSquads =
+            qc.getQueryData<Squad[]>(["workspaces", wsId, "squads"]) ?? EMPTY_SQUADS;
+          const { visible } = resolveV1SidebarAgents({
+            agents,
+            squads: cachedSquads,
+            sessions,
+            byAgent: EMPTY_PRESENCE_MAP,
+            activeKey: null,
+            userId: user?.id,
+            prefs: v1SidebarPrefs,
+          });
+          const key = agentEntryKey(agentId);
+          if (!visible.some((entry) => entry.key === key)) {
+            v1SidebarActions.addAgent(
+              key,
+              visible.map((entry) => entry.key),
+            );
+          }
+        }
       }
       if (stillInSourceWorkspace) {
         const live = useChatStore.getState();
@@ -276,7 +320,18 @@ export function useChatWorkspaceController(opts?: {
         commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
       }
     },
-    [qc, setActiveSession, wsId],
+    [
+      agents,
+      memberRole,
+      qc,
+      sessions,
+      setActiveSession,
+      user?.id,
+      v1Enabled,
+      v1SidebarActions,
+      v1SidebarPrefs,
+      wsId,
+    ],
   );
 
   const isStillActiveForRead = useCallback(

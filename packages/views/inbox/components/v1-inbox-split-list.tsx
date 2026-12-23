@@ -293,7 +293,7 @@ function V1CompactWorkingRow({
                 ? "font-medium text-foreground"
                 : isQueued
                   ? "text-muted-foreground"
-                  : "text-foreground/85",
+                  : "text-foreground",
             )}
           >
             {title}
@@ -828,7 +828,7 @@ export function V1InboxSplitList({
                   {effectiveScope === "workspace" && (
                     <span
                       data-slot="v1-inbox-working-scope-badge"
-                      className="rounded bg-muted px-1.5 py-[1px] text-[10px] font-medium text-muted-foreground"
+                      className="rounded-sm bg-muted px-1.5 py-[1px] text-[10px] font-medium text-muted-foreground"
                     >
                       {t(($) => $.list.working_scope_all_badge)}
                     </span>

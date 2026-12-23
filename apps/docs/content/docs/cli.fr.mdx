@@ -523,6 +523,8 @@ Les fichiers de configuration du CLI contiennent des jetons qui permettent d'acc
 
 Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelles, regroupées comme le CLI lui-même les regroupe. Toutes les commandes acceptent les options globales `--server-url`, `--workspace-id`, `--profile` et `--debug`. `--output` est déclarée commande par commande, et le format par défaut varie : les commandes `list` affichent par défaut un tableau, tandis que les commandes `get` et `create` renvoient le plus souvent du JSON. Les options complètes sont définies par `multica <command> --help`.
 
+En cas d’erreur HTTP 401, 403 ou 5xx de l’API, partagez uniquement le diagnostic en fin de message, par exemple `(HTTP 401, request_id=…)`, s’il est présent. Un proxy peut modifier l’identifiant généré par le CLI. Les journaux du serveur peuvent donc afficher un autre identifiant. Évitez de publier la sortie de `--debug`, qui peut contenir des chemins d’URL et des corps de réponse.
+
 ### Pièces jointes de tâche
 
 Pour `issue create`, `issue update` et `issue comment add`, chaque `--attachment` prend un chemin de fichier littéral, y compris les virgules ou guillemets doubles présents dans le nom du fichier. Répétez l'option pour plusieurs fichiers : `--attachment 'report,final.csv' --attachment notes.txt`. Omettre l'option n'attache aucun fichier ; un chemin explicitement vide renvoie une erreur. Tous les chemins locaux sont vérifiés avant tout téléversement.

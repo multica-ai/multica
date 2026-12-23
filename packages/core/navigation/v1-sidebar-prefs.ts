@@ -8,11 +8,11 @@ import {
 } from "../issue-views/preferences";
 import {
   DEFAULT_V1_SIDEBAR_PREFS,
+  computeAddAgent,
   computeAddProject,
-  computeDismissAgent,
-  computePinAgent,
+  computeRemoveAgent,
   computeRemoveProject,
-  computeReorderPinnedAgents,
+  computeReorderAgents,
   computeReorderProjects,
   computeReorderSections,
   computeResetSidebarLayout,
@@ -41,9 +41,12 @@ export const V1_SIDEBAR_PREFS_SCOPE = { scope_type: "v1_sidebar" } as const;
  */
 export function useV1SidebarPrefs(
   wsId: string,
+  options?: { enabled?: boolean },
 ): V1WorkspaceSidebarPrefs & { loaded: boolean; loading: boolean } {
+  const enabled = (options?.enabled ?? true) && !!wsId;
   const { data, isSuccess, isLoading } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
     retry: false,
   });
   const saved = data?.updated_at ? data.prefs : null;
@@ -59,9 +62,14 @@ export function useV1SidebarPrefs(
  * `useUpdateIssueViewPreference` (optimistic React Query patch + rollback on
  * failure + real-time WebSocket sync via `issue_view_preference:changed`).
  */
-export function useV1SidebarActions(wsId: string) {
+export function useV1SidebarActions(
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  const enabled = (options?.enabled ?? true) && !!wsId;
   const { data, isSuccess: loaded, dataUpdatedAt } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
     retry: false,
   });
   const saved = data?.updated_at ? data.prefs : null;
@@ -100,12 +108,12 @@ export function useV1SidebarActions(wsId: string) {
 
   return useMemo(
     () => ({
-      setAgentPinned: (key: V1AgentEntryKey, pinned: boolean) =>
-        commit((prev) => computePinAgent(prev, key, pinned)),
-      reorderPinnedAgents: (orderedKeys: V1AgentEntryKey[]) =>
-        commit((prev) => computeReorderPinnedAgents(prev, orderedKeys)),
-      dismissAgent: (key: V1AgentEntryKey, dismissedAt = Date.now()) =>
-        commit((prev) => computeDismissAgent(prev, key, dismissedAt)),
+      addAgent: (key: V1AgentEntryKey, visibleKeys?: readonly V1AgentEntryKey[]) =>
+        commit((prev) => computeAddAgent(prev, key, visibleKeys)),
+      removeAgent: (key: V1AgentEntryKey, removedAt = Date.now()) =>
+        commit((prev) => computeRemoveAgent(prev, key, removedAt)),
+      reorderAgents: (orderedKeys: V1AgentEntryKey[]) =>
+        commit((prev) => computeReorderAgents(prev, orderedKeys)),
       addProject: (projectId: string) =>
         commit((prev) => computeAddProject(prev, projectId)),
       removeProject: (projectId: string) =>

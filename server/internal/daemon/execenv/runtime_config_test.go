@@ -845,6 +845,29 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 	}
 }
 
+// A resumed session keeps the briefs of earlier runs, so every kind of brief
+// says once, ahead of any per-run list, that only the latest copy counts.
+func TestBriefSupersedesEarlierCopies(t *testing.T) {
+	t.Parallel()
+	const rule = "Follow only the latest copy"
+	for name, ctx := range map[string]TaskContextForEnv{
+		"issue":        {IssueID: "11111111-2222-3333-4444-555555555555"},
+		"chat":         {ChatSessionID: "chat-1"},
+		"autopilot":    {AutopilotRunID: "run-1"},
+		"quick-create": {QuickCreatePrompt: "file a bug"},
+	} {
+		ctx.AgentName = "Lead"
+		ctx.AgentInstructions = "## Squad Roster"
+		out := buildMetaSkillContent("claude", ctx)
+		if strings.Count(out, rule) != 1 || strings.Index(out, rule) > strings.Index(out, "\n## ") {
+			t.Errorf("%s: want %q once, before the first section", name, rule)
+		}
+		if !strings.Contains(out, "What earlier runs did still stands") {
+			t.Errorf("%s: brief must keep earlier runs' work valid", name)
+		}
+	}
+}
+
 func TestWorkspaceContextHeadingSkippedWhenEmpty(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

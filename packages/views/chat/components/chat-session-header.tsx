@@ -32,6 +32,7 @@ import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -165,6 +166,12 @@ export function ChatSessionHeader({
           <Settings2 className="h-4 w-4" />
           {t(($) => $.header.agent_settings)}
         </DropdownMenuItem>
+      )}
+      {agent && !session.is_project_main && (
+        <V1AgentSidebarMenuItem
+          entry={{ kind: "agent", agent }}
+          iconClassName="h-4 w-4"
+        />
       )}
       <DropdownMenuSeparator />
       {isArchived ? (
