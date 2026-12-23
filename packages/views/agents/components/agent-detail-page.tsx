@@ -81,6 +81,7 @@ import {
   ObjectIdentity,
   ObjectPage,
 } from "../../layout/object-page";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { usePaidFeatureErrorMessage } from "../../billing";
@@ -539,6 +540,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             {t(($) => $.detail.settings)}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          <V1AgentSidebarMenuItem entry={{ kind: "agent", agent }} />
           <DropdownMenuItem
             onClick={() =>
               handleCopy(

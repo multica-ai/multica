@@ -270,7 +270,9 @@
     "toast_deleted": "已删除运行时",
     "toast_delete_failed": "删除运行时失败",
     "running_chip_other": "· {{count}} 个进行中",
-    "queued_chip_other": "· {{count}} 个排队中"
+    "queued_chip_other": "· {{count}} 个排队中",
+    "registration_error_title": "自定义运行时注册失败",
+    "registration_error_hint": "请确认该命令已安装，并且在这台机器的守护进程使用的 PATH 中，然后重启守护进程。如果命令本身填写有误，工作区管理员可以在自定义运行时中修改。"
   },
   "detail_page": {
     "not_found_title": "未找到运行时",

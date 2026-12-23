@@ -53,7 +53,7 @@ import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import type { Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { IssueDetail } from "../../issues/components/issue-detail";
-import { IssueFilterMenu } from "../../issues/components/issues-header";
+import { IssueDisplayControls, IssueFilterMenu } from "../../issues/components/issues-header";
 import {
   IssueSurface,
   IssueSurfaceWithStore,
@@ -77,10 +77,13 @@ import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
+  readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   readSavedWorkbenchTab,
+  saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
+  type WorkbenchIssueDisplayPrefs,
   type WorkbenchRightTab,
 } from "./workbench-storage";
 
@@ -90,10 +93,14 @@ const WORKBENCH_HIDDEN_FILTER_FIELDS: readonly NegatableFilterDimension[] = ["pr
 const WORKBENCH_ISSUE_BASELINE = baselineFromQuery({});
 const FULL_PROJECT_MODES = ["list", "board", "table", "swimlane", "gantt"] as const;
 
-function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
+function createWorkbenchIssueStore(
+  collapsedTerminalStatuses: string[],
+  savedDisplay: Partial<WorkbenchIssueDisplayPrefs> = {},
+) {
   return createScopedIssueViewStore({
     viewMode: "list",
     grouping: "status",
+    listGrouping: "status",
     statusFilters: [],
     priorityFilters: [],
     assigneeFilters: [],
@@ -113,6 +120,7 @@ function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
     showSubIssues: true,
     hiddenStatuses: [],
     listCollapsedStatuses: collapsedTerminalStatuses,
+    ...savedDisplay,
   });
 }
 
@@ -239,6 +247,14 @@ function WorkbenchIssuesToolbar({
           </button>
         }
       />
+
+      <IssueDisplayControls
+        scopedIssues={context.issues}
+        hideViewToggle
+        hideFilter
+        hideCardProperties
+        iconOnly
+      />
     </div>
   );
 }
@@ -297,17 +313,40 @@ export function ProjectWorkbench({
   );
   const fullScopeKey = useMemo(() => issueScopeKey(issueScope), [issueScope]);
 
-  // Per-project isolated compact list store: strictly List mode, Done & Cancelled start collapsed.
+  // Per-project isolated compact list store: strictly List mode, Done & Cancelled start collapsed,
+  // while display preferences (including No grouping) persist per project.
   const workbenchIssueStore = useMemo(() => {
     const terminalStatuses = statusCatalog.statuses
       .filter((entry) => entry.category === "done" || entry.category === "closed")
       .map((entry) => entry.key);
     return createWorkbenchIssueStore(
       terminalStatuses.length > 0 ? terminalStatuses : ["done", "cancelled"],
+      readSavedWorkbenchDisplay(project.id),
     );
     // Recreate only when switching projects (not on every catalog refresh).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
+
+  useEffect(() => {
+    return workbenchIssueStore.subscribe((state, prev) => {
+      if (
+        state.listGrouping === prev.listGrouping &&
+        state.sortBy === prev.sortBy &&
+        state.sortDirection === prev.sortDirection &&
+        state.showSubIssues === prev.showSubIssues &&
+        state.hiddenStatuses === prev.hiddenStatuses
+      ) {
+        return;
+      }
+      saveWorkbenchDisplay(project.id, {
+        listGrouping: state.listGrouping,
+        sortBy: state.sortBy,
+        sortDirection: state.sortDirection,
+        showSubIssues: state.showSubIssues,
+        hiddenStatuses: state.hiddenStatuses,
+      });
+    });
+  }, [project.id, workbenchIssueStore]);
 
   const handleSelectTab = useCallback(
     (tab: WorkbenchRightTab) => {
@@ -330,10 +369,16 @@ export function ProjectWorkbench({
       getIssueSurfaceViewStateRegistrySnapshot()[fullScopeKey],
     );
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
-    const filters = extractFilterSnapshot(workbenchIssueStore.getState());
+    const wbState = workbenchIssueStore.getState();
+    const filters = extractFilterSnapshot(wbState);
     fullStore.setState(
-      hasPersistedSurface ? filters : { ...filters, viewMode: "list" },
+      hasPersistedSurface
+        ? filters
+        : { ...filters, viewMode: "list" },
     );
+    if (fullStore.getState().viewMode === "list") {
+      fullStore.getState().setListGrouping(wbState.listGrouping);
+    }
     const root = frame.current;
     const pane = rightRef.current;
     if (root && pane && root.clientWidth) {
@@ -349,12 +394,16 @@ export function ProjectWorkbench({
 
   const handleRestoreSplit = useCallback(() => {
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
-    setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(frame.current) : null);
+    const fullState = fullStore.getState();
+    setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
     // When adopting a legacy project from a non-list view, clicking "Open project chat"
     // on a compact/mobile viewport should land directly on Chat rather than Issues.
     setNarrowRight(!openChatHint);
     setOpenChatHint(false);
-    workbenchIssueStore.setState(extractFilterSnapshot(fullStore.getState()));
+    workbenchIssueStore.setState(extractFilterSnapshot(fullState));
+    if (fullState.viewMode === "list") {
+      workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
+    }
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
     setRightPanelOpen(true);

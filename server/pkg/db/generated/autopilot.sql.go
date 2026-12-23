@@ -1640,7 +1640,9 @@ func (q *Queries) ListAutopilotRunGCStatuses(ctx context.Context, arg ListAutopi
 }
 
 const listAutopilotRuns = `-- name: ListAutopilotRuns :many
-SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key FROM autopilot_run
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, reason_code, result, created_at
+FROM autopilot_run
 WHERE autopilot_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -1652,15 +1654,33 @@ type ListAutopilotRunsParams struct {
 	Offset      int32       `json:"offset"`
 }
 
-func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsParams) ([]AutopilotRun, error) {
+type ListAutopilotRunsRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	AutopilotID   pgtype.UUID        `json:"autopilot_id"`
+	TriggerID     pgtype.UUID        `json:"trigger_id"`
+	Source        string             `json:"source"`
+	Status        string             `json:"status"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	TriggeredAt   pgtype.Timestamptz `json:"triggered_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	ReasonCode    pgtype.Text        `json:"reason_code"`
+	Result        []byte             `json:"result"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+// The list shows the result but never the webhook body (up to 256 KiB
+// per run). GetAutopilotRun fetches trigger_payload for the detail view.
+func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsParams) ([]ListAutopilotRunsRow, error) {
 	rows, err := q.db.Query(ctx, listAutopilotRuns, arg.AutopilotID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AutopilotRun{}
+	items := []ListAutopilotRunsRow{}
 	for rows.Next() {
-		var i AutopilotRun
+		var i ListAutopilotRunsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.AutopilotID,
@@ -1672,15 +1692,9 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 			&i.TriggeredAt,
 			&i.CompletedAt,
 			&i.FailureReason,
-			&i.TriggerPayload,
+			&i.ReasonCode,
 			&i.Result,
 			&i.CreatedAt,
-			&i.SquadID,
-			&i.PlannedAt,
-			&i.WebhookDeliveryID,
-			&i.QuotaReservationID,
-			&i.ReasonCode,
-			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}

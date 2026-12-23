@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -9,8 +9,16 @@ import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
-import { issueTimelineOptions } from "@multica/core/issues/queries";
-import { useAnswerCommentQuestion, useDismissCommentQuestion } from "@multica/core/issues/mutations";
+import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
+import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
+import {
+  QUESTION_OTHER_OPTION,
+  questionDraftKey,
+  sanitizeQuestionDraft,
+  useQuestionDraftStore,
+  type QuestionCardDraft,
+  type QuestionItemDraft,
+} from "@multica/core/issues/stores/question-draft-store";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
@@ -28,12 +36,7 @@ import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-questio
 // `content` stays a Markdown copy for every client that does not draw the
 // card.
 
-const OTHER = "__other__";
-
-interface Draft {
-  selected: string[];
-  other: string;
-}
+const OTHER = QUESTION_OTHER_OPTION;
 
 /** The question a comment carries, or null for a plain or deleted comment. */
 export function commentQuestion(entry: TimelineEntry): AgentQuestion | null {
@@ -46,12 +49,12 @@ export function isOpenQuestion(entry: TimelineEntry): boolean {
   return entry.type === "comment" && !!commentQuestion(entry) && !entry.question_answered_at;
 }
 
-function isDraftComplete(draft: Draft | undefined): boolean {
+function isDraftComplete(draft: QuestionItemDraft | undefined): boolean {
   if (!draft || draft.selected.length === 0) return false;
   return !draft.selected.includes(OTHER) || draft.other.trim() !== "";
 }
 
-function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswerItem {
+function toAnswer(question: AgentQuestionItem, draft: QuestionItemDraft): AgentQuestionAnswerItem {
   const other = draft.selected.includes(OTHER) ? draft.other.trim() : "";
   return {
     question_id: question.id,
@@ -94,6 +97,23 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
  * the Markdown copy in `content`.
  */
 export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+  const closed = Boolean(entry.question_dismissed || entry.question_answered_at);
+  const draftKey = questionDraftKey(issueId, entry.id);
+  const qc = useQueryClient();
+  const request = usePendingQuestionRequest(entry.id);
+  // Only watches for timeline updates; the issue page owns fetching.
+  const { dataUpdatedAt } = useQuery({ ...issueTimelineOptions(issueId), enabled: false });
+  // Fallback for a close no event reported. While an answer is being saved the
+  // server can show the question closed and then reopen it because the agent
+  // did not start. So trust "closed" only with no request pending and a settled
+  // timeline, and look again each time the timeline updates.
+  useEffect(() => {
+    if (!closed || request) return;
+    const timeline = qc.getQueryState(issueKeys.timeline(issueId));
+    if (timeline?.isInvalidated || timeline?.fetchStatus !== "idle") return;
+    useQuestionDraftStore.getState().clearCard(draftKey);
+  }, [closed, request, dataUpdatedAt, qc, issueId, draftKey]);
+
   return (
     <>
       {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
@@ -101,24 +121,24 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
         ? <DismissedQuestion question={question} />
         : entry.question_answered_at
           ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
-          : <AgentQuestionCard issueId={issueId} entry={entry} question={question} />}
+          : <AgentQuestionCard key={draftKey} draftKey={draftKey} request={request} issueId={issueId} entry={entry} question={question} />}
     </>
   );
 }
 
-function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { draftKey: string; request: "answer" | "dismiss" | null; issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const registerCard = useRegisterOpenQuestionCard(entry.id);
   const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const answer = useAnswerCommentQuestion(issueId);
   const dismissal = useDismissCommentQuestion(issueId);
-  const busy = answer.isPending || dismissal.isPending;
-  const [step, setStep] = useState(0);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const busy = request !== null;
   const otherRef = useRef<HTMLInputElement>(null);
 
   const questions = question.questions;
+  const stored = useQuestionDraftStore((s) => s.cards[draftKey]);
+  const { step, drafts } = useMemo(() => sanitizeQuestionDraft(stored, questions), [stored, questions]);
   const current = questions[Math.min(step, questions.length - 1)]!;
   const draft = drafts[current.id];
   const multi = questions.length > 1;
@@ -129,13 +149,24 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
     [current],
   );
 
+  const updateCard = (updater: (prev: QuestionCardDraft) => QuestionCardDraft) => {
+    const { cards, setCard } = useQuestionDraftStore.getState();
+    setCard(draftKey, updater(sanitizeQuestionDraft(cards[draftKey], questions)));
+  };
+  const clearDraft = () => useQuestionDraftStore.getState().clearCard(draftKey);
+
+  const setStep = (nextStep: number) => {
+    const clamped = Math.min(Math.max(0, nextStep), questions.length - 1);
+    updateCard((prev) => ({ ...prev, step: clamped }));
+  };
+
   const toggle = (id: string) => {
-    setDrafts((prev) => {
-      const cur = prev[current.id] ?? { selected: [], other: "" };
+    updateCard((prev) => {
+      const cur = prev.drafts[current.id] ?? { selected: [], other: "" };
       const selected = current.type === "multiple"
         ? cur.selected.includes(id) ? cur.selected.filter((x) => x !== id) : [...cur.selected, id]
         : [id];
-      return { ...prev, [current.id]: { ...cur, selected } };
+      return { ...prev, drafts: { ...prev.drafts, [current.id]: { ...cur, selected } } };
     });
     if (id === OTHER) requestAnimationFrame(() => otherRef.current?.focus());
   };
@@ -145,12 +176,14 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
     const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
     answer.mutateAsync({ commentId: entry.id, answers }).then(
       (result) => {
+        clearDraft();
         // Saved, but the agent did not start: a reply in the thread starts it.
         if (result?.agent_started === false) {
           toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
         }
       },
       (err: unknown) => {
+        if (closedFirst(err)) clearDraft();
         toast.error(answerErrorMessage(err, agentName, t));
       },
     );
@@ -158,9 +191,13 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
 
   const dismiss = () => {
     if (busy) return;
-    dismissal.mutateAsync(entry.id).catch((err: unknown) => {
-      toast.error(dismissErrorMessage(err, agentName, t));
-    });
+    dismissal.mutateAsync(entry.id).then(
+      clearDraft,
+      (err: unknown) => {
+        if (closedFirst(err)) clearDraft();
+        toast.error(dismissErrorMessage(err, agentName, t));
+      },
+    );
   };
 
   const dismissButton = (
@@ -290,7 +327,10 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setDrafts((prev) => ({ ...prev, [current.id]: { ...prev[current.id]!, other: value } }));
+                    updateCard((prev) => {
+                      const cur = prev.drafts[current.id] ?? { selected: [OTHER], other: "" };
+                      return { ...prev, drafts: { ...prev.drafts, [current.id]: { ...cur, other: value } } };
+                    });
                   }}
                   placeholder={t(($) => $.comment.question.other_placeholder)}
                   aria-label={t(($) => $.comment.question.other_placeholder)}
@@ -315,7 +355,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
           )}
           {isLast ? (
             <Button size="sm" onClick={submit} disabled={!allComplete || busy} data-testid="agent-question-submit">
-              {answer.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+              {request === "answer" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.comment.question.submit)}
             </Button>
           ) : (
@@ -346,7 +386,7 @@ function answerErrorMessage(err: unknown, agentName: string, t: IssuesT): string
 function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): string {
   if (err instanceof ApiError) {
     if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
-    const closed = err.status === 409 ? closedFirst(err) : null;
+    const closed = closedFirst(err);
     if (closed) return closedMessage(closed, t);
   }
   return t(($) => $.comment.question.dismiss_failed);
@@ -357,7 +397,8 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
  * carries the question as it now stands. Null when the 409 is about
  * something else.
  */
-function closedFirst(err: ApiError): "answered" | "dismissed" | null {
+function closedFirst(err: unknown): "answered" | "dismissed" | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
   const body = err.body;
   if (typeof body !== "object" || body === null || !("question" in body)) return null;
   const question = (body as { question?: { question_dismissed?: unknown } }).question;

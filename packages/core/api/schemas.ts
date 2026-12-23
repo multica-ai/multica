@@ -919,10 +919,21 @@ export type SidebarProjectPrefsDoc = z.infer<typeof SidebarProjectPrefsDocSchema
  * cleanly across rolling deploys.
  */
 export const V1SidebarPrefsDocSchema = z.object({
+  /** Legacy field preserved for backward-compatible migration of previously pinned agents/squads. */
   pinnedAgentKeys: z
     .array(z.unknown())
     .catch([])
     .transform((keys) => keys.filter((k): k is string => typeof k === "string")),
+  addedAgentKeys: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
+  agentOrder: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
   dismissedAgents: z
     .record(z.string(), z.unknown())
     .catch({})
@@ -949,6 +960,9 @@ export const V1SidebarPrefsDocSchema = z.object({
   projectsCollapsed: z.boolean().optional().catch(undefined),
   issuesCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
+  inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
+  inboxWorkingCompact: z.boolean().optional().catch(undefined),
+  inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
   showDocs: z.boolean().optional().catch(undefined),
   showAutomation: z.boolean().optional().catch(undefined),
   hiddenSections: z

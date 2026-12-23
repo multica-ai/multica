@@ -6,7 +6,8 @@ import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 import type { ChatSession } from "@multica/core/types";
 import {
-  pickAdjacentChatSessions,
+  CHAT_WARM_LIMIT,
+  pickWarmChatSessions,
   useChatSessionPrefetch,
 } from "./use-chat-session-prefetch";
 
@@ -66,51 +67,42 @@ const sessions: ChatSession[] = [
   makeSession({ id: "s5", updated_at: "2026-07-08T01:00:00Z" }),
 ];
 
-describe("pickAdjacentChatSessions", () => {
-  it("prioritizes next, then prev, then next+1 around the active session", () => {
-    const picked = pickAdjacentChatSessions(sessions, "s2");
-    expect(picked.map((s) => s.id)).toEqual(["s3", "s1", "s4"]);
+const ids = (picked: ChatSession[]) => picked.map((s) => s.id);
+
+describe("pickWarmChatSessions", () => {
+  it("prioritizes next, then prev, then next+1 around the active session, then the rest", () => {
+    expect(ids(pickWarmChatSessions(sessions, "s2"))).toEqual(["s3", "s1", "s4", "s5"]);
+    expect(ids(pickWarmChatSessions(sessions, "s5"))).toEqual(["s4", "s1", "s2", "s3"]);
   });
 
-  it("picks prev when viewing the last session in history", () => {
-    const picked = pickAdjacentChatSessions(sessions, "s5");
-    expect(picked.map((s) => s.id)).toEqual(["s4"]);
-  });
-
-  it("respects pinned-first ordering when picking neighbours", () => {
+  it("respects pinned-first ordering", () => {
     const mixed = [
       makeSession({ id: "recent", updated_at: "2026-07-08T05:00:00Z" }),
       makeSession({ id: "pinned", pinned: true, updated_at: "2026-07-08T01:00:00Z" }),
       makeSession({ id: "older", updated_at: "2026-07-08T02:00:00Z" }),
     ];
-    // Sorted order: pinned, recent, older. Active = pinned -> next1=recent, next2=older.
-    expect(pickAdjacentChatSessions(mixed, "pinned").map((s) => s.id)).toEqual([
-      "recent",
-      "older",
-    ]);
+    expect(ids(pickWarmChatSessions(mixed, "recent"))).toEqual(["older", "pinned"]);
+    expect(ids(pickWarmChatSessions(mixed, null))).toEqual(["pinned", "recent", "older"]);
   });
 
-  it("picks adjacent archived sessions when viewing an archived chat", () => {
+  it("stops at the top of the list, except for the open chat's neighbors", () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      makeSession({ id: `c${i}`, updated_at: new Date(Date.UTC(2026, 6, 8) - i * 60_000).toISOString() }),
+    );
+    const top = many.slice(0, CHAT_WARM_LIMIT).map((s) => s.id);
+    expect(ids(pickWarmChatSessions(many, null))).toEqual(top);
+    expect(ids(pickWarmChatSessions(many, "c15"))).toEqual(["c16", "c14", "c17", ...top]);
+  });
+
+  it("picks archived sessions only next to an open archived chat", () => {
     const archived = [
-      makeSession({ id: "a1", status: "archived", updated_at: "2026-07-08T03:00:00Z" }),
-      makeSession({ id: "a2", status: "archived", updated_at: "2026-07-08T02:00:00Z" }),
-      makeSession({ id: "a3", status: "archived", updated_at: "2026-07-08T01:00:00Z" }),
+      makeSession({ id: "a1", status: "archived", updated_at: "2026-07-08T09:00:00Z" }),
+      makeSession({ id: "a2", status: "archived", updated_at: "2026-07-08T08:00:00Z" }),
+      makeSession({ id: "a3", status: "archived", updated_at: "2026-07-08T07:00:00Z" }),
     ];
-    expect(pickAdjacentChatSessions([...sessions, ...archived], "a2").map((s) => s.id)).toEqual([
-      "a3",
-      "a1",
-    ]);
-  });
-
-  it("warms the top active sessions when nothing is selected", () => {
-    const withArchived = [
-      makeSession({ id: "arch", status: "archived", updated_at: "2026-07-08T09:00:00Z" }),
-      ...sessions,
-    ];
-    expect(pickAdjacentChatSessions(withArchived, null).map((s) => s.id)).toEqual([
-      "s1",
-      "s2",
-    ]);
+    const top = ["s1", "s2", "s3", "s4", "s5"];
+    expect(ids(pickWarmChatSessions([...sessions, ...archived], "a2"))).toEqual(["a3", "a1", ...top]);
+    expect(ids(pickWarmChatSessions([...sessions, ...archived], null))).toEqual(top);
   });
 });
 
@@ -149,31 +141,52 @@ describe("useChatSessionPrefetch", () => {
     featureState.appRequests = false;
   });
 
-  it("warms next, prev, and next+1 sessions sequentially on idle", async () => {
+  const requested = () => vi.mocked(api.listChatMessagesPage).mock.calls.map(([id]) => id);
+  const idle = () => act(() => vi.advanceTimersByTimeAsync(500));
+
+  it("loads the neighbors, then the rest, one after another on idle", async () => {
     const { qc } = setup(sessions, "s2");
     expect(api.listChatMessagesPage).not.toHaveBeenCalled();
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
+    await idle();
 
-    expect(vi.mocked(api.listChatMessagesPage).mock.calls.map(([id]) => id)).toEqual([
-      "s3",
-      "s1",
-      "s4",
-    ]);
-    expect(vi.mocked(api.getPendingChatTask).mock.calls.map(([id]) => id)).toEqual([
-      "s3",
-      "s1",
-      "s4",
-    ]);
-    expect(vi.mocked(api.listChatSessionWakeups).mock.calls.map(([id]) => id)).toEqual([
-      "s3",
-      "s1",
-      "s4",
-    ]);
+    const order = ["s3", "s1", "s4", "s5"];
+    expect(requested()).toEqual(order);
+    expect(vi.mocked(api.getPendingChatTask).mock.calls.map(([id]) => id)).toEqual(order);
+    expect(vi.mocked(api.listChatSessionWakeups).mock.calls.map(([id]) => id)).toEqual(order);
     expect(api.listAppRequests).not.toHaveBeenCalled();
     expect(qc.getQueryData(chatKeys.messagesPage("s3"))).toBeDefined();
+  });
+
+  it("loads each chat once: neither an event nor a new order refetches it", async () => {
+    const { qc, hook } = setup(sessions.slice(1), "s2");
+    await idle();
+    expect(requested()).toEqual(["s3", "s4", "s5"]);
+
+    // Every warm chat goes stale, then s5 moves up and s1 joins the list.
+    await act(() => qc.invalidateQueries());
+    hook.rerender({
+      items: [
+        sessions[0]!,
+        ...sessions.slice(1, 4),
+        { ...sessions[4]!, updated_at: "2026-07-08T09:00:00Z" },
+      ],
+      activeId: "s2",
+      active: true,
+    });
+    await idle();
+    expect(requested()).toEqual(["s3", "s4", "s5", "s1"]);
+  });
+
+  it("keeps the chats cached while the surface is active and lets go of them after", async () => {
+    const { qc, hook } = setup(sessions, "s1");
+    const held = () =>
+      qc.getQueryCache().find({ queryKey: chatKeys.messagesPage("s5") })?.getObserversCount() ?? 0;
+    await idle();
+    expect(held()).toBe(1);
+
+    hook.rerender({ items: sessions, activeId: "s1", active: false });
+    expect(held()).toBe(0);
   });
 
   it("warms chat app requests when the Composio feature flag is enabled", async () => {
@@ -221,9 +234,9 @@ describe("useChatSessionPrefetch", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(500);
     });
-    // s2 and s3 were warmed on idle. Hovering s5 fetches it; hovering s2 is a cache hit.
+    // s2 was warmed on idle, so hovering it is a cache hit. s6 is not in the list.
     await act(async () => {
-      await hook.result.current("s5");
+      await hook.result.current("s6");
     });
     await act(async () => {
       await hook.result.current("s2");
@@ -232,7 +245,9 @@ describe("useChatSessionPrefetch", () => {
     expect(vi.mocked(api.listChatMessagesPage).mock.calls.map(([id]) => id)).toEqual([
       "s2",
       "s3",
+      "s4",
       "s5",
+      "s6",
     ]);
   });
 });

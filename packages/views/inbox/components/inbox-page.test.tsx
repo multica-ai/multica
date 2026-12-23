@@ -25,6 +25,7 @@ const listData: {
   lookup?: InboxItem[];
   tasks: AgentTask[];
   subscribed: string[];
+  v1Prefs?: Record<string, unknown>;
   tasksLoading?: boolean;
   subscribedLoading?: boolean;
 } = {
@@ -51,7 +52,12 @@ vi.mock("@tanstack/react-query", () => ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
       : options.queryKey.includes("issue-view-prefs")
-        ? { scope_type: "v1_sidebar", scope_id: null, prefs: {}, updated_at: "" }
+        ? {
+            scope_type: "v1_sidebar",
+            scope_id: null,
+            prefs: listData.v1Prefs ?? {},
+            updated_at: listData.v1Prefs ? "2026-12-23T00:00:00Z" : "",
+          }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
       : options.queryKey.includes("working-agents") ? []
@@ -91,6 +97,12 @@ vi.mock("@multica/core/paths", () => ({
   spaceForPath: () => "work",
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useCurrentWorkspace: () => ({ id: "workspace-1", slug: "acme" }),
+  useWorkspaceSlug: () => "acme",
+  paths: {
+    workspace: (slug: string) => ({
+      issueDetail: (ref: string) => `/${slug}/issues/${ref}`,
+    }),
+  },
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     issues: () => "/acme/issues",
@@ -192,6 +204,8 @@ let searchParams = new URLSearchParams();
 
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams, replace, push }),
+  useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
+  resolveClickIntent: () => "push",
   // Real hook: reports the detail-pane swap to the shell's progress bar.
   // Nothing here renders that bar, and the page reads nothing back from it.
   useReportNavigating: () => {},
@@ -256,6 +270,8 @@ let rowActions: {
   onAction: (id: string) => void;
 } | null = null;
 vi.mock("./inbox-context-menu", () => ({
+  useInboxContextMenu: () => null,
+  useInboxRowActions: () => null,
   InboxContextMenuProvider: ({
     actions,
     children,
@@ -1700,9 +1716,232 @@ describe("InboxPage", () => {
     expect(replace).toHaveBeenCalledWith("/acme/issues/issue-unknown");
     listData.subscribed = [];
     listData.tasks = [];
-  listData.subscribed = [];
-  listData.tasksLoading = false;
-  listData.subscribedLoading = false;
     listData.tasksLoading = false;
+    listData.subscribedLoading = false;
+  });
+
+  it("exposes Working view settings in the Inbox more menu even when 0 personal issues are working", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.subscribed = [];
+    listData.tasks = [
+      {
+        id: "task-team-1",
+        issue_id: "issue-team-1",
+        agent_id: "agent-1",
+        status: "running",
+        issue_title: "Teammate running issue",
+        issue_identifier: "DEV-99",
+      },
+    ] as AgentTask[];
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    // With 0 personal working issues under default "mine" scope, Working shelf stays hidden.
+    expect(screen.queryByText("Teammate running issue")).toBeNull();
+
+    // Opening the Inbox top-right ⋯ menu exposes the fallback Working view display toggles.
+    const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
+    expect(moreTrigger).not.toBeNull();
+    fireEvent.click(moreTrigger);
+    const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
+    const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    expect(compactItem?.getAttribute("aria-checked")).toBe("true");
+    expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
+
+    listData.tasks = [];
+  });
+
+  it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-needs");
+    listData.active = [
+      item({ id: "inbox-needs", issue_id: "issue-needs", title: "Needs me item", read: false }),
+      item({ id: "inbox-working", issue_id: "issue-working", title: "Unarchived working item", read: true }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-w1",
+        issue_id: "issue-working",
+        agent_id: "agent-1",
+        status: "running",
+        issue_title: "Unarchived working item",
+        issue_identifier: "DEV-9",
+      },
+    ] as AgentTask[];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    act(() => {
+      rowActions!.onAction("inbox-needs");
+    });
+
+    expect(archiveMutate).toHaveBeenCalledWith("inbox-needs", expect.any(Object));
+    expect(replace).toHaveBeenCalledWith("/acme/inbox");
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-working"));
+  });
+
+  it("advances in active-task order across actionable notifications when archiving from the V1 list menu under agent=running", () => {
+    reset();
+    layout.width = DESKTOP;
+    useInboxFilterStore.getState().setAgent("workspace-1", "running");
+    searchParams = new URLSearchParams("issue=issue-b");
+    // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
+    listData.active = [
+      item({ id: "inbox-a", issue_id: "issue-a", title: "Task A", created_at: "2026-12-22T09:00:00Z" }),
+      item({ id: "inbox-b", issue_id: "issue-b", title: "Task B", created_at: "2026-12-22T08:00:00Z" }),
+      item({ id: "inbox-c", issue_id: "issue-c", title: "Task C", created_at: "2026-12-22T07:00:00Z" }),
+    ];
+    listData.subscribed = ["issue-sub-only"];
+    listData.tasks = [
+      { id: "task-b", issue_id: "issue-b", agent_id: "agent-1", status: "running", started_at: "2026-12-22T10:30:00Z", issue_title: "Task B" } as AgentTask,
+      { id: "task-d", issue_id: "issue-sub-only", agent_id: "agent-4", status: "running", started_at: "2026-12-22T10:25:00Z", issue_title: "Subscribed only D" } as AgentTask,
+      { id: "task-a", issue_id: "issue-a", agent_id: "agent-2", status: "running", started_at: "2026-12-22T10:20:00Z", issue_title: "Task A" } as AgentTask,
+      { id: "task-c", issue_id: "issue-c", agent_id: "agent-3", status: "running", started_at: "2026-12-22T10:10:00Z", issue_title: "Task C" } as AgentTask,
+    ];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    act(() => {
+      rowActions!.onAction("inbox-b");
+    });
+
+    expect(archiveMutate).toHaveBeenCalledWith("inbox-b", expect.any(Object));
+    // Must land on A (next on-screen actionable notification), never skipping A to C or selecting D.
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("issue=issue-a"));
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-c"));
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-sub-only"));
+
+    listData.subscribed = [];
+    listData.tasks = [];
+  });
+
+  it("shares effective Workspace others visibility between J/K shortcuts and the list when folded, auto-expanded by deep-link, or manually re-collapsed", () => {
+    const setupData = () => {
+      reset();
+      layout.width = DESKTOP;
+      listData.v1Prefs = {
+        inboxWorkingScope: "workspace",
+        inboxWorkingOthersCollapsed: true,
+      };
+      listData.active = [
+        item({ id: "inbox-mine", issue_id: "issue-mine", title: "My running task", read: true }),
+      ];
+      listData.tasks = [
+        {
+          id: "task-mine",
+          issue_id: "issue-mine",
+          agent_id: "agent-1",
+          status: "running",
+          started_at: "2026-12-23T10:00:00Z",
+          issue_title: "My running task",
+        } as AgentTask,
+        {
+          id: "task-other-a",
+          issue_id: "issue-other-a",
+          agent_id: "agent-2",
+          status: "running",
+          started_at: "2026-12-23T10:10:00Z",
+          issue_title: "Teammate task A",
+        } as AgentTask,
+        {
+          id: "task-other-b",
+          issue_id: "issue-other-b",
+          agent_id: "agent-3",
+          status: "running",
+          started_at: "2026-12-23T10:05:00Z",
+          issue_title: "Teammate task B",
+        } as AgentTask,
+      ];
+    };
+
+    try {
+      // 1. Folded and selected on personal row: J stays on personal row and skips folded others.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-mine");
+      const first = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-other-a"));
+      first.unmount();
+
+      // 2. Deep-linked to Teammate A while persisted collapsed: auto-expands so J advances to B.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-other-a");
+      const second = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const dividerA = second.container.querySelector(
+        '[data-slot="v1-inbox-working-workspace-divider"]',
+      ) as HTMLElement;
+      expect(dividerA.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-b");
+      // Manually collapsing while on Teammate B hides rows and makes J/K skip hidden others.
+      fireEvent.click(dividerA);
+      expect(dividerA.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      second.unmount();
+
+      // 3. Deep-linked to Teammate B while persisted collapsed: auto-expands so K steps back to A,
+      //    then K steps to personal row and re-folds Workspace others so J skips hidden rows again.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-other-b");
+      const third = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const dividerB = third.container.querySelector(
+        '[data-slot="v1-inbox-working-workspace-divider"]',
+      ) as HTMLElement;
+      expect(dividerB.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-a");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
+      expect(dividerB.getAttribute("aria-expanded")).toBe("false");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      third.unmount();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
   });
 });

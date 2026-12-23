@@ -66,7 +66,17 @@
     "needs_me_title": "Requiere atención",
     "working_title": "En curso",
     "needs_me_caught_up": "Nada pendiente por tu parte",
-    "needs_me_caught_up_hint": "Los asuntos volverán aquí cuando terminen los agentes"
+    "needs_me_caught_up_hint": "Los asuntos volverán aquí cuando terminen los agentes",
+    "working_display_settings": "Ajustes de vista",
+    "working_settings_title": "Vista en curso",
+    "working_compact_label": "Vista compacta",
+    "working_compact_hint": "Filas de una línea para ver más tareas",
+    "working_workspace_label": "Mostrar todo el espacio",
+    "working_workspace_hint": "Incluir asuntos activos del equipo sin suscripción",
+    "working_scope_all_badge": "Todo",
+    "working_workspace_others": "Otros del espacio",
+    "working_collapse_aria": "Contraer sección",
+    "working_expand_aria": "Expandir sección"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",

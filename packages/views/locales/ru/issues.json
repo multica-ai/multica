@@ -343,6 +343,7 @@
     "card_properties_section": "Свойства карточки",
     "columns_section": "Столбцы",
     "columns_locked_by_filter": "Сбросьте фильтр статусов, чтобы показывать или скрывать столбцы.",
+    "statuses_locked_by_filter": "Сбросьте фильтр статусов, чтобы показывать или скрывать статусы.",
     "columns_shown": "Показано: {{count}}",
     "ascending_title": "По возрастанию",
     "descending_title": "По убыванию",

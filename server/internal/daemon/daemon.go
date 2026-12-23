@@ -9173,28 +9173,28 @@ var reuseLockTestHook func()
 // Reuse resolves that path by name. Nil outside tests.
 var reuseBeforeUseTestHook func()
 
-func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams) (*execenv.Environment, error) {
+func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
 		// Focused runTask tests construct a zero-valued Daemon and keep setup
 		// in-process. Production Daemons created by New always use isolation.
-		return execenv.Prepare(params, d.logger)
+		return execenv.Prepare(params, taskLog)
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.PrepareIsolated(ctx, command, params, d.logger)
+	return execenv.PrepareIsolated(ctx, command, params, taskLog)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, taskLog), nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return execenv.ReuseIsolated(ctx, command, params, taskLog)
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -10106,7 +10106,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				ReasonixEnv:           reasonixEnv,
 				CodexCustomArgs:       codexSandboxArgs,
 				Task:                  taskCtx,
-			})
+			}, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
 			}
@@ -10297,7 +10297,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						stopWaitLease = nil
 					}
 				}
-				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params)
+				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params, taskLog)
 				release()
 				if prepErr != nil {
 					if params.ReuseEnvRoot != "" && errors.Is(prepErr, execenv.ErrReuseEnvRootUnavailable) {
@@ -10353,7 +10353,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
 			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
+			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
 			}
@@ -10495,7 +10495,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
-		return TaskResult{}, fmt.Errorf("prepare task temp dir: %w", err)
+		// Same phase as execenv.Prepare: the agent process was never launched,
+		// so the OS error (a full /tmp, a quota, a denied permission) must not
+		// reach taskfailure.Classify. "disk quota exceeded" contains "quota"
+		// and would otherwise be filed as a model-account billing limit.
+		return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare task temp dir: %w", err))
 	}
 	defer func() {
 		// Drop the execution lock before removing the directory: while it is
@@ -11809,9 +11813,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// ordering is not what makes it safe — but it keeps the machine
 		// decisions reading exactly what the runtime reported, and leaves the
 		// annotations on the outside where a future edit is visibly a change
-		// to human-facing text rather than to classifier input. They are
-		// mutually exclusive by provider, so they cannot stack.
+		// to human-facing text rather than to classifier input.
 		errMsg = annotateHermesProviderUnconfigured(errMsg, provider, env.HermesHome != "")
+		if provider == "hermes" && env.HermesHome != "" {
+			// Once a tool has run the login worked, and the reply is the agent's
+			// own text rather than Hermes reporting why the turn never started.
+			var reply string
+			if tools == 0 {
+				reply = result.Output
+			}
+			errMsg = annotateHermesProfileLogin(errMsg, reply, execenv.HermesProfileName(hermesSourceHome))
+		}
 		errMsg = annotateCodexRetiredCompaction(errMsg, provider)
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
 			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
@@ -13522,6 +13534,42 @@ func annotateHermesProviderUnconfigured(errMsg, provider string, overlayActive b
 		return errMsg
 	}
 	return errMsg + hermesProviderUnconfiguredHint
+}
+
+// hermesLoginCommandRe matches the login command Hermes prints when it finds no
+// usable login, in the form that carries no profile selector.
+var hermesLoginCommandRe = regexp.MustCompile(`hermes (auth add [a-z0-9][a-z0-9:_-]*(?: --type [a-z_]+)?)`)
+
+// annotateHermesProfileLogin corrects the login command for a task that runs on
+// a named Hermes profile.
+//
+// Started directly, a named profile borrows the default profile's logins, and
+// Hermes prints its login command with `-p <name>`. Both depend on the home
+// sitting at <root>/profiles/<name>. The per-task overlay sits elsewhere, so
+// Hermes borrows nothing and prints a command that signs in the default profile,
+// which this task never reads (GH #13515).
+//
+// Gateway-backed Hermes sends that command as reply text and fails the turn with
+// a bare "admitted_turn_failed", so both texts are searched.
+//
+// The profile and provider names are user-controlled and this text is persisted
+// where the resume guards re-scan it, so the hint is dropped if it would change
+// their verdict; see annotateHermesProviderUnconfigured.
+func annotateHermesProfileLogin(errMsg, reply, profile string) string {
+	if profile == "" {
+		return errMsg
+	}
+	login := hermesLoginCommandRe.FindStringSubmatch(errMsg + "\n" + reply)
+	if login == nil {
+		return errMsg
+	}
+	annotated := fmt.Sprintf("%s [multica] this task uses the Hermes profile %q, and Multica sessions do not "+
+		"use logins stored only in the default profile. Sign in to this profile instead: `hermes -p %s %s`",
+		errMsg, profile, profile, login[1])
+	if taskfailure.InvalidRequestReason(annotated) != taskfailure.InvalidRequestReason(errMsg) {
+		return errMsg
+	}
+	return annotated
 }
 
 // codexRetiredCompactionHint is appended verbatim to a Codex compaction

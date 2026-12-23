@@ -5,6 +5,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -220,6 +221,21 @@ interface ChatMessageListProps {
   showMinimap?: boolean;
 }
 
+/** Shorter than a message row, so the opening rows always fill the viewport. */
+const MIN_ROW_PX = 44;
+
+/**
+ * How many of the newest rows fill the viewport. Virtuoso renders its first
+ * range from scroll position 0 and only then scrolls to the newest row, so a
+ * list that opens with every row mounts a screenful of the OLDEST ones, unseen,
+ * on every chat switch. Opening with just the newest rows makes that range the
+ * one the reader lands on; the rest are prepended once it has landed. Null when
+ * the viewport has no height to measure.
+ */
+function openingRowCount(viewportHeight: number): number | null {
+  return viewportHeight > 0 ? Math.ceil(viewportHeight / MIN_ROW_PX) + 1 : null;
+}
+
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
 //
 // Header/Footer MUST be stable component references (module scope), never
@@ -335,9 +351,12 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
+  // How many of the newest rows the list opens with; null when it opens with all.
+  const [openingRows, setOpeningRows] = useState<number | null>(null);
   const setScrollContainerRef = useCallback((node: HTMLDivElement | null) => {
     scrollRef.current = node;
     setScrollContainerEl(node);
+    setOpeningRows(node ? openingRowCount(node.clientHeight) : null);
   }, []);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -706,6 +725,20 @@ export function ChatMessageList({
   }, [disengage, reduceMotion, runExplicitScroll]);
 
   const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
+  // A restored reading position needs every row above it from the start.
+  const heldBackRows =
+    openingRows === null || shouldRestoreSavedScroll || hasReachedLiveEnd
+      ? 0
+      : Math.max(0, renderItems.length - openingRows);
+  const holdsEveryRow = heldBackRows === 0;
+  useLayoutEffect(() => {
+    // Prepending moves the newest row down; pin it again within the same frame.
+    if (holdsEveryRow && openingRows !== null) onContentHeightChanged();
+  }, [holdsEveryRow, openingRows, onContentHeightChanged]);
+  const listItems = useMemo(
+    () => (heldBackRows > 0 ? renderItems.slice(heldBackRows) : renderItems),
+    [heldBackRows, renderItems],
+  );
   const tailItem = renderItems[renderItems.length - 1];
   // Follow-up suggestions are next-turn continuations for the current trailing
   // assistant reply only; once a newer message or live run follows, earlier
@@ -813,13 +846,15 @@ export function ChatMessageList({
         // Measure in the same frame as IssueDetail, before LazyRichBlock's
         // one-shot observer corrects any remaining shift above the reader.
         skipAnimationFrameInResizeObserver
-        data={renderItems}
-        firstItemIndex={firstIndex}
+        data={listItems}
+        firstItemIndex={firstIndex + heldBackRows}
         // Open pinned to the newest message, or pass numeric 0 + initialScrollTop
         // when restoring a saved mid-thread offset (never `undefined`, which
         // crashes react-virtuoso's `typeof t === "number" ? t : t.index`).
+        // Opening rows are rendered, measured and pinned by the bottom-stick,
+        // so they skip Virtuoso's own opening scroll and its four-frame wait.
         initialTopMostItemIndex={
-          shouldRestoreSavedScroll ? 0 : { index: "LAST", align: "end" }
+          shouldRestoreSavedScroll || openingRows !== null ? 0 : { index: "LAST", align: "end" }
         }
         {...(shouldRestoreSavedScroll && savedScroll
           ? { initialScrollTop: savedScroll.scrollTop }
@@ -835,7 +870,7 @@ export function ChatMessageList({
         // height signal instead.
         totalListHeightChanged={onContentHeightChanged}
         startReached={() => {
-          if (hasOlderMessages && !isFetchingOlderMessages) {
+          if (heldBackRows === 0 && hasOlderMessages && !isFetchingOlderMessages) {
             onLoadOlderMessages?.();
           }
         }}

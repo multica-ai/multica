@@ -32,6 +32,7 @@ func TestValidateInstanceURL(t *testing.T) {
 	resolver := staticResolver{
 		"gitlab.example":           {gitlab},
 		"gitea.internal":           {private},
+		"gitea.mesh":               {netip.MustParseAddr("240.240.0.1")}, // Istio auto-allocated address
 		"evil.example":             {metadata},
 		"metadata.google.internal": {gitlab}, // hostname is enough to reject
 	}
@@ -56,6 +57,11 @@ func TestValidateInstanceURL(t *testing.T) {
 		{name: "loopback ipv6 with zone", raw: "http://[::1%250]:3000/", wantErr: ErrForbiddenInstance},
 		{name: "nat64 metadata", raw: "http://[64:ff9b::a9fe:a9fe]/", wantErr: ErrForbiddenInstance},
 		{name: "nat64 private", raw: "http://[64:ff9b::a00:5]:3000/", wantErr: nil},
+		{name: "teredo metadata", raw: "http://[2001:0:53aa:64c:0:0:5601:5601]/", wantErr: ErrForbiddenInstance},
+		{name: "limited broadcast", raw: "http://255.255.255.255/", wantErr: ErrForbiddenInstance},
+		{name: "istio auto-allocated address", raw: "http://gitea.mesh:3000", wantErr: nil},
+		{name: "discard-only ipv6", raw: "http://[100::1]/", wantErr: ErrForbiddenInstance},
+		{name: "public ipv6 outside teredo", raw: "https://[2001:4860:4860::8888]/", wantErr: nil},
 	}
 
 	for _, tt := range tests {
@@ -113,7 +119,11 @@ func TestIsForbiddenInstanceAddress(t *testing.T) {
 		// Zoned: netip.Prefix.Contains never matches these.
 		"fd00:ec2::254%0", "fd00:ec2::254%eth0", "fd12:3456::1%0",
 		// IPv6 transition forms of loopback and metadata.
-		"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1", "2002:7f00:1::1", "::169.254.169.254",
+		"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b::ffff:ffff", "64:ff9b:1::a9fe:a9fe",
+		"2001:0:53aa:64c:0:0:5601:5601", "2001:0:53aa:64c:0:0:80ff:fffe",
+		"2002:a9fe:a9fe::1", "2002:7f00:1::1", "::169.254.169.254",
+		// Limited broadcast and discard-only ranges.
+		"255.255.255.255", "::ffff:255.255.255.255", "100::1",
 	}
 	for _, raw := range forbidden {
 		addr := netip.MustParseAddr(raw)
@@ -123,6 +133,8 @@ func TestIsForbiddenInstanceAddress(t *testing.T) {
 	}
 	allowed := []string{
 		"1.1.1.1", "192.168.1.10", "10.0.0.5", "172.16.0.2", "fd12:3456::1",
+		// Class E used as private address space.
+		"240.0.0.1", "240.240.0.1",
 		// NAT64 to a public or private IPv4 instance from an IPv6-only cluster.
 		"64:ff9b::101:101", "64:ff9b::a00:5",
 	}

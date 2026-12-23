@@ -405,6 +405,83 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	}
 }
 
+// One issue can wait in all three ways at once. The row describes the issue's
+// own wakeup first, then its sub-issues, then its blockers, and waiting_until is
+// set only while nothing open-ended is waiting too (MUL-11906).
+func TestWorkspaceWaitingSummaryPrecedence(t *testing.T) {
+	agent := dbfx.Agent(t, "waiting precedence agent", testRuntimeID)
+	dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", testRuntimeID)
+	issue := dbfx.Issue(t, "waits three ways", testutil.Cols{"status": "in_progress"})
+	child := dbfx.Issue(t, "open sub-issue", testutil.Cols{"status": "in_progress", "parent_issue_id": issue})
+	blocker := dbfx.Issue(t, "open blocker", testutil.Cols{"status": "in_progress"})
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id IN ($1,$2,$3)", issue, child, blocker)
+	dbfx.Cleanup(t, "DELETE FROM issue_blocker WHERE issue_id=$1", issue)
+
+	deadline := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	self := uuidToString(dbid.NewV7())
+	dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+		"id": self, "workspace_id": testWorkspaceID, "issue_id": issue, "agent_id": agent, "created_by": testUserID,
+		"instruction": "check later", "kind": "at", "mode": "once", "next_fire_at": deadline, "enabled": true,
+	})
+	if _, err := testHandler.Queries.CreateSystemWakeup(t.Context(), db.CreateSystemWakeupParams{
+		ID: dbid.NewV7(), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(issue),
+		EventTypes: []string{"issue.status_changed"}, Condition: []byte(`{"type":"children_done","each_stage":true}`),
+		Enabled: true, SystemRule: pgtype.Text{String: service.SystemRuleChildDone, Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The blocker trigger creates the blockers_done rule.
+	dbfx.Exec(t, "INSERT INTO issue_blocker (workspace_id, issue_id, blocker_issue_id, created_by_type, created_by_id) VALUES ($1, $2, $3, 'member', $4)",
+		testWorkspaceID, issue, blocker, testUserID)
+	childTask := dbfx.Task(t, agent, testutil.Cols{"issue_id": child, "runtime_id": testRuntimeID, "status": "running"})
+	blockerTask := dbfx.Task(t, agent, testutil.Cols{"issue_id": blocker, "runtime_id": testRuntimeID, "status": "queued"})
+
+	check := func(step, source, condition string, until *time.Time) {
+		t.Helper()
+		var rows []struct {
+			IssueID       string          `json:"issue_id"`
+			WaitingSource string          `json:"waiting_source"`
+			Condition     json.RawMessage `json:"condition"`
+			WaitingUntil  *time.Time      `json:"waiting_until"`
+		}
+		testutil.Call(t, testHandler.ListWorkspaceWaitingSummaries, newRequest("GET", "/api/issue-waiting-summaries", nil)).Want(http.StatusOK).JSON(&rows)
+		found := 0
+		for _, row := range rows {
+			if row.IssueID != issue {
+				continue
+			}
+			found++
+			if row.WaitingSource != source || string(row.Condition) != condition {
+				t.Errorf("%s: got %s %s, want %s %s", step, row.WaitingSource, row.Condition, source, condition)
+			}
+			if (row.WaitingUntil == nil) != (until == nil) || (until != nil && !row.WaitingUntil.Equal(*until)) {
+				t.Errorf("%s: waiting_until = %v, want %v", step, row.WaitingUntil, until)
+			}
+		}
+		if want := min(len(source), 1); found != want {
+			t.Errorf("%s: %d rows for the issue, want %d", step, found, want)
+		}
+	}
+	complete := func(task string) {
+		t.Helper()
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", task)
+	}
+
+	check("all three", "self", "null", nil)
+	dbfx.Exec(t, "UPDATE issue_wakeup SET enabled=false WHERE id=$1", self)
+	check("sub-issue and blocker", "child_done", `{"type":"children_done","each_stage":true}`, nil)
+	complete(childTask)
+	check("blocker only", "blockers_done", `{"type":"blockers_done"}`, nil)
+
+	// A queued run counts only while its runtime is online.
+	offline := dbfx.Runtime(t, "waiting precedence offline", testutil.Cols{"status": "offline"})
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", blockerTask, offline)
+	check("blocker queued on an offline runtime", "", "", nil)
+	complete(blockerTask)
+	dbfx.Exec(t, "UPDATE issue_wakeup SET enabled=true WHERE id=$1", self)
+	check("own wakeup only", "self", "null", &deadline)
+}
+
 func TestWakeupDeferredRunSnapshotPreservesOrigin(t *testing.T) {
 	issue := dbfx.Issue(t, "deferred wakeup snapshot")
 	agent := dbfx.Agent(t, "deferred wakeup", testRuntimeID)

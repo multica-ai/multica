@@ -143,7 +143,11 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在桌面网页端宽窗口和桌面端应用底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。在触控优先的移动端网页（手机、折叠屏、平板）中，底部状态栏会隐藏，请前往**团队 → 运行时**列表或各运行时详情页查看剩余额度。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度**（%）统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。
+
+在网页端和桌面端，点击左侧导航栏下方的**运行时额度**。如果显示两个标签页，**我的在线**列出你的在线运行时，**其他**列出你的离线运行时和共享运行时。你也可以在运行时列表或详情页查看额度，手机浏览器上也能查。
+
+Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 
@@ -250,7 +254,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 缓存在三个条件同时满足时删除：已经没有工作区或项目引用这个仓库，没有剩余 worktree，并且 30 天内没有运行从它检出。之后需要时会重新克隆。新建缓存默认使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，远端不支持时自动回退完整克隆），拉取时执行 `git fetch --prune origin` 及时清理远端已删除分支。清理删掉过期的智能体分支后，守护进程会在该仓库没有活跃 worktree 或本地环境时按单仓粒度执行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可通过 `MULTICA_GC_REPO_PRUNE_AGE` 调整），前台操作到达时自动抢占中止。
 
-仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。仅允许仓库内相对路径且已被忽略的未跟踪路径。
+仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。本地目录的 `worktree` 模式下，这一步最多用 60 秒，超时后运行照常开始，未处理完的路径不会出现在 worktree 中。仅允许仓库内相对路径且已被忽略的未跟踪路径。
 
 ### 运行启动的进程 [#run-processes]
 

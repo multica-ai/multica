@@ -142,7 +142,11 @@ multica daemon autostart disable
 
 실행에 쓰인 토큰, 비용, 실패는 워크스페이스별로 [분석](/analytics) 페이지에 모여 있습니다. 런타임 하나의 토큰 사용량은 `multica runtime usage <runtime-id>`로도 볼 수 있습니다.
 
-Claude Code, Codex, Antigravity, Grok CLI 런타임은 각 요금제 기간(5시간 세션, 주간, 월간 등)의 **남은 한도(%)**, 초기화 시각, 사용량이 경과 시간보다 빠르게 줄고 있는지를 **한도**로 통일해 보여 줍니다. 남은 한도는 넓은 데스크톱 웹 창과 데스크톱 앱의 하단 상태 표시줄(**한도** — 기본 탭에 내 온라인 런타임을 표시하고 오프라인·공유 런타임은 **기타** 탭에 표시), 런타임 목록, 런타임 상세 페이지에서 확인할 수 있습니다. 휴대전화·폴더블 기기·태블릿 같은 터치 중심 모바일 웹에서는 하단 상태 표시줄이 숨겨지므로 **팀 → 런타임** 목록이나 런타임 상세 페이지에서 확인하세요. Claude Code는 작업 실행 중 CLI가 전달하는 한도 이벤트로 갱신되며, Codex·Antigravity(`agy` 1.5.22 이상)·Grok CLI는 유휴 상태에서도 각 공식 읽기 전용 CLI 명령으로 주기 조회합니다(로컬 OAuth 토큰은 직접 읽지 않습니다). 이전 버전의 `agy`는 백그라운드 한도 조회를 건너뜁니다. API 키 계정에는 요금제 한도가 없습니다.
+Claude Code, Codex, Antigravity, Grok CLI 런타임은 각 요금제 기간(5시간 세션, 주간, 월간 등)의 **남은 한도(%)**, 초기화 시각, 사용량이 경과 시간보다 빠르게 줄고 있는지를 **한도**로 통일해 보여 줍니다.
+
+웹과 데스크톱 앱에서는 왼쪽 탐색 모음 하단의 **런타임 잔여량**을 클릭하세요. 탭이 두 개라면 **내 온라인**에는 내 온라인 런타임이, **기타**에는 내 오프라인 런타임과 공유 런타임이 표시됩니다. 모바일 웹을 포함해 런타임 목록이나 상세 페이지에서도 잔여량을 확인할 수 있습니다.
+
+Claude Code는 작업 실행 중 CLI가 전달하는 한도 이벤트로 갱신되며, Codex·Antigravity(`agy` 1.5.22 이상)·Grok CLI는 유휴 상태에서도 각 공식 읽기 전용 CLI 명령으로 주기 조회합니다(로컬 OAuth 토큰은 직접 읽지 않습니다). 이전 버전의 `agy`는 백그라운드 한도 조회를 건너뜁니다. API 키 계정에는 요금제 한도가 없습니다.
 
 ## 로컬 MCP 설정 [#local-mcp]
 
@@ -249,7 +253,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 캐시는 세 가지가 모두 충족될 때만 삭제됩니다. 어떤 워크스페이스나 프로젝트도 이 저장소를 참조하지 않고, 남은 worktree가 없고, 30일 동안 어떤 실행도 이 캐시에서 체크아웃하지 않았을 때입니다. 필요하면 다시 클론됩니다. 새 캐시는 기본적으로 `--filter=blob:none` 부분 클론을 사용하며(`MULTICA_REPO_PARTIAL_CLONE`, 미지원 원격은 전체 클론으로 자동 폴백), 가져올 때 `git fetch --prune origin`으로 삭제된 원격 브랜치를 정리합니다. 오래된 에이전트 브랜치를 지운 뒤에는 해당 저장소에 활성 worktree나 로컬 환경이 없을 때 저장소 단위로 `git reflog expire --expire=7.days --all`과 `git gc --prune=7.days`(`MULTICA_GC_REPO_PRUNE_AGE`로 조정 가능)를 실행하며, 포그라운드 작업이 들어오면 자동으로 선점·중단됩니다.
 
-저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
+저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 로컬 디렉터리의 `worktree` 모드에서는 이 단계가 60초 후 중단되며, 처리하지 못한 경로 없이 실행이 시작됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
 
 ### 실행이 시작한 프로세스 [#run-processes]
 

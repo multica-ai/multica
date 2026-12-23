@@ -354,6 +354,7 @@
     "show_sub_issues": "Mostrar subtareas",
     "columns_section": "Columnas",
     "columns_locked_by_filter": "Quita el filtro de estado para mostrar u ocultar columnas.",
+    "statuses_locked_by_filter": "Quita el filtro de estado para mostrar u ocultar estados.",
     "columns_shown": "{{count}} visibles",
     "layout_options": "Opciones de {{layout}}"
   },

@@ -338,7 +338,7 @@ function SortablePinItem({
         {/* Holds the same right-edge slot as a tree row's avatars, and yields
             it to the unpin button on hover. */}
         {trailing && (
-          <span className="flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none group-hover/pin:opacity-0 group-focus-within/pin:opacity-0">
+          <span className="flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none group-hover/pin:opacity-0 group-focus-visible/pin:opacity-0 group-has-[:focus-visible]/pin:opacity-0 [@media(hover:none)]:group-focus-within/pin:opacity-0">
             {trailing}
           </span>
         )}
@@ -360,7 +360,7 @@ function SortablePinItem({
           type="button"
           aria-label={t(($) => $.sidebar.unpin_tooltip)}
           className={cn(
-            "pointer-events-none absolute top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground",
+            "pointer-events-none absolute top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-visible/pin:pointer-events-auto group-has-[:focus-visible]/pin:pointer-events-auto [@media(hover:none)]:group-focus-within/pin:pointer-events-auto group-focus-visible/pin:opacity-100 group-has-[:focus-visible]/pin:opacity-100 [@media(hover:none)]:group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground",
             v1 ? "right-0.5" : "right-1.5",
           )}
           onPointerDown={(event) => event.stopPropagation()}

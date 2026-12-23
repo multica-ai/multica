@@ -210,6 +210,7 @@ export function InboxListItem({
               <IssueAgentActivityIndicator
                 issueId={item.issue_id}
                 hoverCard={false}
+                dedupeActorId={actorType === "agent" ? item.actor_id : undefined}
               />
             )}
             {/* On the detail line rather than the title's, so the title keeps

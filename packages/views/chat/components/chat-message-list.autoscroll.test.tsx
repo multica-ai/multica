@@ -167,6 +167,8 @@ interface Scroller {
   distanceFromBottom(): number;
   /** A streamed chunk grew the content; Virtuoso reports the new height. */
   grow(px: number): void;
+  /** Virtuoso reports a new height, and React commits it right after. */
+  growOnCommit(px: number): Promise<void>;
   /** Content shrank (a fold closing); the browser clamps scrollTop. */
   shrinkContent(px: number): void;
   /** The composer collapsed, giving the list `px` back; scrollTop clamps. */
@@ -285,6 +287,14 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
     grow(px) {
       state.contentHeight += px;
       contentChanged();
+    },
+    async growOnCommit(px) {
+      await act(async () => {
+        reportContentHeightChanged?.();
+        queueMicrotask(() => {
+          state.contentHeight += px;
+        });
+      });
     },
     shrinkContent(px) {
       state.contentHeight -= px;
@@ -806,6 +816,18 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.scrollTop).toBe(parked);
     expect(scroll.pinCalls().length).toBe(pinsAfterGrow);
     expect(pinsAfterGrow).toBeGreaterThanOrEqual(pinsBefore);
+  });
+
+  it("pins to a height React commits after Virtuoso reports it, without waiting a frame", async () => {
+    const { scroll } = renderStreamingChat();
+    await scroll.growOnCommit(35);
+    expect(scroll.distanceFromBottom()).toBe(0);
+
+    // Same growth, but the reader has scrolled away: nothing moves.
+    scroll.readerScrollsUp(120);
+    const parked = scroll.scrollTop;
+    await scroll.growOnCommit(35);
+    expect(scroll.scrollTop).toBe(parked);
   });
 
   it("does not re-engage when content shrinks (e.g. ThinkingStream auto-collapse) while scrolled up", () => {

@@ -111,9 +111,9 @@ func bootID() string {
 // then SIGKILL, and gives up with an error when the group outlives both.
 //
 // It signals only a group it can prove is the recorded one, and otherwise
-// returns an error. save receives the group's members before each signal; a
-// caller that stores them can finish an interrupted stop after the leader is
-// gone.
+// returns an error. It must not be given a group the caller started itself.
+// save receives the group's members before each signal; a caller that stores
+// them can finish an interrupted stop after the leader is gone.
 func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGroup)) (stopped bool, err error) {
 	// kill(-1) and kill(0) address far more than one group.
 	if g.Leader.PID <= 1 || g.Leader.Start == 0 {
@@ -122,12 +122,16 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 	if g.Boot != bootID() {
 		return false, nil // Nothing survives a reboot.
 	}
-	ownerExited, err := ProcessesExited([]ProcessIdentity{g.Owner})
-	if err != nil {
-		return false, fmt.Errorf("check the process that started the group: %w", err)
-	}
-	if !ownerExited {
-		return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
+	// A daemon that replaced itself in place kept its PID and start time, so a
+	// group owned by this very process was started by the image before it.
+	if g.Owner.PID != os.Getpid() {
+		ownerExited, err := ProcessesExited([]ProcessIdentity{g.Owner})
+		if err != nil {
+			return false, fmt.Errorf("check the process that started the group: %w", err)
+		}
+		if !ownerExited {
+			return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
+		}
 	}
 	stopped, err = stopRecordedGroup(ctx, &g, save)
 	if ctx.Err() != nil {

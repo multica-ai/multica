@@ -2770,9 +2770,10 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	compact := parseBoolQuery(r, "compact")
-	// Determine whether this response can carry description before loading the
-	// row, so an explicit fields whitelist without it never reads the column.
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	// Determine whether this response needs the description before loading the
+	// row, so an explicit fields whitelist that does not never reads the column.
+	// attachments needs it to tell which files the description references.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description") || slices.Contains(fields, "attachments")
 	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
@@ -2781,8 +2782,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave. Skipped when description is not in
-	// the response (the flush exists for the description value).
+	// have typed, not the last autosave. Skipped when the response does not
+	// depend on the description.
 	if selectDescription {
 		issue = h.flushIssueDescriptionCollab(r, issue)
 	}
@@ -2879,10 +2880,11 @@ func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden pr
 	if isQueryCancellation(r, detail.attachmentsErr) {
 		return IssueResponse{}, detail.attachmentsErr
 	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+	if detail.attachmentsErr == nil {
+		// Only what the issue page shows. ListAttachments still returns every
+		// row, which the description editor needs to restore a file.
+		for _, a := range service.AttachmentsOnIssue(issue.Description.String, detail.attachments) {
+			resp.Attachments = append(resp.Attachments, h.attachmentToResponse(a, attachmentMode))
 		}
 	}
 

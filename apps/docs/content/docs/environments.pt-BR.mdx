@@ -238,7 +238,7 @@ O agente lê como o projeto inicia, escreve o arquivo com portas obtidas de `MUL
 
 - **Somente macOS e Linux.** No Windows, servidores não são detectados e `multica env start` informa que ambientes ainda não são suportados.
 - **Uma URL localhost abre apenas na máquina em que está rodando.** Quando o ambiente roda em outra máquina, como um servidor de build ou o computador de um colega, a barra lateral avisa; abra naquela máquina ou faça redirecionamento de porta por conta própria.
-- **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), reiniciar ou atualizar o daemon também para seus ambientes declarados. Inicie-os novamente depois.
+- **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), parar ou reiniciar o daemon pelo terminal também para seus ambientes declarados. Inicie-os novamente depois. Uma atualização da CLI, ou [**Reiniciar CLI**](/daemon-runtimes#restarting-cli) em **Runtimes**, os mantém em execução.
 - **Uma máquina por ambiente.** Um ambiente roda onde a execução que o iniciou rodou; ele não acompanha a tarefa para outra máquina.
 
 ## Próximos passos

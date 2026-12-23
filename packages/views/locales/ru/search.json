@@ -50,7 +50,9 @@
     "copy_issue_link": "Скопировать ссылку на задачу",
     "copy_identifier": "Скопировать идентификатор ({{identifier}})",
     "fold_all_comments": "Свернуть все комментарии",
-    "unfold_all_comments": "Развернуть все комментарии"
+    "unfold_all_comments": "Развернуть все комментарии",
+    "switch_to_classic_layout": "Переключиться на классический вид",
+    "switch_to_new_layout": "Переключиться на новый вид"
   },
   "issue": {
     "change_status": "Изменить статус...",

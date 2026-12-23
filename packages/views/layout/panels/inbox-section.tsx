@@ -1066,7 +1066,7 @@ const InboxRow = memo(function InboxRow({
   const at = new Date(inboxRowTime(item)).toISOString();
   // Hidden while the row's buttons stand in its place.
   const yields = cn(
-    !settled && "group-hover/inbox:invisible group-focus-within/inbox:invisible",
+    !settled && "group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible",
     snoozeOpen && "invisible",
   );
   const timeClass = "shrink-0 text-caption tabular-nums text-faint-foreground";
@@ -1188,7 +1188,7 @@ const InboxRow = memo(function InboxRow({
               ISSUE_ROW_LINK_CLASS,
               compact ? "gap-2.5" : "flex-col items-stretch gap-0",
               // Room for the snooze button beside the archive one.
-              item.issue_id && !settled && "group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
+              item.issue_id && !settled && "group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
               snoozeOpen && "pr-5",
             )}
           >
@@ -1512,12 +1512,12 @@ function SnoozedSectionRow({
           data-issue-id={entry.issue_id}
           draggable={false}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText active={running} className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS)}>
             {title}
           </ShimmerText>
-          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible">
             <span
               title={t(($) => $.snooze.back_at, { time: backAt })}
               className="text-caption tabular-nums text-faint-foreground"
@@ -1712,7 +1712,7 @@ function ArchivedSectionRow({
             if (item.issue_id) requestLanding(item.issue_id);
           }}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText
             active={running}
@@ -1724,7 +1724,7 @@ function ArchivedSectionRow({
           >
             {title}
           </ShimmerText>
-          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible">
             <span className="text-caption tabular-nums text-faint-foreground">
               {timeAgo(new Date(inboxRowTime(item)).toISOString())}
             </span>
@@ -1753,7 +1753,7 @@ function ArchivedSectionRow({
 /** A row's hover button. */
 function rowButtonClass(compact: boolean) {
   return cn(
-    "pointer-events-none absolute z-10 flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/inbox:pointer-events-auto group-hover/inbox:opacity-100 group-focus-within/inbox:pointer-events-auto group-focus-within/inbox:opacity-100 hover:bg-surface-selected hover:text-foreground motion-reduce:transition-none",
+    "pointer-events-none absolute z-10 flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/inbox:pointer-events-auto group-hover/inbox:opacity-100 group-has-[:focus-visible]/inbox:pointer-events-auto [@media(hover:none)]:group-focus-within/inbox:pointer-events-auto group-has-[:focus-visible]/inbox:opacity-100 [@media(hover:none)]:group-focus-within/inbox:opacity-100 hover:bg-surface-selected hover:text-foreground motion-reduce:transition-none",
     // On the title's line, where the time was.
     compact ? "top-1/2 -translate-y-1/2" : "top-1.5",
   );
