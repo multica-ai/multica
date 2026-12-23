@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Clock, Moon } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
@@ -10,12 +11,15 @@ import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
+import { useAuthStore } from "@multica/core/auth";
 import {
   parseWorkspaceAutomationSettings,
   resolveEffectiveQuietHours,
   useUpdateWorkspaceAutomationSettings,
 } from "@multica/core/autopilots";
+import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import type { CheckinQuietHours } from "@multica/core/types";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useT } from "../../i18n";
@@ -200,6 +204,14 @@ export function QuietHoursOverrideControl({
 export function WorkspaceQuietHoursPopover() {
   const { t } = useT("autopilots");
   const { t: tProjects } = useT("projects");
+  const wsId = useWorkspaceId();
+  const currentUserId = useAuthStore((s) => s.user?.id);
+  const { data: members = [] } = useQuery({
+    ...memberListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const role = members.find((m) => m.user_id === currentUserId)?.role;
+  const isAdmin = role === "owner" || role === "admin";
   const workspace = useCurrentWorkspace();
   const settings = parseWorkspaceAutomationSettings(workspace?.settings);
   const updateSettings = useUpdateWorkspaceAutomationSettings(workspace);
@@ -214,8 +226,23 @@ export function WorkspaceQuietHoursPopover() {
   const [draft, setDraft] = useState<Pick<CheckinQuietHours, "start" | "end">>();
   const { start, end } = draft ?? savedQuiet;
   const equal = start === end;
-  const busy = updateSettings.isPending || !workspace;
+  const busy = updateSettings.isPending || !workspace || !isAdmin;
   const quietSummary = formatQuietHoursWindow(settings.quietHours);
+
+  if (!isAdmin) {
+    if (!quietSummary) return null;
+    return (
+      <span
+        data-testid="automation-quiet-hours-readonly"
+        className="inline-flex h-7 items-center gap-1.5 px-2 text-caption text-muted-foreground tabular-nums"
+      >
+        <Moon className="size-3.5 text-brand" aria-hidden="true" />
+        <span className="hidden sm:inline">
+          {t(($) => $.automation.quiet.header_badge, { window: quietSummary })}
+        </span>
+      </span>
+    );
+  }
 
   function saveQuiet(next: CheckinQuietHours) {
     void updateSettings

@@ -495,6 +495,10 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewerHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	rows, err := h.Queries.ListChatWakeupsForSessionOwner(r.Context(), db.ListChatWakeupsForSessionOwnerParams{WorkspaceID: workspaceUUID, OwnerID: owner})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list chat wakeups")
@@ -502,6 +506,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
+		if row.SessionProjectID.Valid && !viewerHidden.CanSeeProject(row.SessionProjectID) {
+			continue
+		}
 		item := chatWakeupToResponse(db.ChatWakeup{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, ChatSessionID: row.ChatSessionID, AgentID: row.AgentID,
 			RequesterID: row.RequesterID, SourceTaskID: row.SourceTaskID, SourceMessageID: row.SourceMessageID,

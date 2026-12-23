@@ -8,17 +8,23 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
-import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
+import { useUpdateAutopilot, useUpdateAutopilotTrigger } from "@multica/core/autopilots/mutations";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
-import type { ChatMessage, ChatWakeup } from "@multica/core/types";
+import type { Autopilot, ChatMessage, ChatWakeup } from "@multica/core/types";
 import { useAppShell } from "../../layout/app-shell-context";
 import { AppLink } from "../../navigation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { StatusIcon } from "../../issues/components/status-icon";
+import { ScheduleEditor } from "../../autopilots/components/schedule-editor/schedule-editor";
+import { parseCron, toCron } from "../../autopilots/components/schedule-editor/cron-mapping";
+import { getDefaultScheduleConfig, type ScheduleConfig } from "../../autopilots/components/schedule-editor/model";
+import { browserTimezone } from "../../common/timezone-select";
 import { useLocale, useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { WakeupTimingEditor } from "./chat-wakeup-timing-editor";
@@ -623,6 +629,164 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
   );
 }
 
+function AgentRoutineScheduleInline({
+  wsId,
+  routineId,
+  onClose,
+}: {
+  wsId: string;
+  routineId: string;
+  onClose: () => void;
+}) {
+  const { t: common } = useT("common");
+  const { data: detail, isPending } = useQuery({
+    ...autopilotDetailOptions(wsId, routineId),
+    enabled: !!wsId && !!routineId,
+  });
+  const updateTrigger = useUpdateAutopilotTrigger();
+  const scheduleTrigger = detail?.triggers.find((trig) => trig.kind === "schedule") ?? null;
+  const initialConfig = useMemo<ScheduleConfig>(
+    () =>
+      scheduleTrigger?.cron_expression
+        ? parseCron(scheduleTrigger.cron_expression, scheduleTrigger.timezone ?? browserTimezone())
+        : getDefaultScheduleConfig(browserTimezone()),
+    [scheduleTrigger?.cron_expression, scheduleTrigger?.timezone],
+  );
+  const [draft, setDraft] = useState<ScheduleConfig | null>(null);
+  const [valid, setValid] = useState(true);
+  const value = draft ?? initialConfig;
+
+  if (isPending || !scheduleTrigger) return null;
+
+  async function handleSave() {
+    if (!scheduleTrigger) return;
+    try {
+      await updateTrigger.mutateAsync({
+        autopilotId: routineId,
+        triggerId: scheduleTrigger.id,
+        cron_expression: toCron(value),
+        timezone: value.timezone,
+      });
+      setDraft(null);
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <div className="mt-1.5 rounded-md border border-surface-border bg-background/70 p-2">
+      <ScheduleEditor
+        value={value}
+        onChange={setDraft}
+        wsId={wsId}
+        disabled={updateTrigger.isPending}
+        onValidityChange={setValid}
+      />
+      <div className="mt-2 flex items-center justify-end gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={updateTrigger.isPending}
+          onClick={() => {
+            setDraft(null);
+            onClose();
+          }}
+        >
+          {common(($) => $.cancel)}
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          disabled={updateTrigger.isPending || !valid}
+          onClick={() => void handleSave()}
+        >
+          {common(($) => $.save)}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AgentRoutinePopoverRow({
+  wsId,
+  routine,
+  href,
+  onNavigate,
+}: {
+  wsId: string;
+  routine: Autopilot;
+  href: string;
+  onNavigate: () => void;
+}) {
+  const { t: tAutopilots } = useT("autopilots");
+  const updateAutopilot = useUpdateAutopilot();
+  const [editingSchedule, setEditingSchedule] = useState(false);
+  const canWrite = routine.can_write !== false;
+  const active = routine.status === "active";
+  const hasSchedule = (routine.trigger_kinds ?? []).includes("schedule");
+
+  return (
+    <div data-slot="agent-routine-popover-row" className="rounded-md px-1.5 py-1 hover:bg-surface-hover/70">
+      <div className="flex items-center justify-between gap-2 text-caption">
+        <AppLink
+          href={href}
+          onClick={onNavigate}
+          className="min-w-0 flex-1 truncate text-foreground hover:underline"
+        >
+          {routine.title}
+        </AppLink>
+        {canWrite ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasSchedule && (
+              <IconButton
+                variant="ghost"
+                size="icon-xs"
+                className={cn("text-muted-foreground", editingSchedule && "bg-surface-selected text-foreground")}
+                label={tAutopilots(($) => $.dialog.section_schedule)}
+                aria-expanded={editingSchedule}
+                onClick={() => setEditingSchedule((prev) => !prev)}
+              >
+                <Clock className="size-3" />
+              </IconButton>
+            )}
+            <Switch
+              size="sm"
+              checked={active}
+              disabled={updateAutopilot.isPending}
+              aria-label={routine.title}
+              onCheckedChange={(checked) => {
+                void updateAutopilot
+                  .mutateAsync({ id: routine.id, status: checked ? "active" : "paused" })
+                  .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
+              }}
+            />
+          </div>
+        ) : (
+          <span
+            className={cn(
+              "shrink-0 text-micro",
+              routine.status === "paused" ? "text-warning" : "text-muted-foreground",
+            )}
+          >
+            {routine.status === "paused"
+              ? tAutopilots(($) => $.status.paused)
+              : tAutopilots(($) => $.status.active)}
+          </span>
+        )}
+      </div>
+      {canWrite && editingSchedule && (
+        <AgentRoutineScheduleInline
+          wsId={wsId}
+          routineId={routine.id}
+          onClose={() => setEditingSchedule(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 /** Header entry to the conversation's follow-ups (and Agent routines under Multica 1.0). */
 export function ChatWakeupHeaderButton({
   sessionId,
@@ -696,24 +860,13 @@ export function ChatWakeupHeaderButton({
             ) : (
               <div className="flex flex-col gap-0.5">
                 {agentRoutines.slice(0, 4).map((routine) => (
-                  <AppLink
+                  <AgentRoutinePopoverRow
                     key={routine.id}
+                    wsId={wsId}
+                    routine={routine}
                     href={wsPaths.autopilotDetail(routine.id)}
-                    onClick={() => setOpen(false)}
-                    className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-caption transition-colors hover:bg-surface-hover"
-                  >
-                    <span className="min-w-0 truncate text-foreground">{routine.title}</span>
-                    <span
-                      className={cn(
-                        "shrink-0 text-micro",
-                        routine.status === "paused" ? "text-warning" : "text-muted-foreground",
-                      )}
-                    >
-                      {routine.status === "paused"
-                        ? tAutopilots(($) => $.status.paused)
-                        : tAutopilots(($) => $.status.active)}
-                    </span>
-                  </AppLink>
+                    onNavigate={() => setOpen(false)}
+                  />
                 ))}
               </div>
             )}

@@ -114,6 +114,7 @@ type projectCheckinChangeSummary struct {
 	ResourcesMoved     bool
 	OverviewMoved      bool
 	StalledIssues      []string
+	RelevantIssueIDs   []pgtype.UUID
 	InboxNeedsMeIssues []string
 	HasAnyChange       bool
 	OverviewHash       string
@@ -461,8 +462,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		changes.Manual = manual
-		if !manual && wsSettings.CheckinDedupeInbox && session.CreatorID.Valid {
-			changes.InboxNeedsMeIssues = s.listActiveInboxIssuesForProject(ctx, tx, proj.WorkspaceID, proj.ID, session.CreatorID)
+		if !manual && wsSettings.CheckinDedupeInbox && session.CreatorID.Valid && len(changes.RelevantIssueIDs) > 0 {
+			needsMe, err := s.listInboxNeedsMeIssuesForCheckin(
+				ctx, tx, qtx, proj.WorkspaceID, proj.ID, session.CreatorID, changes.RelevantIssueIDs, now,
+			)
+			if err != nil {
+				return err
+			}
+			changes.InboxNeedsMeIssues = needsMe
 		}
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
@@ -564,9 +571,20 @@ func (s *ProjectCheckinService) precheckChanges(
 	now time.Time,
 ) (projectCheckinChangeSummary, error) {
 	var out projectCheckinChangeSummary
+	seenIssueIDs := make(map[string]struct{})
+	addRelevantIssue := func(id pgtype.UUID) {
+		if !id.Valid {
+			return
+		}
+		key := util.UUIDToString(id)
+		if _, exists := seenIssueIDs[key]; !exists {
+			seenIssueIDs[key] = struct{}{}
+			out.RelevantIssueIDs = append(out.RelevantIssueIDs, id)
+		}
+	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT ws.issue_prefix||'-'||i.number, i.title, i.status
+		SELECT i.id, ws.issue_prefix||'-'||i.number, i.title, i.status
 		FROM issue i
 		JOIN workspace ws ON ws.id = i.workspace_id
 		WHERE i.workspace_id = $1 AND i.project_id = $2
@@ -579,11 +597,13 @@ func (s *ProjectCheckinService) precheckChanges(
 		return out, err
 	}
 	for rows.Next() {
+		var id pgtype.UUID
 		var ident, title, status string
-		if err := rows.Scan(&ident, &title, &status); err != nil {
+		if err := rows.Scan(&id, &ident, &title, &status); err != nil {
 			rows.Close()
 			return out, err
 		}
+		addRelevantIssue(id)
 		out.ChangedIssues = append(out.ChangedIssues, fmt.Sprintf("%s (%s): %s", ident, status, truncateRunes(title, 80)))
 	}
 	rows.Close()
@@ -599,6 +619,26 @@ func (s *ProjectCheckinService) precheckChanges(
 		proj.WorkspaceID, proj.ID, since,
 	).Scan(&out.NewComments); err != nil {
 		return out, err
+	}
+	if out.NewComments > 0 {
+		commentIssueRows, err := tx.Query(ctx, `
+			SELECT DISTINCT i.id
+			FROM comment c
+			JOIN issue i ON i.id = c.issue_id
+			WHERE i.workspace_id = $1 AND i.project_id = $2
+			  AND c.deleted_at IS NULL AND c.created_at > $3`,
+			proj.WorkspaceID, proj.ID, since,
+		)
+		if err != nil {
+			return out, err
+		}
+		for commentIssueRows.Next() {
+			var id pgtype.UUID
+			if err := commentIssueRows.Scan(&id); err == nil {
+				addRelevantIssue(id)
+			}
+		}
+		commentIssueRows.Close()
 	}
 
 	// Project resource change detection: project_resource has created_at (no
@@ -650,7 +690,7 @@ func (s *ProjectCheckinService) precheckChanges(
 	stallCutoff := now.Add(-projectCheckinStallWindow)
 	prevStallCutoff := since.Add(-projectCheckinStallWindow)
 	stallRows, err := tx.Query(ctx, `
-		SELECT ws.issue_prefix||'-'||i.number, i.title
+		SELECT i.id, ws.issue_prefix||'-'||i.number, i.title
 		FROM issue i
 		JOIN workspace ws ON ws.id = i.workspace_id
 		WHERE i.workspace_id = $1 AND i.project_id = $2
@@ -664,11 +704,13 @@ func (s *ProjectCheckinService) precheckChanges(
 		return out, err
 	}
 	for stallRows.Next() {
+		var id pgtype.UUID
 		var ident, title string
-		if err := stallRows.Scan(&ident, &title); err != nil {
+		if err := stallRows.Scan(&id, &ident, &title); err != nil {
 			stallRows.Close()
 			return out, err
 		}
+		addRelevantIssue(id)
 		out.StalledIssues = append(out.StalledIssues, fmt.Sprintf("%s: %s", ident, truncateRunes(title, 80)))
 	}
 	stallRows.Close()
@@ -801,38 +843,97 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	return updated, nil
 }
 
-func (s *ProjectCheckinService) listActiveInboxIssuesForProject(
+// listInboxNeedsMeIssuesForCheckin returns the identifiers of issues in
+// relevantIssueIDs that currently sit in the user's Inbox `Needs me` shelf.
+// Mirrors the Multica 1.0 Inbox partition rule (v1-inbox-sections.ts /
+// MUL-12001): an issue with a live (unarchived, non-snoozed) inbox item is in
+// `Needs me` unless an agent run is active on it (`Working`), EXCEPT when it
+// still holds a live `agent_question` notification or a decidable `pending`
+// Connected Apps request for the user, in which case `Needs me` takes priority.
+func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 	ctx context.Context,
 	tx pgx.Tx,
+	qtx *db.Queries,
 	workspaceID, projectID, userID pgtype.UUID,
-) []string {
+	relevantIssueIDs []pgtype.UUID,
+	now time.Time,
+) ([]string, error) {
+	if len(relevantIssueIDs) == 0 {
+		return nil, nil
+	}
+	isAdmin := false
+	if member, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      userID,
+		WorkspaceID: workspaceID,
+	}); err == nil {
+		isAdmin = member.Role == "owner" || member.Role == "admin"
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT ws.issue_prefix || '-' || i.number
-		FROM inbox_item ii
-		JOIN issue i ON i.id = ii.issue_id
+		FROM issue i
 		JOIN workspace ws ON ws.id = i.workspace_id
-		WHERE ii.workspace_id = $1
-		  AND ii.recipient_type = 'member'
-		  AND ii.recipient_id = $2
-		  AND ii.archived = FALSE
-		  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= now())
-		  AND i.project_id = $3
-		ORDER BY 1
-		LIMIT 15`,
-		workspaceID, userID, projectID,
+		WHERE i.workspace_id = $1
+		  AND i.project_id = $2
+		  AND i.id = ANY($3::uuid[])
+		  AND EXISTS (
+			SELECT 1 FROM inbox_item ii
+			WHERE ii.workspace_id = $1
+			  AND ii.issue_id = i.id
+			  AND ii.recipient_type = 'member'
+			  AND ii.recipient_id = $4
+			  AND ii.archived = FALSE
+			  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= $5)
+		  )
+		  AND (
+			NOT EXISTS (
+				SELECT 1 FROM agent_task_queue t
+				WHERE t.issue_id = i.id
+				  AND (
+					t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+					OR (t.status = 'deferred' AND t.context->>'wakeup_id' IS NOT NULL)
+				  )
+			)
+			OR EXISTS (
+				SELECT 1 FROM inbox_item ii
+				WHERE ii.workspace_id = $1
+				  AND ii.issue_id = i.id
+				  AND ii.recipient_type = 'member'
+				  AND ii.recipient_id = $4
+				  AND ii.archived = FALSE
+				  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= $5)
+				  AND ii.type = 'agent_question'
+			)
+			OR EXISTS (
+				SELECT 1 FROM app_action_request r
+				WHERE r.workspace_id = $1
+				  AND r.issue_id = i.id
+				  AND r.status = 'pending'
+				  AND (r.approver_user_id = $4 OR ($6::bool AND r.kind = 'connect' AND r.account_scope = 'team'))
+			)
+		  )
+		ORDER BY 1`,
+		workspaceID, projectID, relevantIssueIDs, userID, now, isAdmin,
 	)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var ident string
-		if err := rows.Scan(&ident); err == nil && ident != "" {
+		if err := rows.Scan(&ident); err != nil {
+			return nil, err
+		}
+		if ident != "" {
 			out = append(out, ident)
 		}
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *ProjectCheckinService) inTx(ctx context.Context, fn func(pgx.Tx, *db.Queries) error) error {

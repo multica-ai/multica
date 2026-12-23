@@ -142,6 +142,10 @@ type autopilotTriggerConfig struct {
 	// legacy goroutine pre-migration, or by a prior incarnation of
 	// this process pre-restart) are not replayed.
 	LastFiredAt time.Time
+	// QuietHours is the resolved effective quiet-hours window (per-autopilot
+	// override or workspace default). Scheduled occurrences inside quiet hours
+	// are deferred to the end of the quiet window instead of dropped.
+	QuietHours service.CheckinQuietHours
 }
 
 // autopilotScheduleCache holds the per-tick map of trigger configs.
@@ -215,6 +219,8 @@ func autopilotScopes(
 			if r.ScheduleChangedAt.Valid {
 				changedAt = r.ScheduleChangedAt.Time.UTC()
 			}
+			wsQuiet := service.ParseWorkspaceAutomationSettings(r.WorkspaceSettings).QuietHours
+			effQuiet, _ := service.ResolveEffectiveQuietHours(r.QuietHours, wsQuiet)
 			next[id] = autopilotTriggerConfig{
 				ScheduleChangedAt: changedAt,
 				TriggerID:         id,
@@ -222,6 +228,7 @@ func autopilotScopes(
 				Timezone:          tz,
 				CreatedAt:         createdAt,
 				LastFiredAt:       lastFiredAt,
+				QuietHours:        effQuiet,
 			}
 			scopes = append(scopes, Scope{Kind: ScopeKindAutopilotTrigger, ID: id})
 		}
@@ -317,20 +324,52 @@ func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration)
 		// Enumerate only dispatchable history so the 1024-entry cap cannot
 		// hide recent occurrences after a long pause. Subtract 1ns because
 		// enumeration excludes `after`, but the lateness bound is inclusive.
-		if floor := dueBy.Add(-maxAutopilotScheduleLateness); after.Before(floor) {
-			after = floor.Add(-time.Nanosecond)
+		windowFloor := dueBy.Add(-maxAutopilotScheduleLateness)
+		rawAfter := after
+		if rawAfter.Before(windowFloor) {
+			rawAfter = windowFloor.Add(-time.Nanosecond)
 		}
 
-		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, after, dueBy)
+		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, rawAfter, dueBy)
 		if err != nil {
 			return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
 		}
-		if len(occs) == 0 {
-			return nil, nil
+
+		var latestDue time.Time
+		// CatchUpLatestOnly: pick the newest occurrence whose effective run
+		// time (after quiet-hours deferral) is due and strictly after `after`.
+		for i := len(occs) - 1; i >= 0; i-- {
+			eff := cfg.QuietHours.Next(occs[i])
+			if eff.After(dueBy) || !eff.After(after) || isAutopilotSchedulePlanStale(dueBy, eff) {
+				continue
+			}
+			latestDue = eff
+			break
 		}
-		// CatchUpLatestOnly: collapse missed fires to the most recent.
-		latestDue := occs[len(occs)-1]
-		if isAutopilotSchedulePlanStale(dueBy, latestDue) {
+
+		// Quiet-hours deferral: if a quiet window ended within the lateness
+		// window [windowFloor, dueBy] and at least one raw cron occurrence fell
+		// inside that quiet window strictly after `after`, defer that backlog to
+		// a single catch-up run at the quiet window's end timestamp.
+		if cfg.QuietHours.Enabled {
+			if qStart, qEnd, ok := cfg.QuietHours.WindowEndingIn(windowFloor, dueBy); ok {
+				if qEnd.After(after) && !isAutopilotSchedulePlanStale(dueBy, qEnd) && (latestDue.IsZero() || qEnd.After(latestDue)) {
+					searchAfter := qStart.Add(-time.Nanosecond)
+					if after.After(searchAfter) {
+						searchAfter = after
+					}
+					firstOcc, err := service.NextOccurrenceAfterUTC(cfg.CronExpression, cfg.Timezone, searchAfter)
+					if err != nil {
+						return nil, fmt.Errorf("autopilot plans: quiet deferral eval for trigger %s: %w", scope.ID, err)
+					}
+					if !firstOcc.IsZero() && firstOcc.Before(qEnd) {
+						latestDue = qEnd
+					}
+				}
+			}
+		}
+
+		if latestDue.IsZero() {
 			return nil, nil
 		}
 		return []time.Time{latestDue}, nil
@@ -408,10 +447,9 @@ func autopilotHandler(
 			}}, nil
 		}
 
-		// Respect effective quiet hours (per-autopilot override or workspace default).
-		// Manual runs and webhook triggers are unaffected; scheduled runs falling
-		// inside quiet hours are skipped cleanly and next_run_at advances past the
-		// quiet window so the UI shows the true upcoming run.
+		// Respect effective quiet hours (per-autopilot override or workspace default)
+		// as a race-condition guard when quiet hours are updated between scope-list
+		// and handler execution. Manual runs and webhook triggers are unaffected.
 		var wsQuiet *service.CheckinQuietHours
 		if ws, wsErr := queries.GetWorkspace(ctx, autopilot.WorkspaceID); wsErr == nil {
 			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
@@ -422,12 +460,10 @@ func autopilotHandler(
 			tz = trigger.Timezone.String
 		}
 		if quiet, quietEnd := effQuiet.Boundary(in.PlanTime); quiet {
-			if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, quietEnd.Add(-time.Second), quietEnd.Add(-time.Second), effQuiet); ok {
-				_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
-					ID:        trigger.ID,
-					NextRunAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()},
-				})
-			}
+			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
+				ID:        trigger.ID,
+				NextRunAt: pgtype.Timestamptz{Time: quietEnd, Valid: !quietEnd.IsZero()},
+			})
 			return HandlerResult{RowsAffected: 0, Result: map[string]any{
 				"skipped_reason": "quiet_hours",
 			}}, nil
@@ -483,25 +519,17 @@ func advancedNextRun(cronExpr, timezone string, planTime, now time.Time) (time.T
 	return next, true
 }
 
-// advancedNextRunWithQuietHours computes the next cron occurrence after
-// max(now, planTime) that falls outside quietHours (bounded to 8 hops to
-// avoid unbounded loops on pathological schedules).
+// advancedNextRunWithQuietHours computes the next effective run time after
+// max(now, planTime) using the same quiet-hours deferral rule as the scheduler
+// (any occurrence inside quiet hours defers to the end of that quiet window).
 func advancedNextRunWithQuietHours(cronExpr, timezone string, planTime, now time.Time, quietHours service.CheckinQuietHours) (time.Time, bool) {
-	next, ok := advancedNextRun(cronExpr, timezone, planTime, now)
-	if !ok || next.IsZero() || !quietHours.Enabled {
-		return next, ok
+	anchor := now
+	if planTime.After(anchor) {
+		anchor = planTime
 	}
-	for range 8 {
-		quiet, end := quietHours.Boundary(next)
-		if !quiet {
-			return next, true
-		}
-		// Advance to the first cron occurrence at or after quiet window end.
-		candidate, err := service.NextOccurrenceAfterUTC(cronExpr, timezone, end.Add(-time.Nanosecond))
-		if err != nil || candidate.IsZero() {
-			return time.Time{}, false
-		}
-		next = candidate
+	next, err := service.NextAutopilotRunAtUTC(cronExpr, timezone, anchor, quietHours)
+	if err != nil {
+		return time.Time{}, false
 	}
 	return next, true
 }

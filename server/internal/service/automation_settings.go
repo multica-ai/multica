@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 const (
@@ -109,4 +110,20 @@ func ResolveEffectiveQuietHours(override []byte, wsDefault *CheckinQuietHours) (
 		return *wsDefault, true
 	}
 	return CheckinQuietHours{}, false
+}
+
+// NextAutopilotRunAtUTC computes the next effective run time strictly after
+// `after` for a schedule trigger under `quietHours`. Any cron occurrence that
+// lands inside quiet hours is deferred to the end of that quiet window
+// (`quietHours.Next(occ)`) rather than dropped, matching the scheduler's
+// dispatch deferral rule.
+func NextAutopilotRunAtUTC(cronExpr, timezone string, after time.Time, quietHours CheckinQuietHours) (time.Time, error) {
+	occ, err := NextOccurrenceAfterUTC(cronExpr, timezone, after)
+	if err != nil || occ.IsZero() {
+		return occ, err
+	}
+	if !quietHours.Enabled {
+		return occ, nil
+	}
+	return quietHours.Next(occ), nil
 }

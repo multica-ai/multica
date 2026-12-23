@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { cn } from "@multica/ui/lib/utils";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
 import { myChatWakeupsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -155,6 +156,47 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
   );
 }
 
+export interface ConversationFollowupFilters {
+  scope: "active" | "paused" | "disabled" | "ended" | "all";
+  kind?: "all" | "event" | "at" | "recurring";
+  source?: "" | "member" | "agent" | "system";
+  agent_id?: string;
+}
+
+/**
+ * Filters conversation follow-ups with the same scope, trigger kind, source,
+ * and target-agent dimensions as workspace issue wakeups so the unified
+ * Follow-ups view stays consistent across both sources.
+ */
+export function filterConversationFollowups(
+  chatWakeups: readonly ChatWakeup[],
+  filters: ConversationFollowupFilters,
+): ChatWakeup[] {
+  const { scope, kind = "all", source = "", agent_id = "" } = filters;
+  if (scope === "paused" || scope === "disabled") return [];
+  if (source === "member" || source === "system") return [];
+
+  const matched = chatWakeups.filter((w) => {
+    if (scope === "active" && w.status !== "active") return false;
+    if (scope === "ended" && w.status === "active") return false;
+    if (agent_id && w.agent_id !== agent_id) return false;
+    if (kind === "event" && w.kind !== "condition") return false;
+    if (kind === "at" && w.kind !== "at") return false;
+    if (kind === "recurring" && w.kind !== "check") return false;
+    return true;
+  });
+
+  if (scope === "active") {
+    return matched.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+  }
+  if (scope === "ended") {
+    return matched.sort(
+      (a, b) => Date.parse(b.ended_at ?? b.updated_at) - Date.parse(a.ended_at ?? a.updated_at),
+    );
+  }
+  return matched;
+}
+
 /**
  * Clean hairline rows for Conversation & Project follow-ups inside the unified
  * Follow-ups view. Active view shows only active waits; ended/all scopes also
@@ -162,34 +204,35 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
  */
 export function V1ConversationFollowups({
   scope,
-}: {
-  scope: "active" | "paused" | "disabled" | "ended" | "all";
+  kind = "all",
+  source = "",
+  agent_id = "",
+  rows: externalRows,
+  className,
+}: ConversationFollowupFilters & {
+  rows?: ChatWakeup[];
+  className?: string;
 }) {
   const wsId = useWorkspaceId();
   const { data: chatWakeups = [] } = useQuery({
     ...myChatWakeupsOptions(wsId),
-    enabled: !!wsId,
+    enabled: !!wsId && externalRows === undefined,
   });
 
-  const rows = useMemo(() => {
-    if (scope === "paused" || scope === "disabled") return [];
-    if (scope === "active") {
-      return chatWakeups
-        .filter((w) => w.status === "active")
-        .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
-    }
-    if (scope === "ended") {
-      return chatWakeups
-        .filter((w) => w.status !== "active")
-        .sort((a, b) => Date.parse(b.ended_at ?? b.updated_at) - Date.parse(a.ended_at ?? a.updated_at));
-    }
-    return chatWakeups;
-  }, [chatWakeups, scope]);
+  const rows = useMemo(
+    () =>
+      externalRows ??
+      filterConversationFollowups(chatWakeups, { scope, kind, source, agent_id }),
+    [externalRows, chatWakeups, scope, kind, source, agent_id],
+  );
 
   if (rows.length === 0) return null;
 
   return (
-    <div data-slot="v1-conversation-followups" className="shrink-0">
+    <div
+      data-slot="v1-conversation-followups"
+      className={cn("min-h-0 overflow-y-auto", className)}
+    >
       {rows.map((w) => (
         <ChatFollowupRow key={w.id} wakeup={w} />
       ))}

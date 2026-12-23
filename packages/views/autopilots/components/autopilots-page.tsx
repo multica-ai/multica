@@ -27,6 +27,7 @@ import {
   type AutopilotScope,
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useUpdateProject } from "@multica/core/projects/mutations";
@@ -348,8 +349,12 @@ function ProjectCheckinRowActions({ project }: { project: Project }) {
   const { t: tProjects } = useT("projects");
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
+  const userId = useAuthStore((s) => s.user?.id);
   const updateProject = useUpdateProject();
   const enabled = Boolean(project.checkin_enabled);
+  const canManageCheckin =
+    !project.chat_session_owner_id ||
+    (Boolean(userId) && project.chat_session_owner_id === userId);
 
   return (
     <CollectionRowMenu label={`${project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`}>
@@ -357,21 +362,23 @@ function ProjectCheckinRowActions({ project }: { project: Project }) {
         <ExternalLink className="size-3.5" />
         <span>{t(($) => $.detail.open_project)}</span>
       </DropdownMenuItem>
-      <DropdownMenuItem
-        disabled={updateProject.isPending || !project.lead_agent_id}
-        onClick={() => {
-          void updateProject
-            .mutateAsync({
-              id: project.id,
-              checkin_enabled: !enabled,
-              checkin_interval_seconds: project.checkin_interval_seconds ?? 14400,
-            })
-            .catch(() => toast.error(tProjects(($) => $.wakeup.update_failed)));
-        }}
-      >
-        {enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-        <span>{enabled ? t(($) => $.detail.pause_aria) : t(($) => $.detail.activate_aria)}</span>
-      </DropdownMenuItem>
+      {canManageCheckin && (
+        <DropdownMenuItem
+          disabled={updateProject.isPending || !project.lead_agent_id}
+          onClick={() => {
+            void updateProject
+              .mutateAsync({
+                id: project.id,
+                checkin_enabled: !enabled,
+                checkin_interval_seconds: project.checkin_interval_seconds ?? 14400,
+              })
+              .catch(() => toast.error(tProjects(($) => $.wakeup.update_failed)));
+          }}
+        >
+          {enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+          <span>{enabled ? t(($) => $.detail.pause_aria) : t(($) => $.detail.activate_aria)}</span>
+        </DropdownMenuItem>
+      )}
     </CollectionRowMenu>
   );
 }

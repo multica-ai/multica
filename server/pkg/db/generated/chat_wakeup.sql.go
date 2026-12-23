@@ -1228,6 +1228,10 @@ SET status = 'fired',
     updated_at = now()
 WHERE id = $3
   AND last_task_id = $4
+  AND (
+      status = 'active'
+      OR (status = 'fired' AND end_reason IN ('condition', 'time', 'manual', 'silent_dismissed'))
+  )
 RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
 `
 
@@ -1241,6 +1245,8 @@ type SilentFinishChatWakeupParams struct {
 // Ends a wakeup turn quietly (for any kind: condition, at, or check) when the
 // agent determines nothing needs to interrupt the user (e.g. requester already
 // handled the watched issue in Inbox). Suppresses reply & cleans up hidden input.
+// Only transitions active wakeups (checks) or freshly fired one-shot/manual
+// wakeups — never overwrites cancelled, failed, expired, or already-finished rows.
 func (q *Queries) SilentFinishChatWakeup(ctx context.Context, arg SilentFinishChatWakeupParams) (ChatWakeup, error) {
 	row := q.db.QueryRow(ctx, silentFinishChatWakeup,
 		arg.Note,

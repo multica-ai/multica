@@ -36,6 +36,15 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 // column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
 // the cron library reports "no next occurrence" as the zero time: that is
 // stored as NULL, not as a next run in year 0001.
+func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+	var wsQuiet *service.CheckinQuietHours
+	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+	}
+	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
+	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
+}
+
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
@@ -1403,6 +1412,32 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if params.QuietHoursSet {
+		if triggers, tErr := qtx.ListAutopilotTriggers(r.Context(), autopilot.ID); tErr == nil {
+			var wsQuiet *service.CheckinQuietHours
+			if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
+				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+			}
+			effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+			now := time.Now()
+			for _, trig := range triggers {
+				if trig.Kind != "schedule" || !trig.Enabled || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
+					continue
+				}
+				tz := "UTC"
+				if trig.Timezone.Valid && trig.Timezone.String != "" {
+					tz = trig.Timezone.String
+				}
+				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
+					_ = qtx.AdvanceTriggerNextRun(r.Context(), db.AdvanceTriggerNextRunParams{
+						ID:        trig.ID,
+						NextRunAt: nextRunTimestamp(next),
+					})
+				}
+			}
+		}
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
@@ -1900,7 +1935,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := computeNextRun(*req.CronExpression, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2283,7 +2318,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := computeNextRun(cronExpr, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

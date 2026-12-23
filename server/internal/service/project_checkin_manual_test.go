@@ -395,3 +395,132 @@ func (f manualCheckinFixture) addLegacySupplement(t *testing.T, id pgtype.UUID, 
 		VALUES($1,$2,$3,$4,$5,$6)`, id, msg, f.session, f.ws, f.owner, status)
 	f.fx.Cleanup(t, `DELETE FROM chat_task_supplement WHERE message_id=$1`, msg)
 }
+
+func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
+	f := newManualCheckin(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	since := now.Add(-10 * time.Minute)
+	oldTime := now.Add(-2 * time.Hour)
+	recentTime := now.Add(-2 * time.Minute)
+
+	agentID := f.load(t).LeadAgentID
+	addInbox := func(issueID, itemType string, archived bool, snoozedUntil *time.Time) {
+		cols := testutil.Cols{
+			"workspace_id":   util.UUIDToString(f.ws),
+			"recipient_type": "member",
+			"recipient_id":   util.UUIDToString(f.owner),
+			"type":           itemType,
+			"issue_id":       issueID,
+			"title":          "Inbox " + itemType,
+			"archived":       archived,
+		}
+		if snoozedUntil != nil {
+			cols["snoozed_until"] = *snoozedUntil
+		}
+		f.fx.Insert(t, "inbox_item", cols)
+	}
+	createIssue := func(title string, ts time.Time) (string, string) {
+		id := f.fx.Issue(t, title, testutil.Cols{"project_id": util.UUIDToString(f.project)})
+		f.fx.Exec(t, `UPDATE issue SET updated_at = $2, last_activity_at = $2 WHERE id = $1`, id, ts)
+		var ident string
+		if err := f.fx.Pool.QueryRow(ctx, `SELECT ws.issue_prefix || '-' || i.number FROM issue i JOIN workspace ws ON ws.id = i.workspace_id WHERE i.id = $1`, id).Scan(&ident); err != nil {
+			t.Fatalf("read identifier: %v", err)
+		}
+		return id, ident
+	}
+
+	// Seed 16 older unrelated issues in Inbox to ensure a fixed LIMIT 15 could
+	// never crowd out relevant issues changed during this check-in window.
+	for i := range 16 {
+		oldID, _ := createIssue(fmt.Sprintf("Older inbox issue %02d", i), oldTime)
+		addInbox(oldID, "comment", false, nil)
+	}
+
+	// 1) Pure Needs me: changed issue with live inbox notification and no active task.
+	needsMeID, needsMeIdent := createIssue("Needs decision", recentTime)
+	addInbox(needsMeID, "mention", false, nil)
+
+	// 2) Working: changed issue with live inbox notification AND active running task,
+	//    no agent_question and no pending app request -> MUST NOT be treated as Needs me.
+	workingID, workingIdent := createIssue("Currently working", recentTime)
+	addInbox(workingID, "comment", false, nil)
+	f.fx.Task(t, util.UUIDToString(agentID), testutil.Cols{
+		"runtime_id": f.runtime,
+		"issue_id":   workingID,
+		"status":     "running",
+	})
+
+	// 3) Action-required priority over Working (agent_question): running task +
+	//    unarchived agent_question -> MUST stay in Needs me.
+	questionID, questionIdent := createIssue("Waiting on question", recentTime)
+	addInbox(questionID, "agent_question", false, nil)
+	f.fx.Task(t, util.UUIDToString(agentID), testutil.Cols{
+		"runtime_id": f.runtime,
+		"issue_id":   questionID,
+		"status":     "running",
+	})
+
+	// 4) Action-required priority over Working (pending Connected Apps request):
+	//    running task + live inbox item + decidable pending app_action_request -> MUST stay in Needs me.
+	appReqID, appReqIdent := createIssue("Waiting on app approval", recentTime)
+	addInbox(appReqID, "app_action_requested", false, nil)
+	appTaskID := f.fx.Task(t, util.UUIDToString(agentID), testutil.Cols{
+		"runtime_id": f.runtime,
+		"issue_id":   appReqID,
+		"status":     "running",
+	})
+	f.fx.Insert(t, "app_action_request", testutil.Cols{
+		"workspace_id":     util.UUIDToString(f.ws),
+		"kind":             "action",
+		"task_id":          appTaskID,
+		"agent_id":         util.UUIDToString(agentID),
+		"issue_id":         appReqID,
+		"approver_user_id": util.UUIDToString(f.owner),
+		"account_scope":    "personal",
+		"toolkit_slug":     "github",
+		"tool_slug":        "create_issue",
+		"action_class":     "write",
+		"arguments":        []byte(`{}`),
+		"summary":          "Create GitHub issue",
+		"status":           "pending",
+		"expires_at":       now.Add(time.Hour),
+	})
+
+	// 5) Snoozed item -> MUST NOT be treated as Needs me.
+	snoozedID, snoozedIdent := createIssue("Snoozed issue", recentTime)
+	future := now.Add(time.Hour)
+	addInbox(snoozedID, "mention", false, &future)
+
+	proj := f.load(t)
+	var got []string
+	err := f.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
+		changes, err := f.precheckChanges(ctx, tx, proj, since, now)
+		if err != nil {
+			return err
+		}
+		got, err = f.listInboxNeedsMeIssuesForCheckin(ctx, tx, qtx, f.ws, f.project, f.owner, changes.RelevantIssueIDs, now)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("evaluate inbox dedupe: %v", err)
+	}
+
+	gotSet := make(map[string]bool, len(got))
+	for _, ident := range got {
+		gotSet[ident] = true
+	}
+	for _, want := range []string{needsMeIdent, questionIdent, appReqIdent} {
+		if !gotSet[want] {
+			t.Errorf("expected Needs me issue %s in %v", want, got)
+		}
+	}
+	for _, exclude := range []string{workingIdent, snoozedIdent} {
+		if gotSet[exclude] {
+			t.Errorf("expected non-Needs-me issue %s to be excluded from %v", exclude, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("got %d Needs me issues (%v), want exactly 3 (%s, %s, %s)", len(got), got, needsMeIdent, questionIdent, appReqIdent)
+	}
+}

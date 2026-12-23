@@ -61,6 +61,7 @@ import type {
   UpdateAutopilotRequest,
 } from "@multica/core/types";
 import { QuietHoursOverrideControl } from "./automation-silence-sheet";
+import { useAppShell } from "../../layout/app-shell-context";
 import { TitleEditor, ContentEditor, type TitleEditorRef, type ContentEditorRef } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { SegmentedToggle } from "../../common/segmented-toggle";
@@ -128,6 +129,8 @@ const OUTPUT_MODE_ICONS: Record<AutopilotExecutionMode, typeof FilePlus2> = {
 export function AutopilotDialog(props: AutopilotDialogProps) {
   const { t } = useT("autopilots");
   const { open, onOpenChange } = props;
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name;
   const wsDefaultQuiet = useMemo(
@@ -336,7 +339,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           assignee_type: assigneeType,
           assignee_id: assigneeId,
           execution_mode: executionMode,
-          ...(quietHours ? { quiet_hours: quietHours } : {}),
+          ...(v1Enabled && quietHours ? { quiet_hours: quietHours } : {}),
           subscribers: subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
             user_id,
@@ -391,7 +394,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           changes.assignee_id = assigneeId;
         }
         if (executionMode !== opened.execution_mode) changes.execution_mode = executionMode;
-        if (JSON.stringify(quietHours ?? null) !== JSON.stringify(opened.quiet_hours ?? null)) {
+        if (v1Enabled && JSON.stringify(quietHours ?? null) !== JSON.stringify(opened.quiet_hours ?? null)) {
           changes.quiet_hours = quietHours;
         }
         if (subscriberUserIds.join() !== (opened.subscriber_user_ids ?? []).join()) {
@@ -680,14 +683,16 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                     disabled={submitting}
                   />
                 )}
-                <div className="mt-4 rounded-lg border border-surface-border bg-background/60 px-3 py-2.5">
-                  <QuietHoursOverrideControl
-                    value={quietHours}
-                    workspaceDefault={wsDefaultQuiet}
-                    disabled={submitting}
-                    onSave={setQuietHours}
-                  />
-                </div>
+                {v1Enabled && (
+                  <div className="mt-4 rounded-lg border border-surface-border bg-background/60 px-3 py-2.5">
+                    <QuietHoursOverrideControl
+                      value={quietHours}
+                      workspaceDefault={wsDefaultQuiet}
+                      disabled={submitting}
+                      onSave={setQuietHours}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <WebhookSection

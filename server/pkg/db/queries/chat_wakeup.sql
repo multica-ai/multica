@@ -182,6 +182,8 @@ RETURNING *;
 -- Ends a wakeup turn quietly (for any kind: condition, at, or check) when the
 -- agent determines nothing needs to interrupt the user (e.g. requester already
 -- handled the watched issue in Inbox). Suppresses reply & cleans up hidden input.
+-- Only transitions active wakeups (checks) or freshly fired one-shot/manual
+-- wakeups — never overwrites cancelled, failed, expired, or already-finished rows.
 UPDATE chat_wakeup
 SET status = 'fired',
     end_reason = 'silent_dismissed',
@@ -192,6 +194,10 @@ SET status = 'fired',
     updated_at = now()
 WHERE id = @id
   AND last_task_id = @expected_last_task_id
+  AND (
+      status = 'active'
+      OR (status = 'fired' AND end_reason IN ('condition', 'time', 'manual', 'silent_dismissed'))
+  )
 RETURNING *;
 
 -- name: LockActiveChatWakeupsForSession :many
