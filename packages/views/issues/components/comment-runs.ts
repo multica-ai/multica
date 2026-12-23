@@ -296,8 +296,8 @@ function sameSteers(a: readonly DeliveredSteer[] = [], b: readonly DeliveredStee
  * Until then, an active run keeps its enqueue-time slot (MUL-7632). Parking it
  * at the live end would insert every later comment above an already visible
  * assignment block, including a mention that starts another agent's run. A run
- * cancelled before posting a reply keeps that same enqueue-time slot so
- * cancelling it never drifts the block past later comments or queued runs.
+ * cancelled before posting a reply keeps the slot it had while active, so
+ * cancelling never moves the block.
  */
 function publishedReply(run: CommentRun, entryById: ReadonlyMap<string, TimelineEntry>): TimelineEntry | undefined {
   return run.hasReply && run.commentId ? entryById.get(run.commentId) : undefined;
@@ -383,8 +383,8 @@ export interface ThreadRunSlot {
  * written after it (MUL-7628). A run's slot is its latest comment. A run
  * still working with nothing posted stays right after the input it answers
  * — the latest one it covers — the way an active standalone run keeps its
- * enqueue slot (MUL-7632). A run whose reply is the root heads the thread
- * instead.
+ * enqueue slot (MUL-7632), and cancelling it leaves it there. A run whose
+ * reply is the root heads the thread instead.
  */
 export function orderThreadWithRuns(
   root: TimelineEntry,
@@ -393,29 +393,21 @@ export function orderThreadWithRuns(
 ): (TimelineEntry | ThreadRunSlot)[] {
   const entryById = new Map([root, ...replies].map((entry) => [entry.id, entry]));
   const threadRuns = runs.filter((run) => run.anchorCommentId && !(run.hasReply && run.commentId === root.id));
-  const working = new Set(threadRuns.filter((run) => !run.hasReply && isActiveCommentRun(run.task)));
-  const rows = orderTimelineWithRuns(replies, threadRuns.filter((run) => !working.has(run)), entryById);
-  // `runs` arrive in enqueue order: each working run goes after the row that
-  // shows its input (none for the root), after earlier runs on that input,
-  // and after anything that happened before it was enqueued. A retry answers
-  // the same input as the attempt it retries but starts after that attempt
-  // ended, so it reads below it (MUL-7692).
-  for (const run of working) {
+  const inputAnchored = new Set(threadRuns.filter((run) => !run.hasReply
+    && (isActiveCommentRun(run.task) || run.task.status === "cancelled")));
+  const rows = orderTimelineWithRuns(replies, threadRuns.filter((run) => !inputAnchored.has(run)), entryById);
+  // `runs` arrive in enqueue order: each input-anchored run goes after the row
+  // that shows its input (none for the root), and after anything that happened
+  // before it was enqueued, earlier runs included. A retry answers the same
+  // input as the attempt it retries but starts after that attempt ended, so it
+  // reads below it (MUL-7692).
+  for (const run of inputAnchored) {
     const enqueuedAt = Date.parse(run.task.created_at);
-    const startedAt = run.task.started_at ?? run.task.dispatched_at;
-    const startedAtMs = startedAt ? Date.parse(startedAt) : null;
     let index = rows.findIndex((item) => ("task" in item ? publishedReply(item, entryById)?.id : item.id) === run.anchorCommentId) + 1;
     while (index < rows.length) {
       const row = rows[index]!;
-      const earlierRun = working.has(row as CommentRun) && (row as CommentRun).anchorCommentId === run.anchorCommentId;
       const rowTime = "task" in row ? runSortTime(row, entryById) : Date.parse(row.created_at);
-      const endedBeforeStart = "task" in row
-        && !working.has(row)
-        && !publishedReply(row, entryById)
-        && startedAtMs != null
-        && rowTime <= startedAtMs;
-      const earlierRow = !working.has(row as CommentRun) && (rowTime <= enqueuedAt || endedBeforeStart);
-      if (!earlierRun && !earlierRow) break;
+      if (rowTime > enqueuedAt) break;
       index += 1;
     }
     rows.splice(index, 0, run);

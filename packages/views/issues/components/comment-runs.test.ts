@@ -719,22 +719,51 @@ describe("orderThreadWithRuns", () => {
     expect(thread([cancelled, retry], [root, ask])).toEqual(["ask", "run:cancelled", "run:retry ↩ ask"]);
   });
 
-  it("places a queued run that starts after an earlier failed run below that failed run", () => {
+  it("keeps a cancelled run below a later comment merged into it", () => {
     const root = comment("root", { created_at: at("10:00:00") });
-    const askFirst = comment("ask-first", { parent_id: root.id, created_at: at("10:05:00") });
-    const askSecond = comment("ask-second", { parent_id: root.id, created_at: at("10:15:00") });
-    const failed = asked("failed", askFirst, {
-      status: "failed",
-      started_at: at("10:05:05"),
-      completed_at: at("10:20:00"),
-    });
-    const next = asked("next", askSecond, {
-      status: "running",
-      dispatched_at: at("10:20:00"),
-      started_at: at("10:21:00"),
-    });
-    expect(thread([failed, next], [root, askFirst, askSecond]))
-      .toEqual(["ask-first", "ask-second", "run:failed ↩ ask-first", "run:next ↩ ask-second"]);
+    const ask = comment("ask", { parent_id: root.id, created_at: at("10:01:00") });
+    const merged = comment("merged", { parent_id: root.id, created_at: at("10:03:00") });
+    const later = comment("later", { parent_id: root.id, created_at: at("10:05:00") });
+    const queued = asked("run", ask, { status: "queued", trigger_comment_id: merged.id,
+      coalesced_comment_ids: [ask.id], delivered_comment_ids: [] });
+    const expected = ["ask", "merged", "run:run", "later"];
+    expect(thread([queued], [root, ask, merged, later])).toEqual(expected);
+    expect(thread([{ ...queued, status: "cancelled", completed_at: at("10:10:00") }], [root, ask, merged, later]))
+      .toEqual(expected);
+  });
+
+  it("keeps a cancelled run below a message delivered while it ran", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const ask = comment("ask", { parent_id: root.id, created_at: at("10:01:00") });
+    const steer = comment("steer", { parent_id: root.id, created_at: at("10:03:00"),
+      supplements: [{ task_id: "run", agent_id: "agent", status: "delivered", delivered_at: at("10:03:01") }] });
+    const later = comment("later", { parent_id: root.id, created_at: at("10:05:00") });
+    const running = asked("run", ask, { status: "running", started_at: at("10:01:05") });
+    const expected = ["ask", "steer", "run:run", "later"];
+    expect(thread([running], [root, ask, steer, later])).toEqual(expected);
+    expect(thread([{ ...running, status: "cancelled", completed_at: at("10:10:00") }], [root, ask, steer, later]))
+      .toEqual(expected);
+  });
+
+  it("keeps two runs on one input in enqueue order when the later one is cancelled", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const ask = comment("ask", { parent_id: root.id, created_at: at("10:01:00") });
+    const first = asked("first", ask, { status: "running", started_at: at("10:03:00") });
+    const second = asked("second", ask, { status: "queued", created_at: at("10:02:00"), delivered_comment_ids: [] });
+    const expected = ["ask", "run:first", "run:second ↩ ask"];
+    expect(thread([first, second], [root, ask])).toEqual(expected);
+    expect(thread([first, { ...second, status: "cancelled", completed_at: at("10:04:00") }], [root, ask])).toEqual(expected);
+  });
+
+  it("places a retry below other cancelled runs enqueued before it", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const askFirst = comment("ask-first", { parent_id: root.id, created_at: at("10:01:00") });
+    const askSecond = comment("ask-second", { parent_id: root.id, created_at: at("10:02:00") });
+    const first = asked("first", askFirst, { status: "cancelled", completed_at: at("10:03:00") });
+    const second = asked("second", askSecond, { status: "cancelled", completed_at: at("10:04:00") });
+    const retry = asked("retry", askFirst, { status: "running", created_at: at("10:05:00"), parent_task_id: first.id });
+    expect(thread([first, second, retry], [root, askFirst, askSecond]))
+      .toEqual(["ask-first", "run:first", "ask-second", "run:second", "run:retry ↩ ask-first"]);
   });
 
   it("does not quote a deleted input", () => {
