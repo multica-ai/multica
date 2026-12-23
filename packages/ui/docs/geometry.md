@@ -1,0 +1,38 @@
+# Geometry: Radii, Concentric Nesting & 4px Grid
+
+Multica's surface geometry follows four restrained rules shared across Web and Desktop.
+
+## 1. Rectangular Radius Ladder (at default `--radius: 0.5rem` = 8px)
+
+| Tier | Token / Value | Surfaces |
+| --- | --- | --- |
+| **Outer frame** | `rounded-dialog` / `rounded-board-column` / `rounded-2xl` (16px) | Dialogs, AlertDialogs, Board columns, Chat composer, Settings cards with nested blocks |
+| **Surface / Overlay** | `rounded-page` / `rounded-card` / `rounded-menu` / `rounded-popover` / `rounded-xl` (12px) | Page canvas, Cards, Dropdown / Context / Select menus, Popovers & Property pickers, Toasts & Corner notices |
+| **Control / Row** | `rounded-button` / `rounded-input` / `rounded-menu-item` / `rounded-board-card` / `rounded-nav-item` / `rounded-lg` (8px) | Buttons, Inputs, Menu & picker items, Board cards, Sidebar rows, Segmented control tracks |
+| **Compact / Micro** | `rounded-button-sm` / `rounded-md` (6px), `rounded-sm` (4px) | Segmented control thumbs (`8 - 2 = 6px`), small buttons, chips, inline badges, chip close buttons |
+| **Full circle** | `rounded-full` / `rounded-avatar` | Avatars, status dots, round composer submit buttons |
+
+Avoid orphan multipliers (such as `calc(var(--radius) * 1.25)` = 10px) or arbitrary fixed pixel radii (`rounded-[10px]`).
+
+## 2. Concentric Nesting Rule
+
+- **Corner-hugging nesting (`padding < r_outer`)**: enforce `r_inner = max(0px, r_outer - padding)`.
+  - Menus & Popovers: `12px` outer − `4px` (`p-1`) = `8px` item (`--menu-item-radius`).
+  - Board columns: `16px` column − `8px` (`p-2`) = `8px` board card.
+  - Chat composer: `16px` outer − `8px` (`px-2 pb-2`) = `8px` toolbar buttons.
+  - Dialog close button: `16px` outer − `8px` (`top-2 right-2`) = `8px` close button.
+  - Settings card nested banner: `16px` card − `8px` (`mx-2 mb-2`) = `8px` inset block.
+  - Segmented controls / Tabs: `8px` track − `2px` (`p-0.5`) = `6px` active thumb.
+- **Spacious nesting (`padding >= r_outer`)**: once an inner control sits well inside a spacious container (e.g. a dialog body with `16px+` padding), do not subtract down to `0px`; use the control's own semantic radius (`rounded-button` / `rounded-input`).
+
+## 3. 4px Nested Spacing Grid
+
+Container padding, section gaps, and card insets stick to the 4px rhythm: `4px` (`1`), `8px` (`2`), `12px` (`3`), `16px` (`4`), `20px` (`5`). Avoid half-grid container steps (`p-2.5`, `p-3.5`, `px-3.5`, `py-3.5`, `mb-3.5`, `mt-3.5`, `p-[3px]`) and asymmetric vertical/horizontal padding on symmetrical cards or overlays. `2px` (`0.5`) is reserved strictly for micro gaps inside segmented tracks and compact pills.
+
+## 4. Progressive Continuous Corners (Squircle)
+
+Rectangular product surfaces apply `corner-shape: superellipse(1.5)` inside `@supports (corner-shape: superellipse(1.5))` in `packages/ui/styles/base.css`.
+
+- Matches Multica's custom squircle icon geometry and macOS window curvature without overly boxy `squircle` (`n=2`) compression.
+- Renders natively in Chromium 139+ (including Multica Desktop) with zero JS/SVG overhead, and falls back seamlessly to standard `border-radius` on browsers without `corner-shape`.
+- Explicitly excludes `.rounded-full` so avatars and circular buttons remain true circles.

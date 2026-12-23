@@ -892,7 +892,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   position: relative;
   height: 100%;
   overflow: hidden;
-  border-radius: calc(var(--radius) * 1.25);
+  border-radius: var(--radius-xl);
   background: var(--surface-raised);
   color: var(--popover-foreground);
   box-shadow:
@@ -916,8 +916,8 @@ html[data-resizing] [data-right-sidebar-panel] {
 .mc-toast-content {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px 12px 12px;
+  gap: 12px;
+  padding: 12px;
   transition: opacity var(--duration-ui-fast) ease;
 }
 .mc-toast-content[data-has-action="true"] {
@@ -1488,4 +1488,59 @@ html[data-resizing] [data-right-sidebar-panel] {
 /* Persistent selection tint while the inline Create Issue popover owns focus. */
 ::highlight(doc-create-issue) {
   background-color: color-mix(in oklch, var(--brand) 18%, transparent);
+}
+
+/* Native progressive continuous corners (Apple-like superellipse curvature) on
+ * rectangular product surfaces. Supported natively in Chromium 139+ (including
+ * Multica Desktop's Electron 44 / Chromium 152) and silently ignored by
+ * browsers without CSS Borders 4 `corner-shape`, which fall back cleanly to
+ * standard circular `border-radius` with zero visual distortion. Circular pills
+ * and avatars (`.rounded-full`) are explicitly excluded so true circles stay
+ * round. */
+@supports (corner-shape: superellipse(1.5)) {
+  :where(
+      [data-mc="page"],
+      [data-mc="board-column"],
+      [data-mc="board-card"],
+      [data-mc="comment-composer"],
+      [data-slot="chat-input-surface"],
+      [data-slot="dialog-content"],
+      [data-slot="alert-dialog-content"],
+      [data-slot="dropdown-menu-content"],
+      [data-slot="dropdown-menu-sub-content"],
+      [data-slot="dropdown-menu-item"],
+      [data-slot="dropdown-menu-sub-trigger"],
+      [data-slot="dropdown-menu-checkbox-item"],
+      [data-slot="dropdown-menu-radio-item"],
+      [data-slot="context-menu-content"],
+      [data-slot="context-menu-sub-content"],
+      [data-slot="context-menu-item"],
+      [data-slot="context-menu-sub-trigger"],
+      [data-slot="context-menu-checkbox-item"],
+      [data-slot="context-menu-radio-item"],
+      [data-slot="select-content"],
+      [data-slot="select-item"],
+      [data-slot="popover-content"],
+      [data-slot="hover-card-content"],
+      [data-slot="tooltip-content"],
+      [data-slot="command"],
+      [data-slot="command-item"],
+      [data-slot="menu-highlight"],
+      [data-slot="card"],
+      [data-slot="tabs-list"],
+      [data-slot="tabs-indicator"],
+      [data-slot="tabs-trigger"],
+      [data-slot="settings-inset-block"],
+      [data-slot="settings-info-note"],
+      [data-slot="button"],
+      [data-slot="input"],
+      [data-slot="textarea"],
+      [data-slot="select-trigger"],
+      .mc-toast-card,
+      .mc-toast-btn,
+      .mc-toast-btn-primary,
+      .mc-notice-card
+    ):not(.rounded-full) {
+    corner-shape: superellipse(1.5);
+  }
 }
