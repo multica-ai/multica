@@ -137,11 +137,24 @@ func (fx *requestFixture) wantUnread(t *testing.T, when string, want ...string) 
 func (fx *requestFixture) failInbox(t *testing.T, memberID string) (restore func()) {
 	t.Helper()
 	name := "fail_inbox_" + strings.ReplaceAll(fx.issueID, "-", "")
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+name+`() CASCADE`) })
-	fx.f.Exec(t, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
-	fx.f.Exec(t, `CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
-		WHEN (NEW.recipient_id = '`+memberID+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid) EXECUTE FUNCTION `+name+`()`)
-	return func() { fx.f.Exec(t, `DROP FUNCTION `+name+`() CASCADE`) }
+	if err := testutil.ExecDDL(t.Context(), testPool, `
+		CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+		CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
+		WHEN (NEW.recipient_id = '`+memberID+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid)
+		EXECUTE FUNCTION `+name+`();
+	`); err != nil {
+		t.Fatalf("make inbox writes fail: %v", err)
+	}
+	restore = sync.OnceFunc(func() {
+		if err := testutil.ExecDDL(context.Background(), testPool, `
+			DROP TRIGGER IF EXISTS `+name+` ON inbox_item;
+			DROP FUNCTION IF EXISTS `+name+`();
+		`); err != nil {
+			t.Errorf("let inbox writes succeed again: %v", err)
+		}
+	})
+	t.Cleanup(restore)
+	return restore
 }
 
 // Two requests on one issue deliver their own result when each is done,
