@@ -1056,6 +1056,29 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
   return false;
 }
 
+// The browser cancels requests still in flight when their page goes away. A
+// save sent from a `pagehide` handler has to be `keepalive` to arrive.
+let pageClosing = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
+  window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
+}
+
+// Browsers cap the bodies of all keepalive requests in flight at 64 KiB
+// together, and fail the request that goes over. One that does not fit goes
+// out as an ordinary request. Module-level because every client shares the cap.
+const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+let keepaliveBytesInFlight = 0;
+
+/** Bytes taken from the keepalive allowance; 0 means send it as usual. */
+function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
+  if (!pageClosing || typeof body !== "string") return 0;
+  const bytes = new TextEncoder().encode(body).length;
+  if (keepaliveBytesInFlight + bytes > KEEPALIVE_BODY_LIMIT) return 0;
+  keepaliveBytesInFlight += bytes;
+  return bytes;
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -1471,11 +1494,13 @@ export class ApiClient {
 
     const { readOnly: _readOnly, ...requestInit } = init ?? {};
     const send = async () => {
+      const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
         return await fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
+          ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
       } catch (err) {
         observer?.onEnd({
@@ -1484,6 +1509,8 @@ export class ApiClient {
           error: err instanceof Error && err.name === "AbortError" ? "aborted" : String(err),
         });
         throw err;
+      } finally {
+        keepaliveBytesInFlight -= keepaliveBytes;
       }
     };
 

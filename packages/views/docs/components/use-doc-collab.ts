@@ -42,6 +42,10 @@ export type DocCollabState =
       /** The first sync is done. */
       synced: boolean;
       connected: boolean;
+      /** Typed while disconnected and not on the server yet. */
+      unsent: boolean;
+      /** The same for any connection: also true for edits on their way. */
+      hasUnsentEdits: () => boolean;
       /** Still connecting for the first time after a noticeable while. */
       slow: boolean;
       collaboration: EditorCollaboration;
@@ -58,12 +62,17 @@ const IDLE_STATE: DocSessionState = { ready: false, synced: false, connected: fa
 const noSubscribe = () => () => {};
 const idleState = () => IDLE_STATE;
 
+const documentCodec = () => createDocumentCodec({ cdnDomain: configStore.getState().cdnDomain });
+
+/** What a shared document holds, as the Markdown the API stores. */
+export const sharedMarkdown = (document: Y.Doc) => documentCodec().ydocToMarkdown(document);
+
 /** The doc as typed into the session, when that differs from `base`. */
 function editedContent(session: DocSession, base: string): string | null {
   if (!session.edited) return null;
   try {
-    const codec = createDocumentCodec({ cdnDomain: configStore.getState().cdnDomain });
-    const typed = codec.ydocToMarkdown(session.ydoc);
+    const typed = sharedMarkdown(session.ydoc);
+    const codec = documentCodec();
     return typed === codec.serialize(codec.parse(base)) ? null : typed;
   } catch {
     return null;
@@ -230,6 +239,8 @@ export function useDocCollab(
     ready: state.ready,
     synced: state.synced,
     connected: state.connected,
+    unsent: !!state.unsent,
+    hasUnsentEdits: session.hasUnsentEdits,
     slow,
     collaboration,
     collaborators: state.collaborators,

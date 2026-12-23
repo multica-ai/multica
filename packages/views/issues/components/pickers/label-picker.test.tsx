@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../../test/i18n";
@@ -50,13 +50,14 @@ describe("LabelPicker trigger semantics", () => {
     expect(screen.getByRole("dialog")).toBeVisible();
     expect(error).not.toHaveBeenCalled();
   });
-  it("keeps chip removal independent from opening the picker", async () => {
+  it("removes a label by unchecking it in the list", async () => {
     const change = vi.fn();
     renderWithI18n(<LabelPicker selectedIds={["bug"]} onSelectedIdsChange={change} />);
-    screen.getByRole("button", { name: "Remove label Bug" }).focus();
-    await userEvent.keyboard("{Enter}");
+    const chip = document.querySelector('[data-variant="outline"]')!;
+    expect(chip.querySelector("button")).toBeNull();
+    await userEvent.click(chip);
+    await userEvent.click(within(screen.getByRole("dialog")).getByText("Bug"));
     expect(change).toHaveBeenCalledWith([]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it("retains native buttons for empty and custom triggers across selection changes", () => {
     const error = vi.spyOn(console, "error");
@@ -66,7 +67,6 @@ describe("LabelPicker trigger semantics", () => {
     expect(document.querySelector('[data-trigger="popover"]')?.tagName).toBe("DIV");
     rerender(<LabelPicker selectedIds={["bug"]} triggerRender={<button type="button" />} />);
     expect(document.querySelector('[data-trigger="popover"]')?.tagName).toBe("BUTTON");
-    expect(screen.queryByRole("button", { name: "Remove label Bug" })).not.toBeInTheDocument();
     expect(error).not.toHaveBeenCalled();
   });
 });
