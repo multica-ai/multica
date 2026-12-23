@@ -18,6 +18,7 @@ import {
   Hash,
   Link2,
   LocateFixed,
+  MessageSquare,
   Monitor,
   Network,
   Pencil,
@@ -42,6 +43,7 @@ import {
   PRIORITY_CONFIG,
 } from "@multica/core/issues/config";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { squadListOptions } from "@multica/core/workspace/queries";
 import { useIssueUnread, useMarkIssueRead, useMarkIssueUnread } from "@multica/core/issues/unread";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -56,6 +58,8 @@ import { PriorityIcon } from "../components/priority-icon";
 import { selectIssueTasks } from "../surface/activity";
 import { AssigneePickerPanel } from "../components/pickers";
 import { useQuickActionRunner } from "../hooks/use-quick-action-runner";
+import { issueAgentId, issueChatDraft } from "../utils/chat-draft";
+import { useStartChatWithDraft } from "../../chat/use-start-chat-with-draft";
 import { copyText } from "@multica/ui/lib/clipboard";
 import {
   contextPrimitives,
@@ -234,6 +238,7 @@ export function IssueActionsMenuItems({
             {t(($) => $.actions.create_sub_issue)}
           </P.Item>
           <QuickActionsSub issueId={issue.id} primitives={P} />
+          <ChatAboutIssueItem issue={issue} primitives={P} />
 
           <P.Separator />
         </>
@@ -590,6 +595,21 @@ function AssigneeName({ issue }: { issue: Issue }) {
 /** The workspace's quick actions, run against this issue on pick — the same
  *  catalog the issue sidebar and the command palette offer. Renders nothing
  *  when the workspace has none. */
+/** Opens a new chat about the issue, with the agent that answers for it when the user may chat with that agent. */
+function ChatAboutIssueItem({ issue, primitives: P }: { issue: Issue; primitives: MenuPrimitives }) {
+  const { t } = useT("issues");
+  const wsId = useWorkspaceId();
+  const startChat = useStartChatWithDraft();
+  const { data: squads = [] } = useQuery({ ...squadListOptions(wsId), enabled: issue.assignee_type === "squad" });
+  if (!startChat) return null;
+  return (
+    <P.Item onClick={() => startChat(issueChatDraft(issue), [issueAgentId(issue, squads)])}>
+      <MessageSquare className="h-3.5 w-3.5" />
+      {t(($) => $.actions.chat_about_issue)}
+    </P.Item>
+  );
+}
+
 function QuickActionsSub({ issueId, primitives: P }: { issueId: string; primitives: MenuPrimitives }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();

@@ -45,6 +45,11 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 const viewer = vi.hoisted(() => ({ role: "admin" }));
+// Null keeps "Chat about this issue" out, as for a user with no agent to chat with.
+const chat = vi.hoisted(() => ({ start: null as null | ((draft: string, agentIds?: readonly (string | null)[]) => void), squads: [] as { id: string; leader_id: string }[] }));
+vi.mock("../../../chat/use-start-chat-with-draft", () => ({
+  useStartChatWithDraft: () => chat.start,
+}));
 vi.mock("@multica/core/workspace/queries", () => ({
   memberListOptions: () => ({
     queryKey: ["workspaces", "ws-1", "members"],
@@ -59,7 +64,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
   }),
   squadListOptions: () => ({
     queryKey: ["workspaces", "ws-1", "squads"],
-    queryFn: () => Promise.resolve([]),
+    queryFn: () => Promise.resolve(chat.squads),
   }),
 }));
 
@@ -172,7 +177,7 @@ vi.mock("../../../platform/local-directory", async (importOriginal) => ({
 }));
 
 // Import after mocks.
-import { memberListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { IssueActionsDropdown, useIssuePageMenu } from "../issue-actions-dropdown";
 import {
   IssueActionsContextMenu,
@@ -220,6 +225,8 @@ beforeEach(() => {
   deletionPolicy.allowed = true;
   deletionPolicy.offered = true;
   viewer.role = "admin";
+  chat.start = null;
+  chat.squads = [];
   mockOpenModal.mockReset();
   openInNewTabMock.mockReset();
   openInDesktopMock.mockReset();
@@ -850,6 +857,61 @@ describe("Quick actions (MUL-9093)", () => {
     await screen.findByText("Rename issue");
     await waitFor(() => expect(apiMocks.listQuickActions).toHaveBeenCalled());
     expect(screen.queryByText("Quick actions")).not.toBeInTheDocument();
+  });
+});
+
+describe("Chat about this issue", () => {
+  async function openMenu(issue: Issue) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // The squad list is normally cached by the shell before a menu opens.
+    await queryClient.fetchQuery(squadListOptions("ws-1"));
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueActionsDropdown issue={issue} trigger={<button data-testid="trigger">Menu</button>} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("trigger"));
+    return screen.findByText("Chat about this issue");
+  }
+
+  const DRAFT = "[TES-1](mention://issue/issue-1) ";
+
+  it("sits below Create sub-issue and starts a chat with the agent assignee", async () => {
+    chat.start = vi.fn();
+    const item = await openMenu({ ...mockIssue, assignee_type: "agent", assignee_id: "agent-1" } as Issue);
+
+    const labels = screen.getAllByRole("menuitem").map((el) => el.textContent?.trim());
+    expect(labels.slice(0, 3)).toEqual(["Rename issue", "Create sub-issue", "Chat about this issue"]);
+
+    fireEvent.click(item);
+    expect(chat.start).toHaveBeenCalledWith(DRAFT, ["agent-1"]);
+  });
+
+  it("prefers a squad assignee's leader", async () => {
+    chat.start = vi.fn();
+    chat.squads = [{ id: "squad-1", leader_id: "agent-lead" }];
+
+    fireEvent.click(await openMenu({ ...mockIssue, assignee_type: "squad", assignee_id: "squad-1" } as Issue));
+
+    expect(chat.start).toHaveBeenCalledWith(DRAFT, ["agent-lead"]);
+  });
+
+  it("leaves the agent to the chat's fallback when a member is assigned", async () => {
+    chat.start = vi.fn();
+
+    fireEvent.click(await openMenu({ ...mockIssue, assignee_type: "member", assignee_id: "user-1" } as Issue));
+
+    expect(chat.start).toHaveBeenCalledWith(DRAFT, [null]);
+  });
+
+  it("is absent when the user has no agent to chat with", async () => {
+    render(wrap(<IssueActionsDropdown issue={mockIssue} trigger={<button data-testid="trigger">Menu</button>} />));
+    fireEvent.click(screen.getByTestId("trigger"));
+    await screen.findByText("Create sub-issue");
+
+    expect(screen.queryByText("Chat about this issue")).toBeNull();
   });
 });
 
