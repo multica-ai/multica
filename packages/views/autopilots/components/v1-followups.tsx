@@ -126,12 +126,10 @@ export function FollowupFilterMenu({
 export function V1Followups({
   filters,
   onFiltersChange,
-  onCreate,
   onOpenRules,
 }: {
   filters: FollowupFilters;
   onFiltersChange: (filters: FollowupFilters) => void;
-  onCreate: () => void;
   onOpenRules: () => void;
 }) {
   const { t } = useT("autopilots");
@@ -187,7 +185,7 @@ export function V1Followups({
   const filtered = countFollowupFilters(filters) > 0;
   const none = (pages?.[0]?.counts.all ?? 0) === 0 && (chats.data?.length ?? 0) === 0;
   if (followups.length === 0 && none && !filtered) {
-    return <WakeupsIntro onCreate={onCreate} createLabel={t(($) => $.automation.followups.new_followup)} />;
+    return <WakeupsIntro />;
   }
   if (followups.length === 0 && filtered) {
     return (

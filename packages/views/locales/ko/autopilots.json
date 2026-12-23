@@ -658,7 +658,6 @@
       "no_matches": "일치하는 루틴이 없습니다"
     },
     "followups": {
-      "new_followup": "새 후속 확인",
       "scopes": {
         "active": "대기 중",
         "paused": "자동 일시 중지됨",

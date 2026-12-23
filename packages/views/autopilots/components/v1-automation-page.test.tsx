@@ -330,6 +330,14 @@ describe("Routines", () => {
 });
 
 describe("Follow-ups", () => {
+  it("shows guidance without a create action when there are no follow-ups", async () => {
+    mount(FOLLOWUPS);
+
+    const intro = await screen.findByRole("region", { name: "Bring agents back at the right moment" });
+    expect(within(intro).getByRole("link", { name: /Read the docs/ })).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /^New (follow-up|wakeup|routine)$/ })).toHaveLength(0);
+  });
+
   it("draws chat, project and issue follow-ups as one list, soonest first", async () => {
     vi.mocked(api.listMyChatWakeups).mockResolvedValue([
       chat("Check CI"),
@@ -345,6 +353,7 @@ describe("Follow-ups", () => {
     mount(FOLLOWUPS);
 
     await row("DEV-7 Issue 7");
+    expect(screen.queryByRole("button", { name: /^New (follow-up|wakeup|routine)$/ })).toBeNull();
     const waiting = within(section("Waiting 3"));
     expect(waiting.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "/ws/issues/DEV-7",
@@ -476,7 +485,7 @@ describe("Default rules", () => {
   });
 });
 
-it("opens the create flow that belongs to the tab", async () => {
+it("opens the routine creator from Routines", async () => {
   const user = userEvent.setup();
   vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
   mount();
