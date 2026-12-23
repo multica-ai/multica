@@ -127,32 +127,9 @@ func tailLogFile(logPath string, lines int, follow bool) error {
 	if err != nil {
 		return err
 	}
-	size := fi.Size()
-
-	// Find start position for the last N lines by reverse-scanning from EOF.
-	var tailStart int64
-	if size > 0 {
-		scanBuf := make([]byte, 8192)
-		nlCount := 0
-		pos := size
-	scan:
-		for pos > 0 {
-			chunk := int64(len(scanBuf))
-			if chunk > pos {
-				chunk = pos
-			}
-			pos -= chunk
-			f.ReadAt(scanBuf[:chunk], pos)
-			for i := chunk - 1; i >= 0; i-- {
-				if scanBuf[i] == '\n' {
-					nlCount++
-					if nlCount > lines {
-						tailStart = pos + i + 1
-						break scan
-					}
-				}
-			}
-		}
+	tailStart, err := daemonLogTailStart(f, fi.Size(), lines)
+	if err != nil {
+		return err
 	}
 
 	if _, err := f.Seek(tailStart, io.SeekStart); err != nil {
