@@ -1,4 +1,5 @@
 import {
+  InfiniteQueryObserver,
   QueryClient,
   QueryObserver,
   type InfiniteData,
@@ -6,7 +7,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import { chatKeys } from "../chat/queries";
+import { CHAT_TAIL_REFRESH_LIMIT } from "../chat/message-tail-refresh";
+import { chatKeys, chatMessagesPageOptions } from "../chat/queries";
 import { inboxKeys } from "../inbox/queries";
 import { issueKeys } from "../issues/queries";
 import { notificationPreferenceKeys } from "../notification-preferences/queries";
@@ -328,6 +330,43 @@ describe("refreshChatMessageQueries", () => {
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messages(sessionId) });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messagesPage(sessionId) });
+  });
+
+  it("reads only the newest rows when a reply lands in an open conversation", async () => {
+    const reply: ChatMessage = {
+      id: "msg-assistant",
+      chat_session_id: sessionId,
+      role: "assistant",
+      content: "done",
+      task_id: taskId,
+      created_at: "2026-05-13T05:00:02Z",
+      elapsed_ms: 1234,
+      attachments: [],
+    };
+    const server = { messages: [userMessage()] };
+    const listChatMessagesPage = vi.fn(async (_id: string, params?: { limit?: number }) => ({
+      messages: server.messages,
+      limit: params?.limit ?? 50,
+      has_more: false,
+      next_cursor: null,
+    }));
+    setApiInstance({ listChatMessagesPage } as unknown as ApiClient);
+    const qc = createQueryClient();
+    const pagesKey = chatKeys.messagesPage(sessionId);
+    const close = new InfiniteQueryObserver(qc, chatMessagesPageOptions(sessionId)).subscribe(() => {});
+    await vi.waitFor(() => expect(qc.getQueryData(pagesKey)).toBeDefined());
+    listChatMessagesPage.mockClear();
+
+    server.messages = [userMessage(), reply];
+    applyChatDoneToCache(qc, donePayload());
+
+    await vi.waitFor(() =>
+      expect(
+        qc.getQueryData<InfiniteData<ChatMessagesPage>>(pagesKey)?.pages[0]?.messages[1],
+      ).toEqual(reply),
+    );
+    expect(listChatMessagesPage.mock.calls).toEqual([[sessionId, { limit: CHAT_TAIL_REFRESH_LIMIT }]]);
+    close();
   });
 });
 

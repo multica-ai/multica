@@ -68,6 +68,21 @@ not thresholds. Run it like the other scenarios, against a build with
 `NEXT_PUBLIC_API_URL=''`. Set `CHAT_SWITCH_BASELINE=1` to measure an older build
 without those assertions.
 
+## Requests for a chat turn
+
+`chat-turn-requests.spec.ts` plays one turn into an open conversation of 120
+messages, as the server reports it to a client that did not send it: the prompt,
+the task being queued, claimed and started, the reply, and its quick actions. It
+runs once with only the newest page loaded and once after scrolling back through
+older pages, and reports each read of the conversation's message pages: its
+`limit`, whether it asked for an older page, its rows and its bytes (MUL-11985).
+
+A read of an older page, or of more than the newest ten rows, fails the run.
+Bytes are those of the fixture's uncompressed JSON, so compare them between two
+builds rather than reading them as transfer sizes. Run it like the other
+scenarios, against a build with `NEXT_PUBLIC_API_URL=''`. Set
+`CHAT_TURN_BASELINE=1` to measure an older build without those assertions.
+
 ## What it runs against
 
 The real Next.js production build, the real page, the real shell and CSS, the
