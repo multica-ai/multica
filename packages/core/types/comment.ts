@@ -54,6 +54,8 @@ export interface AgentQuestionAnswerItem {
 export interface AgentQuestionAnswer {
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
+  /** Optional card-level supplemental note submitted alongside the answers. */
+  note?: string;
 }
 
 /** Agent question fields shared by comments and timeline entries. Server-set only. */

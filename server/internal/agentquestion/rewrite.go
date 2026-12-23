@@ -134,12 +134,16 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 			fn(ans.Other)
 		}
 	}
+	if a.Note != "" {
+		fn(a.Note)
+	}
 }
 
 // VisitAnswerRenderedTexts invokes fn for every unescaped text source that
 // RenderAnswer copies into an answer comment's body: each free-text Other
-// response, plus the quoted question title and selected option labels from the
-// parent question payload when available.
+// response, the optional card-level supplemental note, plus the quoted
+// question title and selected option labels from the parent question payload
+// when available.
 func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string)) {
 	if len(answerRaw) == 0 {
 		return
@@ -154,6 +158,9 @@ func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string
 		if ans.Other != "" {
 			fn(ans.Other)
 		}
+	}
+	if a.Note != "" {
+		fn(a.Note)
 	}
 	if len(questionRaw) == 0 {
 		return
@@ -210,6 +217,12 @@ func rewriteAnswerStruct(a *AnswerPayload, fn func(text string, maxRunes int) st
 		}
 		if next := fn(a.Answers[i].Other, MaxOtherRunes); next != a.Answers[i].Other {
 			a.Answers[i].Other = next
+			changed = true
+		}
+	}
+	if a.Note != "" {
+		if next := fn(a.Note, MaxNoteRunes); next != a.Note {
+			a.Note = next
 			changed = true
 		}
 	}
@@ -277,7 +290,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 		return existingContent, nextAnswer, answerChanged, false
 	}
 	rewriteQuotedQuestionFields(&p, a.Answers, fn)
-	rendered := RenderAnswer(p, a.Answers)
+	rendered := RenderAnswer(p, a.Answers, a.Note)
 	if maxRunes > 0 && utf8.RuneCountInString(rendered) > maxRunes {
 		var tightA AnswerPayload
 		var tightP Payload
@@ -287,7 +300,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 			rewriteQuotedQuestionFields(&tightP, tightA.Answers, tightFn)
 			a = tightA
 			p = tightP
-			rendered = RenderAnswer(p, a.Answers)
+			rendered = RenderAnswer(p, a.Answers, a.Note)
 		}
 	}
 	nextAnswer = answerRaw

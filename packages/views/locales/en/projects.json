@@ -419,6 +419,12 @@
     "running_agents_pill_other": "{{count}} issues running",
     "running_agents_title": "Running in this project",
     "running_agents_agents_one": "{{count}} agent",
-    "running_agents_agents_other": "{{count}} agents"
+    "running_agents_agents_other": "{{count}} agents",
+    "compact_context_action": "Organize context",
+    "compact_context_running": "Organizing context...",
+    "compact_context_done": "Earlier context organized. Future replies will continue in a fresh session.",
+    "compact_context_already": "Context is already up to date.",
+    "compact_context_busy": "Wait for the current reply to finish before organizing context.",
+    "compact_context_failed": "Couldn’t organize context. Try again."
   }
 }

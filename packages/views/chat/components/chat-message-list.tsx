@@ -1034,6 +1034,20 @@ function ChatSkeletonBody() {
   );
 }
 
+function ContextCompactedDivider() {
+  const { t } = useT("chat");
+  return (
+    <div
+      data-testid="project-chat-context-compacted"
+      className="flex items-center gap-3 py-1.5 text-micro text-muted-foreground select-none"
+    >
+      <div className="h-px flex-1 bg-border/60" />
+      <span className="shrink-0">{t(($) => $.message_list.context_compacted_notice)}</span>
+      <div className="h-px flex-1 bg-border/60" />
+    </div>
+  );
+}
+
 // ─── Message bubbles ─────────────────────────────────────────────────────
 
 // memo: every streamed task:message re-renders ChatMessageList, and with it
@@ -1140,9 +1154,13 @@ const MessageBubble = memo(function MessageBubble({
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
   }
 
-  // System notices written into a Project main chat (e.g. Lead Agent swap or
-  // flowback rate-limit degradation) render as a subtle centered divider.
+  // System notices written into a Project main chat (e.g. Lead Agent swap,
+  // context rollover divider, or flowback rate-limit degradation) render as a
+  // subtle centered divider.
   if (message.message_kind === "project_notice") {
+    if (message.content.trim() === "Earlier context organized") {
+      return <ContextCompactedDivider />;
+    }
     return (
       <div
         data-testid="project-chat-notice"

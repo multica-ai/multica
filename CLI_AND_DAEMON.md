@@ -745,6 +745,8 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
+`issue list` does not return descriptions: each JSON row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get <id>`.
+
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 
 Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.

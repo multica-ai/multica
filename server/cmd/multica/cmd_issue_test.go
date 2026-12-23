@@ -5381,7 +5381,6 @@ func TestRunIssueListFieldsFiltersJSONOutput(t *testing.T) {
 		{"id, title, status, priority", "id,title,status,priority", []string{"id", "title", "status", "priority"}},
 		{"assignee pair", "assignee_type,assignee_id", []string{"assignee_type", "assignee_id"}},
 		{"single field", "identifier", []string{"identifier"}},
-		{"description explicitly requested", "id,description", []string{"id", "description"}},
 		{"whitespace around names", " id , title ", []string{"id", "title"}},
 	}
 	for _, tc := range cases {
@@ -5412,6 +5411,72 @@ func TestRunIssueListFieldsFiltersJSONOutput(t *testing.T) {
 				if _, ok := got[f]; !ok {
 					t.Fatalf("issue missing field %q; got keys %v", f, keysOf(got))
 				}
+			}
+		})
+	}
+}
+
+// TestRunIssueListRejectsBadFieldsBeforeAnyRequest guards that --fields is
+// checked on its own, ahead of the filters that resolve names over the API:
+// asking a list for descriptions names `issue get`, and an unknown field is
+// answered with the fields the list takes, which exclude description.
+func TestRunIssueListRejectsBadFieldsBeforeAnyRequest(t *testing.T) {
+	if slices.Contains(validIssueListFields, "description") {
+		t.Fatal("validIssueListFields offers description, which issue list rejects")
+	}
+	for _, tc := range []struct {
+		name    string
+		flags   map[string]string
+		want    string
+		notWant string
+	}{
+		{
+			name:  "description",
+			flags: map[string]string{"fields": "id,description"},
+			want:  "issue get",
+		},
+		{
+			// The project lookup would fail: the --fields error must not
+			// wait behind it.
+			name:  "description with a filter that resolves a name",
+			flags: map[string]string{"fields": "description", "project": "12345678"},
+			want:  "issue get",
+		},
+		{
+			name:    "unknown field",
+			flags:   map[string]string{"fields": "id,bogus", "project": "12345678"},
+			want:    `invalid --fields value "bogus"`,
+			notWant: "description",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer srv.Close()
+
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			cmd := newIssueListTestCmd()
+			_ = cmd.Flags().Set("output", "json")
+			for name, value := range tc.flags {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := runIssueList(cmd, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want one containing %q", err, tc.want)
+			}
+			if tc.notWant != "" && strings.Contains(err.Error(), tc.notWant) {
+				t.Fatalf("error = %v, want it not to mention %q", err, tc.notWant)
+			}
+			if requests != 0 {
+				t.Fatalf("sent %d requests, want none", requests)
 			}
 		})
 	}

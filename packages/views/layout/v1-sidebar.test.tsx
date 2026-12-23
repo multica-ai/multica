@@ -874,7 +874,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await waitFor(() => expect(screen.queryByText("JSquad")).toBeNull());
   });
 
-  it("collapses Issues section cleanly and shows the compact working count next to the header", async () => {
+  it("collapses Issues section cleanly and shows the compact working count aligned to the right edge without reserving hidden action space", async () => {
     const { container, qc } = renderV1Sidebar();
     await screen.findByText("Working");
     await waitFor(() =>
@@ -882,11 +882,20 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Issues" }));
-    await waitFor(() =>
-      expect(
-        container.querySelector('[data-slot="v1-issues-collapsed-working-count"]'),
-      ).toHaveTextContent("2"),
-    );
+    const countBadge = await waitFor(() => {
+      const el = container.querySelector('[data-slot="v1-issues-collapsed-working-count"]');
+      expect(el).toHaveTextContent("2");
+      return el as HTMLElement;
+    });
+
+    // Header uses symmetric px-2 and overlays the hover + button out of flow so
+    // the collapsed count stays flush with the right edge of other rows.
+    const issuesHeader = countBadge.closest("section")?.firstElementChild as HTMLElement;
+    expect(issuesHeader.className).toContain("px-2");
+    expect(countBadge.className).not.toContain("pr-0.5");
+    const newIssueActionWrap = screen.getByRole("button", { name: "New issue" }).parentElement!;
+    expect(newIssueActionWrap.className).toContain("absolute");
+    expect(newIssueActionWrap.className).toContain("group-has-[:focus-visible]/section:opacity-100");
   });
 
   it("shows distinct empty states for cold-start empty workspace vs populated workspace with empty personal lists", async () => {
@@ -1140,6 +1149,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
     expect(workingBadge).not.toBeNull();
     expect(workingBadge?.textContent).toBe("1");
+    expect(workingBadge?.className).not.toContain("px-1");
     const inboxLink = workingBadge?.closest("a");
     expect(inboxLink?.textContent).toContain("2");
 

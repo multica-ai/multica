@@ -852,6 +852,8 @@
       "multiple_hint": "Plusieurs choix possibles.",
       "other": "Autre",
       "other_placeholder": "Écrivez votre réponse",
+      "note_label": "Note supplémentaire",
+      "note_placeholder": "Ajoutez des remarques ou contraintes supplémentaires (facultatif)...",
       "recommended": "Recommandé",
       "continues": "{{name}} reprend dès votre réponse",
       "previous": "Retour",

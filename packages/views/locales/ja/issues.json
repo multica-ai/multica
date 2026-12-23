@@ -825,6 +825,8 @@
       "multiple_hint": "複数選択できます。",
       "other": "その他",
       "other_placeholder": "回答を入力",
+      "note_label": "補足メモ",
+      "note_placeholder": "質問外の要望や補足があれば入力（任意）…",
       "recommended": "おすすめ",
       "continues": "回答すると {{name}} が作業を続けます",
       "previous": "戻る",

@@ -830,6 +830,8 @@
       "multiple_hint": "Puedes elegir varias.",
       "other": "Otra",
       "other_placeholder": "Escribe tu respuesta",
+      "note_label": "Nota adicional",
+      "note_placeholder": "Agrega notas o requisitos adicionales (opcional)...",
       "recommended": "Recomendada",
       "continues": "{{name}} continúa cuando respondas",
       "previous": "Atrás",

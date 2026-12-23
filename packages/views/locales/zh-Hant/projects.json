@@ -410,6 +410,12 @@
     "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視",
     "running_agents_pill_other": "{{count}} 個任務執行中",
     "running_agents_title": "目前專案執行中",
-    "running_agents_agents_other": "{{count}} 個 AI 代理"
+    "running_agents_agents_other": "{{count}} 個 AI 代理",
+    "compact_context_action": "整理上下文",
+    "compact_context_running": "正在整理上下文...",
+    "compact_context_done": "已整理早期上下文，後續回覆將在全新工作階段中輕裝繼續。",
+    "compact_context_already": "目前上下文已處於整理狀態。",
+    "compact_context_busy": "請等目前回覆結束後再整理上下文。",
+    "compact_context_failed": "整理上下文失敗，請重試。"
   }
 }

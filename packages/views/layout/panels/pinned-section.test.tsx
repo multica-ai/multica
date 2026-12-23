@@ -280,4 +280,26 @@ describe("PinnedSection", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).not.toContainElement(settingsBtn);
     await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
   });
+
+  it("wraps pinned issue and project icons in a uniform 16px slot in variant='v1'", async () => {
+    state.pins = [pin(1)];
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Pinned issue", status: "todo" },
+      error: null,
+    };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const issueIconSlot = (await screen.findByText("Pinned issue")).closest("a")!.previousElementSibling;
+    expect(issueIconSlot?.className).toContain("size-4");
+    unmount();
+
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const projectIconSlot = (await screen.findByText("Rocket launch")).closest("a")!.previousElementSibling;
+    expect(projectIconSlot?.className).toContain("size-4");
+    expect(projectIconSlot).toHaveTextContent("🚀");
+    expect(projectIconSlot?.firstElementChild?.className).toContain("size-3.5");
+  });
 });
