@@ -12,7 +12,7 @@ import (
 )
 
 func TestChatReplyNotificationContext(t *testing.T) {
-	for _, name := range []string{"reply", "attachment only", "archived", "intro", "no response", "channel", "lifecycle only"} {
+	for _, name := range []string{"reply", "attachment only", "archived", "intro", "no response", "channel", "project discussion", "lifecycle only"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			pool := sharedTestPool(t)
@@ -30,8 +30,11 @@ func TestChatReplyNotificationContext(t *testing.T) {
 			if name == "intro" {
 				cols["is_agent_intro"] = true
 			}
+			if name == "project discussion" {
+				cols["is_project_channel"] = true
+			}
 			session := fx.ChatSession(t, agent, cols)
-			taskID := fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "chat_session_id": session, "status": "completed"})
+			taskID := fx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "chat_session_id": session, "status": "completed", "initiator_user_id": owner})
 			fx.Exec(t, "UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1", taskID)
 			fx.Insert(t, "chat_message", testutil.Cols{
 				"chat_session_id": session, "role": "user", "content": "Please review", "task_id": taskID,

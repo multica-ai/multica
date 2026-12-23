@@ -469,6 +469,9 @@ func (s *TaskService) broadcastRestoredChatDraft(ctx context.Context, dr Restore
 	}
 	ownerID := util.UUIDToString(sess.CreatorID)
 	initiatorID := util.UUIDToString(dr.InitiatorUserID)
+	if sess.IsProjectChannel {
+		ownerID = initiatorID
+	}
 	if initiatorID == "" {
 		initiatorID = ownerID
 	}

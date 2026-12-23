@@ -3151,13 +3151,14 @@ func (q *Queries) ListChatMessagesPageForChannelContext(ctx context.Context, arg
 }
 
 const listChatSessionCreators = `-- name: ListChatSessionCreators :many
-SELECT id, creator_id FROM chat_session
+SELECT id, creator_id, is_project_channel FROM chat_session
 WHERE id = ANY($1::uuid[])
 `
 
 type ListChatSessionCreatorsRow struct {
-	ID        pgtype.UUID `json:"id"`
-	CreatorID pgtype.UUID `json:"creator_id"`
+	ID               pgtype.UUID `json:"id"`
+	CreatorID        pgtype.UUID `json:"creator_id"`
+	IsProjectChannel bool        `json:"is_project_channel"`
 }
 
 // Owners of a page of chat tasks, so task lists can hide the content of chat
@@ -3171,7 +3172,7 @@ func (q *Queries) ListChatSessionCreators(ctx context.Context, ids []pgtype.UUID
 	items := []ListChatSessionCreatorsRow{}
 	for rows.Next() {
 		var i ListChatSessionCreatorsRow
-		if err := rows.Scan(&i.ID, &i.CreatorID); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatorID, &i.IsProjectChannel); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

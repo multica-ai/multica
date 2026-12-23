@@ -303,7 +303,7 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
+SELECT id, creator_id, is_project_channel FROM chat_session
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: GetPublicChatSessionInWorkspace :one

@@ -2034,7 +2034,6 @@ type ProjectChannelPost struct {
 	Excerpt     string             `json:"excerpt"`
 	Broadcast   bool               `json:"broadcast"`
 	SessionID   pgtype.UUID        `json:"session_id"`
-	TaskID      pgtype.UUID        `json:"task_id"`
 	LeadID      pgtype.UUID        `json:"lead_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }

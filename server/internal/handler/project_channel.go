@@ -55,18 +55,30 @@ type channelInput struct {
 	Visibility string      `json:"visibility"`
 }
 
-const channelFeed = `
+// The post and user message share one immutable ID. Requeue moves a
+// supplement's input to a new batch, while retries keep the original batch.
+// Only a requeued supplement owns a turn of its own.
+const channelPosts = `
 WITH posts AS (
- SELECT p.* FROM project_channel_post p WHERE p.workspace_id=$1 AND p.project_id=$2
-), feed AS (
- SELECT p.id,p.root_id,p.reply_id,p.author_id,coalesce(u.name,''),false,p.body,p.excerpt,p.broadcast,p.created_at,p.task_id,coalesce(t.status,''),
+ SELECT DISTINCT ON (p.id) p.id,p.root_id,p.reply_id,p.author_id,p.body,p.excerpt,p.broadcast,
+   p.created_at,p.request_id,p.lead_id,p.workspace_id,p.project_id,p.session_id,t.id AS task_id,t.status AS task_status
+ FROM project_channel_post p
+ LEFT JOIN chat_message i ON i.id=p.id AND i.chat_session_id=p.session_id AND i.role='user'
+ LEFT JOIN chat_task_supplement s ON s.message_id=i.id
+ LEFT JOIN agent_task_queue t ON t.chat_session_id=p.session_id AND t.chat_input_task_id=i.task_id
+   AND (s.status IS NULL OR s.status='requeued')
+ WHERE p.workspace_id=$1 AND p.project_id=$2
+ ORDER BY p.id,t.attempt DESC,t.created_at DESC,t.id DESC
+)`
+
+const channelFeed = channelPosts + `, feed AS (
+ SELECT p.id,p.root_id,p.reply_id,p.author_id,coalesce(u.name,''),false,p.body,p.excerpt,p.broadcast,p.created_at,p.task_id,coalesce(p.task_status,''),
  CASE WHEN p.author_id=$3 THEN p.request_id END,coalesce(a.name,''),
- coalesce(EXISTS(SELECT 1 FROM task_supplement_capability cap WHERE cap.task_id=t.id AND cap.capability='task-supplement-v1') AND t.status='running' AND p.author_id=$3 AND p.lead_id=$4,false),
+ coalesce(EXISTS(SELECT 1 FROM task_supplement_capability cap WHERE cap.task_id=p.task_id AND cap.capability='task-supplement-v1') AND p.task_status='running' AND p.author_id=$3 AND p.lead_id=$4,false),
  ARRAY(SELECT CASE lower(tm.tool) WHEN 'read' THEN 'read' WHEN 'edit' THEN 'edit' WHEN 'write' THEN 'edit' WHEN 'bash' THEN 'command' WHEN 'grep' THEN 'search' ELSE 'tool' END
- FROM task_message tm WHERE tm.task_id=t.id AND tm.tool IS NOT NULL ORDER BY tm.seq DESC LIMIT 6) steps
+ FROM task_message tm WHERE tm.task_id=p.task_id AND tm.tool IS NOT NULL ORDER BY tm.seq DESC LIMIT 6) steps
  FROM posts p LEFT JOIN "user" u ON u.id=p.author_id
  LEFT JOIN agent a ON a.id=p.lead_id AND a.workspace_id=p.workspace_id
- LEFT JOIN agent_task_queue t ON t.id=p.task_id AND t.chat_session_id=p.session_id
  UNION ALL
  SELECT m.id,p.root_id,p.id,p.lead_id,coalesce(a.name,''),true,m.content,'',false,m.created_at,NULL::uuid,'',NULL::uuid,'',false,ARRAY[]::text[]
  FROM posts p JOIN chat_message m ON m.chat_session_id=p.session_id AND m.task_id=p.task_id
@@ -105,9 +117,10 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	canCall := false
+	var agent db.Agent
 	if project.LeadAgentID.Valid && !project.ArchivedAt.Valid {
-		agent, e := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: project.LeadAgentID, WorkspaceID: m.WorkspaceID})
-		canCall = e == nil && !agent.ArchivedAt.Valid && agent.RuntimeID.Valid && h.canInvokeAgent(ctx, agent, "member", user, h.invokeOriginatorFromRequest(r, "member", user), ws)
+		agent, err = h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: project.LeadAgentID, WorkspaceID: m.WorkspaceID})
+		canCall = err == nil && !agent.ArchivedAt.Valid && agent.RuntimeID.Valid && h.canInvokeAgent(ctx, agent, "member", user, h.invokeOriginatorFromRequest(r, "member", user), ws)
 	}
 	if r.Method == http.MethodGet {
 		rows, e := h.DB.Query(ctx, channelFeed, m.WorkspaceID, id, m.UserID, project.LeadAgentID)
@@ -145,7 +158,7 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Stop.Valid {
 		var permitted bool
-		err = h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND author_id=$3 AND task_id=$4)`, m.WorkspaceID, id, m.UserID, in.Stop).Scan(&permitted)
+		err = h.DB.QueryRow(ctx, channelPosts+` SELECT EXISTS(SELECT 1 FROM posts WHERE author_id=$3 AND task_id=$4)`, m.WorkspaceID, id, m.UserID, in.Stop).Scan(&permitted)
 		if err != nil || !permitted {
 			writeError(w, 403, "cannot stop this reply")
 			return
@@ -162,7 +175,6 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid post")
 		return
 	}
-	var prepared service.PreparedChatTaskEnqueue
 	if in.Lead.Valid {
 		if in.Lead != project.LeadAgentID {
 			writeError(w, 409, "lead changed")
@@ -175,20 +187,15 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 		if !h.requireChatProjectVisible(w, r, ws, id, in.Lead) {
 			return
 		}
-		prepared, err = h.TaskService.PrepareChatTaskEnqueue(ctx, in.Lead, m.UserID)
-		if err != nil {
-			writeError(w, 409, "lead unavailable")
-			return
-		}
 	}
-	if err = h.writeProjectPost(ctx, project, m, in, prepared); err != nil {
+	if err = h.writeProjectPost(ctx, project, m, in, agent); err != nil {
 		writeError(w, 409, "project or discussion changed; check the recipient and retry")
 		return
 	}
 	w.WriteHeader(204)
 }
 
-func (h *Handler) writeProjectPost(ctx context.Context, p db.Project, m db.Member, in channelInput, prepared service.PreparedChatTaskEnqueue) error {
+func (h *Handler) writeProjectPost(ctx context.Context, p db.Project, m db.Member, in channelInput, agent db.Agent) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -218,8 +225,8 @@ func (h *Handler) writeProjectPost(ctx context.Context, p db.Project, m db.Membe
 	}
 	var previous string
 	if in.Reply.Valid {
-		err = tx.QueryRow(ctx, `SELECT body FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND root_id=$3 AND id=$4
- UNION ALL SELECT c.content FROM project_channel_post x JOIN chat_message c ON c.task_id=x.task_id AND c.chat_session_id=x.session_id
+		err = tx.QueryRow(ctx, channelPosts+` SELECT body FROM posts WHERE root_id=$3 AND id=$4
+ UNION ALL SELECT c.content FROM posts x JOIN chat_message c ON c.task_id=x.task_id AND c.chat_session_id=x.session_id
  WHERE x.workspace_id=$1 AND x.project_id=$2 AND x.root_id=$3 AND c.id=$4 AND c.role='assistant' AND c.message_kind='message' AND c.failure_reason IS NULL`, p.WorkspaceID, p.ID, in.Root, in.Reply).Scan(&previous)
 		if err != nil || !strings.Contains(previous, in.Excerpt) {
 			return errors.New("invalid quote")
@@ -239,6 +246,11 @@ func (h *Handler) writeProjectPost(ctx context.Context, p db.Project, m db.Membe
 	err = tx.QueryRow(ctx, `SELECT session_id FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND root_id=$3 AND lead_id=$4 AND session_id IS NOT NULL LIMIT 1`, p.WorkspaceID, p.ID, in.Root, in.Lead).Scan(&sid)
 	var session db.ChatSession
 	if errors.Is(err, pgx.ErrNoRows) {
+		// CreateChatSession takes KEY SHARE. Take the enqueue lock first so
+		// concurrent new threads cannot deadlock upgrading that lock.
+		if _, err = q.GetAgentForClaimUpdate(ctx, in.Lead); err != nil {
+			return err
+		}
 		session, err = q.CreateChatSession(ctx, db.CreateChatSessionParams{IsProjectChannel: true, ID: dbid.NewV7(), WorkspaceID: p.WorkspaceID, CreatorID: m.UserID, ProjectID: p.ID, AgentID: in.Lead, Title: p.Title})
 	} else if err == nil {
 		session, err = q.GetChatSession(ctx, sid)
@@ -258,26 +270,23 @@ func (h *Handler) writeProjectPost(ctx context.Context, p db.Project, m db.Membe
 		}
 		input = task.ChatInputTaskID
 	} else {
-		task, err = h.TaskService.EnqueueProjectReplyTx(ctx, q, session, m.UserID, prepared)
+		task, err = h.TaskService.EnqueueProjectReplyTx(ctx, q, session, m.UserID, agent)
 		if err != nil {
 			return err
 		}
 		input = task.ID
 	}
-	message, err := q.CreateChatMessage(ctx, db.CreateChatMessageParams{ID: dbid.NewV7(), ChatSessionID: session.ID, Role: "user", Content: in.Body, TaskID: input})
+	message, err := q.CreateChatMessage(ctx, db.CreateChatMessageParams{ID: msg, ChatSessionID: session.ID, Role: "user", Content: in.Body, TaskID: input})
 	if err != nil {
 		return err
 	}
-	var taskID pgtype.UUID
 	if in.Supplement.Valid {
 		err = q.CreateChatTaskSupplement(ctx, db.CreateChatTaskSupplementParams{TaskID: task.ID, MessageID: message.ID, ChatSessionID: session.ID, WorkspaceID: p.WorkspaceID, AuthorID: m.UserID})
 		if err != nil {
 			return err
 		}
-	} else {
-		taskID = task.ID
 	}
-	if _, err = tx.Exec(ctx, `UPDATE project_channel_post SET task_id=$4,session_id=$5 WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, p.WorkspaceID, p.ID, msg, taskID, session.ID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE project_channel_post SET session_id=$4 WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, p.WorkspaceID, p.ID, msg, session.ID); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -305,20 +314,22 @@ func (h *Handler) projectDiscussionPrompt(ctx context.Context, projectID pgtype.
 		return "", pgx.ErrNoRows
 	}
 	var history, quote string
-	err = h.DB.QueryRow(ctx, `
-WITH request AS (
- SELECT * FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND session_id=$3 AND task_id=$4 AND author_id=$5
+	err = h.DB.QueryRow(ctx, channelPosts+`, request AS (
+ SELECT * FROM posts WHERE session_id=$3 AND task_id=$4 AND author_id=$5
 ), previous AS (
- SELECT p.* FROM project_channel_post p JOIN request r USING(workspace_id,project_id,root_id)
+ SELECT p.* FROM posts p JOIN request r USING(workspace_id,project_id,root_id)
  WHERE (p.created_at,p.id)<(r.created_at,r.id)
 ), history AS (
- SELECT body,created_at,id FROM previous
+ SELECT coalesce(u.name,'Member') || ': ' || p.body AS body,p.created_at,p.id
+ FROM previous p LEFT JOIN "user" u ON u.id=p.author_id
  UNION ALL
- SELECT c.content,c.created_at,c.id FROM previous p JOIN chat_message c ON c.task_id=p.task_id AND c.chat_session_id=p.session_id
+ SELECT coalesce(a.name,'Lead') || ': ' || c.content,c.created_at,c.id
+ FROM previous p JOIN chat_message c ON c.task_id=p.task_id AND c.chat_session_id=p.session_id
+ LEFT JOIN agent a ON a.id=p.lead_id AND a.workspace_id=p.workspace_id
  WHERE c.role='assistant' AND c.message_kind='message' AND c.failure_reason IS NULL
  ORDER BY created_at DESC,id DESC LIMIT 20
 )
-SELECT coalesce((SELECT string_agg(left(body,1500),chr(10) ORDER BY created_at,id) FROM history),''),excerpt FROM request`, session.WorkspaceID, projectID, session.ID, task.ChatInputTaskID, task.InitiatorUserID).Scan(&history, &quote)
+SELECT coalesce((SELECT string_agg(left(body,1500),chr(10) ORDER BY created_at,id) FROM history),''),excerpt FROM request`, session.WorkspaceID, projectID, session.ID, task.ID, task.InitiatorUserID).Scan(&history, &quote)
 	if err != nil {
 		return "", err
 	}

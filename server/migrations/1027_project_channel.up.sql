@@ -5,6 +5,7 @@ SET LOCAL statement_timeout = '10s';
 CREATE TABLE IF NOT EXISTS project_channel_post (
     workspace_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    -- For requests and supplements, id is also the immutable user chat_message.id.
     id uuid NOT NULL DEFAULT gen_random_uuid(),
     author_id uuid NOT NULL,
     request_id uuid NOT NULL,
@@ -14,7 +15,6 @@ CREATE TABLE IF NOT EXISTS project_channel_post (
     excerpt text NOT NULL DEFAULT '',
     broadcast boolean NOT NULL DEFAULT false,
     session_id uuid,
-    task_id uuid,
     lead_id uuid,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (workspace_id, project_id, id),
