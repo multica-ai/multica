@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -824,23 +825,29 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 	})
 }
 
-// commitHook runs after every transaction CompleteTask commits. The first one
-// marks the run completed; its final reply is posted afterwards.
+// commitHook runs once CompleteTask has committed the run's completion, before
+// it posts the final reply.
 type commitHook struct{ after func() }
 
 func (h commitHook) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := testPool.Begin(ctx)
-	return hookedTx{tx, h.after}, err
+	return &hookedTx{Tx: tx, after: h.after}, err
 }
 
 type hookedTx struct {
 	pgx.Tx
-	after func()
+	after     func()
+	completes bool
 }
 
-func (tx hookedTx) Commit(ctx context.Context) error {
+func (tx *hookedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	tx.completes = tx.completes || strings.Contains(sql, "-- name: CompleteAgentTask ")
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+func (tx *hookedTx) Commit(ctx context.Context) error {
 	err := tx.Tx.Commit(ctx)
-	if err == nil {
+	if err == nil && tx.completes {
 		tx.after()
 	}
 	return err
@@ -877,12 +884,7 @@ func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
 				helper := fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": leader})
 				finishOther = func() { fx.complete(t, fx.workerB, helper) }
 			}
-			interleaved := false
 			interleave := func() {
-				if interleaved {
-					return
-				}
-				interleaved = true
 				finishOther()
 				sweepReports(t, fx.bus)
 				fx.wantResults(t, "before the final reply is posted", me, others...)
@@ -1020,6 +1022,136 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 		sweepReports(t, fx.bus)
 		fx.wantResults(t, "after the sweep", me, newer, reply(t, fx, runs[0]))
 	})
+
+	// The same agent answers another request while the reply is made up for. That
+	// reply is not this run's answer.
+	t.Run("the agent is on another request", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		_, a := fx.ask(t, me, "", fx.workerA)
+		lose["the server stopped"](t, fx, a[0])
+		fx.age(t, "5 minutes")
+		_, b := fx.ask(t, me, "", fx.workerA)
+		fx.f.Exec(t, `UPDATE agent_task_queue SET started_at = now() WHERE id = $1`, b[0])
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "while B runs", me, reply(t, fx, a[0]))
+		complete(t, fx, testPool, b[0])
+		fx.wantResults(t, "at the end", me, reply(t, fx, a[0]), reply(t, fx, b[0]))
+	})
+
+	// The server stopped after writing the reply, before anything handled it.
+	silent := func(t *testing.T, fx *requestFixture, run, output string) {
+		t.Helper()
+		if _, err := service.NewTaskService(db.New(testPool), testPool, nil, events.New()).
+			CompleteTask(t.Context(), parseUUID(run), []byte(output), "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, remove := range map[string]string{
+		"deleted":              `DELETE FROM comment WHERE id = $1`,
+		"deleted with replies": `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`,
+		"gone with its issue":  `WITH gone AS (DELETE FROM comment WHERE id = $1 RETURNING issue_id) DELETE FROM issue USING gone WHERE issue.id = gone.issue_id`,
+	} {
+		t.Run("written, then "+name, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			ask, runs := fx.ask(t, me, "", fx.workerA)
+			draft := fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
+			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": time.Now()})
+			fx.complete(t, fx.workerA, runs[0])
+			silent(t, fx, leader, answer)
+			fx.f.Exec(t, remove, reply(t, fx, leader))
+			fx.age(t, "5 minutes")
+			sweepReports(t, fx.bus)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after the sweep", me)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+			if n := fx.f.Count(t, `SELECT count(*) FROM comment WHERE source_task_id = $1 AND deleted_at IS NULL`, leader); n != 0 {
+				t.Fatal("posted the deleted reply again")
+			}
+		})
+	}
+
+	// Its mentions reached and started nobody either, so the person who asked has
+	// to hear about it whatever it says.
+	for _, mention := range []string{"another agent", "the person who asked"} {
+		t.Run("written, mentioning "+mention, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			_, runs := fx.ask(t, me, "", fx.workerA)
+			body := memberMention(me) + " done"
+			if mention == "another agent" {
+				body = "[@Reviewer](mention://agent/" + fx.workerB + ") please check"
+			}
+			silent(t, fx, runs[0], `{"output": "`+body+`"}`)
+			fx.age(t, "5 minutes")
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after the sweep", me, reply(t, fx, runs[0]))
+			fx.wantUnread(t, "after the sweep", me)
+		})
+	}
+
+	// A run completes after a settlement read the reports and before it reads the
+	// runs. The settlement sees the reply reserved, and reserves no second one.
+	for name, during := range map[string]bool{"before the run": false, "during the run": true} {
+		t.Run("completed while settling, draft "+name, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			ask, runs := fx.ask(t, me, "", fx.workerA)
+			var draft, leader string
+			startLeader := func() {
+				leader = fx.run(t, fx.leaderID, testutil.Cols{"delegated_from_task_id": runs[0], "started_at": testutil.Raw("clock_timestamp()")})
+			}
+			if during {
+				startLeader()
+			}
+			draft = fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
+			if !during {
+				startLeader()
+			}
+			fx.complete(t, fx.workerA, runs[0])
+
+			q := db.New(testPool)
+			issueID := parseUUID(fx.issueID)
+			committed, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			err := service.WithIssueNotifyLock(t.Context(), testPool, q, issueID, func(tx *db.Queries) error {
+				pending, err := tx.ListPendingReports(t.Context(), issueID)
+				if err != nil {
+					return err
+				}
+				if len(pending) != 1 || pending[0].CommentID != parseUUID(draft) {
+					t.Errorf("pending = %v, want the draft", pending)
+				}
+				go func() {
+					defer close(done)
+					complete(t, fx, commitHook{func() { close(committed); <-resume }}, leader)
+				}()
+				<-committed
+				loaded, err := service.LoadRequestRuns(t.Context(), tx, issueID, pgtype.UUID{}, pending)
+				if err != nil {
+					return err
+				}
+				if !loaded.Running(parseUUID(runs[0])) {
+					t.Error("the request counts as finished before its reply is posted")
+				}
+				return loaded.ReserveMissingReplies(t.Context())
+			})
+			if n := fx.f.Count(t, `SELECT count(*) FROM issue_pending_report WHERE owed_by_task_id = $1`, leader); n != 1 {
+				t.Errorf("%d reservations, want 1", n)
+			}
+			close(resume)
+			<-done
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx.wantResults(t, "at the end", me, reply(t, fx, leader))
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
 
 	// The comment a run did post is gone because somebody deleted it.
 	t.Run("deleted is not missing", func(t *testing.T) {

@@ -145,15 +145,29 @@ SET owed_by_task_id = NULL,
     created_at = EXCLUDED.created_at;
 
 -- name: InsertOwedReply :exec
--- Reserves the comment for a completed run's final reply until it is posted.
+-- Reserves the comment for a completed run's final reply. Its id is derived from
+-- the run, so a run is only ever reserved once.
 INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at)
 SELECT issue.id, @comment_id, issue.workspace_id, @request_task_id, sqlc.arg('task_id')::uuid, @completed_at
 FROM issue
-WHERE issue.id = @issue_id;
+WHERE issue.id = @issue_id
+ON CONFLICT (issue_id, comment_id) DO NOTHING;
+
+-- name: MarkOwedReplyPosted :one
+-- Runs in the transaction that writes the comment, after it: the issue is locked
+-- before its reports. No row means that the reply was posted before, even if
+-- somebody has deleted it since, and the caller rolls back.
+UPDATE issue_pending_report
+SET reply_posted = TRUE
+WHERE issue_id = @issue_id
+  AND comment_id = @comment_id
+  AND owed_by_task_id IS NOT NULL
+  AND NOT reply_posted
+RETURNING request_task_id;
 
 -- name: ListOverdueReplies :many
--- The server posts a final reply right after the run is marked completed. One
--- still missing after a minute failed, or its server stopped.
+-- The server posts and handles a final reply right after the run is marked
+-- completed. One still here after a minute failed, or its server stopped.
 SELECT * FROM issue_pending_report
 WHERE owed_by_task_id IS NOT NULL
   AND created_at < now() - interval '1 minute'

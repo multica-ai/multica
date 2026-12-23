@@ -19,7 +19,7 @@ import (
 func TestCompleteTaskDispatchesSynthesizedComment(t *testing.T) {
 	for _, tc := range []struct{ name, failOn string }{
 		{"final output", ""},
-		{"already-commented check fails", "-- name: HasAgentCommentedSince :one"},
+		{"already-commented check fails", "-- name: HasRunCommented :one"},
 		{"no_action check fails", "-- name: HasSquadLeaderNoActionEvaluationForTask :one"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

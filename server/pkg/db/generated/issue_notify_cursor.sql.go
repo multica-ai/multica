@@ -122,6 +122,7 @@ INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_ta
 SELECT issue.id, $1, issue.workspace_id, $2, $3::uuid, $4
 FROM issue
 WHERE issue.id = $5
+ON CONFLICT (issue_id, comment_id) DO NOTHING
 `
 
 type InsertOwedReplyParams struct {
@@ -132,7 +133,8 @@ type InsertOwedReplyParams struct {
 	IssueID       pgtype.UUID        `json:"issue_id"`
 }
 
-// Reserves the comment for a completed run's final reply until it is posted.
+// Reserves the comment for a completed run's final reply. Its id is derived from
+// the run, so a run is only ever reserved once.
 func (q *Queries) InsertOwedReply(ctx context.Context, arg InsertOwedReplyParams) error {
 	_, err := q.db.Exec(ctx, insertOwedReply,
 		arg.CommentID,
@@ -346,15 +348,15 @@ func (q *Queries) ListOnlineRuntimeIDs(ctx context.Context, ids []pgtype.UUID) (
 }
 
 const listOverdueReplies = `-- name: ListOverdueReplies :many
-SELECT issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at FROM issue_pending_report
+SELECT issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, reply_posted, created_at FROM issue_pending_report
 WHERE owed_by_task_id IS NOT NULL
   AND created_at < now() - interval '1 minute'
 ORDER BY created_at, comment_id
 LIMIT $1
 `
 
-// The server posts a final reply right after the run is marked completed. One
-// still missing after a minute failed, or its server stopped.
+// The server posts and handles a final reply right after the run is marked
+// completed. One still here after a minute failed, or its server stopped.
 func (q *Queries) ListOverdueReplies(ctx context.Context, rowLimit int32) ([]IssuePendingReport, error) {
 	rows, err := q.db.Query(ctx, listOverdueReplies, rowLimit)
 	if err != nil {
@@ -370,6 +372,7 @@ func (q *Queries) ListOverdueReplies(ctx context.Context, rowLimit int32) ([]Iss
 			&i.WorkspaceID,
 			&i.RequestTaskID,
 			&i.OwedByTaskID,
+			&i.ReplyPosted,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -418,7 +421,7 @@ func (q *Queries) ListPendingIssueNotifyCursors(ctx context.Context, rowLimit in
 }
 
 const listPendingReports = `-- name: ListPendingReports :many
-SELECT issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at FROM issue_pending_report
+SELECT issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, reply_posted, created_at FROM issue_pending_report
 WHERE issue_id = $1
 ORDER BY created_at, comment_id
 `
@@ -438,6 +441,7 @@ func (q *Queries) ListPendingReports(ctx context.Context, issueID pgtype.UUID) (
 			&i.WorkspaceID,
 			&i.RequestTaskID,
 			&i.OwedByTaskID,
+			&i.ReplyPosted,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -626,6 +630,31 @@ type MarkIssueCommentSettledParams struct {
 func (q *Queries) MarkIssueCommentSettled(ctx context.Context, arg MarkIssueCommentSettledParams) error {
 	_, err := q.db.Exec(ctx, markIssueCommentSettled, arg.IssueID, arg.WorkspaceID, arg.CommentID)
 	return err
+}
+
+const markOwedReplyPosted = `-- name: MarkOwedReplyPosted :one
+UPDATE issue_pending_report
+SET reply_posted = TRUE
+WHERE issue_id = $1
+  AND comment_id = $2
+  AND owed_by_task_id IS NOT NULL
+  AND NOT reply_posted
+RETURNING request_task_id
+`
+
+type MarkOwedReplyPostedParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Runs in the transaction that writes the comment, after it: the issue is locked
+// before its reports. No row means that the reply was posted before, even if
+// somebody has deleted it since, and the caller rolls back.
+func (q *Queries) MarkOwedReplyPosted(ctx context.Context, arg MarkOwedReplyPostedParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, markOwedReplyPosted, arg.IssueID, arg.CommentID)
+	var request_task_id pgtype.UUID
+	err := row.Scan(&request_task_id)
+	return request_task_id, err
 }
 
 const saveIssueNotifySweepState = `-- name: SaveIssueNotifySweepState :exec

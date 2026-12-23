@@ -5510,7 +5510,6 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// The comment to post for an issue run that left none, reserved in the same
 	// transaction and posted after it commits.
 	var finalReply string
-	var finalReplyID pgtype.UUID
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -5537,7 +5536,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		if finalReply != "" {
-			if finalReplyID, err = reserveFinalReply(ctx, qtx, t); err != nil {
+			if err := reserveFinalReply(ctx, qtx, t); err != nil {
 				return err
 			}
 		}
@@ -5665,7 +5664,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	s.captureTaskCompleted(ctx, task)
 
 	if finalReply != "" {
-		s.postFinalReply(ctx, task, finalReplyID, finalReply)
+		s.postFinalReply(ctx, task, finalReply)
 	}
 
 	if task.DocID.Valid {
@@ -9244,44 +9243,45 @@ func commentEventFields(c db.Comment) map[string]any {
 // createAgentComment saves and publishes a comment on an agent's behalf. ok is
 // false when nothing was saved. It never starts an agent: see CommentTriggers.
 func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
-	return s.createAgentCommentWithID(ctx, dbid.NewV7(), issueID, agentID, content, commentType, parentID, sourceTaskID)
-}
-
-func (s *TaskService) createAgentCommentWithID(ctx context.Context, id, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
-	if content == "" {
-		return
-	}
-	// The content is what the daemon reported, e.g. a run's error. Nobody can
-	// resend it shorter, so it is cut to the comment limit, not refused.
-	content = fieldlimit.TruncateCommentContent(content)
-	// Look up issue to get workspace ID for mention expansion and broadcasting.
-	issue, err := s.Queries.GetIssue(ctx, issueID)
-	if err != nil {
-		return
-	}
-	// Resolve the thread root for thread-level side effects without overwriting
-	// parentID. The stored parent_id must remain the exact comment being replied
-	// to; recursive thread reads recover the root when needed.
-	var rootComment *db.Comment
-	if parentID.Valid {
-		if root, err := s.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
-			CommentID:   parentID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			rootComment = &root
-		}
-	}
-	created, err := s.Queries.CreateComment(ctx, db.CreateCommentParams{
-		ID:           id,
+	return s.saveAgentComment(ctx, db.CreateCommentParams{
+		ID:           dbid.NewV7(),
 		IssueID:      issueID,
-		WorkspaceID:  issue.WorkspaceID,
-		AuthorType:   "agent",
 		AuthorID:     agentID,
 		Content:      content,
 		Type:         commentType,
 		ParentID:     parentID,
 		SourceTaskID: sourceTaskID,
-	})
+	}, s.Queries.CreateComment)
+}
+
+// saveAgentComment writes a comment through create and publishes it. It fills in
+// the workspace and the author type.
+func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateCommentParams, create func(context.Context, db.CreateCommentParams) (db.CreateCommentRow, error)) (_ db.Issue, _ db.Comment, ok bool) {
+	if params.Content == "" {
+		return
+	}
+	// The content is what the daemon reported, e.g. a run's error. Nobody can
+	// resend it shorter, so it is cut to the comment limit, not refused.
+	params.Content = fieldlimit.TruncateCommentContent(params.Content)
+	// Look up issue to get workspace ID for mention expansion and broadcasting.
+	issue, err := s.Queries.GetIssue(ctx, params.IssueID)
+	if err != nil {
+		return
+	}
+	params.WorkspaceID, params.AuthorType = issue.WorkspaceID, "agent"
+	// Resolve the thread root for thread-level side effects without overwriting
+	// parentID. The stored parent_id must remain the exact comment being replied
+	// to; recursive thread reads recover the root when needed.
+	var rootComment *db.Comment
+	if params.ParentID.Valid {
+		if root, err := s.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
+			CommentID:   params.ParentID,
+			WorkspaceID: issue.WorkspaceID,
+		}); err == nil {
+			rootComment = &root
+		}
+	}
+	created, err := create(ctx, params)
 	if err != nil {
 		return
 	}
@@ -9299,10 +9299,10 @@ func (s *TaskService) createAgentCommentWithID(ctx context.Context, id, issueID,
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
-		ActorID:     util.UUIDToString(agentID),
+		ActorID:     util.UUIDToString(params.AuthorID),
 		Payload:     payload,
 	})
-	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(params.AuthorID), params.SourceTaskID)
 	return issue, comment, true
 }
 

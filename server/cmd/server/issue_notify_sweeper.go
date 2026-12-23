@@ -20,10 +20,10 @@ const (
 	issueNotifySweepMaxRows = 1000
 )
 
-// postOverdueReplies posts the final replies of completed runs that are still
-// missing: writing the comment failed, or the server stopped before it. The
-// request then settles on that reply, never on the draft before it (MUL-12028).
-// It runs ahead of sweepPendingIssueNotifications in the same job.
+// postOverdueReplies finishes the final replies of completed runs that were left
+// halfway: writing the comment failed, or the server stopped before or right
+// after it. The request then settles on that reply, never on the draft before it
+// (MUL-12028). It runs ahead of sweepPendingIssueNotifications in the same job.
 func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService) error {
 	overdue, err := queries.ListOverdueReplies(ctx, issueNotifySweepMaxRows)
 	if err != nil {
@@ -33,31 +33,50 @@ func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Que
 		if ctx.Err() != nil {
 			return nil
 		}
-		comment, err := queries.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
-			IssueID: owed.IssueID, WorkspaceID: owed.WorkspaceID, TaskID: owed.OwedByTaskID,
-		})
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			err = tasks.RetryFinalReply(ctx, owed)
-		case err == nil:
-			// Posted, but its server stopped before recording it, or was one from
-			// before issue_pending_report and knows no reserved id.
-			err = service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
-				if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
-					return err
-				}
-				if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID}); err != nil {
-					return err
-				}
-				return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
-			})
-		}
-		if err != nil {
+		if err := postOverdueReply(ctx, pool, queries, tasks, owed); err != nil {
 			slog.Warn("issue notify sweep: post overdue reply failed",
 				"issue_id", util.UUIDToString(owed.IssueID), "task_id", util.UUIDToString(owed.OwedByTaskID), "error", err)
 		}
 	}
 	return nil
+}
+
+func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, owed db.IssuePendingReport) error {
+	var comment db.Comment
+	var err error
+	if owed.ReplyPosted {
+		comment, err = queries.GetComment(ctx, owed.CommentID)
+	} else {
+		// A server from before issue_pending_report posts the reply under an id of
+		// its own.
+		comment, err = queries.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
+			IssueID: owed.IssueID, WorkspaceID: owed.WorkspaceID, TaskID: owed.OwedByTaskID,
+		})
+	}
+	missing := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !missing {
+		return err
+	}
+	if missing && owed.ReplyPosted {
+		// Somebody deleted it, or the issue with it.
+		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+	}
+	if missing {
+		return tasks.RetryFinalReply(ctx, owed)
+	}
+	// Nobody heard about a reply posted under the reserved id, or the reservation
+	// would be gone. So it is reported even if it hands over to someone. Settling
+	// drops it if it was deleted and only its thread is left.
+	report := owed.ReplyPosted || canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question))
+	return service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
+		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
+			return err
+		}
+		if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID}); err != nil {
+			return err
+		}
+		return recordReport(ctx, q, comment, report)
+	})
 }
 
 // sweepPendingIssueNotifications settles reports whose request finished without

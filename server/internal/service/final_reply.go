@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
@@ -24,6 +24,8 @@ import (
 // issue_pending_report. The comment itself follows after the commit, so failing
 // to write it never keeps a run from completing. Until it is there, the run's
 // request is not finished; postOverdueReplies tries again if it stays missing.
+// The transaction that writes the comment closes the reservation, so a reply is
+// written once, whoever tries and whatever happens to the comment afterwards.
 
 // owedFinalReply returns the comment the platform has to post for a completed
 // issue run, or "" when the run owes none: the agent commented during the run,
@@ -32,9 +34,10 @@ func owedFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) 
 	if !task.IssueID.Valid {
 		return "", nil
 	}
-	commented, err := q.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
+	commented, err := q.HasRunCommented(ctx, db.HasRunCommentedParams{
 		IssueID:  task.IssueID,
 		AuthorID: task.AgentID,
+		TaskID:   task.ID,
 		Since:    task.StartedAt,
 	})
 	if err != nil {
@@ -90,30 +93,59 @@ func finalReplyFromOutput(task db.AgentTaskQueue) string {
 	return truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
 }
 
-// reserveFinalReply records that the platform still has to post a completed
-// run's final reply, and returns the comment id it will have. The id is what
-// keeps two servers from both posting it.
-func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (pgtype.UUID, error) {
-	request, err := q.GetTaskRequest(ctx, task.ID)
-	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("find the run's request: %w", err)
-	}
-	id := dbid.NewV7()
-	if err := q.InsertOwedReply(ctx, db.InsertOwedReplyParams{
-		IssueID: task.IssueID, CommentID: id, RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
-	}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("reserve final reply: %w", err)
-	}
-	return id, nil
+// finalReplyID is the comment id of a run's final reply. Being derived from the
+// run, it leaves no room for a second reservation or a second reply.
+func finalReplyID(taskID pgtype.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: uuid.NewSHA1(taskID.Bytes, []byte("final reply")), Valid: true}
 }
 
-// postFinalReply posts a run's final reply under its reserved id and starts
-// whoever it mentions. TriggerCommentID threads it under the comment that
-// started the run; for an assignment it is NULL and the reply is top-level.
-func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, id pgtype.UUID, content string) {
-	issue, comment, created := s.createAgentCommentWithID(ctx, id, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+// reserveFinalReply records that the platform still has to post a completed
+// run's final reply. A run that is reserved already stays as it is.
+func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
+	request, err := q.GetTaskRequest(ctx, task.ID)
+	if err != nil {
+		return fmt.Errorf("find the run's request: %w", err)
+	}
+	if err := q.InsertOwedReply(ctx, db.InsertOwedReplyParams{
+		IssueID: task.IssueID, CommentID: finalReplyID(task.ID), RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
+	}); err != nil {
+		return fmt.Errorf("reserve final reply: %w", err)
+	}
+	return nil
+}
+
+// postFinalReply posts a run's reserved final reply and starts whoever it
+// mentions. TriggerCommentID threads it under the comment that started the run;
+// for an assignment it is NULL and the reply is top-level.
+func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, content string) {
+	issue, comment, created := s.saveAgentComment(ctx, db.CreateCommentParams{
+		ID:           finalReplyID(task.ID),
+		IssueID:      task.IssueID,
+		AuthorID:     task.AgentID,
+		Content:      content,
+		Type:         "comment",
+		ParentID:     task.TriggerCommentID,
+		SourceTaskID: task.ID,
+	}, func(ctx context.Context, params db.CreateCommentParams) (created db.CreateCommentRow, err error) {
+		err = s.runInTx(ctx, func(q *db.Queries) error {
+			if created, err = q.CreateComment(ctx, params); err != nil {
+				return err
+			}
+			request, err := q.MarkOwedReplyPosted(ctx, db.MarkOwedReplyPostedParams{IssueID: params.IssueID, CommentID: params.ID})
+			if err != nil {
+				return err
+			}
+			// The drafts before it go now, or they would come back if somebody
+			// deletes the reply before it is handled.
+			_, err = q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
+				IssueID: params.IssueID, RequestTaskID: request, RunIds: []pgtype.UUID{task.ID},
+			})
+			return err
+		})
+		return created, err
+	})
 	if !created {
-		slog.Warn("final reply was not posted; the issue notify sweep tries again",
+		slog.Warn("final reply was not posted; the issue notify sweep tries again if it is still owed",
 			"task_id", util.UUIDToString(task.ID),
 			"issue_id", util.UUIDToString(task.IssueID),
 		)
@@ -124,8 +156,8 @@ func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue
 	}
 }
 
-// RetryFinalReply posts a reserved final reply that is overdue. A run that is
-// gone owes nothing any more.
+// RetryFinalReply posts a reserved final reply that was never written. A run that
+// is gone owes nothing any more.
 func (s *TaskService) RetryFinalReply(ctx context.Context, owed db.IssuePendingReport) error {
 	task, err := s.Queries.GetAgentTask(ctx, owed.OwedByTaskID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -138,6 +170,6 @@ func (s *TaskService) RetryFinalReply(ctx context.Context, owed db.IssuePendingR
 	if content == "" {
 		return s.Queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
 	}
-	s.postFinalReply(ctx, task, owed.CommentID, content)
+	s.postFinalReply(ctx, task, content)
 	return nil
 }

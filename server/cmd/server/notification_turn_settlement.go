@@ -318,7 +318,7 @@ func settleReports(
 // the issue unread. Whoever asked gets it wherever the agent wrote it, even on
 // someone else's issue. A report that already @mentions specific people reached
 // them when it was posted; the only other person it goes to is the one who
-// asked.
+// asked, who also gets it if their own mention never arrived.
 //
 // Nobody is notified of one comment twice: a member who followed the request
 // live has it as a handoff row, which becomes the result, and an older server
@@ -375,7 +375,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 	mentioned := targetedMemberIDs(parseMentions(comment.Content), authorID)
 	requester, _ := runRequester(ctx, q, workspaceID, issueID, request)
 	asked := false
-	if requester != "" && !mentioned[requester] {
+	if requester != "" && !(mentioned[requester] && told[requester]) {
 		asked, err = q.IsIssueSubscriber(ctx, db.IsIssueSubscriberParams{
 			IssueID: comment.IssueID, UserType: "member", UserID: parseUUID(requester),
 		})
@@ -415,7 +415,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		for id := range mentioned {
 			members = append(members, parseUUID(id))
 		}
-		if asked {
+		if asked && !mentioned[requester] {
 			members = append(members, parseUUID(requester))
 		}
 		markUnread(members, true)

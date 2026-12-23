@@ -111,6 +111,11 @@ func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, handled pgtype
 	if err != nil {
 		return nil, err
 	}
+	// Completing a run takes no lock that holds back a settlement. Read after the
+	// runs, the reports include the reply of any run seen completed.
+	if pending, err = q.ListPendingReports(ctx, issueID); err != nil {
+		return nil, err
+	}
 	r := &RequestRuns{queries: q, handled: handled, pending: pending, runs: runs, online: map[pgtype.UUID]bool{}}
 	var waiting []pgtype.UUID
 	for _, run := range runs {
@@ -163,13 +168,10 @@ func (r *RequestRuns) ReserveMissingReplies(ctx context.Context) error {
 		return err
 	}
 	for _, task := range missing {
-		id, err := reserveFinalReply(ctx, r.queries, task)
-		if err != nil {
+		if err := reserveFinalReply(ctx, r.queries, task); err != nil {
 			return err
 		}
-		r.pending = append(r.pending, db.IssuePendingReport{
-			IssueID: task.IssueID, CommentID: id, RequestTaskID: r.Request(task.ID), OwedByTaskID: task.ID,
-		})
+		r.pending = append(r.pending, db.IssuePendingReport{RequestTaskID: r.Request(task.ID), OwedByTaskID: task.ID})
 	}
 	return nil
 }

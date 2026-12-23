@@ -1403,6 +1403,7 @@ type IssuePendingReport struct {
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	RequestTaskID pgtype.UUID        `json:"request_task_id"`
 	OwedByTaskID  pgtype.UUID        `json:"owed_by_task_id"`
+	ReplyPosted   bool               `json:"reply_posted"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
