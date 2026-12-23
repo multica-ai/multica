@@ -45,6 +45,12 @@ func newProgressHarness(t *testing.T, chatType channel.ChatType, configure ...fu
 	t.Helper()
 	h := &progressHarness{t: t, taskID: telegramTestEvent().TaskID}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/bot") {
+			// Not a Bot API call: a test in another package that reached this
+			// port. Counting it fails a test that did nothing wrong.
+			http.NotFound(w, r)
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		text := sentHTML(body)
@@ -104,6 +110,23 @@ func (h *progressHarness) last(n int) progressRequest {
 		h.t.Fatalf("requests = %+v, want %d", got, n)
 	}
 	return got[n-1]
+}
+
+// settled waits until the reply's row says the turn is over, which is after
+// everything the turn had to send.
+func (h *progressHarness) settled() {
+	h.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var phase string
+		err := testPool.QueryRow(context.Background(),
+			`SELECT phase FROM channel_reply_delivery WHERE turn_id = $1`, h.taskID).Scan(&phase)
+		if err == nil && phase == deliveryPhaseSettled {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.t.Fatal("the turn was never settled")
 }
 
 // openEditSlot ends the chat's edit interval, so the next frame goes out at
@@ -237,6 +260,65 @@ func TestOutboundOpensTheReplyWhenTheAgentIsLaunched(t *testing.T) {
 	if got := h.last(3); got.text != "<p>Go 1.26.</p>" {
 		t.Fatalf("text after launch = %q", got.text)
 	}
+}
+
+// woken marks the harness's run as one the agent was woken for, the way the
+// server does: by the hidden input row the turn starts from.
+func (h *progressHarness) woken() {
+	h.t.Helper()
+	ctx := context.Background()
+	remove := func() {
+		if _, err := testPool.Exec(ctx, `DELETE FROM chat_message WHERE task_id = $1`, h.taskID); err != nil {
+			h.t.Errorf("remove wakeup input: %v", err)
+		}
+	}
+	remove()
+	h.t.Cleanup(remove)
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO chat_message (chat_session_id, role, content, task_id, message_kind, channel_ingested)
+		VALUES ($1, 'user', 'Check the build.', $2, 'wakeup', TRUE)`,
+		telegramTestEvent().ChatSessionID, h.taskID); err != nil {
+		h.t.Fatalf("insert wakeup input: %v", err)
+	}
+}
+
+func (h *progressHarness) done(content string) {
+	e := telegramTestEvent()
+	e.Payload = protocol.ChatDonePayload{TaskID: h.taskID, ChatSessionID: e.ChatSessionID, Content: content}
+	h.o.enqueueTerminalReply(e)
+}
+
+// Nobody is waiting in the chat when a wakeup starts a run, and most checks
+// find nothing to report. Opening a reply for one notified the chat about a
+// message that was deleted seconds later, on every check.
+func TestOutboundStaysQuietWhileAWokenRunWorks(t *testing.T) {
+	work := func(h *progressHarness) {
+		h.launch()
+		h.tool("exec_command", map[string]any{"command": "gh pr checks 12"})
+		h.text("Still running, nothing to report.")
+	}
+
+	t.Run("a check with nothing to report sends nothing", func(t *testing.T) {
+		h := newProgressHarness(t, channel.ChatTypeP2P)
+		h.woken()
+		work(h)
+		h.done("")
+		h.settled()
+		if got := h.sent(); len(got) != 0 {
+			t.Fatalf("requests = %+v, want none", got)
+		}
+	})
+
+	t.Run("a report arrives as one message", func(t *testing.T) {
+		h := newProgressHarness(t, channel.ChatTypeP2P)
+		h.woken()
+		work(h)
+		h.done("You asked about the build: it passed.")
+		h.settled()
+		if got := h.last(1); got.method != "sendRichMessage" || got.text != "<p>You asked about the build: it passed.</p>" {
+			t.Fatalf("report = %+v", got)
+		}
+	})
 }
 
 // A group is read by people the run does not belong to. They see what kind of
