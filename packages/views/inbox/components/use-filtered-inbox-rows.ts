@@ -110,5 +110,6 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
     priorityFilterSupport,
     issueFieldsSupport,
     activeIssueIds,
+    agentFilter: filters.agent,
   };
 }

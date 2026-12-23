@@ -96,24 +96,6 @@ vi.mock("./inbox-list", () => ({
 
 vi.mock("./inbox-list-item", () => ({
   useTimeAgo: () => () => "just now",
-  InboxListItem: ({
-    item,
-    isSelected,
-    onClick,
-  }: {
-    item: InboxItem;
-    isSelected: boolean;
-    onClick: () => void;
-  }) => (
-    <button
-      type="button"
-      data-testid={`working-row-${item.id}`}
-      data-selected={isSelected ? "true" : "false"}
-      onClick={onClick}
-    >
-      {item.title}
-    </button>
-  ),
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
@@ -883,7 +865,10 @@ describe("V1InboxSplitList", () => {
       ),
     );
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
-    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByTestId("working-row-iss-1")).toBeTruthy();
+    expect(indicatorPropsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ issueId: "iss-1", dedupeActorId: "agent-1", hoverCard: false }),
+    );
     expect(indicatorPropsSpy).toHaveBeenCalledWith(
       expect.objectContaining({ issueId: "iss-2", dedupeActorId: "agent-2", hoverCard: false }),
     );
@@ -1041,23 +1026,18 @@ describe("V1InboxSplitList", () => {
     expect(commentRow.getAttribute("title")).toBe("MUL-11948 · Ordinary running inbox item");
     expect(teamRow.getAttribute("title")).toBe("DEV-5 · Queued after auto-archive");
 
-    // 2. Inline Archive button & touch `⋯` menu appear on inbox rows only and never select the row.
-    const archiveButton = questionRow.querySelector('button[aria-label="Archive"]') as HTMLElement;
+    // 2. Working rows omit the misleading inline hover Archive button (archiving keeps a
+    //    subscribed running issue in Working), while keeping the touch `⋯` menu on inbox rows only.
+    expect(questionRow.querySelector('button[aria-label="Archive"]')).toBeNull();
+    expect(commentRow.querySelector('button[aria-label="Archive"]')).toBeNull();
     const menuTrigger = questionRow.querySelector(
       'button[aria-label="Notification actions"]',
     ) as HTMLElement;
-    expect(archiveButton).not.toBeNull();
     expect(menuTrigger).not.toBeNull();
 
     // Pure workspace-other issue rows must not render Archive or Notification actions controls.
     expect(teamRow.querySelector('button[aria-label="Archive"]')).toBeNull();
     expect(teamRow.querySelector('button[aria-label="Notification actions"]')).toBeNull();
-
-    // Clicking Archive fires onAction without selecting the row.
-    fireEvent.click(archiveButton);
-    expect(onAction).toHaveBeenCalledTimes(1);
-    expect(onAction).toHaveBeenCalledWith("wk-question");
-    expect(onSelect).not.toHaveBeenCalled();
 
     // Opening the touch `⋯` menu does not select the row.
     fireEvent.click(menuTrigger);

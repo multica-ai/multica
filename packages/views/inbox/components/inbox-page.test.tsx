@@ -1751,4 +1751,40 @@ describe("InboxPage", () => {
 
     listData.tasks = [];
   });
+
+  it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-needs");
+    listData.active = [
+      item({ id: "inbox-needs", issue_id: "issue-needs", title: "Needs me item", read: false }),
+      item({ id: "inbox-working", issue_id: "issue-working", title: "Unarchived working item", read: true }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-w1",
+        issue_id: "issue-working",
+        agent_id: "agent-1",
+        status: "running",
+        issue_title: "Unarchived working item",
+        issue_identifier: "DEV-9",
+      },
+    ] as AgentTask[];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    act(() => {
+      rowActions!.onAction("inbox-needs");
+    });
+
+    expect(archiveMutate).toHaveBeenCalledWith("inbox-needs", expect.any(Object));
+    expect(replace).toHaveBeenCalledWith("/acme/inbox");
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-working"));
+  });
 });
