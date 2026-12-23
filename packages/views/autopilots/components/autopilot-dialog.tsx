@@ -684,7 +684,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                   />
                 )}
                 {v1Enabled && (
-                  <div className="mt-4 rounded-lg border border-surface-border bg-background/60 px-3 py-2.5">
+                  <div className="mt-4 border-t border-surface-border pt-4">
                     <QuietHoursOverrideControl
                       value={quietHours}
                       workspaceDefault={wsDefaultQuiet}

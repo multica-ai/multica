@@ -583,7 +583,8 @@ export function WorkspaceWakeups() {
             source={filters.source}
             agent_id={filters.agent_id}
             rows={filteredChatWakeups}
-            className="max-h-[40%] shrink-0 border-b border-surface-border/70"
+            showSectionLabel
+            className="max-h-[38%] shrink-0 border-b border-surface-border/70"
           />
         )}
         <div className="relative flex min-h-0 flex-1 flex-col">

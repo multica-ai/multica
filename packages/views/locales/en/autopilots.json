@@ -677,7 +677,7 @@
       "title": "Workspace quiet & silence rules",
       "subtitle": "Configure once to apply across all projects, agents, and routines.",
       "quiet_title": "Default quiet hours",
-      "quiet_description": "Scheduled routines landing in this window defer until it ends. Individual routines can override; manual runs are unaffected.",
+      "quiet_description": "Scheduled routines defer until this window ends. Individual routines can override.",
       "cross_entry_title": "Cross-entry silence & deduplication",
       "self_handled_title": "Wake with self-handled context & silent exit",
       "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",

@@ -130,15 +130,15 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
   }
 
   return (
-    <section className="shrink-0 border-t border-surface-border p-3.5">
+    <section className="shrink-0 border-t border-surface-border p-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
+        <h3 className="text-balance text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
         {!closed && !forbidden && (
           <Button
             data-testid="project-checkin-run"
             variant="outline"
             size="sm"
-            className="gap-1.5 px-2 text-caption font-normal"
+            className="min-w-[68px] justify-center gap-1.5 whitespace-nowrap px-2 text-caption font-normal"
             disabled={disabled || running || (!run && !refresh) || (refresh && status.isFetching)}
             onClick={() => {
               if (refresh) void status.refetch();
@@ -150,7 +150,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
           </Button>
         )}
       </div>
-      <div role="status" className="mt-1 text-caption leading-relaxed text-muted-foreground tabular-nums">
+      <div role="status" className="mt-1.5 text-pretty text-caption leading-relaxed text-muted-foreground tabular-nums">
         {closed || forbidden ? t(($) => $.wakeup.unavailable) : refresh ? t(($) => $.wakeup.status_failed)
           : feedback || (running ? t(($) => $.wakeup.running) : t(($) => $.wakeup.description))}
         {run?.brief && !issue && !running && (
@@ -167,7 +167,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
           </Collapsible>
         )}
       </div>
-      <div className="mt-3.5 flex items-center justify-between gap-2">
+      <div className="mt-4 flex items-center justify-between gap-2">
         <span className="text-label text-foreground">{t(($) => $.wakeup.automatic)}</span>
         <Switch
           checked={enabled}
@@ -178,7 +178,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
         />
       </div>
       {!enabled && project.checkin_paused_reason === "idle_paused" && (
-        <p className="mt-1 text-caption text-muted-foreground">{t(($) => $.wakeup.idle)}</p>
+        <p className="mt-1.5 text-pretty text-caption text-muted-foreground">{t(($) => $.wakeup.idle)}</p>
       )}
       {enabled && (
         <>
@@ -190,7 +190,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
                   value={seconds}
                   disabled={disabled}
                   data-testid={`project-checkin-interval-${seconds}`}
-                  className="min-w-0 px-1 text-caption font-normal data-active:font-medium"
+                  className="min-w-0 whitespace-nowrap px-1 text-caption font-normal data-active:font-medium"
                 >
                   {t(($) => $.wakeup.intervals[seconds])}
                 </TabsTrigger>
@@ -207,10 +207,10 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
                 .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
             }}
           />
-          <div className="mt-2.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
+          <div className="mt-3 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
             <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
               {hours?.enabled && run?.quiet && !update.isPending && (
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
                   <Moon aria-hidden className="size-3.5" />{t(($) => $.wakeup.quiet_active)}
                 </span>
               )}
@@ -231,10 +231,10 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
         </>
       )}
       {wsPaths && (
-        <div className="mt-3 flex items-center justify-end border-t border-surface-border/70 pt-2.5">
+        <div className="mt-3.5 flex items-center justify-end border-t border-surface-border/70 pt-2.5">
           <AppLink
             href={wsPaths.autopilots()}
-            className="inline-flex items-center gap-1 text-micro text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-micro text-muted-foreground transition-colors hover:text-foreground"
           >
             <span>{tAutopilots(($) => $.automation.popover.all_automation)}</span>
             <ArrowRight aria-hidden className="size-3" />

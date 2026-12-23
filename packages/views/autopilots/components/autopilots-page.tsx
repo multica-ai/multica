@@ -36,6 +36,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot, CheckinQuietHours, Project } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { WorkspaceWakeups } from "./workspace-wakeups";
 import { useAppShell } from "../../layout/app-shell-context";
 import {
@@ -101,16 +102,21 @@ function NameCell({ row }: { row: RoutineRow }) {
     return (
       <CollectionNameCell
         icon={<Layers className="size-3.5 shrink-0 text-brand" aria-hidden="true" />}
-        title={`${project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`}
+        title={project.title}
         badges={
-          !project.checkin_enabled ? (
-            <span
-              title={t(($) => $.status.paused)}
-              className="flex shrink-0 items-center text-warning"
-            >
-              <Pause className="size-3" />
+          <>
+            <span className="shrink-0 whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 text-micro font-normal text-muted-foreground">
+              {t(($) => $.automation.routines.project_checkin_title)}
             </span>
-          ) : null
+            {!project.checkin_enabled ? (
+              <span
+                title={t(($) => $.status.paused)}
+                className="flex shrink-0 items-center text-warning"
+              >
+                <Pause className="size-3" />
+              </span>
+            ) : null}
+          </>
         }
       />
     );
@@ -273,10 +279,11 @@ function NextRunCell({ row }: { row: RoutineRow }) {
         : null
       : row.autopilot.next_run_at;
   if (!next) return <CollectionEmptyValue />;
+  const formatted = formatInTimeZone(next, undefined, i18n.language);
   return (
-    <span className="truncate tabular-nums">
-      {formatInTimeZone(next, undefined, i18n.language)}
-    </span>
+    <TruncatedTooltip content={formatted}>
+      <span className="truncate whitespace-nowrap tabular-nums">{formatted}</span>
+    </TruncatedTooltip>
   );
 }
 
@@ -284,8 +291,8 @@ function ModeCell({ row }: { row: RoutineRow }) {
   const { t } = useT("autopilots");
   if (row.kind === "project_checkin") {
     return (
-      <span className="truncate">
-        {t(($) => $.automation.routines.project_checkin_title)}
+      <span className="truncate text-muted-foreground">
+        {t(($) => $.automation.carriers.project)}
       </span>
     );
   }
@@ -309,11 +316,7 @@ function QuietHoursCell({
     const kinds = row.autopilot.trigger_kinds ?? [];
     const hasSchedule = kinds.length === 0 || kinds.includes("schedule");
     if (!hasSchedule) {
-      return (
-        <span className="truncate text-muted-foreground">
-          {t(($) => $.automation.quiet.always_on)}
-        </span>
-      );
+      return <CollectionEmptyValue />;
     }
   }
   const override =
@@ -325,22 +328,28 @@ function QuietHoursCell({
     workspaceDefaultQuiet,
   );
   if (!hours?.enabled) {
-    return (
-      <span className="truncate text-muted-foreground">
-        {t(($) => $.automation.quiet.always_on)}
-      </span>
-    );
+    return <CollectionEmptyValue />;
   }
   const window = formatQuietHoursWindow(hours);
+  const label = inherited
+    ? t(($) => $.automation.quiet.inherited_short, { window })
+    : t(($) => $.automation.quiet.custom_short, { window });
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 truncate tabular-nums">
-      <Moon className="size-3 shrink-0 text-faint-foreground" />
-      <span className="truncate">
-        {inherited
-          ? t(($) => $.automation.quiet.inherited_short, { window })
-          : t(($) => $.automation.quiet.custom_short, { window })}
+    <TruncatedTooltip content={label}>
+      <span
+        className={
+          inherited
+            ? "inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap text-muted-foreground tabular-nums"
+            : "inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap font-medium text-foreground tabular-nums"
+        }
+      >
+        <Moon
+          aria-hidden="true"
+          className={inherited ? "size-3 shrink-0 text-faint-foreground" : "size-3 shrink-0 text-brand"}
+        />
+        <span className="truncate">{label}</span>
       </span>
-    </span>
+    </TruncatedTooltip>
   );
 }
 
@@ -447,7 +456,9 @@ function AutopilotList() {
   const clearFilters = useAutopilotsViewStore((s) => s.clearFilters);
 
   const scopeLabels: Record<AutopilotScope, string> = {
-    all: tLayout(($) => $.panels.autopilots.all),
+    all: v1Enabled
+      ? t(($) => $.automation.carriers.all)
+      : tLayout(($) => $.panels.autopilots.all),
     active: t(($) => $.status.active),
     paused: t(($) => $.status.paused),
   };

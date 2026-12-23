@@ -7,6 +7,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
@@ -89,32 +90,36 @@ export function QuietHoursOverrideControl({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1">
           {hasExplicitOverride && workspaceDefault?.enabled && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               disabled={disabled}
               onClick={() => {
                 setDraft(undefined);
                 onSave(null);
               }}
-              className="text-caption text-brand hover:underline disabled:opacity-50"
+              className="h-6 whitespace-nowrap px-1.5 text-caption font-normal text-muted-foreground hover:text-foreground"
             >
               {t(($) => $.automation.quiet.use_default)}
-            </button>
+            </Button>
           )}
           {inherited && workspaceDefault?.enabled ? (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               disabled={disabled}
               onClick={() => {
                 setDraft(undefined);
                 onSave({ ...workspaceDefault });
               }}
-              className="text-caption text-brand hover:underline disabled:opacity-50"
+              className="h-6 whitespace-nowrap px-1.5 text-caption font-normal text-muted-foreground hover:text-foreground"
             >
               {t(($) => $.automation.quiet.customize)}
-            </button>
+            </Button>
           ) : (
             <Switch
               checked={Boolean(effective?.enabled)}
@@ -172,7 +177,7 @@ export function QuietHoursOverrideControl({
                 />
               </InputGroup>
               <TimezonePicker
-                className="h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
+                className="-ml-1 h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
                 value={baseWindow.timezone}
                 options={timezoneOptions(baseWindow.timezone)}
                 disabled={disabled || equal}
@@ -224,6 +229,7 @@ export function WorkspaceQuietHoursPopover() {
     timezone: browserTimezone(),
   };
   const [draft, setDraft] = useState<Pick<CheckinQuietHours, "start" | "end">>();
+  const [saveError, setSaveError] = useState(false);
   const { start, end } = draft ?? savedQuiet;
   const equal = start === end;
   const busy = updateSettings.isPending || !workspace || !isAdmin;
@@ -234,7 +240,7 @@ export function WorkspaceQuietHoursPopover() {
     return (
       <span
         data-testid="automation-quiet-hours-readonly"
-        className="inline-flex h-7 items-center gap-1.5 px-2 text-caption text-muted-foreground tabular-nums"
+        className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2 text-caption text-muted-foreground tabular-nums"
       >
         <Moon className="size-3.5 text-brand" aria-hidden="true" />
         <span className="hidden sm:inline">
@@ -245,9 +251,13 @@ export function WorkspaceQuietHoursPopover() {
   }
 
   function saveQuiet(next: CheckinQuietHours) {
+    setSaveError(false);
     void updateSettings
       .mutateAsync({ quietHours: next })
-      .catch(() => toast.error(t(($) => $.automation.silence.save_error)));
+      .catch(() => {
+        setSaveError(true);
+        toast.error(t(($) => $.automation.silence.save_error));
+      });
   }
 
   function commitQuiet() {
@@ -267,19 +277,23 @@ export function WorkspaceQuietHoursPopover() {
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 px-2 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
+            className="h-7 gap-1.5 whitespace-nowrap px-2 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
           />
         }
       >
-        <Moon className={cn("size-3.5", quietSummary && "text-brand")} />
+        {updateSettings.isPending ? (
+          <Spinner aria-hidden className="size-3.5" />
+        ) : (
+          <Moon aria-hidden className={cn("size-3.5", quietSummary && "text-brand")} />
+        )}
         <span className="hidden tabular-nums sm:inline">
           {quietSummary
             ? t(($) => $.automation.quiet.header_badge, { window: quietSummary })
             : t(($) => $.automation.quiet.column)}
         </span>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[336px] p-3.5">
-        <div className="flex items-center justify-between gap-2">
+      <PopoverContent align="end" sideOffset={6} className="w-[336px] p-4">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-label font-medium text-foreground">
             {t(($) => $.automation.silence.quiet_title)}
           </span>
@@ -293,7 +307,7 @@ export function WorkspaceQuietHoursPopover() {
             }}
           />
         </div>
-        <p className="mt-1 text-caption leading-relaxed text-muted-foreground">
+        <p className="mt-1.5 text-pretty text-caption leading-relaxed text-muted-foreground">
           {t(($) => $.automation.silence.quiet_description)}
         </p>
         <Collapsible open={savedQuiet.enabled}>
@@ -337,7 +351,7 @@ export function WorkspaceQuietHoursPopover() {
                 />
               </InputGroup>
               <TimezonePicker
-                className="h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
+                className="-ml-1 h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
                 value={savedQuiet.timezone}
                 options={timezoneOptions(savedQuiet.timezone)}
                 disabled={busy || equal}
@@ -350,12 +364,17 @@ export function WorkspaceQuietHoursPopover() {
               />
             </div>
             {equal && (
-              <p role="alert" className="mt-1 text-caption text-destructive">
+              <p role="alert" className="mt-2 text-caption text-destructive">
                 {tProjects(($) => $.wakeup.quiet_equal)}
               </p>
             )}
           </CollapsibleContent>
         </Collapsible>
+        {saveError && (
+          <p role="alert" className="mt-2 text-caption text-destructive">
+            {t(($) => $.automation.silence.save_error)}
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );

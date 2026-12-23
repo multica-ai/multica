@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   BellOff,
@@ -12,7 +12,10 @@ import {
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { cn } from "@multica/ui/lib/utils";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
 import { myChatWakeupsOptions } from "@multica/core/chat/queries";
@@ -24,6 +27,10 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { formatDeadlineClock, wakeupReportState } from "../../chat/components/chat-wakeups";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { AppLink } from "../../navigation";
+
+// Reveal per-row actions on hover/focus while remaining touch-accessible.
+const rowIntent =
+  "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100";
 
 function conversationHref(
   paths: ReturnType<typeof useWorkspacePaths>,
@@ -63,21 +70,23 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
   return (
     <div
       data-slot="v1-chat-followup-row"
-      className="flex h-11 items-center justify-between gap-4 border-b border-surface-border/70 px-5 transition-colors hover:bg-surface-hover/50"
+      className="group/row flex h-11 items-center justify-between gap-4 border-b border-surface-border/70 px-[var(--page-padding-x,var(--space-md,1rem))] transition-colors hover:bg-surface-hover/50"
     >
       <AppLink href={href} className="flex min-w-0 flex-1 items-center gap-2.5">
         <span className="shrink-0">
           {silentDismissed ? (
-            <BellOff className="size-3.5 text-success" />
+            <BellOff aria-hidden="true" className="size-3.5 text-success" />
           ) : wakeup.is_project_main ? (
-            <Layers className="size-3.5 text-brand" />
+            <Layers aria-hidden="true" className="size-3.5 text-brand" />
           ) : (
-            <MessageSquare className="size-3.5 text-muted-foreground" />
+            <MessageSquare aria-hidden="true" className="size-3.5 text-muted-foreground" />
           )}
         </span>
-        <span className="min-w-0 truncate text-label font-medium text-foreground">
-          {wakeup.title}
-        </span>
+        <TruncatedTooltip content={wakeup.title}>
+          <span className="min-w-0 truncate text-label font-medium text-foreground">
+            {wakeup.title}
+          </span>
+        </TruncatedTooltip>
         {progress && progress.total > 0 && (
           <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-micro font-medium tabular-nums text-foreground">
             {progress.ready}/{progress.total}
@@ -90,24 +99,21 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
           <span className="truncate">{sourceLabel}</span>
           {silentDismissed && wakeup.last_check_note && (
             <>
-              <span aria-hidden className="text-faint-foreground">·</span>
-              <span className="truncate">{wakeup.last_check_note}</span>
+              <span aria-hidden="true" className="text-faint-foreground">·</span>
+              <TruncatedTooltip content={wakeup.last_check_note}>
+                <span className="truncate">{wakeup.last_check_note}</span>
+              </TruncatedTooltip>
             </>
           )}
         </span>
       </AppLink>
 
       <div className="flex shrink-0 items-center gap-2">
-        {deadline && (
-          <span className="inline-flex items-center gap-1 text-caption tabular-nums text-muted-foreground">
-            {active && <Clock className="size-3 shrink-0" />}
-            <span>{deadline}</span>
-          </span>
-        )}
         {report === "failed" && (
           <Button
             variant="ghost"
             size="xs"
+            className="whitespace-nowrap"
             disabled={retry.isPending}
             onClick={() =>
               retry.mutate(
@@ -116,16 +122,17 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
               )
             }
           >
-            <RotateCcw className="size-3" />
+            {retry.isPending ? <Spinner aria-hidden className="size-3" /> : <RotateCcw aria-hidden className="size-3" />}
             <span>{tChat(($) => $.wakeup.retry)}</span>
           </Button>
         )}
         {active && (
-          <>
+          <div className={cn("flex items-center gap-1", fire.isPending || cancel.isPending ? "opacity-100" : rowIntent)}>
             <Button
-              variant="outline"
+              variant="ghost"
               size="xs"
-              disabled={fire.isPending}
+              className="min-w-[60px] justify-center whitespace-nowrap text-muted-foreground hover:text-foreground"
+              disabled={fire.isPending || cancel.isPending}
               onClick={() =>
                 fire.mutate(
                   { sessionId: wakeup.chat_session_id, wakeupId: wakeup.id },
@@ -133,12 +140,13 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
                 )
               }
             >
-              {tChat(($) => $.wakeup.wake)}
+              {fire.isPending ? <Spinner aria-hidden className="size-3" /> : tChat(($) => $.wakeup.wake)}
             </Button>
             <IconButton
               variant="ghost"
               size="icon-xs"
-              className="text-muted-foreground"
+              className="text-muted-foreground hover:text-foreground"
+              disabled={cancel.isPending}
               label={tChat(($) => $.wakeup.cancel)}
               onClick={() =>
                 cancel.mutate(
@@ -147,9 +155,15 @@ function ChatFollowupRow({ wakeup }: { wakeup: ChatWakeup }) {
                 )
               }
             >
-              <X className="size-3.5" />
+              <X aria-hidden className="size-3.5" />
             </IconButton>
-          </>
+          </div>
+        )}
+        {deadline && (
+          <span className="inline-flex min-w-[72px] items-center justify-end gap-1 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
+            {active && <Clock aria-hidden="true" className="size-3 shrink-0" />}
+            <span>{deadline}</span>
+          </span>
         )}
       </div>
     </div>
@@ -208,12 +222,17 @@ export function V1ConversationFollowups({
   source = "",
   agent_id = "",
   rows: externalRows,
+  showSectionLabel = false,
   className,
 }: ConversationFollowupFilters & {
   rows?: ChatWakeup[];
+  showSectionLabel?: boolean;
   className?: string;
 }) {
+  const { t } = useT("autopilots");
   const wsId = useWorkspaceId();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fadeStyle = useScrollFade(scrollRef, 16, "vertical");
   const { data: chatWakeups = [] } = useQuery({
     ...myChatWakeupsOptions(wsId),
     enabled: !!wsId && externalRows === undefined,
@@ -231,11 +250,20 @@ export function V1ConversationFollowups({
   return (
     <div
       data-slot="v1-conversation-followups"
-      className={cn("min-h-0 overflow-y-auto", className)}
+      className={cn("flex min-h-0 flex-col", className)}
     >
-      {rows.map((w) => (
-        <ChatFollowupRow key={w.id} wakeup={w} />
-      ))}
+      {showSectionLabel && (
+        <div className="flex shrink-0 items-center justify-between border-b border-surface-border/70 px-[var(--page-padding-x,var(--space-md,1rem))] pt-3 pb-1.5">
+          <span className="text-micro font-medium tabular-nums text-muted-foreground">
+            {t(($) => $.automation.followups.conversations_heading, { count: rows.length })}
+          </span>
+        </div>
+      )}
+      <div ref={scrollRef} style={fadeStyle} className="min-h-0 flex-1 overflow-y-auto">
+        {rows.map((w) => (
+          <ChatFollowupRow key={w.id} wakeup={w} />
+        ))}
+      </div>
     </div>
   );
 }

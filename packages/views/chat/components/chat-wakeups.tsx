@@ -5,10 +5,12 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlarmClock, ArrowRight, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X, Zap } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Switch } from "@multica/ui/components/ui/switch";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { cn } from "@multica/ui/lib/utils";
 import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
 import { useUpdateAutopilot, useUpdateAutopilotTrigger } from "@multica/core/autopilots/mutations";
@@ -677,9 +679,9 @@ function AgentRoutineScheduleInline({
     return (
       <div
         data-testid="agent-routine-multi-schedule-notice"
-        className="mt-1.5 rounded-md border border-dashed border-surface-border bg-background/70 p-2.5"
+        className="mt-2 rounded-md bg-muted/50 p-3"
       >
-        <p className="text-caption text-muted-foreground">
+        <p className="text-pretty text-caption text-muted-foreground">
           {tAutopilots(($) => $.dialog.schedule_multiple_notice, {
             count: scheduleTriggers.length,
           })}
@@ -688,7 +690,7 @@ function AgentRoutineScheduleInline({
           <AppLink
             href={detailHref}
             onClick={onNavigate}
-            className="inline-flex items-center gap-1 text-caption font-medium text-brand hover:underline"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-caption font-medium text-brand hover:underline"
           >
             <span>{tAutopilots(($) => $.detail.edit)}</span>
             <ArrowRight aria-hidden className="size-3" />
@@ -715,7 +717,7 @@ function AgentRoutineScheduleInline({
   }
 
   return (
-    <div className="mt-1.5 rounded-md border border-surface-border bg-background/70 p-2">
+    <div className="mt-2 rounded-md bg-muted/50 p-3">
       <ScheduleEditor
         value={value}
         onChange={setDraft}
@@ -723,11 +725,12 @@ function AgentRoutineScheduleInline({
         disabled={updateTrigger.isPending}
         onValidityChange={setValid}
       />
-      <div className="mt-2 flex items-center justify-end gap-1.5">
+      <div className="mt-2.5 flex items-center justify-end gap-1.5">
         <Button
           type="button"
           size="xs"
           variant="ghost"
+          className="whitespace-nowrap"
           disabled={updateTrigger.isPending}
           onClick={() => {
             setDraft(null);
@@ -739,6 +742,7 @@ function AgentRoutineScheduleInline({
         <Button
           type="button"
           size="xs"
+          className="whitespace-nowrap"
           disabled={updateTrigger.isPending || !valid}
           onClick={() => void handleSave()}
         >
@@ -761,22 +765,48 @@ function AgentRoutinePopoverRow({
   onNavigate: () => void;
 }) {
   const { t: tAutopilots } = useT("autopilots");
+  const locale = useLocale();
   const updateAutopilot = useUpdateAutopilot();
   const [editingSchedule, setEditingSchedule] = useState(false);
   const canWrite = routine.can_write !== false;
   const active = routine.status === "active";
   const hasSchedule = (routine.trigger_kinds ?? []).includes("schedule");
+  const nextRunLabel = active && routine.next_run_at
+    ? formatDeadlineClock(routine.next_run_at, locale)
+    : canWrite && routine.status === "paused"
+      ? tAutopilots(($) => $.status.paused)
+      : "";
 
   return (
-    <div data-slot="agent-routine-popover-row" className="rounded-md px-1.5 py-1 hover:bg-surface-hover/70">
+    <div
+      data-slot="agent-routine-popover-row"
+      className={cn(
+        "rounded-md px-2 py-1.5 transition-colors",
+        editingSchedule ? "bg-surface-hover/60" : "hover:bg-surface-hover/70",
+      )}
+    >
       <div className="flex items-center justify-between gap-2 text-caption">
-        <AppLink
-          href={href}
-          onClick={onNavigate}
-          className="min-w-0 flex-1 truncate text-foreground hover:underline"
-        >
-          {routine.title}
-        </AppLink>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TruncatedTooltip content={routine.title}>
+            <AppLink
+              href={href}
+              onClick={onNavigate}
+              className="min-w-0 truncate text-label font-medium text-foreground hover:underline"
+            >
+              {routine.title}
+            </AppLink>
+          </TruncatedTooltip>
+          {nextRunLabel && (
+            <span
+              className={cn(
+                "truncate text-micro tabular-nums",
+                routine.status === "paused" ? "text-warning" : "text-muted-foreground",
+              )}
+            >
+              {nextRunLabel}
+            </span>
+          )}
+        </div>
         {canWrite ? (
           <div className="flex shrink-0 items-center gap-1.5">
             {hasSchedule && (
@@ -806,7 +836,7 @@ function AgentRoutinePopoverRow({
         ) : (
           <span
             className={cn(
-              "shrink-0 text-micro",
+              "shrink-0 whitespace-nowrap text-micro",
               routine.status === "paused" ? "text-warning" : "text-muted-foreground",
             )}
           >
@@ -847,6 +877,8 @@ export function ChatWakeupHeaderButton({
   const wsSlug = useWorkspaceSlug();
   const wsPaths = wsSlug ? paths.workspace(wsSlug) : null;
   const [open, setOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fadeStyle = useScrollFade(scrollRef, 16, "vertical");
   const { data: autopilots = [] } = useQuery({
     ...autopilotListOptions(wsId),
     enabled: v1Enabled && !!wsId && !!agentId,
@@ -877,43 +909,51 @@ export function ChatWakeupHeaderButton({
         />
         {activeCount > 0 && <span className="tabular-nums">{activeCount}</span>}
       </PopoverTrigger>
-      <PopoverContent align="end" side="bottom" sideOffset={6} aria-label={label} className={PANEL_CLASS}>
-        <WakeupPanel wakeups={wakeups} sessionId={sessionId} />
-        {v1Enabled && agentId && wsPaths && (
-          <div className="mt-1 border-t border-surface-border px-2 pt-2 pb-1.5">
-            <div className="flex items-center justify-between gap-2 pb-1">
-              <span className="inline-flex items-center gap-1 text-caption font-medium text-foreground">
-                <Zap aria-hidden className="size-3 text-brand" />
-                <span>{tAutopilots(($) => $.automation.popover.agent_routines)}</span>
-              </span>
-              <AppLink
-                href={wsPaths.autopilots()}
-                onClick={() => setOpen(false)}
-                className="inline-flex items-center gap-0.5 text-micro text-muted-foreground hover:text-foreground"
-              >
-                <span>{tAutopilots(($) => $.automation.popover.all_automation)}</span>
-                <ArrowRight aria-hidden className="size-3" />
-              </AppLink>
-            </div>
-            {agentRoutines.length === 0 ? (
-              <p className="text-micro text-muted-foreground">
-                {tAutopilots(($) => $.automation.popover.agent_routines_empty)}
-              </p>
-            ) : (
-              <div className="flex flex-col gap-0.5">
-                {agentRoutines.slice(0, 4).map((routine) => (
-                  <AgentRoutinePopoverRow
-                    key={routine.id}
-                    wsId={wsId}
-                    routine={routine}
-                    href={wsPaths.autopilotDetail(routine.id)}
-                    onNavigate={() => setOpen(false)}
-                  />
-                ))}
+      <PopoverContent
+        align="end"
+        side="bottom"
+        sideOffset={6}
+        aria-label={label}
+        className="flex max-h-[min(32rem,var(--available-height))] w-80 flex-col gap-0 overflow-hidden p-1"
+      >
+        <div ref={scrollRef} style={fadeStyle} className="min-h-0 flex-1 overflow-y-auto">
+          <WakeupPanel wakeups={wakeups} sessionId={sessionId} />
+          {v1Enabled && agentId && wsPaths && (
+            <div className="mt-1.5 border-t border-surface-border px-2 pt-2.5 pb-1.5">
+              <div className="flex items-center justify-between gap-2 pb-1.5">
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-foreground">
+                  <Zap aria-hidden className="size-3 text-brand" />
+                  <span>{tAutopilots(($) => $.automation.popover.agent_routines)}</span>
+                </span>
+                <AppLink
+                  href={wsPaths.autopilots()}
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center gap-0.5 whitespace-nowrap text-micro text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <span>{tAutopilots(($) => $.automation.popover.all_automation)}</span>
+                  <ArrowRight aria-hidden className="size-3" />
+                </AppLink>
               </div>
-            )}
-          </div>
-        )}
+              {agentRoutines.length === 0 ? (
+                <p className="text-pretty text-micro text-muted-foreground">
+                  {tAutopilots(($) => $.automation.popover.agent_routines_empty)}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {agentRoutines.slice(0, 4).map((routine) => (
+                    <AgentRoutinePopoverRow
+                      key={routine.id}
+                      wsId={wsId}
+                      routine={routine}
+                      href={wsPaths.autopilotDetail(routine.id)}
+                      onNavigate={() => setOpen(false)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
