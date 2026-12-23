@@ -218,7 +218,7 @@ export function FollowupDetail({ wakeup, me, onBack }: {
       aside={requester.label}
       onBack={onBack}
     >
-      <section className="p-3.5">
+      <section className="p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="min-w-0 text-label font-medium text-foreground [overflow-wrap:anywhere]">{wakeup.title}</h3>
           <ConditionMeter progress={wakeup.progress} />

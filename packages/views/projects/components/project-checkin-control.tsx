@@ -25,11 +25,12 @@ import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/co
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
+import { formatInTimeZone } from "../../common/format-in-time-zone";
 import { formatDeadlineClock } from "../../chat/components/chat-wakeups";
 import { failureReasonLabel, FAILURE_REASON_I18N_KEYS } from "../../agents/components/tabs/task-failure";
 import { clockInTimeZone } from "../../autopilots/components/automation-time";
 import { QuietHoursOverrideControl } from "../../autopilots/components/automation-silence-sheet";
-import { TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
+import { cityLabel, TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
 import { RichContent } from "../../rich-content";
 import { useLocale, useT } from "../../i18n";
 import type { CheckinDailyTime, Project, UpdateProjectRequest } from "@multica/core/types";
@@ -90,14 +91,17 @@ export function useProjectCheckin(project: Project) {
   const running = start.isPending || run?.status === "running";
   const scheduled = Boolean(project.checkin_enabled) && !update.isPending ? run : undefined;
   const { hours } = resolveEffectiveQuietHours(project.checkin_quiet_hours, workspaceQuiet);
+  const interval = intervalOf(project);
+  const dailyZone = interval === DAILY ? project.checkin_daily_time?.timezone : undefined;
   const disabled = update.isPending || closed || forbidden || !sessionId;
 
   return {
     sessionId, closed, forbidden, disabled, status, start, run, running, workspaceQuiet,
     locked: closed || forbidden,
     enabled: Boolean(project.checkin_enabled),
-    interval: intervalOf(project),
+    interval,
     next: formatDeadlineClock(scheduled?.next_at, locale),
+    scheduleZone: dailyZone ?? (hours?.enabled ? hours.timezone : undefined),
     overdue: scheduled?.overdue,
     quiet: hours?.enabled && scheduled?.quiet,
     /** Sends only what changed: a new frequency must not turn check-ins on or forget why they paused. */
@@ -332,7 +336,7 @@ export function CheckinSummary({ project, checkin, canRun, onSettings, onBrief }
 export function CheckinBriefPage({ title, content, onBack }: { title: string; content: string; onBack: () => void }) {
   return (
     <PanelPage title={title} onBack={onBack}>
-      <div className="max-h-[22rem] overflow-y-auto p-3.5">
+      <div className="max-h-[22rem] overflow-y-auto p-3">
         <RichContent content={content} density="compact" phase="settled" />
       </div>
     </PanelPage>
@@ -350,16 +354,24 @@ export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEdi
   const { t } = useT("projects");
   const { t: autopilots } = useT("autopilots");
   const reduceMotion = useReducedMotion();
-  const { interval, disabled, next, save } = checkin;
+  const locale = useLocale();
+  const { interval, disabled, next, scheduleZone, overdue, save } = checkin;
+  const localZone = browserTimezone();
+  // Keep the two lines in the layout while saving, but hide the old times until the server replies.
+  const nextAt = checkin.enabled && !checkin.run?.overdue ? checkin.run?.next_at : undefined;
+  const compareZones = nextAt && scheduleZone && scheduleZone !== localZone;
+  const nextRun = overdue
+    ? t(($) => $.wakeup.overdue)
+    : next && autopilots(($) => $.automation.popover.next_run, { time: next });
   // The cached state is enough here, and keeps the row focusable on the way back from its page.
   const saved = checkin.status.isError ? undefined : checkin.status.data;
   return (
     <PanelPage
       title={t(($) => $.wakeup.settings)}
-      aside={next && autopilots(($) => $.automation.popover.next_run, { time: next })}
+      aside={!compareZones && nextRun}
       onBack={onBack}
     >
-      <section className="p-3.5">
+      <section className="p-3">
         <Tabs
           value={interval}
           onValueChange={(value) => {
@@ -407,6 +419,12 @@ export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEdi
           draft={instructionsDraft}
           onOpen={onEditInstructions}
         />
+        {compareZones && (
+          <div className={cn("mt-2 text-pretty text-caption text-muted-foreground tabular-nums", !next && "invisible")}>
+            <p>{t(($) => $.wakeup.next_checkin, { time: formatInTimeZone(nextAt, scheduleZone, locale) })} · {cityLabel(scheduleZone)}</p>
+            <p>{t(($) => $.wakeup.local_time, { time: formatInTimeZone(nextAt, localZone, locale) })} · {cityLabel(localZone)}</p>
+          </div>
+        )}
       </section>
     </PanelPage>
   );

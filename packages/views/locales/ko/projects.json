@@ -32,6 +32,7 @@
     "quiet_hours": "일시 중지 시간",
     "quiet_active": "방해 금지 중",
     "quiet_equal": "시작 시간과 종료 시간을 다르게 설정하세요.",
+    "local_time": "현지 {{time}}",
     "overnight": "~ 다음 날",
     "automatic": "자동 점검",
     "manual": "수동 {{time}}",
@@ -62,6 +63,7 @@
       "86400": "매일"
     },
     "last": "최근 {{time}}",
+    "next_checkin": "다음 점검 {{time}}",
     "scheduled": "예약됨",
     "outcomes": {
       "skipped_no_change": "변경 없음",

@@ -32,6 +32,7 @@
     "quiet_hours": "略過時段",
     "quiet_active": "勿擾中",
     "quiet_equal": "開始和結束時間不能相同",
+    "local_time": "本地 {{time}}",
     "overnight": "至次日",
     "automatic": "定期巡檢",
     "manual": "手動 {{time}}",
@@ -62,6 +63,7 @@
       "86400": "每天"
     },
     "last": "上次 {{time}}",
+    "next_checkin": "下次巡檢 {{time}}",
     "scheduled": "已安排",
     "outcomes": {
       "skipped_no_change": "無變化",

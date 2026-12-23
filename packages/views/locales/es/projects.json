@@ -33,6 +33,7 @@
     "quiet_hours": "Horas de descanso",
     "quiet_active": "En horas de silencio",
     "quiet_equal": "Elige horas de inicio y fin distintas.",
+    "local_time": "Hora local {{time}}",
     "overnight": "–",
     "automatic": "Revisiones automáticas",
     "manual": "Manual {{time}}",
@@ -63,6 +64,7 @@
       "86400": "Diaria"
     },
     "last": "Última {{time}}",
+    "next_checkin": "Próxima revisión {{time}}",
     "scheduled": "Programada",
     "outcomes": {
       "skipped_no_change": "Sin cambios",

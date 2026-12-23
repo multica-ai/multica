@@ -188,7 +188,7 @@ function WakeupPanel({ project, wakeups, me, canRun = true, draft, onDraftChange
             />
             <FollowupSection wakeups={wakeups} me={me} onSelect={open} />
             {slug && (
-              <div className="flex h-9 items-center justify-end border-t border-surface-border px-3.5">
+              <div className="flex h-9 items-center justify-end border-t border-surface-border px-3">
                 <AppLink
                   href={paths.workspace(slug).autopilots()}
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-caption text-muted-foreground transition-colors hover:text-foreground"

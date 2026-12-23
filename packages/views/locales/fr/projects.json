@@ -33,6 +33,7 @@
     "quiet_hours": "Plage de repos",
     "quiet_active": "Heures calmes en cours",
     "quiet_equal": "Choisissez deux heures différentes.",
+    "local_time": "Heure locale {{time}}",
     "overnight": "–",
     "automatic": "Vérifications automatiques",
     "manual": "Manuelle à {{time}}",
@@ -63,6 +64,7 @@
       "86400": "Par jour"
     },
     "last": "Dernier à {{time}}",
+    "next_checkin": "Prochain bilan à {{time}}",
     "scheduled": "Planifié",
     "outcomes": {
       "skipped_no_change": "Aucun changement",

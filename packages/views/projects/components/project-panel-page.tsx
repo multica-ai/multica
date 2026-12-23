@@ -16,7 +16,7 @@ export function PanelPage({ title, aside, onBack, children }: {
   const { t } = useT("projects");
   return (
     <>
-      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border pr-3.5 pl-2">
+      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border pr-3 pl-2">
         <div className="flex min-w-0 items-center gap-1">
           <IconButton
             size="icon-xs"

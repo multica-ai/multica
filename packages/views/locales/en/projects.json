@@ -33,6 +33,7 @@
     "quiet_hours": "Quiet hours",
     "quiet_active": "In quiet hours",
     "quiet_equal": "Choose different start and end times.",
+    "local_time": "Local {{time}}",
     "overnight": "–",
     "automatic": "Automatic check-ins",
     "manual": "Manual {{time}}",
@@ -63,6 +64,7 @@
       "86400": "Daily"
     },
     "last": "Last {{time}}",
+    "next_checkin": "Next check-in {{time}}",
     "scheduled": "Scheduled",
     "outcomes": {
       "skipped_no_change": "No changes",

@@ -33,6 +33,7 @@
     "quiet_hours": "Horário de descanso",
     "quiet_active": "Em horário de silêncio",
     "quiet_equal": "Escolha horários de início e fim diferentes.",
+    "local_time": "Hora local {{time}}",
     "overnight": "–",
     "automatic": "Verificações automáticas",
     "manual": "Manual às {{time}}",
@@ -63,6 +64,7 @@
       "86400": "Diária"
     },
     "last": "Última às {{time}}",
+    "next_checkin": "Próxima às {{time}}",
     "scheduled": "Agendada",
     "outcomes": {
       "skipped_no_change": "Sem alterações",

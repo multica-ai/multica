@@ -32,6 +32,7 @@
     "quiet_hours": "休止時間帯",
     "quiet_active": "静止時間中",
     "quiet_equal": "開始時刻と終了時刻は別の時刻にしてください。",
+    "local_time": "現地 {{time}}",
     "overnight": "〜翌日",
     "automatic": "定期巡回",
     "manual": "手動 {{time}}",
@@ -62,6 +63,7 @@
       "86400": "毎日"
     },
     "last": "前回 {{time}}",
+    "next_checkin": "次回の巡回 {{time}}",
     "scheduled": "設定済み",
     "outcomes": {
       "skipped_no_change": "変更なし",

@@ -88,7 +88,7 @@ export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, o
 
   return (
     <PanelPage title={title} onBack={onBack}>
-      <section className="p-3.5">
+      <section className="p-3">
         <Textarea
           aria-label={title}
           // Only used where the field cannot size itself to its content.

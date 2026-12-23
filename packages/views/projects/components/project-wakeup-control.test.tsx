@@ -5,6 +5,7 @@ import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as timezones from "../../common/timezone-select";
 import autopilots from "../../locales/en/autopilots.json";
 import chat from "../../locales/en/chat.json";
 import common from "../../locales/en/common.json";
@@ -328,6 +329,43 @@ describe("Project wakeups", () => {
 
 describe("Daily check-in time", () => {
   const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  it("shows both dates in settings when quiet hours push a daily check-in to local midnight", async ({ onTestFinished }) => {
+    const zone = vi.spyOn(timezones, "browserTimezone").mockReturnValue("Asia/Shanghai");
+    onTestFinished(() => zone.mockRestore());
+    const timezone = "America/Los_Angeles";
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: "2026-12-24T16:00:00Z", quiet: true });
+    mount([], {
+      checkin_interval_seconds: 86400,
+      checkin_daily_time: { time: "07:00", timezone },
+      checkin_quiet_hours: { enabled: true, start: "23:00", end: "08:00", timezone },
+    });
+    await screen.findByText(/^In quiet hours · next /);
+    expect(screen.queryByText(/^Local /)).toBeNull();
+    await openSettings();
+    expect(screen.getByText(/^Next check-in Dec 24.*8:00 AM · Los Angeles$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Local Dec 25.*12:00 AM · Shanghai$/)).toBeInTheDocument();
+  });
+
+  it("uses the quiet-hours zone for an interval even if a daily time was saved", async () => {
+    const timezone = here === "Asia/Tokyo" ? "UTC" : "Asia/Tokyo";
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: "2026-12-24T16:00:00Z" });
+    mount([], {
+      checkin_daily_time: { time: "07:00", timezone: here },
+      checkin_quiet_hours: { enabled: true, start: "23:00", end: "08:00", timezone },
+    });
+    await openSettings();
+    expect(await screen.findByText(/^Next check-in /)).toHaveTextContent(timezone === "UTC" ? "UTC" : "Tokyo");
+    expect(screen.getByText(/^Local /)).toBeInTheDocument();
+  });
+
+  it("keeps one next time when the daily schedule is already local", async () => {
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: "2026-12-24T16:00:00Z" });
+    mount([], { checkin_interval_seconds: 86400, checkin_daily_time: { time: "07:00", timezone: here } });
+    await openSettings();
+    expect(await screen.findByText(/^next /)).toBeInTheDocument();
+    expect(screen.queryByText(/^Local /)).toBeNull();
+  });
 
   it("starts Daily at a clock time, and keeps one that was already chosen", async () => {
     mount([]);
