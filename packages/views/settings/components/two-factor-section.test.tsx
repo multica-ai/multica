@@ -844,6 +844,27 @@ describe("TwoFactorSection", () => {
         expect(code).toBeEnabled();
         expect(dialog().queryByText("Passkey added")).not.toBeInTheDocument();
       });
+
+      it("starts over instead of offering a retry once the browser outlasted the ceremony", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        vi.mocked(api.beginTwoFactorPasskeyRegistration).mockResolvedValue({ ...CREATION, expires_in: 0.05 });
+        // The browser's prompt times out after the ceremony did.
+        vi.mocked(createPasskey).mockImplementationOnce(
+          () => new Promise((_, reject) => setTimeout(() => reject(promptDismissed()), 100)),
+        );
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent("Setup timed out. Start again.");
+        expect(await dialog().findByLabelText("Authenticator code")).toBeEnabled();
+        expect(dialog().queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+        expect(createPasskey).toHaveBeenCalledTimes(1);
+        expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
+      });
     });
 
     describe("proving a change with one", () => {

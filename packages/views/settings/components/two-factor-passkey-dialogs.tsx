@@ -113,6 +113,8 @@ function AddPasskeyFlow({
   const begin = useBeginTwoFactorPasskeyRegistration();
   const finish = useFinishTwoFactorPasskeyRegistration();
   const [phase, setPhase] = useState<AddPhase>({ at: "authorize" });
+  // When the ceremony in hand stops being answerable, in ms since the epoch.
+  const deadline = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -152,15 +154,27 @@ function AddPasskeyFlow({
     );
   };
 
+  // The ceremony ran out while the browser was asking or the retry was
+  // waiting: creating a passkey for it now would only be refused afterwards.
+  const startOverIfExpired = () => {
+    if (Date.now() < deadline.current) return false;
+    setPhase({ at: "authorize" });
+    authorization.restart(t(($) => $.account.two_factor.setup.expired));
+    return true;
+  };
+
   const prompt = (ceremony: PasskeyCeremony) => {
+    if (startOverIfExpired()) return;
     setPhase({ at: "prompt", ceremony });
     createPasskey(ceremony.options).then(
       (credential) => save(ceremony, credential),
       (err: unknown) => {
+        if (!mounted.current) return;
         if (isPasskeyAlreadyOnDevice(err)) {
           setPhase({ at: "stopped", message: t(($) => $.account.two_factor.passkey.exists) });
           return;
         }
+        if (startOverIfExpired()) return;
         setPhase({
           at: "retry",
           ceremony,
@@ -173,15 +187,21 @@ function AddPasskeyFlow({
   };
 
   const authorize = (granted: TwoFactorSetupAuthorization) =>
-    begin.mutateAsync({ userId, authorization: granted }).then(prompt, (err: unknown) => {
-      const failure = classifyTwoFactorError(err);
-      // Asking again would end the same way.
-      if (failure.kind === "passkeys_unavailable" || failure.kind === "passkey_limit") {
-        setPhase({ at: "stopped", message: failureMessage(failure) });
-        return;
-      }
-      throw err;
-    });
+    begin.mutateAsync({ userId, authorization: granted }).then(
+      (ceremony) => {
+        deadline.current = Date.now() + ceremony.expires_in * 1000;
+        prompt(ceremony);
+      },
+      (err: unknown) => {
+        const failure = classifyTwoFactorError(err);
+        // Asking again would end the same way.
+        if (failure.kind === "passkeys_unavailable" || failure.kind === "passkey_limit") {
+          setPhase({ at: "stopped", message: failureMessage(failure) });
+          return;
+        }
+        throw err;
+      },
+    );
 
   const authorization = useSetupAuthorization({
     enabled,
