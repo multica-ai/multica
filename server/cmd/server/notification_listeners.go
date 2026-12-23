@@ -1315,7 +1315,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
 		if notice.sourceTaskID != "" {
-			trackReport(ctx, pool, queries, bus, notice, canBeReport(notice.mentions, isQuestion))
+			trackReport(ctx, pool, queries, bus, notice)
 		} else {
 			notice.deliver(ctx, queries, bus)
 		}

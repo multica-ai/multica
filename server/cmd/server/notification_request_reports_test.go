@@ -842,23 +842,33 @@ type commitHook struct{ after func() }
 
 func (h commitHook) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := testPool.Begin(ctx)
-	return &hookedTx{Tx: tx, after: h.after}, err
+	return &hookedTx{Tx: tx, query: "-- name: CompleteAgentTask ", after: h.after}, err
+}
+
+// replyHook runs once the final reply is committed, before anything is done
+// with it.
+type replyHook struct{ after func() }
+
+func (h replyHook) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := testPool.Begin(ctx)
+	return &hookedTx{Tx: tx, query: "-- name: MarkOwedReplyPosted ", after: h.after}, err
 }
 
 type hookedTx struct {
 	pgx.Tx
-	after     func()
-	completes bool
+	query string // The hook runs after the transaction with this query.
+	after func()
+	found bool
 }
 
 func (tx *hookedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	tx.completes = tx.completes || strings.Contains(sql, "-- name: CompleteAgentTask ")
+	tx.found = tx.found || strings.Contains(sql, tx.query)
 	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
 func (tx *hookedTx) Commit(ctx context.Context) error {
 	err := tx.Tx.Commit(ctx)
-	if err == nil && tx.completes {
+	if err == nil && tx.found {
 		tx.after()
 	}
 	return err
@@ -875,7 +885,7 @@ func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
 		ask, runs := fx.ask(t, me, "", fx.workerA)
 		draft = fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
 		leader = fx.run(t, fx.leaderID, testutil.Cols{
-			"trigger_comment_id": draft, "is_leader_task": true, "squad_id": fx.squadID, "started_at": time.Now(),
+			"trigger_comment_id": draft, "is_leader_task": true, "squad_id": fx.squadID, "started_at": testutil.Raw("clock_timestamp()"),
 		})
 		fx.complete(t, fx.workerA, runs[0])
 		fx.wantResults(t, "while the leader runs", me)
@@ -968,7 +978,7 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 			me := fx.member(t, "me", "manual")
 			ask, runs := fx.ask(t, me, "", fx.workerA)
 			draft := fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
-			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": time.Now()})
+			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": testutil.Raw("clock_timestamp()")})
 			fx.complete(t, fx.workerA, runs[0])
 			otherAsk, other := fx.ask(t, me, "", fx.workerB)
 
@@ -1068,7 +1078,7 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 			me := fx.member(t, "me", "manual")
 			ask, runs := fx.ask(t, me, "", fx.workerA)
 			draft := fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
-			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": time.Now()})
+			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": testutil.Raw("clock_timestamp()")})
 			fx.complete(t, fx.workerA, runs[0])
 			silent(t, fx, leader, answer)
 			fx.f.Exec(t, remove, reply(t, fx, leader))
@@ -1168,11 +1178,18 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 // Runs lost with their runtime are marked failed together, then handled one by
 // one. Handling the first does not take back what another has already reported:
 // that one is about to be retried.
+type dispatchFunc func(reply db.Comment)
+
+func (f dispatchFunc) DispatchSynthesizedCommentTriggers(_ context.Context, _ db.Issue, reply db.Comment) {
+	f(reply)
+}
+
 // The server that wrote a final reply is held up before it notifies anyone, and
 // the sweep takes over. Whichever of them is first does all of it.
 func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
-	// A run posts its final reply. announce lets its server go on.
-	write := func(t *testing.T, fx *requestFixture, run, output string) (reply string, announce func()) {
+	// A run posts its final reply. listed is its reservation as a sweep saw it
+	// before that. announce lets its server go on.
+	write := func(t *testing.T, fx *requestFixture, run, output string) (reply string, listed db.IssuePendingReport, announce func()) {
 		t.Helper()
 		var held []events.Event
 		bus := events.New()
@@ -1181,14 +1198,22 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := service.NewTaskService(db.New(testPool), testPool, nil, bus).
+		list := commitHook{func() {
+			rows, err := db.New(testPool).ListPendingReports(t.Context(), parseUUID(fx.issueID))
+			if err != nil || len(rows) != 1 || rows[0].ReplyPosted {
+				t.Errorf("reservations = %v, err %v; want one, not posted", rows, err)
+				return
+			}
+			listed = rows[0]
+		}}
+		if _, err := service.NewTaskService(db.New(testPool), list, nil, bus).
 			CompleteTask(t.Context(), parseUUID(run), result, "", "", "", false, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := testPool.QueryRow(t.Context(), `SELECT id FROM comment WHERE source_task_id = $1`, run).Scan(&reply); err != nil {
 			t.Fatalf("the final reply: %v", err)
 		}
-		return reply, func() {
+		return reply, listed, func() {
 			for _, e := range held {
 				fx.bus.Publish(e)
 			}
@@ -1251,23 +1276,33 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 			[]string{"me: mentioned", "quiet: mentioned", "follower: mentioned", "outsider: mentioned"},
 		},
 	} {
-		for _, first := range []string{"its server", "the sweep", "both at once"} {
+		for _, first := range []string{"its server", "the sweep", "the sweep, with an old list", "both at once"} {
 			t.Run(name+"/"+first, func(t *testing.T) {
 				fx, p := setup(t)
 				_, runs := fx.ask(t, p.me, "", fx.workerA)
-				reply, announce := write(t, fx, runs[0], tc.output(fx, p))
+				reply, listed, announce := write(t, fx, runs[0], tc.output(fx, p))
 				fx.age(t, "5 minutes")
 				switch first {
 				case "its server":
 					announce()
 					sweepReports(t, fx.bus)
-				case "the sweep":
+				case "the sweep", "the sweep, with an old list":
+					if first != "the sweep" {
+						q := db.New(testPool)
+						if err := postOverdueReply(t.Context(), testPool, q, service.NewTaskService(q, testPool, nil, fx.bus), listed); err != nil {
+							t.Fatal(err)
+						}
+					}
 					sweepReports(t, fx.bus)
 					wantInbox(t, fx, "after the sweep", reply, tc.want...)
 					if _, ok := issueUnreadRows(t, fx.issueID)[p.me]; !ok {
 						t.Fatal("the issue is not marked unread")
 					}
-					// They read it before the server goes on.
+					// Another request reports too, and they read both before the
+					// server goes on.
+					ask, other := fx.ask(t, p.me, "", fx.workerB)
+					fx.say(t, fx.workerB, other[0], ask, "the other answer")
+					fx.complete(t, fx.workerB, other[0])
 					fx.f.Exec(t, `DELETE FROM issue_unread WHERE issue_id = $1`, fx.issueID)
 					announce()
 					fx.wantUnread(t, "read already")
@@ -1286,16 +1321,91 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 		}
 	}
 
-	// Its server never went on, so the agent it hands over to was not started.
-	t.Run("hands over to another agent", func(t *testing.T) {
-		fx, p := setup(t)
-		_, runs := fx.ask(t, p.me, "", fx.workerA)
-		reply, _ := write(t, fx, runs[0], agentMention(fx.workerB)+" please check")
-		fx.age(t, "5 minutes")
-		sweepReports(t, fx.bus)
-		wantInbox(t, fx, "after the sweep", reply, "me: new_comment", "quiet: new_comment", "follower: new_comment")
-		fx.wantUnread(t, "after the sweep", p.me, p.quiet, p.follower)
-	})
+	// A handoff is not the result, unless nobody took over. The agent is started
+	// once, by whoever is first.
+	for _, first := range []string{"its server", "the sweep", "the sweep, then its server"} {
+		for _, taken := range []bool{true, false} {
+			t.Run(fmt.Sprintf("hands over/%s/taken %t", first, taken), func(t *testing.T) {
+				fx, p := setup(t)
+				_, runs := fx.ask(t, p.me, "", fx.workerA)
+				output := agentMention(fx.workerB) + " please check"
+				reply := util.UUIDToString(service.FinalReplyID(parseUUID(runs[0])))
+				var next string
+				starts := 0
+				server := func(starter service.TxStarter) *service.TaskService {
+					tasks := service.NewTaskService(db.New(testPool), starter, nil, fx.bus)
+					tasks.CommentTriggers = dispatchFunc(func(db.Comment) {
+						starts++
+						if taken {
+							// Its runtime is away, which does not hold the request.
+							next = fx.run(t, fx.workerB, testutil.Cols{
+								"trigger_comment_id": reply, "status": "queued", "runtime_id": fx.offlineRuntime,
+							})
+						}
+					})
+					return tasks
+				}
+				sweep := func() {
+					fx.age(t, "5 minutes")
+					if err := postOverdueReplies(t.Context(), testPool, db.New(testPool), server(testPool)); err != nil {
+						t.Error(err)
+					}
+				}
+				complete := func(tasks *service.TaskService) {
+					if _, err := tasks.CompleteTask(t.Context(), parseUUID(runs[0]), []byte(`{"output": "`+output+`"}`), "", "", "", false, "", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch first {
+				case "its server":
+					complete(server(testPool))
+				case "the sweep":
+					// Its server went no further than writing the reply.
+					write(t, fx, runs[0], output)
+					sweep()
+				case "the sweep, then its server":
+					complete(server(replyHook{sweep}))
+				}
+				if starts != 1 {
+					t.Errorf("tried to start the agent %d times, want 1", starts)
+				}
+				sweepReports(t, fx.bus)
+				if !taken {
+					wantInbox(t, fx, "nobody took over", reply, "me: new_comment", "quiet: new_comment", "follower: new_comment")
+					fx.wantUnread(t, "nobody took over", p.me, p.quiet, p.follower)
+					return
+				}
+				wantInbox(t, fx, "handed over", reply, "follower: new_comment")
+				for name, id := range map[string]string{"me": p.me, "quiet": p.quiet} {
+					if _, ok := issueUnreadRows(t, fx.issueID)[id]; ok {
+						t.Fatalf("handed over: marked unread for %s", name)
+					}
+				}
+				result := fx.say(t, fx.workerB, next, reply, "checked")
+				fx.complete(t, fx.workerB, next)
+				wantInbox(t, fx, "at the end", reply, "follower: new_comment")
+				wantInbox(t, fx, "the result", result, "me: new_comment", "quiet: new_comment", "follower: new_comment")
+			})
+		}
+	}
+
+	for name, remove := range map[string]string{
+		"deleted":              `DELETE FROM comment WHERE id = $1`,
+		"deleted with replies": `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx, p := setup(t)
+			_, runs := fx.ask(t, p.me, "", fx.workerA)
+			reply, _, announce := write(t, fx, runs[0], memberMention(p.outsider)+" here is the answer.")
+			fx.f.Exec(t, remove, reply)
+			announce()
+			sweepReports(t, fx.bus)
+			wantInbox(t, fx, "at the end", reply)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
 
 	// A later comment replaces the reply as the result, but not its mention.
 	for _, first := range []string{"its server", "the sweep"} {
@@ -1303,7 +1413,7 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 			fx, p := setup(t)
 			ask, runs := fx.ask(t, p.me, "", fx.workerA)
 			helper := fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": runs[0]})
-			reply, announce := write(t, fx, runs[0], memberMention(p.outsider)+" please review")
+			reply, _, announce := write(t, fx, runs[0], memberMention(p.outsider)+" please review")
 			last := fx.say(t, fx.workerB, helper, ask, "all done")
 			fx.complete(t, fx.workerB, helper)
 			fx.age(t, "5 minutes")
@@ -1324,7 +1434,7 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 	t.Run("recording it failed", func(t *testing.T) {
 		fx, p := setup(t)
 		_, runs := fx.ask(t, p.me, "", fx.workerA)
-		reply, announce := write(t, fx, runs[0], memberMention(p.me)+" here is the answer.")
+		reply, _, announce := write(t, fx, runs[0], memberMention(p.me)+" here is the answer.")
 		restore := fx.failWrites(t, "issue_pending_report", "TRUE")
 		announce()
 		restore()

@@ -9242,7 +9242,7 @@ func commentEventFields(c db.Comment) map[string]any {
 
 // createAgentComment saves and publishes a comment on an agent's behalf. ok is
 // false when nothing was saved. It never starts an agent: see CommentTriggers.
-func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
+func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (ok bool) {
 	return s.saveAgentComment(ctx, db.CreateCommentParams{
 		ID:           dbid.NewV7(),
 		IssueID:      issueID,
@@ -9251,12 +9251,14 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Type:         commentType,
 		ParentID:     parentID,
 		SourceTaskID: sourceTaskID,
-	}, s.Queries.CreateComment)
+	}, func(ctx context.Context, _ db.Issue, params db.CreateCommentParams) (db.CreateCommentRow, error) {
+		return s.Queries.CreateComment(ctx, params)
+	})
 }
 
 // saveAgentComment writes a comment through create and publishes it. It fills in
 // the workspace and the author type.
-func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateCommentParams, create func(context.Context, db.CreateCommentParams) (db.CreateCommentRow, error)) (_ db.Issue, _ db.Comment, ok bool) {
+func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateCommentParams, create func(context.Context, db.Issue, db.CreateCommentParams) (db.CreateCommentRow, error)) (ok bool) {
 	if params.Content == "" {
 		return
 	}
@@ -9281,7 +9283,7 @@ func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateComm
 			rootComment = &root
 		}
 	}
-	created, err := create(ctx, params)
+	created, err := create(ctx, issue, params)
 	if err != nil {
 		return
 	}
@@ -9303,7 +9305,7 @@ func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateComm
 		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(params.AuthorID), params.SourceTaskID)
-	return issue, comment, true
+	return true
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a

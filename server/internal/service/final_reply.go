@@ -114,11 +114,11 @@ func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueu
 	return nil
 }
 
-// postFinalReply posts a run's reserved final reply and starts whoever it
-// mentions. TriggerCommentID threads it under the comment that started the run;
-// for an assignment it is NULL and the reply is top-level.
+// postFinalReply posts a run's reserved final reply. TriggerCommentID threads it
+// under the comment that started the run; for an assignment it is NULL and the
+// reply is top-level.
 func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, content string) {
-	issue, comment, created := s.saveAgentComment(ctx, db.CreateCommentParams{
+	created := s.saveAgentComment(ctx, db.CreateCommentParams{
 		ID:           FinalReplyID(task.ID),
 		IssueID:      task.IssueID,
 		AuthorID:     task.AgentID,
@@ -126,8 +126,8 @@ func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue
 		Type:         "comment",
 		ParentID:     task.TriggerCommentID,
 		SourceTaskID: task.ID,
-	}, func(ctx context.Context, params db.CreateCommentParams) (created db.CreateCommentRow, err error) {
-		err = s.runInTx(ctx, func(q *db.Queries) error {
+	}, func(ctx context.Context, issue db.Issue, params db.CreateCommentParams) (created db.CreateCommentRow, err error) {
+		if err := s.runInTx(ctx, func(q *db.Queries) error {
 			if created, err = q.CreateComment(ctx, params); err != nil {
 				return err
 			}
@@ -141,19 +141,37 @@ func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue
 				IssueID: params.IssueID, RequestTaskID: request, RunIds: []pgtype.UUID{task.ID},
 			})
 			return err
-		})
-		return created, err
+		}); err != nil {
+			return created, err
+		}
+		s.StartFinalReplyMentions(ctx, issue, created.Comment())
+		return created, nil
 	})
 	if !created {
 		slog.Warn("final reply was not posted; the issue notify sweep tries again if it is still owed",
 			"task_id", util.UUIDToString(task.ID),
 			"issue_id", util.UUIDToString(task.IssueID),
 		)
+	}
+}
+
+// StartFinalReplyMentions starts the agents a final reply mentions, before
+// anyone is notified of it: whether an agent took over decides whether the reply
+// is its request's result. The reservation is still there until then, so the
+// sweep does this again if the server stops. An agent accepts a comment only
+// once.
+func (s *TaskService) StartFinalReplyMentions(ctx context.Context, issue db.Issue, reply db.Comment) {
+	if s.CommentTriggers == nil {
 		return
 	}
-	if s.CommentTriggers != nil {
-		s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+	owed, err := s.Queries.IsReplyOwed(ctx, db.IsReplyOwedParams{IssueID: issue.ID, CommentID: reply.ID})
+	if err != nil {
+		slog.Warn("final reply: check reservation failed", "comment_id", util.UUIDToString(reply.ID), "error", err)
 	}
+	if err == nil && !owed {
+		return // Handled already, by the sweep of another server.
+	}
+	s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, reply)
 }
 
 // RetryFinalReply posts a reserved final reply that was never written. A run that
@@ -168,7 +186,8 @@ func (s *TaskService) RetryFinalReply(ctx context.Context, owed db.IssuePendingR
 		content = finalReplyFromOutput(task)
 	}
 	if content == "" {
-		return s.Queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+		_, err := s.Queries.DropUnpostedReply(ctx, db.DropUnpostedReplyParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+		return err
 	}
 	s.postFinalReply(ctx, task, content)
 	return nil

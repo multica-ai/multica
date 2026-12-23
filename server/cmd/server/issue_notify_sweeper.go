@@ -42,9 +42,20 @@ func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Que
 	return nil
 }
 
+// postOverdueReply finishes one of them. owed is as old as the sweep's list: the
+// server that owes the reply may be going on by now. So each step decides on what
+// is there, and does nothing that has been done.
 func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, owed db.IssuePendingReport) error {
-	if owed.ReplyPosted {
-		return announceOverdueReply(ctx, pool, queries, tasks.Bus, owed)
+	reply, err := queries.GetComment(ctx, owed.CommentID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && !reply.DeletedAt.Valid {
+		return announceOverdueReply(ctx, pool, queries, tasks, reply)
+	}
+	if err == nil || owed.ReplyPosted {
+		// Somebody deleted it, or the issue with it.
+		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
 	}
 	// A server from before issue_pending_report posts the reply under an id of
 	// its own.
@@ -61,39 +72,31 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
 			return err
 		}
-		if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID}); err != nil {
+		dropped, err := q.DropUnpostedReply(ctx, db.DropUnpostedReplyParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+		if err != nil || dropped == 0 {
 			return err
 		}
 		return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
 	})
 }
 
-// announceOverdueReply notifies people of a final reply whose server stopped
-// after writing it, just as that server would have.
-func announceOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, owed db.IssuePendingReport) error {
-	comment, err := queries.GetComment(ctx, owed.CommentID)
-	if errors.Is(err, pgx.ErrNoRows) || comment.DeletedAt.Valid {
-		// Somebody deleted it, or the issue with it.
-		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
-	}
+// announceOverdueReply goes on where the server that wrote a final reply
+// stopped: it starts the agents the reply mentions and notifies people.
+func announceOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, reply db.Comment) error {
+	issue, err := queries.GetIssue(ctx, reply.IssueID)
 	if err != nil {
 		return err
 	}
-	issue, err := queries.GetIssue(ctx, owed.IssueID)
-	if err != nil {
-		return err
-	}
-	workspaceID, issueID, authorID := util.UUIDToString(issue.WorkspaceID), util.UUIDToString(issue.ID), util.UUIDToString(comment.AuthorID)
-	mentions := parseMentions(comment.Content)
-	// It always counts as the request's result: nothing else marks the issue
-	// unread, and an agent it hands over to was not started.
-	trackReport(ctx, pool, queries, bus, commentNotice{
+	tasks.StartFinalReplyMentions(ctx, issue, reply)
+	workspaceID, issueID, authorID := util.UUIDToString(issue.WorkspaceID), util.UUIDToString(issue.ID), util.UUIDToString(reply.AuthorID)
+	mentions := parseMentions(reply.Content)
+	trackReport(ctx, pool, queries, tasks.Bus, commentNotice{
 		event:   events.Event{Type: protocol.EventCommentCreated, WorkspaceID: workspaceID, ActorType: "agent", ActorID: authorID},
 		issueID: issueID, issueTitle: issue.Title, issueStatus: issue.Status,
-		commentID: util.UUIDToString(comment.ID), content: comment.Content, mentions: mentions,
-		sourceTaskID: util.UUIDToString(comment.SourceTaskID),
-	}, true)
-	subscribeCommentMentionedMembers(bus, queries, workspaceID, issueID, authorID, mentions)
+		commentID: util.UUIDToString(reply.ID), content: reply.Content, mentions: mentions,
+		sourceTaskID: util.UUIDToString(reply.SourceTaskID),
+	})
+	subscribeCommentMentionedMembers(tasks.Bus, queries, workspaceID, issueID, authorID, mentions)
 	return nil
 }
 

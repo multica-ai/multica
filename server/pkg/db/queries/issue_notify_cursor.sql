@@ -167,6 +167,24 @@ WHERE issue_id = @issue_id
   AND NOT reply_posted
 RETURNING request_task_id;
 
+-- name: DropUnpostedReply :execrows
+-- Gives up a reservation unless its reply was posted meanwhile.
+DELETE FROM issue_pending_report
+WHERE issue_id = @issue_id AND comment_id = @comment_id
+  AND owed_by_task_id IS NOT NULL AND NOT reply_posted;
+
+-- name: IsCommentTakenUp :one
+-- Whether the comment started an agent, or is accepted input that still will.
+SELECT (EXISTS (
+    SELECT 1 FROM comment_delivery_obligation o WHERE o.comment_id = @comment_id::uuid
+) OR EXISTS (
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND (t.trigger_comment_id = @comment_id
+           OR @comment_id = ANY(t.coalesced_comment_ids)
+           OR @comment_id = ANY(t.delivered_comment_ids))
+))::boolean AS taken_up;
+
 -- name: IsReplyOwed :one
 -- Whether a final reply is still to be posted, or to be handled once posted.
 SELECT EXISTS (

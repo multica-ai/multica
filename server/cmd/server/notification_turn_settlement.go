@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -159,10 +160,20 @@ func (n commentNotice) deliver(ctx context.Context, q *db.Queries, pub inbox.Pub
 		notified, "new_comment", "info", n.issueTitle, n.content, liveDetails, bypassHandoff, details)
 }
 
+// finalReplyIsResult reports whether a run's final reply is its request's result:
+// always, unless an agent it mentions took over. Those were started before.
+func finalReplyIsResult(ctx context.Context, q *db.Queries, reply db.Comment) (bool, error) {
+	if !hasAgentMention(parseMentions(reply.Content)) {
+		return true, nil
+	}
+	taken, err := q.IsCommentTakenUp(ctx, db.IsCommentTakenUpParams{IssueID: reply.IssueID, CommentID: reply.ID})
+	return !taken, err
+}
+
 // trackReport records a run's comment as the latest word on its request and
-// notifies the people it reaches right away. mayBeReport is false for a comment
-// that is never the request's result, such as an explicit @agent handoff or a
-// question: it still replaces the report that was waiting.
+// notifies the people it reaches right away. A comment that is never the
+// request's result, such as an explicit @agent handoff or a question, still
+// replaces the report that was waiting. One that is gone by now does nothing.
 //
 // Both happen in one transaction under the lock settlement takes, so a
 // settlement running meanwhile sees either none of the comment or all of it, and
@@ -171,25 +182,15 @@ func (n commentNotice) deliver(ctx context.Context, q *db.Queries, pub inbox.Pub
 // A run's final reply can be handled twice: by the server that wrote it, and by
 // the sweep when that server seems to have stopped. The reservation it clears
 // here decides, so the second one tells nobody.
-func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, n commentNotice, mayBeReport bool) {
+func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, n commentNotice) {
 	issueUUID, taskUUID, commentUUID := optionalUUID(n.issueID), optionalUUID(n.sourceTaskID), optionalUUID(n.commentID)
 	if !issueUUID.Valid || !taskUUID.Valid || !commentUUID.Valid {
 		n.deliver(ctx, queries, bus)
 		return
 	}
 	isFinalReply := commentUUID == service.FinalReplyID(taskUUID)
-	record := func(q *db.Queries) error {
-		comment, err := q.GetComment(ctx, commentUUID)
-		if err == nil {
-			err = recordReport(ctx, q, comment, mayBeReport)
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
 	var announcements inbox.Deferred
-	err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error {
+	record := func(q *db.Queries, notify bool) error {
 		if _, err := q.LockIssueForReports(ctx, issueUUID); err != nil {
 			return err
 		}
@@ -199,12 +200,28 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 				return err
 			}
 		}
-		if err := record(q); err != nil {
+		comment, err := q.GetComment(ctx, commentUUID)
+		if errors.Is(err, pgx.ErrNoRows) || comment.DeletedAt.Valid {
+			return q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: issueUUID, CommentID: commentUUID})
+		}
+		if err != nil {
 			return err
 		}
-		n.deliver(ctx, q, &announcements)
+		mayBeReport := canBeReport(n.mentions, n.isQuestion)
+		if isFinalReply {
+			if mayBeReport, err = finalReplyIsResult(ctx, q, comment); err != nil {
+				return err
+			}
+		}
+		if err := recordReport(ctx, q, comment, mayBeReport); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if notify {
+			n.deliver(ctx, q, &announcements)
+		}
 		return nil
-	})
+	}
+	err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error { return record(q, true) })
 	if err == nil {
 		announcements.Flush(bus)
 		return
@@ -224,7 +241,7 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 	slog.Warn("request report: track comment failed; retrying in steps",
 		"issue_id", n.issueID, "comment_id", n.commentID, "error", err)
 	n.deliver(ctx, queries, bus)
-	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, record); err != nil {
+	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error { return record(q, false) }); err != nil {
 		slog.Warn("request report: record comment failed",
 			"issue_id", n.issueID, "comment_id", n.commentID, "error", err)
 	}
@@ -330,13 +347,8 @@ func settleReports(
 		}
 		request := runs.Request(handled)
 		result.running = request.Valid && runs.Running(request)
-		if handled.Valid && cursor.LastSettledCommentID.Valid {
-			// Its report may be out already, and read by now.
-			last, err := q.GetComment(ctx, cursor.LastSettledCommentID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			result.reported = last.SourceTaskID == handled
+		if result.reported, err = reportedBefore(ctx, q, optionalUUID(workspaceID), issueID, handled, pending); err != nil {
+			return err
 		}
 		for _, report := range pending {
 			waiting = waiting || (request.Valid && report.RequestTaskID == request)
@@ -403,6 +415,26 @@ func settleReports(
 	}
 	announcements.Flush(bus)
 	return result, nil
+}
+
+// reportedBefore reports whether the run's own report is already out, delivered
+// or replaced by a later one: it left one, and it is not pending. People may have
+// read it since.
+func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, run pgtype.UUID, pending []db.IssuePendingReport) (bool, error) {
+	if !run.Valid {
+		return false, nil
+	}
+	comment, err := q.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{IssueID: issueID, WorkspaceID: workspaceID, TaskID: run})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || slices.ContainsFunc(pending, func(r db.IssuePendingReport) bool { return r.CommentID == comment.ID }) {
+		return false, err
+	}
+	if comment.ID == service.FinalReplyID(run) {
+		return finalReplyIsResult(ctx, q, comment)
+	}
+	return canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)), nil
 }
 
 // deliverReport notifies the issue's subscribers of a request's result and marks

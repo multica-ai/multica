@@ -41,6 +41,26 @@ func (q *Queries) DeletePendingReport(ctx context.Context, arg DeletePendingRepo
 	return err
 }
 
+const dropUnpostedReply = `-- name: DropUnpostedReply :execrows
+DELETE FROM issue_pending_report
+WHERE issue_id = $1 AND comment_id = $2
+  AND owed_by_task_id IS NOT NULL AND NOT reply_posted
+`
+
+type DropUnpostedReplyParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Gives up a reservation unless its reply was posted meanwhile.
+func (q *Queries) DropUnpostedReply(ctx context.Context, arg DropUnpostedReplyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropUnpostedReply, arg.IssueID, arg.CommentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getIssueNotifyCursor = `-- name: GetIssueNotifyCursor :one
 SELECT issue_id, workspace_id, last_settled_comment_id, settled_at, pending_since, pending_comment_id, updated_at FROM issue_notify_cursor
 WHERE issue_id = $1
@@ -171,6 +191,31 @@ func (q *Queries) InsertPendingReport(ctx context.Context, arg InsertPendingRepo
 		arg.ReportedAt,
 	)
 	return err
+}
+
+const isCommentTakenUp = `-- name: IsCommentTakenUp :one
+SELECT (EXISTS (
+    SELECT 1 FROM comment_delivery_obligation o WHERE o.comment_id = $1::uuid
+) OR EXISTS (
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.issue_id = $2::uuid
+      AND (t.trigger_comment_id = $1
+           OR $1 = ANY(t.coalesced_comment_ids)
+           OR $1 = ANY(t.delivered_comment_ids))
+))::boolean AS taken_up
+`
+
+type IsCommentTakenUpParams struct {
+	CommentID pgtype.UUID `json:"comment_id"`
+	IssueID   pgtype.UUID `json:"issue_id"`
+}
+
+// Whether the comment started an agent, or is accepted input that still will.
+func (q *Queries) IsCommentTakenUp(ctx context.Context, arg IsCommentTakenUpParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isCommentTakenUp, arg.CommentID, arg.IssueID)
+	var taken_up bool
+	err := row.Scan(&taken_up)
+	return taken_up, err
 }
 
 const isReplyOwed = `-- name: IsReplyOwed :one
