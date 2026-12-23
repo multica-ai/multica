@@ -34,8 +34,8 @@ import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-questio
 // which starts the asking agent's next run. Any question may be left
 // unanswered; the answer tells the agent which ones were (MUL-12056).
 // Dismissing closes the card without an answer and starts nothing
-// (MUL-11760). The comment's `content` stays a Markdown copy for every client that does not draw the
-// card.
+// (MUL-11760). The comment's `content` stays a Markdown copy for every
+// client that does not draw the card.
 
 const OTHER = QUESTION_OTHER_OPTION;
 
