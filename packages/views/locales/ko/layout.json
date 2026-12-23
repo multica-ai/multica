@@ -331,7 +331,6 @@
     "browse_agents": "전체 에이전트 ({{count}}) 보기",
     "no_sidebar_projects": "추가된 프로젝트가 없습니다",
     "browse_projects": "전체 프로젝트 ({{count}}) 보기",
-    "issues_working_summary": "이슈 · {{count}}개 실행 중",
     "customize_sidebar": "사이드바 사용자 지정...",
     "customize_sidebar_title": "사이드바 사용자 지정",
     "reset_sidebar_layout": "기본값으로 재설정",

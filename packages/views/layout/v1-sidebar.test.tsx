@@ -39,7 +39,6 @@ const navState = vi.hoisted(() => ({
   quotaTone: "none" as "none" | "healthy" | "warning",
   globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
   isActivePinnedRoute: false,
-  workingIssueIds: ["iss-w1", "iss-w2"] as string[],
   agents: [
     { id: "ag-1", name: "Lambda", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
     { id: "ag-2", name: "ColleagueBot", avatar_url: null, updated_at: "2026-06-02T00:00:00Z", archived_at: null },
@@ -268,13 +267,6 @@ vi.mock("@multica/core/issues/queries", () => ({
   }),
 }));
 
-vi.mock("@multica/core/issue-views/queries", () => ({
-  issueViewEverywhereOptions: () => ({
-    queryKey: ["issue-views"],
-    queryFn: async () => navState.customViews,
-  }),
-}));
-
 vi.mock("@multica/core/issue-views/sidebar-views", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/issue-views/sidebar-views")>();
   return {
@@ -314,13 +306,6 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
       queryKey: ["agent-task-snapshot"],
       queryFn: async () => navState.activeTasks,
       initialData: navState.activeTasks,
-    }),
-    workspaceWorkingAgentsOptions: () => ({
-      queryKey: ["working-agents", navState.workingIssueIds],
-      queryFn: async () =>
-        navState.workingIssueIds.length > 0
-          ? [{ id: "ag-1", name: "Lambda", avatar_url: null, running_task_count: navState.workingIssueIds.length, issue_ids: navState.workingIssueIds }]
-          : [],
     }),
   };
 });
@@ -628,7 +613,6 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.quotaTone = "none";
     navState.globalPins = [];
     navState.isActivePinnedRoute = false;
-    navState.workingIssueIds = ["iss-w1", "iss-w2"];
     navState.activeWorkspaceView = null;
     navState.agents = [
       { id: "ag-1", name: "Lambda", owner_id: "u-1", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
@@ -726,7 +710,13 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.getByText("All issues")).toBeInTheDocument();
     expect(screen.getByText("Needs Review")).toBeInTheDocument();
     expect(screen.getByText("All views")).toBeInTheDocument();
-    expect(container.querySelector('[data-slot="v1-working-count"]')).toHaveTextContent("2");
+
+    // No redundant sidebar counts on All agents, All projects, Working, or All views
+    expect(screen.getByText("All agents").closest("a")?.textContent?.trim()).toBe("All agents");
+    expect(screen.getByText("All projects").closest("a")?.textContent?.trim()).toBe("All projects");
+    expect(screen.getByText("Working").closest("a")?.textContent?.trim()).toBe("Working");
+    expect(screen.getByText("All views").closest("a")?.textContent?.trim()).toBe("All views");
+    expect(container.querySelector('[data-slot="v1-working-count"]')).toBeNull();
 
     // Top global utility block: Inbox -> Docs -> Automation at the top of nav
     const topNavLinks = Array.from(
@@ -829,7 +819,11 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     };
 
     const collapsed = renderV1Sidebar(false);
-    await screen.findByLabelText("Working (2)");
+    await waitFor(() =>
+      expect(collapsed.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
     const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     expect(rail.querySelector('a[aria-label="Inbox"]')).not.toBeNull();
     expect(rail.querySelector('a[aria-label="Docs"]')).toBeNull();
@@ -851,7 +845,11 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       sectionOrder: ["issues", "pinned", "projects", "agents"],
     };
     const collapsedHiddenPin = renderV1Sidebar(false);
-    await screen.findByLabelText("Working (2)");
+    await waitFor(() =>
+      expect(
+        collapsedHiddenPin.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status,
+      ).toBe("success"),
+    );
     const railHiddenPin = collapsedHiddenPin.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
   });
@@ -903,27 +901,21 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await waitFor(() => expect(screen.queryByText("JSquad")).toBeNull());
   });
 
-  it("collapses Issues section cleanly and shows the compact working count aligned to the right edge without reserving hidden action space", async () => {
+  it("collapses Issues section cleanly without rendering a redundant working count badge", async () => {
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
     const { container, qc } = renderV1Sidebar();
     await screen.findByText("Working");
     await waitFor(() =>
       expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Issues" }));
-    const countBadge = await waitFor(() => {
-      const el = container.querySelector('[data-slot="v1-issues-collapsed-working-count"]');
-      expect(el).toHaveTextContent("2");
-      return el as HTMLElement;
-    });
+    const issuesButton = screen.getByRole("button", { name: "Issues" });
+    fireEvent.click(issuesButton);
+    await waitFor(() => expect(issuesButton).toHaveAttribute("aria-expanded", "false"));
 
-    // Header uses symmetric px-2 and overlays the hover + button out of flow so
-    // the collapsed count stays flush with the right edge of other rows.
-    const issuesHeader = countBadge.closest("section")?.firstElementChild as HTMLElement;
-    expect(issuesHeader.className).toContain("px-2");
-    expect(countBadge.className).not.toContain("pr-0.5");
+    expect(container.querySelector('[data-slot="v1-issues-collapsed-working-count"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-working-count"]')).toBeNull();
     const newIssueActionWrap = screen.getByRole("button", { name: "New issue" }).parentElement!;
-    expect(newIssueActionWrap.className).toContain("absolute");
     expect(newIssueActionWrap.className).toContain("group-has-[:focus-visible]/section:opacity-100");
   });
 
@@ -969,20 +961,33 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.getByText("Browse all projects (1)")).toBeInTheDocument();
   });
 
-  it("mirrors 3 core issue icons in collapsed 52px rail when expanded, collapsing to 1 icon when Issues is collapsed", async () => {
+  it("mirrors 3 core issue icons in collapsed 52px rail when expanded, collapsing to 1 icon without working badges when Issues is collapsed", async () => {
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
     const first = renderV1Sidebar(false);
-    await screen.findByLabelText("Working (2)");
+    await waitFor(() =>
+      expect(first.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
     const rail = first.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
-    expect(rail.querySelector('a[aria-label="Working (2)"]')).not.toBeNull();
+    const workingLink = rail.querySelector('a[aria-label="Working"]')!;
+    expect(workingLink).not.toBeNull();
+    expect(workingLink.querySelector(".bg-warning")).toBeNull();
     expect(rail.querySelector('a[aria-label="My work"]')).not.toBeNull();
     expect(rail.querySelector('a[aria-label="All issues"]')).not.toBeNull();
     first.unmount();
 
     navState.v1Prefs = { issuesCollapsed: true };
     const second = renderV1Sidebar(false);
-    await screen.findByLabelText("Issues · 2 working");
+    await waitFor(() =>
+      expect(second.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
     const railCollapsed = second.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
-    expect(railCollapsed.querySelector('a[aria-label="Issues · 2 working"]')).not.toBeNull();
+    const issuesLink = railCollapsed.querySelector('a[aria-label="Issues"]')!;
+    expect(issuesLink).not.toBeNull();
+    expect(issuesLink.querySelector(".bg-warning")).toBeNull();
     expect(railCollapsed.querySelector('a[aria-label="My work"]')).toBeNull();
   });
 
