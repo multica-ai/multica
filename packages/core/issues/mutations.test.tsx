@@ -1383,9 +1383,9 @@ describe("comment mutations — owner revision and last activity", () => {
   });
 
   // #8296: deleting a comment keeps its replies. The outcome (tombstone or
-  // removal) is applied only once the server confirms; the matrix itself lives
+  // removal) is applied before the server answers; the matrix itself lives
   // in comment-deletion.test.ts.
-  it("keeps the timeline until the delete is confirmed, then keeps the replies", async () => {
+  it("applies the delete optimistically and keeps the replies", async () => {
     configStore.getState().setCommentDeleteKeepRepliesSupported(true);
     onTestFinished(() => configStore.getState().setCommentDeleteKeepRepliesSupported(false));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1405,17 +1405,16 @@ describe("comment mutations — owner revision and last activity", () => {
       pending = result.current.mutateAsync("comment-1");
     });
     await waitFor(() => expect(deleteComment).toHaveBeenCalledWith("comment-1", { keepReplies: true }));
-    expect(qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))).toEqual([root, reply]);
-
-    await act(async () => {
-      confirm();
-      await pending;
-    });
     const timeline = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))!;
     expect(timeline.map((e) => e.id)).toEqual(["comment-1", "comment-2"]);
     expect(timeline[0]).toMatchObject({ content: "" });
     expect(timeline[0]?.deleted_at).toEqual(expect.any(String));
     expect(timeline[1]).toEqual(reply);
+
+    await act(async () => {
+      confirm();
+      await pending;
+    });
     qc.clear();
   });
 
@@ -1442,22 +1441,30 @@ describe("comment mutations — owner revision and last activity", () => {
     qc.clear();
   });
 
-  it("leaves the timeline untouched when the delete fails", async () => {
+  it("restores the timeline when the delete fails", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seed(qc);
     const before = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId));
-    setApiInstance({
-      deleteComment: vi.fn().mockRejectedValue(new Error("nope")),
-    } as unknown as ApiClient);
+    let reject!: (err: Error) => void;
+    const deleteComment = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
+    setApiInstance({ deleteComment } as unknown as ApiClient);
     const { result } = renderHook(() => useDeleteComment(issueId), {
       wrapper: createWrapper(qc),
     });
 
+    let pending!: Promise<unknown>;
     await act(async () => {
-      await result.current.mutateAsync("comment-1").catch(() => undefined);
+      pending = result.current.mutateAsync("comment-1").catch(() => undefined);
+    });
+    await waitFor(() => expect(deleteComment).toHaveBeenCalled());
+    expect(qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))).toEqual([]);
+
+    await act(async () => {
+      reject(new Error("nope"));
+      await pending;
     });
 
-    expect(qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))).toBe(before);
+    expect(qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))).toEqual(before);
     qc.clear();
   });
 });
