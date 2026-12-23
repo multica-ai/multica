@@ -204,7 +204,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const submit = () => {
     // Read now: the click that submits may have just saved the note being written.
     const sent = held ? useCommentDraftStore.getState().getAnnotations(held.draftKey) : EMPTY_REPLY_ANNOTATIONS;
-    if (!(canSubmit || sent.length > 0) || busy) return;
+    if (!(canSubmit || sent.length > 0) || busy || held?.isReplying()) return;
     answer.mutateAsync({
       commentId: entry.id,
       answers,

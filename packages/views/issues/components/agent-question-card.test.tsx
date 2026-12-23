@@ -630,7 +630,7 @@ describe("agent question card", () => {
       qc.setQueryData(issueKeys.timeline(ISSUE), [entry]);
       return renderWithI18n(
         <QueryClientProvider client={qc}>
-          <QuestionAnnotationsProvider value={{ questionId, draftKey, onEditAnnotation: () => true }}>
+          <QuestionAnnotationsProvider value={{ questionId, draftKey, onEditAnnotation: () => true, isReplying: () => false }}>
             <CommentBodyContent issueId={ISSUE} entry={entry} />
           </QuestionAnnotationsProvider>
         </QueryClientProvider>,

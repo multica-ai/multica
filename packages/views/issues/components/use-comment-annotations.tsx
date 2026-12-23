@@ -476,6 +476,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     cardRef: setCardRef,
     editAnnotation,
     addSelection,
+    /** Whether the popup is sending the annotations as a comment right now. */
+    isSending: () => submittingRef.current !== null,
     isQuoting: Boolean(selection || editing),
     activeSourceCommentId: editing?.sourceCommentId ?? pendingSourceCommentId,
     composer: editing ? { pending: editing, render: renderComposer } : undefined,

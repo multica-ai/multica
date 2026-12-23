@@ -14,6 +14,8 @@ interface QuestionAnnotations {
   questionId: string;
   draftKey: CommentDraftKey;
   onEditAnnotation: (id: string) => boolean;
+  /** Whether the quote popup is already sending them as a reply. */
+  isReplying: () => boolean;
 }
 
 const QuestionAnnotationsContext = createContext<QuestionAnnotations | null>(null);

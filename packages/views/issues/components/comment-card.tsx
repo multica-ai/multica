@@ -51,7 +51,7 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { usePendingAnswerQuestionIds } from "@multica/core/issues/mutations";
+import { usePendingAnnotatedAnswerIds } from "@multica/core/issues/mutations";
 import {
   partitionThreadHandoffRows,
   resolveHandoffDisplayUnits,
@@ -99,7 +99,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { CommentBodyContent, commentQuestion, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
@@ -1518,11 +1518,13 @@ function CommentCardImpl({
   const rootHasDraftAnnotations = threadAnnotations.some((a) => a.sourceCommentId === entry.id);
 
   // An open question's card holds the thread's annotations (see
-  // QuestionAnnotationsProvider). It keeps them while its answer is being
-  // saved, so they never flash in the reply box on their way out.
-  const pendingAnswerIds = usePendingAnswerQuestionIds();
-  const holdsAnnotations = (e: TimelineEntry) => isOpenQuestion(e) || (!!commentQuestion(e) && pendingAnswerIds.includes(e.id));
-  const questionId = (replies.findLast(holdsAnnotations) ?? (holdsAnnotations(entry) ? entry : undefined))?.id;
+  // QuestionAnnotationsProvider). While its answer takes them to the server
+  // they stay with that card and cannot be edited, added to or sent again.
+  const pendingAnswerIds = usePendingAnnotatedAnswerIds();
+  const thread = [entry, ...replies];
+  const answering = thread.find((e) => pendingAnswerIds.includes(e.id));
+  const questionId = (answering ?? thread.findLast(isOpenQuestion))?.id;
+  const canAnnotate = !!currentUserId && !answering;
 
   const annotation = useCommentAnnotations({
     issueId,
@@ -1530,16 +1532,17 @@ function CommentCardImpl({
     draftKey: threadDraftKey,
     sources: [entry, ...replies].filter((e) => e.type === "comment" && !isDeletedComment(e))
       .map((e) => ({ id: e.id, name: e.actor_name || getActorName(e.actor_type, e.actor_id), revision: e.revision })),
-    enabled: !!currentUserId,
+    enabled: canAnnotate,
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
   });
-  const editAnnotationRef = useRef(annotation.editAnnotation);
-  editAnnotationRef.current = annotation.editAnnotation;
+  const annotationRef = useRef(annotation);
+  annotationRef.current = annotation;
   const questionAnnotations = useMemo(() => questionId ? {
     questionId,
     draftKey: threadDraftKey,
-    onEditAnnotation: (id: string) => editAnnotationRef.current(id, true),
+    onEditAnnotation: (id: string) => annotationRef.current.editAnnotation(id, true),
+    isReplying: () => annotationRef.current.isSending(),
   } : null, [questionId, threadDraftKey]);
   // The first annotation picks the reply target, but only for a send that takes
   // the annotations along: the reply box alone, or the popup.
@@ -1614,7 +1617,7 @@ function CommentCardImpl({
   });
   const rootScopeRef = useCommentScope(entry, !open || isDeletedComment(entry) || edit.editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
   // Selected text gets the same "Add to reply" as the selection bubble.
-  const threadScopeRef = useContextMenuScope(() => currentUserId ? {
+  const threadScopeRef = useContextMenuScope(() => canAnnotate ? {
     selectionActions: () => [
       {
         key: "annotate",

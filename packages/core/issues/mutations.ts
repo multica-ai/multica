@@ -1574,12 +1574,13 @@ export function usePendingQuestionRequest(commentId: string): "answer" | "dismis
   return pending[0] ?? null;
 }
 
-/** The questions whose answer is on its way to the server. */
-export function usePendingAnswerQuestionIds(): string[] {
-  return useMutationState({
+/** The questions whose answer is taking annotations to the server right now. */
+export function usePendingAnnotatedAnswerIds(): string[] {
+  const pending = useMutationState({
     filters: { mutationKey: [...questionRequestKey, "answer"], status: "pending" },
-    select: (mutation) => (mutation.state.variables as { commentId: string }).commentId,
+    select: (mutation) => mutation.state.variables as { commentId: string; annotations?: AgentQuestionAnnotation[] },
   });
+  return pending.filter((answer) => answer.annotations?.length).map((answer) => answer.commentId);
 }
 
 export function useResolveComment(issueId: string) {
