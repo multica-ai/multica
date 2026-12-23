@@ -156,6 +156,14 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
+Start the tasks triggered by a comment in a new agent session instead of resuming the previous one:
+
+```bash
+multica issue comment add MUL-123 --content "Start over from the current issue state" --fresh
+```
+
+`--fresh` applies only to that comment's triggered tasks and cannot be combined with `--steer` or `--steer-active`. Later comments resume the new session unless they also pass `--fresh`.
+
 Bare `@Name` in comment prose is plain text. The CLI warns on stderr without resolving names, changing the comment or failing the command. To mention an agent, member or squad, use the canonical link with its type and ID, such as `[@Name](mention://agent/<id>)`. Code, links, email addresses and package/path tokens are excluded from this diagnostic.
 
 For work delegated by another agent, `issue comment add` can return `no_agent_route: true` on the worker’s issue. The CLI also reports on stderr that no mention or squad rule triggered an agent. Check the link and existing wakeups only if someone still needs to act. Direct replies to human requests and self-scheduled wakeups stay quiet. Older servers omit this field.
@@ -168,7 +176,7 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 **Supported formats** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
 
-If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, you can safely repeat the same command. The CLI sends an idempotency key derived from the run, issue, parent comment, content, `--steer` and `--steer-active` settings, resolved `--action` values, and attachment paths and contents. If the key matches, the server returns the saved comment. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
+If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, you can safely repeat the same command. The CLI sends an idempotency key derived from the run, issue, parent comment, content, `--steer`, `--steer-active` and `--fresh` settings, resolved `--action` values, and attachment paths and contents. If the key matches, the server returns the saved comment. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
 
 When an agent needs a person's decision, it posts a question card with `issue question ask` instead of a plain comment. `--file` is a JSON file with the questions and their options (`multica issue question ask --help` shows the format), `--content-file` adds text above the card, and `--parent` works as in `issue comment add`. The question is the run's reply for that thread only: the agent replies to any other threads the run answers, then ends its turn, and the answer arrives as a reply that starts its next run. See [Answer an agent's question](/comments#answer-an-agents-question).
 

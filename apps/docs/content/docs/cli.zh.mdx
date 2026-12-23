@@ -156,6 +156,14 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
+让这条评论触发的任务从新会话开始，而不是继续上一个会话：
+
+```bash
+multica issue comment add MUL-123 --content "从当前 issue 状态重新开始" --fresh
+```
+
+`--fresh` 只作用于这条评论触发的任务，不能和 `--steer` 或 `--steer-active` 同时使用。之后的评论会继续这个新会话，除非也传入 `--fresh`。
+
 评论正文中单独的 `@名称` 是纯文本。CLI 会在 stderr 输出警告，但不会解析名称、修改评论或让命令失败。要提及智能体、成员或小队，请使用包含目标类型和 ID 的规范链接，例如 `[@名称](mention://agent/<id>)`。代码、链接、电子邮件地址以及包名或路径不在此诊断范围内。
 
 如果这次运行由另一个智能体委派，在当前任务下执行 `issue comment add` 时可能收到 `no_agent_route: true`。CLI 也会在 stderr 提示，提及和小队规则都没有触发智能体。只有需要交接时，才要检查提及链接和已有的唤醒规则。用户直接发起的请求和智能体为自己设置的唤醒都不会触发这条提示。旧版服务器会省略此字段。
@@ -168,7 +176,7 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 **可用格式** `status=<key>`、`duplicate=<issue-id>`、`assign=<name|id|none>`、`priority=<urgent|high|medium|low|none>`、`resolve`。
 
-如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer` 和 `--steer-active` 参数、解析后的 `--action` 值、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
+如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer`、`--steer-active` 和 `--fresh` 参数、解析后的 `--action` 值、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
 
 智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
 

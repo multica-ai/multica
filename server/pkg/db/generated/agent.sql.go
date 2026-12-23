@@ -7306,7 +7306,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions, recovery.fresh_session
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -7460,6 +7460,7 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
 			&i.ReplyActions,
+			&i.FreshSession,
 		); err != nil {
 			return nil, err
 		}
@@ -9318,14 +9319,15 @@ SET coalesced_comment_ids = (
     trigger_evidence_kind = $9,
     trigger_evidence_ref_id = $10::uuid,
     runtime_mcp_overlay = $11,
-    runtime_connected_apps = $12
+    runtime_connected_apps = $12,
+    force_fresh_session = COALESCE(force_fresh_session, FALSE) OR $13::boolean
 WHERE EXISTS (
     SELECT 1 FROM comment WHERE comment.id = $1::uuid FOR KEY SHARE
 )
   AND id = (
     SELECT t.id FROM agent_task_queue t
-    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $13
-      AND t.agent_id = $14
+    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $14
+      AND t.agent_id = $15
       -- An unclaimed generic turn can become a leader turn. Never overwrite
       -- a worker obligation or a different squad's leader context.
       AND (
@@ -9344,8 +9346,8 @@ WHERE EXISTS (
       -- into it would give a new-HEAD comment old-HEAD review coverage. Empty/
       -- absent head_sha (no linked PR) matches any task, preserving coalescing.
       AND (
-          COALESCE($15::text, '') = ''
-          OR t.context->>'head_sha' = $15::text
+          COALESCE($16::text, '') = ''
+          OR t.context->>'head_sha' = $16::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -9367,6 +9369,7 @@ type MergeCommentIntoPendingTaskParams struct {
 	NewTriggerEvidenceRefID pgtype.UUID `json:"new_trigger_evidence_ref_id"`
 	NewRuntimeMcpOverlay    []byte      `json:"new_runtime_mcp_overlay"`
 	NewRuntimeConnectedApps []byte      `json:"new_runtime_connected_apps"`
+	NewFreshSession         bool        `json:"new_fresh_session"`
 	IssueID                 pgtype.UUID `json:"issue_id"`
 	AgentID                 pgtype.UUID `json:"agent_id"`
 	HeadSha                 pgtype.Text `json:"head_sha"`
@@ -9430,6 +9433,7 @@ func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeComm
 		arg.NewTriggerEvidenceRefID,
 		arg.NewRuntimeMcpOverlay,
 		arg.NewRuntimeConnectedApps,
+		arg.NewFreshSession,
 		arg.IssueID,
 		arg.AgentID,
 		arg.HeadSha,

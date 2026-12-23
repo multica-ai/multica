@@ -878,6 +878,7 @@ func init() {
 	issueCommentAddCmd.Flags().StringArray("action", nil, "Attach a one-click built-in issue action below the comment (repeatable, up to 3; agent runs only). Formats: status=<key>, duplicate=<issue-id>, assign=<name|id|none>, priority=<urgent|high|medium|low|none>, resolve")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
+	issueCommentAddCmd.Flags().Bool("fresh", false, "Start every agent task triggered by this comment in a fresh session instead of resuming the previous one (cannot be combined with --steer or --steer-active)")
 	issueCommentAddCmd.Flags().String("idempotency-key", "", "Key that makes resending this comment safe: a retry with the same key returns the comment already posted instead of posting it again. Inside an agent run the CLI derives one from the run, issue, parent, content and attachments")
 	issueCommentAddCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -3210,6 +3211,10 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	timeout := cli.APITimeout()
 	steerInputs, _ := cmd.Flags().GetStringSlice("steer")
 	steerActive, _ := cmd.Flags().GetBool("steer-active")
+	freshSession, _ := cmd.Flags().GetBool("fresh")
+	if freshSession && (len(steerInputs) > 0 || steerActive) {
+		return fmt.Errorf("--fresh cannot be combined with --steer or --steer-active")
+	}
 	if len(attachments) > 0 {
 		timeout = cli.AtLeastAPITimeout(60 * time.Second)
 	}
@@ -3247,7 +3252,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	if idempotencyKey == "" && client.TaskID != "" {
-		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending, replyActions)
+		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, freshSession, pending, replyActions)
 	}
 	if idempotencyKey != "" && len(pending) > 0 {
 		// Ask before uploading: on a rerun whose comment already landed, the
@@ -3286,6 +3291,9 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		// The server also steers a recipient whose run started after the
 		// listing above.
 		body["steer"] = true
+	}
+	if freshSession {
+		body["fresh_session"] = true
 	}
 	if parentID != "" {
 		body["parent_id"] = parentID
@@ -3384,7 +3392,7 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 // a rerun uploads the files again and rewrites the body's links to the new
 // uploads, so the request body itself differs between attempts. Attachments
 // count by content, so a rerun with an edited file is a different comment.
-func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment, replyActions ...[]replyaction.Action) string {
+func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive, freshSession bool, attachments []pendingAttachment, replyActions ...[]replyaction.Action) string {
 	type attachmentInput struct {
 		Path   string `json:"path"`
 		SHA256 string `json:"sha256"`
@@ -3410,9 +3418,10 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 		Content      string               `json:"content"`
 		Steer        []string             `json:"steer"`
 		SteerActive  bool                 `json:"steer_active"`
+		FreshSession bool                 `json:"fresh_session,omitempty"`
 		Attachments  []attachmentInput    `json:"attachments"`
 		ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
-	}{taskID, issueID, parentID, content, steerSorted, steerActive, files, actions})
+	}{taskID, issueID, parentID, content, steerSorted, steerActive, freshSession, files, actions})
 	sum := sha256.Sum256(payload)
 	return "cli-task-v1:" + hex.EncodeToString(sum[:])
 }

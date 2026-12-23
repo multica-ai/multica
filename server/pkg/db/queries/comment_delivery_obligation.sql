@@ -25,10 +25,10 @@ WITH admission_agent AS MATERIALIZED (
 )
 INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
-    actor_type, actor_id, originator_user_id, authoring_task_id
+    actor_type, actor_id, originator_user_id, authoring_task_id, fresh_session
 )
 SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid
+       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid, c.fresh_session
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
 ON CONFLICT (comment_id, agent_id) DO UPDATE
@@ -61,6 +61,7 @@ SET comment_revision = CASE
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
         THEN EXCLUDED.authoring_task_id ELSE comment_delivery_obligation.authoring_task_id
     END,
+    fresh_session = EXCLUDED.fresh_session,
     input_updated_at = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content

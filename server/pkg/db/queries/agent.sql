@@ -2565,7 +2565,8 @@ SET coalesced_comment_ids = (
     trigger_evidence_kind = sqlc.narg('new_trigger_evidence_kind'),
     trigger_evidence_ref_id = sqlc.narg('new_trigger_evidence_ref_id')::uuid,
     runtime_mcp_overlay = sqlc.narg('new_runtime_mcp_overlay'),
-    runtime_connected_apps = sqlc.narg('new_runtime_connected_apps')
+    runtime_connected_apps = sqlc.narg('new_runtime_connected_apps'),
+    force_fresh_session = COALESCE(force_fresh_session, FALSE) OR sqlc.arg(new_fresh_session)::boolean
 -- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
 -- SHARE, as the key did, and merge nothing once it is gone.
 WHERE EXISTS (
