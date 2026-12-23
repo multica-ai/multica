@@ -515,6 +515,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 다음 표는 현재의 모든 최상위 명령을 CLI 자체 그룹 순서로 정리합니다. 모든 명령은 전역 flag `--server-url`, `--workspace-id`, `--profile`, `--debug`를 허용합니다. `--output`은 명령별로 등록되는 flag이며 기본 형식은 명령에 따라 다릅니다. `list` 계열은 기본적으로 표를 사용하고 `get`, `create` 계열은 주로 JSON을 사용합니다. 전체 인수는 `multica <command> --help`를 기준으로 확인하세요.
 
+HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)` 같은 진단 정보가 표시되면 해당 부분만 공유하세요. 프록시가 CLI에서 생성한 요청 ID를 바꾸면 서버 로그의 ID와 다를 수 있습니다. `--debug` 출력에는 URL 경로와 응답 본문이 포함될 수 있으므로 공개하지 마세요.
+
 ### 태스크 첨부 파일
 
 `issue create`, `issue update`, `issue comment add`의 각 `--attachment`는 파일 이름에 쉼표나 큰따옴표가 들어 있어도 리터럴 파일 경로 하나로 받습니다. 여러 파일을 첨부하려면 `--attachment 'report,final.csv' --attachment notes.txt`처럼 flag를 반복합니다. flag를 생략하면 첨부하지 않으며, 빈 경로를 명시하면 오류가 발생합니다. 모든 로컬 경로를 확인한 뒤에 업로드를 시작합니다.
