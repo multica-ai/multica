@@ -238,6 +238,11 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     });
     expect(parsed.issues.map((issue) => issue.blocking)).toEqual([[dependent], undefined, undefined]);
   });
+  it("reads a list row that carries no description", () => {
+    const { description: _omitted, ...withoutDescription } = baseIssue;
+    const parsed = ListIssuesResponseSchema.parse({ issues: [baseIssue, withoutDescription], total: 2 });
+    expect(parsed.issues.map((issue) => issue.description)).toEqual([null, null]);
+  });
   it("carries manual and stage blockers independently of status", () => {
     const blocker = { id: "b", identifier: "MUL-2", title: "Contract", status: "done", via: "stage", closed: true };
     const parsed = ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, blocked_by: [blocker], blocked_count: 0 }], total: 1 });

@@ -3322,11 +3322,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Sub-issue queries
   const parentIssueId = issue?.parent_issue_id;
-  const { data: parentIssue = null } = useQuery({
+  // A list row names the parent without a request, but it is shown as is and
+  // never written to the detail cache: it has no description, and the parent's
+  // page and hover card read that entry as a hydrated issue.
+  const parentListRow = parentIssueId ? allIssues.find((i) => i.id === parentIssueId) : undefined;
+  const { data: parentDetail } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
-    enabled: !!parentIssueId,
-    initialData: () => allIssues.find((i) => i.id === parentIssueId),
+    enabled: !!parentIssueId && !parentListRow,
   });
+  const parentIssue = parentDetail ?? parentListRow ?? null;
 
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.

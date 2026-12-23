@@ -567,7 +567,8 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 	}
 }
 
-// issueListRowToResponse converts a list-query row (no description) to an IssueResponse.
+// issueListRowToResponse converts a list-query row to an IssueResponse. The
+// row's description is NULL unless the caller asked for it in ?fields.
 func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueResponse {
 	// Same pure built-in resolution as issueToResponse. (MUL-6243)
 	statusCategory := ""
@@ -1567,7 +1568,12 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	// A list row carries its description only when the caller names it in
+	// ?fields. The column holds up to 64k characters per issue and no list
+	// reader needs it by default, so the default row sends `description: null`
+	// and the column is never read. The key itself stays: clients already
+	// installed require it to be present.
+	selectDescription := slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -1649,6 +1655,12 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 
 	// open_only=true returns all non-done/cancelled issues (no limit).
 	if r.URL.Query().Get("open_only") == "true" {
+		// With no page limit this scan never reads descriptions. Asking for
+		// one is an error rather than a null in every row.
+		if selectDescription {
+			writeError(w, http.StatusBadRequest, `invalid fields parameter: field "description" is not returned with open_only`)
+			return
+		}
 		// Serialize the parsed AND-of-ORs groups into the single jsonb param
 		// the static query unrolls (see properties_filter in ListOpenIssues).
 		var openPropertiesFilter []byte
@@ -2025,10 +2037,9 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	descriptionColumn := "i.description"
-	if !selectDescription {
-		// The caller projected description out: skip reading the large column.
-		descriptionColumn = "NULL::text AS description"
+	descriptionColumn := "NULL::text AS description"
+	if selectDescription {
+		descriptionColumn = "i.description"
 	}
 	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,

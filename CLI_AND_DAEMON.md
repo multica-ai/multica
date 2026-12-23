@@ -742,6 +742,7 @@ multica issue list --limit 20 --output json
 multica issue list --status todo --sort position       # board order (the default)
 multica issue list --sort created_at --direction desc  # newest first
 multica issue list --output json --fields=id,title,status,priority  # narrow the JSON payload
+multica issue list --output json --fields=identifier,title,description  # description only when named
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 

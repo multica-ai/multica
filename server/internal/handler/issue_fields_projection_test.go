@@ -274,7 +274,9 @@ func TestGetIssue_FieldsSkipsUnneededReads(t *testing.T) {
 }
 
 // TestListIssues_FieldsProjection pins server-side fields projection on the
-// list endpoint and that the default response still carries description.
+// list endpoint, and that a row carries its description only when ?fields
+// names it: the default row keeps the key (installed clients require it) with
+// a null value.
 func TestListIssues_FieldsProjection(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -298,11 +300,12 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	`, testWorkspaceID).Scan(&number); err != nil {
 		t.Fatalf("next issue number: %v", err)
 	}
+	description := strings.Repeat("desc ", 100)
 	var issueID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO issue (workspace_id, title, description, status, priority, creator_type, creator_id, position, number, project_id)
 		VALUES ($1, $2, $3, 'todo', 'none', 'member', $4, 0, $5, $6) RETURNING id
-	`, testWorkspaceID, "fields list projection", strings.Repeat("desc ", 100), testUserID, number, projectID).Scan(&issueID); err != nil {
+	`, testWorkspaceID, "fields list projection", description, testUserID, number, projectID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
@@ -327,9 +330,23 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 		return resp.Issues[0]
 	}
 
-	if _, ok := list("")["description"]; !ok {
-		t.Fatal("default list response missing description")
+	for _, query := range []string{"", "&open_only=true"} {
+		if got := string(list(query)["description"]); got != "null" {
+			t.Fatalf("list %q description = %s, want the key present with null", query, got)
+		}
 	}
+	named := list("&fields=id,description")
+	var gotDescription string
+	if err := json.Unmarshal(named["description"], &gotDescription); err != nil || gotDescription != description {
+		t.Fatalf("fields=id,description returned %s, want the stored description", named["description"])
+	}
+	if len(named) != 2 {
+		t.Fatalf("fields=id,description keys = %v, want id,description", keysOfJSON(named))
+	}
+	// The unpaginated open_only scan never reads descriptions, so naming one
+	// there is refused instead of answered with null.
+	openDescriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+"&open_only=true&fields=id,description", nil)
+	testutil.Call(t, testHandler.ListIssues, openDescriptionReq).Want(http.StatusBadRequest)
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))
