@@ -1440,6 +1440,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Per-installation inbound: the Supervisor builds + supervises one
 			// long-polling loop per active Telegram installation.
 			telegram.RegisterTelegram(channelRegistry, telegram.ChannelDeps{
+				MenuAuthorize: telegram.NewMenuAuthorizer(queries, h.TaskService.MemberMayInvokeAgent),
+				MenuSync: func(ctx context.Context, msg channel.InboundMessage) bool {
+					if h.TelegramInstall == nil {
+						return false
+					}
+					return h.TelegramInstall.SyncPrivateMessage(ctx, msg)
+				},
 				Decrypt:           box.Open,
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
@@ -2342,6 +2349,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Use(handler.RequireHumanActor)
 					r.Delete("/telegram/installations/{installationId}", h.RevokeTelegramInstallation)
 					r.Post("/telegram/install", h.RegisterTelegramBot)
+					r.Get("/telegram/installations/{installationId}/menu", h.TelegramMenu)
+					r.Patch("/telegram/installations/{installationId}/menu", h.TelegramMenu)
 				})
 			})
 		})

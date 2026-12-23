@@ -41,6 +41,11 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
+	menu           *MenuConfig
+	menuAuthorize  func(context.Context, channel.InboundMessage) error
+	menus          map[string]*menuSession
+	menuSync       func(context.Context, channel.InboundMessage) bool
+	menuSynced     map[string]bool
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -242,6 +247,9 @@ func albumKindOf(msg channel.InboundMessage) albumKind {
 
 // dispatch translates one update and hands it to the engine. See deliver.
 func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
+	if u.CallbackQuery != nil {
+		return c.dispatchMenuCallback(ctx, u.CallbackQuery)
+	}
 	if from, to, ok := chatMigration(u.Message); ok {
 		if c.moveChat == nil {
 			return nil
@@ -268,6 +276,18 @@ func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp 
 	}
 	for _, u := range items {
 		c.recordRecent(u.Message, msg)
+	}
+	lead := items[0]
+	if c.menu != nil && c.menuSync != nil && lead.Message != nil && lead.Message.From != nil && !lead.Message.From.IsBot && lead.Message.Chat.Type == "private" && lead.Message.From.ID == lead.Message.Chat.ID && !c.menuSynced[msg.Source.SenderID] {
+		if c.menuSync(ctx, msg) {
+			if c.menuSynced == nil {
+				c.menuSynced = map[string]bool{}
+			}
+			c.menuSynced[msg.Source.SenderID] = true
+		}
+	}
+	if handled, err := c.dispatchMenuCommand(ctx, lead, msg); handled {
+		return msg, false, err
 	}
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
@@ -412,8 +432,12 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // ChannelDeps are the shared dependencies the Telegram Factory closes over.
 // The engine inbound handler is supplied per-build via channel.Config.Handler.
 type ChannelDeps struct {
-	Decrypt Decrypter
-	Logger  *slog.Logger
+	// MenuAuthorize rechecks installation, identity, membership and agent access.
+	// Nil disables menu handling even if an installation carries a menu.
+	MenuAuthorize func(context.Context, channel.InboundMessage) error
+	MenuSync      func(context.Context, channel.InboundMessage) bool
+	Decrypt       Decrypter
+	Logger        *slog.Logger
 	// APIBase overrides the Bot API host (tests). Empty uses production.
 	APIBase string
 	// HTTPClient overrides the polling client (tests). Nil uses a default with
@@ -457,6 +481,9 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		if err := json.Unmarshal(cfg.Raw, &ic); err != nil {
 			return nil, fmt.Errorf("telegram: decode installation config: %w", err)
 		}
+		if err := ValidateMenuConfig(ic.Menu); err != nil {
+			return nil, err
+		}
 		token, err := decryptToken(ic.BotTokenEncrypted, deps.Decrypt)
 		if err != nil {
 			return nil, fmt.Errorf("telegram: decrypt bot token: %w", err)
@@ -469,6 +496,9 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			return nil, fmt.Errorf("telegram: installation app_id is not a bot id: %w", err)
 		}
 		return &telegramChannel{
+			menu:           ic.Menu,
+			menuAuthorize:  deps.MenuAuthorize,
+			menuSync:       deps.MenuSync,
 			installationID: cfg.ID,
 			albums:         deps.AlbumLedger,
 			botID:          botID,

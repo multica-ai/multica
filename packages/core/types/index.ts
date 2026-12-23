@@ -375,6 +375,10 @@ export type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
+  TelegramMenuConfig,
+  TelegramMenuMember,
+  TelegramMenuSyncResult,
+  TelegramMenuSettings,
   RedeemTelegramBindingTokenResponse,
 } from "./telegram";
 export type {
