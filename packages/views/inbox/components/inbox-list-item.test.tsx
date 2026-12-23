@@ -218,7 +218,7 @@ describe("InboxListItem issue activity", () => {
 
     // The badge and the time sit directly in the row: wrapped together they
     // shrink as a unit, and the time spills out of a narrow list.
-    expect(detail).toHaveClass("min-w-0", "flex-1", "basis-20");
+    expect(detail).toHaveClass("min-w-8", "flex-1", "shrink-[9999]", "basis-20");
     expect(screen.getByTestId("issue-agent-activity").parentElement).toBe(line);
     expect(line.lastElementChild).toHaveClass("shrink-0", "whitespace-nowrap");
   });

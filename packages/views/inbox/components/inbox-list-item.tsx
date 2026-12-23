@@ -198,11 +198,11 @@ export function InboxListItem({
         </div>
         {/* One flat row, so only the texts give up width when the list is
             narrow. The detail text asks for 80px and grows into whatever is
-            left: the badge next to it can neither squeeze it to nothing nor
-            push the time out, and shows in full once there is room
-            (MUL-12021). */}
+            left. It shrinks alongside a waiting label and ahead of "Working",
+            but never below 32px, so the badge can neither squeeze it to nothing
+            nor push the time out (MUL-12021). */}
         <div className="mt-0.5 flex items-center gap-1.5">
-          <p className={`min-w-0 flex-1 basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+          <p className={`min-w-8 flex-1 shrink-[9999] basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
             <InboxDetailLabel item={item} />
           </p>
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"

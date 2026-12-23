@@ -262,7 +262,7 @@ it("lets a waiting label truncate so it cannot push its neighbours out (MUL-1202
     <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
   );
   const badge = container.firstElementChild;
-  expect(badge).toHaveClass("min-w-0");
+  expect(badge).toHaveClass("min-w-0", "shrink-[9999]");
   expect(badge).not.toHaveClass("shrink-0");
   expect(badge?.querySelector("svg")).toHaveClass("shrink-0");
   expect(screen.getByText("+1")).toHaveClass("shrink-0");
@@ -281,6 +281,8 @@ it.each([
   );
   expect(container.firstElementChild).toHaveClass("min-w-0");
   expect(container.firstElementChild).not.toHaveClass("shrink-0");
+  // Yields after the waiting sentence and the row's text, not with them.
+  expect(container.firstElementChild).not.toHaveClass("shrink-[9999]");
   expect(screen.getByTestId("agent-avatar-stack")).toHaveClass("shrink-0");
   expect(screen.getByText("+2")).toHaveClass("shrink-0");
   expect(

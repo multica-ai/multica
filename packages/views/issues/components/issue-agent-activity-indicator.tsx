@@ -250,9 +250,14 @@ export const IssueAgentActivityIndicator = memo(
       </>
     );
 
+    // A waiting sentence gives up width before its neighbours do. "Working" and
+    // "Queued" say more in less space, so they shrink only as a last resort. The
+    // weight is huge because losing a fraction of a pixel already draws an "…".
+    const shrinkClass = hasTasks ? "min-w-0" : "min-w-0 shrink-[9999]";
+
     if (!hoverCard) {
       return (
-        <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>{badge}</span>
+        <span className={cn("inline-flex items-center gap-1", shrinkClass, className)}>{badge}</span>
       );
     }
 
@@ -268,7 +273,8 @@ export const IssueAgentActivityIndicator = memo(
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
               className={cn(
-                "inline-flex min-w-0 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                "inline-flex items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                shrinkClass,
                 className,
               )}
             />
