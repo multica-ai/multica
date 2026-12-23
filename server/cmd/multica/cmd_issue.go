@@ -615,6 +615,13 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueListFields are the --fields values `issue list` accepts:
+// validIssueFields without description, which the list does not return
+// (`issue get` does).
+var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), func(f string) bool {
+	return f == "description"
+})
+
 // validIssueDetailFields are the top-level keys `multica issue get --fields`
 // accepts: the issue-list fields plus the detail-only sections GetIssue can
 // populate. `run_outcome` is intentionally absent: only the update response
@@ -728,7 +735,7 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, whose description is null: a list row carries its description only when this flag names it (read one issue's with `issue get`). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with `issue get`). Valid fields: "+strings.Join(validIssueListFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
@@ -1058,6 +1065,9 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	fields, err := parseIssueFieldsFlag(cmd)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(fields, "description") {
+		return fmt.Errorf("--fields cannot include description: issue list does not return it; read one issue's with `multica issue get <id> --fields description`")
 	}
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter

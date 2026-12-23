@@ -568,7 +568,7 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 }
 
 // issueListRowToResponse converts a list-query row to an IssueResponse. The
-// row's description is NULL unless the caller asked for it in ?fields.
+// row's description is always NULL: the list does not return it.
 func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueResponse {
 	// Same pure built-in resolution as issueToResponse. (MUL-6243)
 	statusCategory := ""
@@ -1562,18 +1562,11 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
-	// the description column when the response will not carry it.
+	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
-	// A list row carries its description only when the caller names it in
-	// ?fields. The column holds up to 64k characters per issue and no list
-	// reader needs it by default, so the default row sends `description: null`
-	// and the column is never read. The key itself stays: clients already
-	// installed require it to be present.
-	selectDescription := slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -1655,12 +1648,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 
 	// open_only=true returns all non-done/cancelled issues (no limit).
 	if r.URL.Query().Get("open_only") == "true" {
-		// With no page limit this scan never reads descriptions. Asking for
-		// one is an error rather than a null in every row.
-		if selectDescription {
-			writeError(w, http.StatusBadRequest, `invalid fields parameter: field "description" is not returned with open_only`)
-			return
-		}
 		// Serialize the parsed AND-of-ORs groups into the single jsonb param
 		// the static query unrolls (see properties_filter in ListOpenIssues).
 		var openPropertiesFilter []byte
@@ -2037,18 +2024,17 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	descriptionColumn := "NULL::text AS description"
-	if selectDescription {
-		descriptionColumn = "i.description"
-	}
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
+	// description is selected as NULL: the list does not return it (the detail
+	// read does), so the column of up to 64k characters per issue is never
+	// read. The key stays in the row because installed clients require it.
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)

@@ -49,7 +49,7 @@ func TestValidateIssueFields(t *testing.T) {
 // IssueResponse keys it actually fills: a key the endpoint never populates
 // must be a 400, not a silently empty `{}` per row.
 func TestValidateIssueFields_PerEndpoint(t *testing.T) {
-	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
+	for _, f := range []string{"description", "blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
 		rec := httptest.NewRecorder()
 		if validateIssueFields(rec, []string{"id", f}, issueListUnsupportedFields) {
 			t.Errorf("list accepted %q, which it never fills", f)
@@ -274,9 +274,9 @@ func TestGetIssue_FieldsSkipsUnneededReads(t *testing.T) {
 }
 
 // TestListIssues_FieldsProjection pins server-side fields projection on the
-// list endpoint, and that a row carries its description only when ?fields
-// names it: the default row keeps the key (installed clients require it) with
-// a null value.
+// list endpoint, and that the list never returns a description: the default
+// row keeps the key (installed clients require it) with a null value, and
+// naming it in ?fields is refused.
 func TestListIssues_FieldsProjection(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -300,12 +300,11 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	`, testWorkspaceID).Scan(&number); err != nil {
 		t.Fatalf("next issue number: %v", err)
 	}
-	description := strings.Repeat("desc ", 100)
 	var issueID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO issue (workspace_id, title, description, status, priority, creator_type, creator_id, position, number, project_id)
 		VALUES ($1, $2, $3, 'todo', 'none', 'member', $4, 0, $5, $6) RETURNING id
-	`, testWorkspaceID, "fields list projection", description, testUserID, number, projectID).Scan(&issueID); err != nil {
+	`, testWorkspaceID, "fields list projection", strings.Repeat("desc ", 100), testUserID, number, projectID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
@@ -335,18 +334,11 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 			t.Fatalf("list %q description = %s, want the key present with null", query, got)
 		}
 	}
-	named := list("&fields=id,description")
-	var gotDescription string
-	if err := json.Unmarshal(named["description"], &gotDescription); err != nil || gotDescription != description {
-		t.Fatalf("fields=id,description returned %s, want the stored description", named["description"])
+	// Asking for it is refused rather than answered with null in every row.
+	for _, query := range []string{"", "&open_only=true"} {
+		descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+query+"&fields=id,description", nil)
+		testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
 	}
-	if len(named) != 2 {
-		t.Fatalf("fields=id,description keys = %v, want id,description", keysOfJSON(named))
-	}
-	// The unpaginated open_only scan never reads descriptions, so naming one
-	// there is refused instead of answered with null.
-	openDescriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+"&open_only=true&fields=id,description", nil)
-	testutil.Call(t, testHandler.ListIssues, openDescriptionReq).Want(http.StatusBadRequest)
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))

@@ -742,9 +742,10 @@ multica issue list --limit 20 --output json
 multica issue list --status todo --sort position       # board order (the default)
 multica issue list --sort created_at --direction desc  # newest first
 multica issue list --output json --fields=id,title,status,priority  # narrow the JSON payload
-multica issue list --output json --fields=identifier,title,description  # description only when named
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
+
+`issue list` does not return descriptions: each JSON row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get <id>`.
 
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 

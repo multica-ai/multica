@@ -2125,7 +2125,7 @@ type ListOpenIssuesRow struct {
 
 // See ListIssues for the semantics of involves_user_id (mirrors the 2-branch
 // filter; member-direct assignment is intentionally excluded).
-// description is always NULL: this scan has no page limit, so the large
+// description is always NULL: the list does not return it, so the large
 // column is never read from storage.
 func (q *Queries) ListOpenIssues(ctx context.Context, arg ListOpenIssuesParams) ([]ListOpenIssuesRow, error) {
 	rows, err := q.db.Query(ctx, listOpenIssues,
