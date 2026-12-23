@@ -363,8 +363,9 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         />
       </div>
 
-      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
-        <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+      {/* On a phone the buttons move below the hint instead of squeezing it out. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
+        <span className="flex min-w-0 grow basis-40 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
           <span className="truncate">
             {isLast && canSubmit && unanswered > 0
@@ -372,7 +373,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
               : t(($) => $.comment.question.continues, { name: agentName })}
           </span>
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
             <Button
               size="sm"
