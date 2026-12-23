@@ -430,6 +430,7 @@
     "no_upcoming_runs": "該表示式沒有即將到來的執行。",
     "describe": {
       "days_every": "每天",
+      "days_at": "{{days}} {{time}}",
       "days_monthly": "每月 {{day}} 日",
       "days_long": {
         "sun": "週日",
@@ -618,5 +619,88 @@
     "title": "讓 AI 代理按時自己開工",
     "description": "設好排程或 Webhook，每次觸發都會自動建立任務交給 AI 代理，也可以直接執行。挑一個模板，改一改就能用。",
     "templates": "從模板開始"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "例行",
+      "followups": "追蹤"
+    },
+    "carriers": {
+      "agent_chat": "智慧體私聊",
+      "project_chat": "專案主聊",
+      "project_chat_named": "{{project}} 專案主聊",
+      "issue": "任務追蹤"
+    },
+    "quiet": {
+      "column": "勿擾",
+      "header_badge": "勿擾 {{window}}",
+      "inherited_short": "預設 {{window}}",
+      "always_on": "全天回應",
+      "use_default": "恢復預設",
+      "customize": "自訂"
+    },
+    "routines": {
+      "new_routine": "新增例行",
+      "active": "啟用中",
+      "webhook": "Webhook 事件觸發",
+      "api": "API 呼叫觸發",
+      "no_trigger": "未設定觸發方式",
+      "on_event": "依事件觸發",
+      "last_failed": "上次執行失敗",
+      "deferred": "勿擾順延至 {{time}}",
+      "deferred_override": "單獨勿擾，順延至 {{time}}",
+      "checkin_started": "已開始巡檢",
+      "checkin_owner_only": "只有專案主聊的建立者可以管理巡檢",
+      "checkin_needs_lead": "請先為專案設定智慧體負責人",
+      "read_only": "你沒有編輯此例行的權限",
+      "load_error": "無法載入例行",
+      "loading": "正在載入例行...",
+      "no_matches": "沒有符合的例行"
+    },
+    "followups": {
+      "new_followup": "新增追蹤",
+      "scopes": {
+        "active": "等待喚醒",
+        "paused": "已自動暫停",
+        "disabled": "已關閉",
+        "ended": "已結束",
+        "all": "全部追蹤"
+      },
+      "expected": "預計喚醒",
+      "on_condition": "條件滿足時",
+      "cancel": "取消追蹤",
+      "cancelled": "已取消追蹤",
+      "cancel_failed": "無法取消追蹤",
+      "undo_failed": "無法恢復這項追蹤",
+      "load_error": "無法載入追蹤",
+      "load_partial": "部分追蹤未能載入。",
+      "loading": "正在載入追蹤...",
+      "load_more": "載入更多",
+      "no_matches": "沒有符合的追蹤",
+      "empty_title": "沒有等待中的追蹤",
+      "empty_hint": "在對話裡說「等某事完成後告訴我」或「明天上午再看看」，智慧體就會按時回來。",
+      "read_only": "僅建立者或工作區管理員可管理此追蹤",
+      "auto_paused_other": "{{count}} 項追蹤已自動暫停。最近一項：{{issue}}，{{reason}}"
+    },
+    "rules": {
+      "title": "預設規則",
+      "child_done_on": "子任務結束後自動喚醒父任務負責人已開啟",
+      "child_done_off": "子任務結束後自動喚醒父任務負責人已關閉",
+      "adjust": "調整預設規則",
+      "view": "檢視預設規則",
+      "loading": "正在載入預設規則..."
+    },
+    "popover": {
+      "title": "追蹤與例行",
+      "all_automation": "全部自動化",
+      "next_run": "下次 {{time}}",
+      "followups_empty": "這個對話暫無追蹤。",
+      "routines_empty": "該智慧體暫無例行。"
+    },
+    "silence": {
+      "quiet_title": "預設勿擾時段",
+      "quiet_description": "落入該時段的定時例行會順延到時段結束時執行，單項可單獨設定。",
+      "save_error": "無法儲存工作區自動化規則"
+    }
   }
 }

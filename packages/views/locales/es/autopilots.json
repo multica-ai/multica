@@ -431,6 +431,7 @@
     "no_upcoming_runs": "Esta expresión no tiene ejecuciones próximas.",
     "describe": {
       "days_every": "Cada día",
+      "days_at": "{{days}} a las {{time}}",
       "days_monthly": "Día {{day}} del mes",
       "days_long": {
         "sun": "Dom",
@@ -622,5 +623,89 @@
     "title": "Deja que los agentes empiecen a trabajar por su cuenta",
     "description": "Configura una programación o un webhook. Cada vez que se active, Multica crea una tarea para un agente o ejecuta el agente directamente. Elige una plantilla y ajústala.",
     "templates": "Empezar con una plantilla"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "Rutinas",
+      "followups": "Seguimientos"
+    },
+    "carriers": {
+      "agent_chat": "Chat con el agente",
+      "project_chat": "Chat del proyecto",
+      "project_chat_named": "Chat del proyecto {{project}}",
+      "issue": "Seguimiento de tarea"
+    },
+    "quiet": {
+      "column": "Horas de silencio",
+      "header_badge": "Silencio {{window}}",
+      "inherited_short": "Predeterminado {{window}}",
+      "always_on": "Siempre activa",
+      "use_default": "Restablecer",
+      "customize": "Personalizar"
+    },
+    "routines": {
+      "new_routine": "Nueva rutina",
+      "active": "Activas",
+      "webhook": "Al recibir un webhook",
+      "api": "Al llamar a la API",
+      "no_trigger": "Sin activador",
+      "on_event": "Por evento",
+      "last_failed": "Falló la última ejecución",
+      "deferred": "se aplaza a las {{time}} por silencio",
+      "deferred_override": "se aplaza a las {{time}} por su propio silencio",
+      "checkin_started": "Revisión iniciada",
+      "checkin_owner_only": "Solo quien creó el chat del proyecto puede gestionar su revisión",
+      "checkin_needs_lead": "Asigna primero un agente responsable al proyecto",
+      "read_only": "No puedes editar esta rutina",
+      "load_error": "No se pudieron cargar las rutinas",
+      "loading": "Cargando rutinas...",
+      "no_matches": "No hay rutinas que coincidan"
+    },
+    "followups": {
+      "new_followup": "Nuevo seguimiento",
+      "scopes": {
+        "active": "En espera",
+        "paused": "Pausados automáticamente",
+        "disabled": "Desactivados",
+        "ended": "Finalizados",
+        "all": "Todos los seguimientos"
+      },
+      "expected": "Previsto",
+      "on_condition": "Al cumplirse la condición",
+      "cancel": "Cancelar seguimiento",
+      "cancelled": "Seguimiento cancelado",
+      "cancel_failed": "No se pudo cancelar el seguimiento",
+      "undo_failed": "No se pudo restaurar el seguimiento",
+      "load_error": "No se pudieron cargar los seguimientos",
+      "load_partial": "No se pudieron cargar algunos seguimientos.",
+      "loading": "Cargando seguimientos...",
+      "load_more": "Cargar más",
+      "no_matches": "No hay seguimientos que coincidan",
+      "empty_title": "No hay nada en espera",
+      "empty_hint": "Pide a un agente en el chat que te avise cuando algo termine o que vuelva a mirarlo a una hora concreta.",
+      "read_only": "Solo quien lo creó o un administrador puede gestionar este seguimiento",
+      "auto_paused_one": "{{count}} seguimiento se pausó automáticamente: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} seguimientos se pausaron automáticamente. El último: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Reglas predeterminadas",
+      "child_done_on": "Activar al responsable de la tarea principal al terminar las subtareas: sí",
+      "child_done_off": "Activar al responsable de la tarea principal al terminar las subtareas: no",
+      "adjust": "Ajustar reglas",
+      "view": "Ver reglas",
+      "loading": "Cargando reglas..."
+    },
+    "popover": {
+      "title": "Seguimientos y rutinas",
+      "all_automation": "Toda la automatización",
+      "next_run": "próxima: {{time}}",
+      "followups_empty": "No hay seguimientos en este chat.",
+      "routines_empty": "Este agente aún no tiene rutinas."
+    },
+    "silence": {
+      "quiet_title": "Horas de silencio predeterminadas",
+      "quiet_description": "Las rutinas programadas esperan a que termine este horario. Cada rutina puede definir el suyo.",
+      "save_error": "No se pudo guardar la configuración de automatización"
+    }
   }
 }

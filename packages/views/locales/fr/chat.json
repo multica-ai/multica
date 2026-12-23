@@ -402,7 +402,8 @@
       "fired": "Point fait",
       "expired": "Échéance atteinte",
       "cancelled": "Annulé",
-      "failed": "N'a pas pu s'exécuter"
+      "failed": "N'a pas pu s'exécuter",
+      "silent_dismissed": "Clos silencieusement"
     },
     "report": {
       "waiting": "En attente du compte rendu",

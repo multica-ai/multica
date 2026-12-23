@@ -2749,7 +2749,11 @@ func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjec
 	}
 	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
 		enabled := true
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil))
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, false, wsQuiet))
 		if err != nil {
 			return db.Project{}, err
 		}

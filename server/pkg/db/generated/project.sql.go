@@ -1448,10 +1448,13 @@ const updateProjectCheckinConfig = `-- name: UpdateProjectCheckinConfig :one
 UPDATE project SET
     checkin_enabled = $3,
     checkin_interval_seconds = $4,
-    checkin_quiet_hours = COALESCE($5::jsonb, checkin_quiet_hours),
-    checkin_paused_reason = $6,
-    checkin_next_at = $7,
-    checkin_last_activity_at = COALESCE($8, checkin_last_activity_at),
+    checkin_quiet_hours = CASE
+      WHEN $5::boolean THEN NULL
+      ELSE COALESCE($6::jsonb, checkin_quiet_hours)
+    END,
+    checkin_paused_reason = $7,
+    checkin_next_at = $8,
+    checkin_last_activity_at = COALESCE($9, checkin_last_activity_at),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
 RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours
@@ -1462,6 +1465,7 @@ type UpdateProjectCheckinConfigParams struct {
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
 	CheckinEnabled         bool               `json:"checkin_enabled"`
 	CheckinIntervalSeconds int32              `json:"checkin_interval_seconds"`
+	CheckinQuietHoursClear bool               `json:"checkin_quiet_hours_clear"`
 	CheckinQuietHours      []byte             `json:"checkin_quiet_hours"`
 	CheckinPausedReason    pgtype.Text        `json:"checkin_paused_reason"`
 	CheckinNextAt          pgtype.Timestamptz `json:"checkin_next_at"`
@@ -1474,6 +1478,7 @@ func (q *Queries) UpdateProjectCheckinConfig(ctx context.Context, arg UpdateProj
 		arg.WorkspaceID,
 		arg.CheckinEnabled,
 		arg.CheckinIntervalSeconds,
+		arg.CheckinQuietHoursClear,
 		arg.CheckinQuietHours,
 		arg.CheckinPausedReason,
 		arg.CheckinNextAt,

@@ -431,6 +431,7 @@
     "no_upcoming_runs": "This expression has no upcoming runs.",
     "describe": {
       "days_every": "Every day",
+      "days_at": "{{days}} at {{time}}",
       "days_monthly": "Day {{day}} of the month",
       "days_long": {
         "sun": "Sun",
@@ -622,5 +623,89 @@
     "title": "Let agents start work on their own",
     "description": "Set a schedule or a webhook. Each time it fires, Multica creates an issue for an agent, or runs the agent directly. Pick a template and adjust it.",
     "templates": "Start from a template"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "Routines",
+      "followups": "Follow-ups"
+    },
+    "carriers": {
+      "agent_chat": "Agent chat",
+      "project_chat": "Project chat",
+      "project_chat_named": "{{project}} project chat",
+      "issue": "Issue follow-up"
+    },
+    "quiet": {
+      "column": "Quiet hours",
+      "header_badge": "Quiet {{window}}",
+      "inherited_short": "Default {{window}}",
+      "always_on": "Always on",
+      "use_default": "Use default",
+      "customize": "Customize"
+    },
+    "routines": {
+      "new_routine": "New routine",
+      "active": "Active",
+      "webhook": "On webhook event",
+      "api": "On API call",
+      "no_trigger": "No trigger set",
+      "on_event": "On event",
+      "last_failed": "Last run failed",
+      "deferred": "quiet hours move it to {{time}}",
+      "deferred_override": "own quiet hours move it to {{time}}",
+      "checkin_started": "Check-in started",
+      "checkin_owner_only": "Only the owner of the project chat can manage its check-in",
+      "checkin_needs_lead": "Give the project an agent lead first",
+      "read_only": "You can’t edit this routine",
+      "load_error": "Could not load routines",
+      "loading": "Loading routines...",
+      "no_matches": "No matching routines"
+    },
+    "followups": {
+      "new_followup": "New follow-up",
+      "scopes": {
+        "active": "Waiting",
+        "paused": "Paused automatically",
+        "disabled": "Turned off",
+        "ended": "Ended",
+        "all": "All follow-ups"
+      },
+      "expected": "Expected",
+      "on_condition": "When condition is met",
+      "cancel": "Cancel follow-up",
+      "cancelled": "Follow-up cancelled",
+      "cancel_failed": "Could not cancel this follow-up",
+      "undo_failed": "Could not restore this follow-up",
+      "load_error": "Could not load follow-ups",
+      "load_partial": "Some follow-ups could not be loaded.",
+      "loading": "Loading follow-ups...",
+      "load_more": "Load more",
+      "no_matches": "No matching follow-ups",
+      "empty_title": "Nothing waiting",
+      "empty_hint": "Ask an agent in chat to tell you when something finishes, or to check back at a set time.",
+      "read_only": "Only its creator or a workspace admin can manage this follow-up",
+      "auto_paused_one": "{{count}} follow-up was paused automatically: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} follow-ups were paused automatically. Latest: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Default rules",
+      "child_done_on": "Parent issue’s assignee is woken when sub-issues finish",
+      "child_done_off": "Parent issue’s assignee is not woken when sub-issues finish",
+      "adjust": "Adjust default rules",
+      "view": "View default rules",
+      "loading": "Loading default rules..."
+    },
+    "popover": {
+      "title": "Follow-ups and routines",
+      "all_automation": "All automation",
+      "next_run": "next {{time}}",
+      "followups_empty": "No follow-ups in this chat.",
+      "routines_empty": "This agent has no routines yet."
+    },
+    "silence": {
+      "quiet_title": "Default quiet hours",
+      "quiet_description": "Scheduled routines wait until these hours end. A routine can set its own.",
+      "save_error": "Could not save workspace automation settings"
+    }
   }
 }

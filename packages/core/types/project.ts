@@ -152,7 +152,7 @@ export interface Project {
   chat_session_id?: string | null;
   chat_session_owner_id?: string | null;
   description_revision?: number;
-  checkin_quiet_hours?: CheckinQuietHours;
+  checkin_quiet_hours?: CheckinQuietHours | null;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
   checkin_paused_reason?: string | null;
@@ -216,7 +216,7 @@ export interface UpdateProjectRequest {
   lead_agent_id?: string | null;
   expected_description_revision?: number;
   trigger_lead_kickoff?: boolean;
-  checkin_quiet_hours?: CheckinQuietHours;
+  checkin_quiet_hours?: CheckinQuietHours | null;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
 }

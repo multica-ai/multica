@@ -394,7 +394,8 @@
       "fired": "已回報",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能執行"
+      "failed": "未能執行",
+      "silent_dismissed": "已靜默消音"
     },
     "report": {
       "waiting": "等待回報",

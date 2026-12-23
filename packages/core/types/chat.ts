@@ -399,6 +399,9 @@ export interface ChatWakeup {
   chat_session_id: string;
   /** Only on the cross-conversation list. */
   chat_session_title?: string;
+  project_id?: string | null;
+  project_title?: string;
+  is_project_main?: boolean;
   agent_id: string;
   title: string;
   instruction: string;

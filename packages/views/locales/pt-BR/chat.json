@@ -402,7 +402,8 @@
       "fired": "Reportado",
       "expired": "Prazo atingido",
       "cancelled": "Cancelada",
-      "failed": "Não foi possível executar"
+      "failed": "Não foi possível executar",
+      "silent_dismissed": "Encerrado silenciosamente"
     },
     "report": {
       "waiting": "Aguardando para reportar",
