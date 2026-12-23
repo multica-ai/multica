@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { shortcutMatchesEvent, useShortcut } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -158,6 +159,7 @@ export function ProjectChannel({
   const ws = useWorkspaceId(),
     me = useAuthStore((s) => s.user?.id);
   const { t } = useT("projects");
+  const sendShortcut = useShortcut("send");
   const label = (key: Label) => t(($) => $.channel[key]);
   const qc = useQueryClient();
   const options = chatSessionsOptions(ws);
@@ -355,11 +357,11 @@ export function ProjectChannel({
     save((prev) => ({
       ...prev,
       [m.root]: {
-        body: "",
-        ...prev[m.root],
+        ...(prev[m.root] ?? { body: "" }),
         quote: m,
         excerpt,
         lead: auto ? m.author : undefined,
+        supplement: undefined,
         visibility: prev[m.root]?.visibility ?? channel.data?.visibility,
         request: undefined,
       },
@@ -441,8 +443,7 @@ export function ProjectChannel({
                     save((prev) => ({
                       ...prev,
                       [m.root]: {
-                        body: "",
-                        ...prev[m.root],
+                        ...(prev[m.root] ?? { body: "" }),
                         supplement: task,
                         lead: lead.id,
                       },
@@ -924,15 +925,10 @@ export function ProjectChannel({
                   ref={box}
                   onChange={(e) => edit({ body: e.target.value })}
                   onKeyDown={(e) => {
-                    if (isImeComposing(e)) return;
-                    if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      (!mention || canCall)
-                    ) {
-                      e.preventDefault();
-                      void send();
-                    }
+                    if (e.defaultPrevented || isImeComposing(e)) return;
+                    if (!shortcutMatchesEvent(sendShortcut, e.nativeEvent)) return;
+                    e.preventDefault();
+                    if (!e.repeat && (!(d.lead || mention) || canCall)) void send();
                   }}
                   className="max-h-36 min-h-9 resize-none border-0 bg-transparent p-0 text-body shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
@@ -1005,7 +1001,7 @@ export function ProjectChannel({
           if (!v) pick(null);
         }}
       >
-        <DialogContent className="max-h-[85dvh] overflow-auto">
+        <DialogContent className="max-h-[85%] overflow-auto">
           <DialogHeader>
             <DialogTitle>{label("private")}</DialogTitle>
             <DialogDescription>{label("onlyMe")}</DialogDescription>

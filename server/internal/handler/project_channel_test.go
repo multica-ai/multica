@@ -19,13 +19,15 @@ func TestProjectChannel(t *testing.T) {
 		dbfx.Exec(t, "DELETE FROM project_channel_reader WHERE project_id=$1", p.ID)
 		dbfx.Exec(t, "DELETE FROM project_channel_post WHERE project_id=$1", p.ID)
 	})
-	req := func(data any) *http.Request {
+	peer := createWorkspaceMemberUser(t, "Teammate", uuidToString(dbid.NewV7())+"@multica.test")
+	as := func(user string, data any) *http.Request {
 		method := "POST"
 		if data == nil {
 			method = "GET"
 		}
-		return withURLParam(withMemberEvalCtx(t, newRequest(method, "/api/projects/"+p.ID+"/channel", data), testUserID), "id", p.ID)
+		return withURLParam(withMemberEvalCtx(t, newRequestAs(user, method, "/api/projects/"+p.ID+"/channel", data), user), "id", p.ID)
 	}
+	req := func(data any) *http.Request { return as(testUserID, data) }
 	off, _ := newWorkbenchHandler(t, false)
 	testutil.Call(t, off.ProjectChannel, req(nil)).Want(403)
 	get := func() []channelMessage {
@@ -78,11 +80,20 @@ func TestProjectChannel(t *testing.T) {
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now(),dispatched_at=now() WHERE id=$1", feed[2].Task)
 	dbfx.Exec(t, "INSERT INTO task_supplement_capability(task_id,workspace_id,capability) VALUES($1,$2,'task-supplement-v1')", feed[2].Task, testWorkspaceID)
 	post.Request = dbid.NewV7()
-	testutil.Call(t, h.ProjectChannel, req(post)).Want(204)
+	testutil.Call(t, h.ProjectChannel, as(peer, post)).Want(204)
 	feed = get()
 	if len(feed) != 4 || !feed[2].CanSupplement || feed[2].Status != "running" || !feed[3].Task.Valid || feed[2].Task == feed[3].Task || feed[3].Status != "queued" {
 		t.Fatal("missing distinct queued follow-up")
 	}
+	if feed[3].Author != parseUUID(peer) || feed[3].Request.Valid {
+		t.Fatal("peer must keep authorship and private request id")
+	}
+	testutil.Call(t, h.ProjectChannel, as(peer, channelInput{Stop: feed[2].Task})).Want(403)
+	testutil.Call(t, h.ProjectChannel, req(channelInput{Stop: feed[3].Task})).Want(403)
+	foreign := post
+	foreign.Request = dbid.NewV7()
+	foreign.Supplement = feed[2].Task
+	testutil.Call(t, h.ProjectChannel, as(peer, foreign)).Want(409)
 	var count int
 	if err := testPool.QueryRow(t.Context(), "SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1 AND id IN ($2,$3)", sid, feed[2].Task, feed[3].Task).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("requests must use one queue: %v", err)
@@ -100,6 +111,9 @@ func TestProjectChannel(t *testing.T) {
 	task, err := h.Queries.GetAgentTask(t.Context(), feed[3].Task)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if task.InitiatorUserID != parseUUID(peer) {
+		t.Fatal("queued task must belong to the requesting member")
 	}
 	prompt, err := h.projectDiscussionPrompt(t.Context(), parseUUID(p.ID), session, task, "next question")
 	if err != nil || !strings.Contains(prompt, "Project answer") || !strings.Contains(prompt, "next question") {
