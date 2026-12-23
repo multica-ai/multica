@@ -165,7 +165,6 @@ const markUnreadMutate = vi.fn();
 const archiveMutate = vi.fn();
 const unarchiveMutate = vi.fn();
 const retrySourceContextMutateAsync = vi.fn();
-const showAutopilotQuotaRecoveryPrompt = vi.hoisted(() => vi.fn());
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
@@ -173,10 +172,6 @@ vi.mock("../../common/actor-avatar", () => ({
 
 vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
   IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
-}));
-
-vi.mock("../../modals/use-limit-recovery-prompt", () => ({
-  useLimitRecoveryPrompt: () => showAutopilotQuotaRecoveryPrompt,
 }));
 
 vi.mock("@multica/core/inbox/mutations", () => {
@@ -315,19 +310,7 @@ vi.mock("./inbox-context-menu", () => ({
 }));
 vi.mock("./inbox-detail-label", () => ({ useTypeLabels: () => ({}) }));
 vi.mock("./autopilot-quota-notice", () => ({
-  AutopilotQuotaNotice: ({
-    onOpenRecovery,
-  }: {
-    onOpenRecovery: () => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="autopilot-quota-recovery"
-      onClick={onOpenRecovery}
-    >
-      Recover
-    </button>
-  ),
+  AutopilotQuotaNotice: () => <h2>Autopilot allowance</h2>,
 }));
 const archiveAllDialogProps = vi.hoisted(() => ({ count: -1, open: false }));
 vi.mock("./inbox-archive-all-dialog", async (importOriginal) => {
@@ -406,7 +389,6 @@ function reset() {
   unarchiveMutate.mockClear();
   retrySourceContextMutateAsync.mockReset();
   retrySourceContextMutateAsync.mockResolvedValue({});
-  showAutopilotQuotaRecoveryPrompt.mockClear();
   modalState.modal = null;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -1127,7 +1109,7 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
   });
 
-  it("opens quota-specific recovery from an autopilot quota notice", () => {
+  it("lets the autopilot quota notice own its heading", () => {
     reset();
     listData.active = [
       item({
@@ -1139,9 +1121,10 @@ describe("InboxPage", () => {
 
     render(<InboxPage />);
     fireEvent.click(screen.getByTestId("row"));
-    fireEvent.click(screen.getByTestId("autopilot-quota-recovery"));
 
-    expect(showAutopilotQuotaRecoveryPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Autopilot allowance",
+    ]);
   });
 
   it("marks the opened notification read", () => {

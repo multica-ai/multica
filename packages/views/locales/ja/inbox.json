@@ -91,22 +91,14 @@
     "quick_create_failed_body": "今回はエージェントがタスクを作成できませんでした。入力内容は下に残っているので、もう一度送信できます。",
     "technical_details": "技術的な詳細",
     "resubmit": "もう一度送信",
-    "autopilot_quota_exceeded_body": "このワークスペースは現在の期間の自動化実行上限 {{limit}} 回に達しました。実行枠が {{resetAt}} にリセットされるか、アップグレードまたは実行回数の追加購入を行うまで、以降の自動化は開始されません。",
     "app_tool_calls_quota_exceeded_body": "このワークスペースは今月のアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
     "app_tool_calls_quota_action": "請求を管理",
     "project_owner_joined_body": "{{name}} はワークスペースのオーナーで、このプライベートプロジェクトに自分を追加しました。タスク、コメント、添付ファイルを閲覧できるようになりました。",
     "open_project": "プロジェクトを開く",
     "open_app": "アプリを開く",
-    "autopilot_quota_upgrade": "オプションを見る",
     "archive": "アーカイブ",
     "unarchive": "アーカイブ解除",
-    "open_doc": "ドキュメントを開く",
-    "autopilot_quota_upgrade_action": "アップグレード",
-    "autopilot_quota_addon_action": "実行回数を追加購入",
-    "autopilot_quota_portal_action": "請求を管理",
-    "autopilot_quota_contact_upgrade": "ワークスペースの所有者または管理者にプランのアップグレードを依頼してください。",
-    "autopilot_quota_contact_addon": "ワークスペースの所有者または管理者に実行回数の追加購入を依頼してください。",
-    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。"
+    "open_doc": "ドキュメントを開く"
   },
   "types": {
     "issue_assigned": "割り当て済み",
@@ -159,7 +151,8 @@
     "created_with_agent": "エージェントで作成: {{identifier}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
-    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました"
+    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "autopilot_quota_not_run": "{{title}} は実行されませんでした"
   },
   "toasts": {
     "source_context_retry_started": "元のコンテキストで再試行を開始しました",

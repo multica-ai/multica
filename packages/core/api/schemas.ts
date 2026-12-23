@@ -4571,6 +4571,9 @@ export const WorkspaceSubscriptionSummarySchema = z
       .nullable()
       .optional()
       .catch(null),
+    // Absent on an older cloud; unknown then, and the trial is not offered as
+    // a way out of a used-up allowance.
+    autopilot_trial_runs: z.number().int().nonnegative().nullish().catch(null),
     // Absent on an older cloud, and a malformed value reads as no hold: the
     // server still refuses the operations a hold blocks.
     plan_change: z
@@ -4670,6 +4673,7 @@ export const WorkspaceSubscriptionSummarySchema = z
           value.available_actions.purchase_autopilot_runs ?? false,
         startTrial: value.available_actions.start_trial ?? false,
       },
+      autopilotTrialRuns: value.autopilot_trial_runs ?? null,
       autopilotAddon: value.autopilot_addon
         ? {
             purchasedRuns: value.autopilot_addon.purchased_runs,

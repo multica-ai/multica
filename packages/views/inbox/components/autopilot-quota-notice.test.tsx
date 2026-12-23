@@ -1,71 +1,118 @@
-import type { ReactElement } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@multica/core/api";
+import { configStore } from "@multica/core/config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import type { InboxItem } from "@multica/core/types";
-import en from "../../locales/en/inbox.json";
-
-const billingState = vi.hoisted(() => ({
-  enabled: true,
-  summary: null as null | {
-    availableActions: Record<string, boolean>;
-    entitlement: { plan: string };
-    autopilotAddon: { purchasedRuns: number } | null;
-  },
-}));
-
-vi.mock("@multica/core/config", () => ({
-  useFeatureEnabled: () => billingState.enabled,
-}));
-
-vi.mock("@multica/core/billing", () => ({
-  workspaceSubscriptionSummaryOptions: (wsId: string) => ({
-    queryKey: ["workspace-subscriptions", wsId, "summary"],
-    queryFn: async () => billingState.summary,
-  }),
-}));
-
-vi.mock("../../billing/autopilot-addon-dialog", () => ({
-  AutopilotAddonDialog: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog" aria-label="Buy more autopilot runs" /> : null,
-}));
-
+import { renderWithI18n } from "../../test/i18n";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 
-function renderNotice(ui: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
-}
+const apiMock = vi.hoisted(() => ({
+  getConfig: vi.fn(),
+  getAutopilotQuotaUsage: vi.fn(),
+  getWorkspaceSubscriptionSummary: vi.fn(),
+  startWorkspaceTrial: vi.fn(),
+  getAutopilot: vi.fn(),
+  listAutopilotRuns: vi.fn(),
+  triggerAutopilot: vi.fn(),
+}));
+const push = vi.hoisted(() => vi.fn());
 
-const allowed = (overrides: Record<string, boolean> = {}) => ({
-  checkout: false,
-  portal: false,
-  purchaseSeats: false,
-  changePlan: false,
-  checkPlanChange: false,
-  cancelScheduledPlanChange: false,
-  purchaseAutopilotRuns: false,
-  startTrial: false,
-  ...overrides,
-});
-
-vi.mock("../../i18n", () => ({
-  useT: () => ({
-    t: (accessor: (dict: unknown) => string, params?: Record<string, string>) => {
-      const template = accessor(en);
-      if (!params) return template;
-      return template.replace(
-        /\{\{(\w+)\}\}/g,
-        (_, key: string) => params[key] ?? "",
-      );
-    },
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: apiMock,
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useWorkspacePaths: () => ({
+    settings: () => "/acme/settings",
+    autopilotDetail: (id: string) => `/acme/autopilots/${id}`,
   }),
 }));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ push }),
+  useOptionalNavigation: () => ({ push }),
+  AppLink: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
+    <a href={href} className={className}>{children}</a>
+  ),
+}));
+vi.mock("../../billing/autopilot-addon-dialog", () => ({
+  AutopilotAddonDialog: ({ triggerSource }: { triggerSource?: string }) => (
+    <div role="dialog" aria-label={`Buy runs from ${triggerSource}`} />
+  ),
+}));
+vi.mock("sonner", () => ({
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+}));
 
-function item(overrides: Partial<InboxItem> = {}): InboxItem {
+const HOUR = 3_600_000;
+const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+const RESET = at(240 * HOUR);
+
+function setBilling(enabled: boolean) {
+  configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: enabled });
+}
+
+function usage(total: number, limit: number) {
+  return {
+    action: "enforce",
+    used: total,
+    reserved: 0,
+    total,
+    limit,
+    reached: total >= limit,
+    period_start: at(-240 * HOUR),
+    period_end: RESET,
+    reset_at: RESET,
+    blocked_counts: null,
+  };
+}
+
+function summary({
+  plan = "free",
+  runLimit = 10,
+  trialRuns = null,
+  trial = null,
+  ...actions
+}: {
+  plan?: string;
+  runLimit?: number;
+  trialRuns?: number | null;
+  trial?: { state: string; endsAt: string } | null;
+} & Record<string, unknown> = {}) {
+  return {
+    entitlement: {
+      workspaceId: "ws-1",
+      plan,
+      limits: { autopilotRuns: { mode: "limited", limit: runLimit } },
+    },
+    humanMembers: 2,
+    availableActions: {
+      checkout: false,
+      portal: false,
+      purchaseSeats: false,
+      changePlan: false,
+      checkPlanChange: false,
+      cancelScheduledPlanChange: false,
+      purchaseAutopilotRuns: false,
+      startTrial: false,
+      ...actions,
+    },
+    autopilotAddon: null,
+    autopilotTrialRuns: trialRuns,
+    trial,
+  };
+}
+
+const canTry = () => summary({ checkout: true, startTrial: true, trialRuns: 50 });
+
+function item(details: Record<string, string> = {}): InboxItem {
   return {
     id: "inbox-1",
-    workspace_id: "workspace-1",
+    workspace_id: "ws-1",
     recipient_type: "member",
     recipient_id: "member-1",
     actor_type: "system",
@@ -78,98 +125,223 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
     issue_status: null,
     read: false,
     archived: false,
-    created_at: "2026-08-28T08:00:00Z",
+    created_at: at(-HOUR),
     details: {
-      limit: "100",
-      reset_at: "2026-09-01T00:00:00Z",
+      limit: "10",
+      reset_at: RESET,
+      autopilot_id: "ap-1",
+      autopilot_title: "Daily digest",
+      source: "schedule",
+      ...details,
     },
-    ...overrides,
   };
 }
 
-describe("AutopilotQuotaNotice", () => {
-  beforeEach(() => {
-    billingState.enabled = true;
-    billingState.summary = null;
+function renderNotice(notice = item()) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  return renderWithI18n(
+    <QueryClientProvider client={client}>
+      <AutopilotQuotaNotice item={notice} />
+    </QueryClientProvider>,
+  );
+}
 
-  it("shows localized rejection facts and opens the shared recovery surface", () => {
-    billingState.enabled = false;
-    const onOpenRecovery = vi.fn();
+const button = (name: string) => screen.findByRole("button", { name });
 
-    renderNotice(
-      <AutopilotQuotaNotice
-        item={item()}
-        onOpenRecovery={onOpenRecovery}
-      />,
-    );
-
-    expect(screen.getByText(/limit of 100 autopilot runs/)).toBeInTheDocument();
-    expect(screen.getByText(/upgrades or buys more runs/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "View options" }));
-    expect(onOpenRecovery).toHaveBeenCalledOnce();
+beforeEach(() => {
+  vi.resetAllMocks();
+  setBilling(true);
+  apiMock.getAutopilotQuotaUsage.mockResolvedValue(usage(10, 10));
+  apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(summary());
+  apiMock.getAutopilot.mockResolvedValue({
+    autopilot: { id: "ap-1", title: "Daily digest", status: "active", can_write: true },
+    triggers: [],
+    collaborators: [],
   });
+  apiMock.listAutopilotRuns.mockResolvedValue({ runs: [], total: 0 });
+  apiMock.triggerAutopilot.mockResolvedValue({ id: "run-1", status: "running" });
+});
 
-  it("offers an upgrade to a Free manager", async () => {
-    billingState.summary = {
-      availableActions: allowed({ checkout: true }),
-      entitlement: { plan: "free" },
-      autopilotAddon: null,
-    };
-    const onOpenRecovery = vi.fn();
-    renderNotice(<AutopilotQuotaNotice item={item()} onOpenRecovery={onOpenRecovery} />);
+describe("while the allowance is used up", () => {
+  it("names the autopilot, the limit, the reset, and that manual runs still work", async () => {
+    renderNotice();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
-    expect(onOpenRecovery).toHaveBeenCalledOnce();
-  });
-
-  it("opens the add-on purchase for a paid manager", async () => {
-    billingState.summary = {
-      availableActions: allowed({ portal: true, purchaseAutopilotRuns: true }),
-      entitlement: { plan: "pro" },
-      autopilotAddon: { purchasedRuns: 0 },
-    };
-    const onOpenRecovery = vi.fn();
-    renderNotice(<AutopilotQuotaNotice item={item()} onOpenRecovery={onOpenRecovery} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Buy more runs" }));
-    expect(screen.getByRole("dialog", { name: "Buy more autopilot runs" })).toBeInTheDocument();
-    expect(onOpenRecovery).not.toHaveBeenCalled();
+    expect(await screen.findByText(/All 10 autopilot runs for this month are used/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Autopilot run limit reached" })).toBeVisible();
+    expect(screen.getByText(/Daily digest/)).toBeVisible();
+    expect(screen.getByText("You can still run autopilots manually.")).toBeVisible();
   });
 
   it.each([
-    ["free", null, "Ask a workspace owner or admin to upgrade the plan."],
-    ["pro", { purchasedRuns: 0 }, "Ask a workspace owner or admin to buy more runs or upgrade the plan."],
-    ["business", { purchasedRuns: 0 }, "Ask a workspace owner or admin to buy more runs."],
-  ])("tells a %s member who to ask, without a button", async (plan, autopilotAddon, text) => {
-    billingState.summary = {
-      availableActions: allowed(),
-      entitlement: { plan },
-      autopilotAddon,
-    };
-    renderNotice(<AutopilotQuotaNotice item={item()} onOpenRecovery={vi.fn()} />);
+    ["a Free manager", summary({ checkout: true }), "Upgrade to Pro", "&upgrade=pro"],
+    [
+      "a manager whose trial ran out of runs",
+      summary({ plan: "business", checkout: true, trial: { state: "active", endsAt: RESET } }),
+      "Subscribe to Business",
+      "&upgrade=business",
+    ],
+  ])("takes %s straight to checkout", async (_name, value, label, upgrade) => {
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(value);
+    renderNotice();
 
-    expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    await userEvent.click(await button(label));
+    expect(push).toHaveBeenCalledWith(
+      `/acme/settings?tab=billing&from=autopilot_limit${upgrade}`,
+    );
   });
 
-  it("keeps the first blocked autopilot out of the workspace-level body", () => {
-    billingState.enabled = false;
-    renderNotice(
-      <AutopilotQuotaNotice
-        item={item({
-          details: {
-            limit: "100",
-            reset_at: "2026-09-01T00:00:00Z",
-            autopilot_title: "Daily triage",
-          },
-        })}
-        onOpenRecovery={vi.fn()}
-      />,
+  it("buys more runs in place for a Pro manager, with Business as the other way", async () => {
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(
+      summary({ plan: "pro", portal: true, changePlan: true, purchaseAutopilotRuns: true }),
     );
+    renderNotice();
 
-    expect(screen.queryByText(/Daily triage/)).not.toBeInTheDocument();
-    expect(screen.getByText(/limit of 100 autopilot runs/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "View options" })).toBeInTheDocument();
+    await userEvent.click(await button("Buy more runs"));
+    expect(screen.getByRole("dialog", { name: "Buy runs from autopilot_limit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upgrade to Business", hidden: true })).toBeInTheDocument();
+  });
+
+  it("tells a member the admins know, without a button", async () => {
+    renderNotice();
+
+    expect(await screen.findByText("Workspace admins have been notified.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("starting the trial", () => {
+  it("turns into the recovered state in place and runs the missed autopilot", async () => {
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(canTry());
+    apiMock.startWorkspaceTrial.mockImplementation(async () => {
+      // The usage read may keep the old limit for a while; the summary does not.
+      const started = summary({
+        plan: "business",
+        runLimit: 50,
+        checkout: true,
+        trial: { state: "active", endsAt: at(336 * HOUR) },
+      });
+      apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(started);
+      return started;
+    });
+    renderNotice();
+
+    await userEvent.click(await button("Try Business free for 14 days"));
+
+    expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+    expect(screen.getByText(/Your Business trial has started/)).toBeVisible();
+    expect(apiMock.startWorkspaceTrial).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(await button("Run it now"));
+    expect(apiMock.triggerAutopilot).toHaveBeenCalledWith("ap-1");
+  });
+
+  it("stops offering a trial Cloud refused", async () => {
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(canTry());
+    apiMock.startWorkspaceTrial.mockRejectedValue(
+      new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }),
+    );
+    renderNotice();
+
+    await userEvent.click(await button("Try Business free for 14 days"));
+
+    expect(await button("View plans")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Try Business/ })).toBeNull();
+  });
+
+  it("lets a failed start be tried again", async () => {
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(canTry());
+    apiMock.startWorkspaceTrial.mockRejectedValue(new Error("offline"));
+    renderNotice();
+
+    await userEvent.click(await button("Try Business free for 14 days"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Try Business free for 14 days" })).toBeEnabled(),
+    );
+  });
+});
+
+describe("a window opened before billing was turned on", () => {
+  beforeEach(() => setBilling(false));
+
+  it("confirms the switch and offers the way out", async () => {
+    apiMock.getConfig.mockResolvedValue({
+      feature_flags: { [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true },
+    });
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(summary({ checkout: true }));
+    renderNotice();
+
+    expect(await button("Upgrade to Pro")).toBeVisible();
+  });
+
+  it("offers a retry when the switch cannot be read", async () => {
+    apiMock.getConfig.mockRejectedValueOnce(new Error("offline"));
+    renderNotice();
+    const retry = await button("Retry");
+
+    apiMock.getConfig.mockResolvedValue({
+      feature_flags: { [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true },
+    });
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(summary({ checkout: true }));
+    await userEvent.click(retry);
+
+    expect(await button("Upgrade to Pro")).toBeVisible();
+  });
+
+  it("only states the reset where no plans are sold", async () => {
+    apiMock.getConfig.mockResolvedValue({
+      feature_flags: { [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: false },
+    });
+    renderNotice();
+
+    expect(await screen.findByText(/have stopped until/)).toBeVisible();
+    await waitFor(() => expect(apiMock.getConfig).toHaveBeenCalled());
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Workspace admins have been notified.")).toBeNull();
+  });
+});
+
+describe("once runs are admitted again", () => {
+  beforeEach(() => apiMock.getAutopilotQuotaUsage.mockResolvedValue(usage(10, 50)));
+
+  it("leads a webhook's missed run to the autopilot, which holds the event", async () => {
+    renderNotice(item({ source: "webhook" }));
+
+    expect(await screen.findByRole("link", { name: "View autopilot" })).toHaveAttribute(
+      "href",
+      "/acme/autopilots/ap-1",
+    );
+    expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
+  });
+
+  it("does not offer a missed run that has run since", async () => {
+    apiMock.listAutopilotRuns.mockResolvedValue({
+      runs: [{ id: "run-2", status: "completed", triggered_at: at(-HOUR / 2) }],
+      total: 1,
+    });
+    renderNotice();
+
+    expect(await screen.findByText("Has run again since")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
+  });
+
+  it("still offers it when later runs were refused too", async () => {
+    apiMock.listAutopilotRuns.mockResolvedValue({
+      runs: [{ id: "run-2", status: "skipped", triggered_at: at(-HOUR / 2) }],
+      total: 1,
+    });
+    renderNotice();
+
+    expect(await button("Run it now")).toBeVisible();
+  });
+
+  it("drops the missed run once the month it belonged to is over", async () => {
+    renderNotice(item({ reset_at: at(-HOUR) }));
+
+    expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+    expect(apiMock.getAutopilot).not.toHaveBeenCalled();
+    expect(screen.queryByText("Daily digest")).toBeNull();
   });
 });

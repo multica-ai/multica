@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import { ApiClient, ApiError } from "../api/client";
 import { configStore } from "../config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "../feature-flags";
 import { daemonCommands } from "../runtimes/commands";
 import {
   createAuthStore,
@@ -454,6 +455,25 @@ describe("AuthInitializer recovery", () => {
   // validator prunes nothing. B must find none of A's client state. What
   // exactly gets cleared is pinned in platform/session-cleanup.test.ts; this
   // asserts the 401 is wired to it at all.
+  it("notices billing being turned on when an open window regains focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const flag = BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG;
+    const getConfig = vi.fn().mockResolvedValue({ feature_flags: { [flag]: false } });
+    renderInitializer({ api: makeApi({ getConfig }) });
+    await waitFor(() => expect(configStore.getState().featureFlags[flag]).toBe(false));
+    const loads = getConfig.mock.calls.length;
+    getConfig.mockResolvedValue({ feature_flags: { [flag]: true } });
+
+    // Just read: another focus does not ask again.
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(getConfig).toHaveBeenCalledTimes(loads);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(configStore.getState().featureFlags[flag]).toBe(true));
+    expect(getConfig).toHaveBeenCalledTimes(loads + 1);
+  });
+
   it("erases the previous user's client state when a live session is rejected", async () => {
     const shared = "acme";
     const storage = makeStorage({

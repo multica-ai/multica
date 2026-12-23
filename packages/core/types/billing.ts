@@ -285,6 +285,12 @@ export interface WorkspaceSubscriptionSummary {
    */
   autopilotAddon: WorkspaceAutopilotAddonSummary | null;
   /**
+   * The monthly autopilot run limit the workspace would have right after
+   * starting its trial. Null when it cannot start one, and on a cloud that
+   * predates the field.
+   */
+  autopilotTrialRuns?: number | null;
+  /**
    * A plan change that still holds the subscription. While present, seat
    * purchases and other plan changes are unavailable.
    */
