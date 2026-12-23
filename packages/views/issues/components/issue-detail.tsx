@@ -5619,14 +5619,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
                   <div
                     role="tablist"
                     aria-label={t(($) => $.timeline.filter_label)}
                     data-timeline-filter
-                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
                   >
                     {(
                       [
@@ -5644,7 +5644,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
                               ? "bg-surface text-foreground shadow-surface"
                               : "text-muted-foreground hover:text-foreground",
