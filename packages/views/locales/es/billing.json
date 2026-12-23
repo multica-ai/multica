@@ -136,6 +136,7 @@
         "business_storage": "100 GB de almacenamiento de adjuntos por miembro",
         "business_dashboard": "365 días de historial de analítica",
         "business_secret_scanning": "Detección de secretos en comentarios",
+        "business_support": "Soporte prioritario por correo electrónico",
         "scale_everything": "Todo lo incluido en Business",
         "scale_members": "Miembros ilimitados, tarifa fija",
         "scale_autopilots": "{{limit}} ejecuciones de autopilot / mes (compartidas)",

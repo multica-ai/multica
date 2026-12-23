@@ -136,6 +136,7 @@
         "business_storage": "100 Go de stockage de pièces jointes par membre",
         "business_dashboard": "365 jours d'historique d'analyses",
         "business_secret_scanning": "Détection de secrets dans les commentaires",
+        "business_support": "Assistance prioritaire par e-mail",
         "scale_everything": "Tout ce qui est inclus dans Business",
         "scale_members": "Membres illimités, tarif fixe",
         "scale_autopilots": "{{limit}} exécutions d'autopilot / mois (partagées)",
