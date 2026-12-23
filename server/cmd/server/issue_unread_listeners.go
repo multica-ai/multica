@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -129,10 +131,8 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 		return nil, false
 	}
 	targeted := targetedMemberIDs(mentions, util.UUIDToString(comment.AuthorID))
-	agentHandoff := hasAgentMention(mentions)
-	isQuestion := isAgentQuestionPayload(comment.Question)
-	var questionRecipient string
-	if isQuestion {
+	recipients := slices.Collect(maps.Keys(targeted))
+	if isAgentQuestionPayload(comment.Question) {
 		var parentID, sourceTaskID string
 		if comment.ParentID.Valid {
 			parentID = util.UUIDToString(comment.ParentID)
@@ -140,22 +140,15 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 		if comment.SourceTaskID.Valid {
 			sourceTaskID = util.UUIDToString(comment.SourceTaskID)
 		}
-		questionRecipient = agentQuestionRecipient(ctx, queries, workspaceID, issueID, parentID, sourceTaskID)
+		recipients = agentQuestionRecipients(ctx, queries, workspaceID, issueID, targeted, parentID, sourceTaskID)
 	}
 
-	if len(targeted) == 0 && questionRecipient == "" && !agentHandoff {
+	if len(recipients) == 0 && !hasAgentMention(mentions) {
 		return nil, false
 	}
 
-	targetSet := make(map[string]struct{}, len(targeted)+1)
-	for id := range targeted {
-		targetSet[id] = struct{}{}
-	}
-	if questionRecipient != "" {
-		targetSet[questionRecipient] = struct{}{}
-	}
-	targetIDs := make([]pgtype.UUID, 0, len(targetSet))
-	for id := range targetSet {
+	targetIDs := make([]pgtype.UUID, 0, len(recipients))
+	for _, id := range recipients {
 		if parsed, err := util.ParseUUID(id); err == nil {
 			targetIDs = append(targetIDs, parsed)
 		}

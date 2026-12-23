@@ -19,7 +19,7 @@ Les cookies du navigateur ne sont pas faits pour être copiés dans des scripts 
 
 Un jeton d'accès personnel (PAT) commence par `mul_` et représente votre compte. Il peut accéder à tous les espaces de travail et à toutes les API auxquels vous avez accès : protégez-le comme un mot de passe.
 
-Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
+Lorsque vous créez un jeton dans **Paramètres → Accès développeur → Jetons API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
 
 - le hachage du jeton ;
 - les premiers caractères, pour l'identifier ;
@@ -27,7 +27,7 @@ Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indique
 
 La valeur complète ne peut pas être récupérée. Si vous la perdez, révoquez l'ancien jeton et créez-en un nouveau.
 
-Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Multica MCP** plutôt que dans **Paramètres → Jetons d'API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
+Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Accès développeur → Clients externes (MCP)** plutôt que dans **Paramètres → Accès développeur → Jetons API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
 
 <Callout type="warning">
 Ne mettez pas de PAT dans des dépôts, des tâches, des commentaires, des captures d'écran ou des journaux, et ne le passez pas directement dans des commandes shell qui sont conservées.
@@ -104,11 +104,11 @@ Attendez la durée de `Retry-After` avant la requête suivante ; le CLI affiche 
 
 `multica auth logout` supprime uniquement le PAT enregistré dans le profil CLI courant ; la déconnexion sur le web supprime uniquement les cookies du navigateur courant. Aucune des deux ne révoque le jeton d'accès personnel côté serveur.
 
-Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Jetons d'API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
+Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Accès développeur → Jetons API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
 
 ## Jetons OAuth 2.1 de Multica MCP
 
-Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Multica MCP → Connexions** pour révoquer immédiatement son autorisation et ses jetons.
+Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Accès développeur → Clients externes (MCP)** pour révoquer immédiatement son autorisation et ses jetons.
 
 ## Jetons temporaires pour les exécutions d'agents
 

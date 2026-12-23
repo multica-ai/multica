@@ -72,6 +72,10 @@ type PrepareParams struct {
 	// via a per-task config file. Cursor, OpenClaw, and OMP consume it here;
 	// other providers wire MCP via ExecOptions.McpConfig in the agent backend.
 	McpConfig json.RawMessage
+	// CodexMcpAuthHome is the agent's Codex home for MCP logins
+	// (CodexMcpAuthHome). Only used when Provider == "codex"; empty keeps the
+	// logins task-local.
+	CodexMcpAuthHome string
 	// CursorMcpAuthSource is an explicit opt-in path to a Cursor mcp-auth.json
 	// file, or the Cursor project data directory containing it.
 	CursorMcpAuthSource string
@@ -217,6 +221,11 @@ type TaskContextForEnv struct {
 	// question ask` only when it is true. Like DocsEnabled it is a server-wide
 	// fact, stable across a session's runs, so it may shape the brief.
 	AgentQuestionsEnabled bool
+	// ReplyActionsEnabled is whether the server takes built-in reply actions
+	// (MUL-11939), from the claim. Current servers always say true; older ones
+	// omit it. The brief teaches `multica issue comment add --action` only when
+	// it is true.
+	ReplyActionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string
@@ -741,6 +750,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
 			CodexCustomArgs:  params.CodexCustomArgs,
 			SkipUserMCP:      isQuickCreate,
+			McpAuthHome:      params.CodexMcpAuthHome,
 		}, logger); err != nil {
 			return nil, fmt.Errorf("execenv: prepare codex-home: %w", err)
 		}
@@ -891,6 +901,8 @@ type ReuseParams struct {
 	// task starts — without this a stale wrapper from a prior run would keep
 	// the old MCP set in play.
 	McpConfig json.RawMessage
+	// CodexMcpAuthHome mirrors PrepareParams.CodexMcpAuthHome on reuse.
+	CodexMcpAuthHome string
 	// CursorMcpAuthSource mirrors PrepareParams.CursorMcpAuthSource on reuse.
 	CursorMcpAuthSource string
 	// CursorMcpAuthStore mirrors PrepareParams.CursorMcpAuthStore on reuse.
@@ -1053,6 +1065,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
 			CodexCustomArgs:  params.CodexCustomArgs,
 			SkipUserMCP:      isQuickCreate,
+			McpAuthHome:      params.CodexMcpAuthHome,
 		}, logger); err != nil {
 			// Leaving env.CodexHome empty does not launch Codex against an
 			// ambient home: configureCodexTaskShellEnvironment rejects the empty

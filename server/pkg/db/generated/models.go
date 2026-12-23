@@ -833,6 +833,7 @@ type Comment struct {
 	QuestionAnswer          []byte             `json:"question_answer"`
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+	ReplyActions            []byte             `json:"reply_actions"`
 }
 
 type CommentDeliveryObligation struct {
@@ -2051,6 +2052,20 @@ type ProjectSubscriber struct {
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	UserID      pgtype.UUID        `json:"user_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type QoderSessionCleanup struct {
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	SessionID     string             `json:"session_id"`
+	Reason        string             `json:"reason"`
+	Status        string             `json:"status"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	LastErrorCode string             `json:"last_error_code"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
 }
 
 type QuickAction struct {

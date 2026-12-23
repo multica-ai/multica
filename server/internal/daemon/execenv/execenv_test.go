@@ -3598,7 +3598,7 @@ func TestPrepareCodexHomeSkipsMissingFiles(t *testing.T) {
 	}
 
 	// Directory should contain task-local sessions, the model-cache config
-	// binding, and auto-generated config.toml.
+	// binding, the shared MCP login locks, and auto-generated config.toml.
 	entries, err := os.ReadDir(codexHome)
 	if err != nil {
 		t.Fatalf("failed to read codex-home: %v", err)
@@ -3619,8 +3619,11 @@ func TestPrepareCodexHomeSkipsMissingFiles(t *testing.T) {
 	if !entryNames[codexModelsCacheBindingFile] {
 		t.Error("expected models cache config binding")
 	}
+	if !entryNames["mcp-oauth-locks"] {
+		t.Error("expected the shared MCP login lock directory")
+	}
 	for name := range entryNames {
-		if name != "sessions" && name != "config.toml" && name != "plugins" && name != codexModelsCacheBindingFile {
+		if name != "sessions" && name != "config.toml" && name != "plugins" && name != codexModelsCacheBindingFile && name != "mcp-oauth-locks" {
 			t.Errorf("unexpected entry: %s", name)
 		}
 	}

@@ -13,7 +13,9 @@
     "history": "历史",
     "more": "更多",
     "copy_link": "复制链接",
-    "open_folder": "打开文件夹页"
+    "open_folder": "打开文件夹页",
+    "open_in_new_tab": "在新标签页打开",
+    "open_in_new_window": "在新窗口中打开"
   },
   "errors": {
     "move": "移动失败",

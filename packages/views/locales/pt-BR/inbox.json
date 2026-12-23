@@ -62,7 +62,11 @@
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "needs_me_title": "Precisa de mim",
+    "working_title": "Em andamento",
+    "needs_me_caught_up": "Nada aguardando você",
+    "needs_me_caught_up_hint": "As tarefas voltam para cá quando os agentes terminarem"
   },
   "detail": {
     "select_prompt": "Selecione uma notificação para ver os detalhes",

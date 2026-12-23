@@ -66,6 +66,7 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -651,6 +652,7 @@ export function SquadsPage() {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <SquadFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}

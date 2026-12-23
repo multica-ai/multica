@@ -150,6 +150,12 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   task_id: string | null;
+  /**
+   * Input-owner task ID when this assistant message came from an auto-retry
+   * attempt whose own `task_id` differs from the original user / wakeup /
+   * check-in input row's `task_id`. Absent when identical or on older servers.
+   */
+  input_task_id?: string | null;
   created_at: string;
   /**
    * Attachments linked to this message via the attachment table's

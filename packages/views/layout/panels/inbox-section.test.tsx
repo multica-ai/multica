@@ -430,12 +430,19 @@ describe("InboxSection", () => {
     await waitFor(() => expect(card()).toBeNull());
 
     // Pressed before the hover delay ran out: the card stays shut.
-    fireEvent.mouseLeave(trigger);
-    fireEvent.pointerLeave(trigger);
-    fireEvent.mouseEnter(trigger);
-    fireEvent.pointerDown(trigger);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(card()).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.mouseLeave(trigger);
+      fireEvent.pointerLeave(trigger);
+      fireEvent.mouseEnter(trigger);
+      fireEvent.pointerDown(trigger);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(card()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Leaving the row lets the next hover show it again.
     fireEvent.mouseLeave(trigger);

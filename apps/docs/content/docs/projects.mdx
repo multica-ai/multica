@@ -40,7 +40,7 @@ Opening a project shows three tabs:
 
 Your last opened tab is remembered per project on this device; projects with no issues yet open on **Overview**.
 
-The right sidebar stays available across every tab: **Properties**, **Progress** (completed versus in-scope count, segmented done and in-progress bar, weekly progress chart, and a completion forecast from the trailing 4-week pace once enough history exists), **Breakdown** (switch between **Assignee** and **Label**; selecting a row opens **Issues** filtered to that slice), and **Recent activity** with **View all** opening the **Activity** tab.
+The right sidebar stays available across every tab: **Properties** and **Recent activity**, with **View all** opening the **Activity** tab. To slice work by assignee or label, filter directly inside the **Issues** tab.
 
 ## Projects and issues
 
@@ -52,7 +52,7 @@ Project progress is computed automatically from linked issues:
 progress = issues in the done category ÷ (all issues in the project − issues in the closed category)
 ```
 
-Among the built-in statuses, `done` counts as completed and `cancelled` is closed. A closed issue has left the project's scope, so it counts neither as completed nor toward the total; the project shows how many were cancelled next to its progress. Custom statuses follow their category. The percentage is rounded down, so 100% means every issue still in scope is done. A project with no issues in scope shows 0%.
+Among the built-in statuses, `done` counts as completed and `cancelled` is closed. A closed issue has left the project's scope, so it counts neither as completed nor toward the total. Custom statuses follow their category. The percentage is rounded down, so 100% means every issue still in scope is done. When a project has no issues in scope, the project list omits progress.
 
 Project status and issue status are independent: finishing every issue does not set the project to `completed`, and changing the project's status does not bulk-change its issues.
 
@@ -84,7 +84,7 @@ The lead can be a member or an agent; a member who is the lead can also switch t
 A project's **Access** is either **Entire workspace** or **Project members only**. A private project, with its issues, comments, and attachments, is visible only to the people on its member list. For everyone else it does not appear in lists or search, and a link to it opens as not found.
 
 <Callout type="info">
-**Multica Cloud**: private projects require the Business plan. Without Business, existing private projects keep working and you can remove members or switch them back to **Entire workspace**, but you can't make a project private or add members to its list. See [Plans and billing](/billing#business-features).
+**Multica Cloud**: private projects require the Business or Scale plan. Without either, existing private projects keep working and you can remove members or switch them back to **Entire workspace**, but you can't make a project private or add members to its list. See [Plans and billing](/billing#business-features).
 </Callout>
 
 ### Who can see a private project

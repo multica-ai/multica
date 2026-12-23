@@ -156,7 +156,6 @@
     "empty_issues_hint": "新建一个，或把已有任务移进来。",
     "empty_issues_new_button": "新建任务",
     "empty_issues_add_existing": "添加已有任务",
-    "no_issues_yet": "目前还没有任务",
     "toast_link_copied": "已复制链接",
     "toast_title_link_copied": "已复制带标题的链接",
     "toast_title_link_copy_failed": "复制链接失败",
@@ -165,31 +164,10 @@
     "archive_action": "归档项目",
     "restore_action": "恢复项目",
     "progress_panel": {
-      "summary_other": "{{count}} 个任务中已完成 {{completed}} 个",
-      "legend_completed": "已完成",
-      "legend_started": "进行中",
-      "legend_unstarted": "未开始",
-      "cancelled_note_other": "另有 {{count}} 个已取消，不计入进度",
-      "empty_hint": "任务加进来之后开始计算进度和趋势。",
-      "chart_label": "每周进度",
-      "chart_today": "今天",
-      "forecast_no_due": "按近期的完成速度，预计 {{date}} 完成",
-      "forecast_ahead_other": "按近期的完成速度，预计 {{date}} 完成，比截止日期早 {{count}} 天",
-      "forecast_behind_other": "按近期的完成速度，预计 {{date}} 完成，比截止日期晚 {{count}} 天",
-      "forecast_on_due": "按近期的完成速度，预计 {{date}} 完成，正好赶上截止日期",
-      "forecast_none": "近期完成的任务太少，暂时无法预测完成日期。",
-      "by_assignee": "按负责人",
-      "agent_tag": "智能体",
-      "unassigned": "未分配",
-      "axis_assignee": "负责人",
-      "axis_label": "标签",
-      "by_label": "按标签",
-      "no_labels": "还没有任务。",
-      "unlabeled": "无标签"
+      "summary_other": "{{count}} 个任务中已完成 {{completed}} 个"
     },
     "tab_activity": "活动",
     "agent_context_badge": "智能体上下文",
-    "section_breakdown": "分布",
     "section_activity": "动态",
     "activity": {
       "empty": "这个项目的任务还没有动态。",
@@ -426,11 +404,12 @@
     "adopt_private_note": "这段对话仅对你自己可见。",
     "adopt_confirm": "开启对话",
     "more_properties": "更多属性",
-    "view_breakdown": "查看拆解",
-    "hide_breakdown": "收起拆解",
     "expand_project": "放大",
     "expand_project_tooltip": "放大到完整任务视图",
     "restore_split": "还原双栏",
-    "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图"
+    "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图",
+    "running_agents_pill_other": "{{count}} 个任务运行中",
+    "running_agents_title": "当前项目运行中",
+    "running_agents_agents_other": "{{count}} 个智能体"
   }
 }

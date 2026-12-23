@@ -41,7 +41,15 @@ func TestNotification_AgentQuestionGoesToAskerAndRetiresOnAnswer(t *testing.T) {
 	}
 
 	const agentID = "00000000-0000-4000-8000-0000000000a1"
-	const questionID = "00000000-0000-4000-8000-0000000000b1"
+	const question = `{"questions":[{"id":"scope","type":"single","title":"Which orders?","options":[{"id":"a","label":"Current filter"},{"id":"b","label":"All orders"}],"allow_other":true}]}`
+	var questionID string
+	if err := testPool.QueryRow(context.Background(), `
+		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, question)
+		VALUES ($1, $2, 'agent', $3, '**Which orders?**', 'comment', $4, $5)
+		RETURNING id
+	`, issueID, testWorkspaceID, agentID, triggerID, question).Scan(&questionID); err != nil {
+		t.Fatalf("create question comment: %v", err)
+	}
 	bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: testWorkspaceID,
@@ -56,7 +64,7 @@ func TestNotification_AgentQuestionGoesToAskerAndRetiresOnAnswer(t *testing.T) {
 				Content:    "**Which orders?**\n- Current filter\n- All orders",
 				Type:       "comment",
 				ParentID:   &triggerID,
-				Question:   json.RawMessage(`{"questions":[{"id":"scope","type":"single","title":"Which orders?","options":[{"id":"a","label":"Current filter"},{"id":"b","label":"All orders"}],"allow_other":true}]}`),
+				Question:   json.RawMessage(question),
 			},
 			"issue_title":  "question test issue",
 			"issue_status": "in_progress",

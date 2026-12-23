@@ -17,8 +17,8 @@ export type IconComponent = ForwardRefExoticComponent<
 /** A glyph's children on the 24×24 grid: `[tag, attributes]` pairs. */
 export type IconNode = ReadonlyArray<readonly [string, Record<string, string | number>]>;
 
-/** Stroke on the 24px grid; 1.5px at the 18px nav size, 1.33px at 16px. */
-export const ICON_STROKE_WIDTH = 2;
+/** Stroke on the 24px grid; ~1.61px at the 18px nav size, ~1.43px at 16px. */
+export const ICON_STROKE_WIDTH = 2.15;
 
 function iconClassName(name: string, className?: string) {
   const slug = name

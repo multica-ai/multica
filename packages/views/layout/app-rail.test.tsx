@@ -228,10 +228,18 @@ describe("AppRail spaces", () => {
     expect(document.querySelector('a[data-space="work"]')).toHaveAttribute("aria-current", "page");
   });
 
-  it("marks Settings in the footer while on a settings route", () => {
+  it("marks Settings in the footer while on a settings route and clears it when leaving", () => {
     state.pathname = "/acme/settings";
-    renderRail();
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    const { visit } = renderRail();
+    const settingsLink = screen.getByRole("link", { name: "Settings" });
+    expect(settingsLink).toHaveAttribute("aria-current", "page");
+    expect(settingsLink.matches('[data-slot="app-rail"] [aria-current="page"]')).toBe(true);
+    expect(settingsLink.querySelector("svg.icon.icon-settings .icon-body")).not.toBeNull();
+    expect(settingsLink.querySelector("svg.icon.icon-settings circle.icon-cut")).not.toBeNull();
+
+    visit("/acme/issues");
+    expect(settingsLink).not.toHaveAttribute("aria-current");
+    expect(settingsLink.matches('[data-slot="app-rail"] [aria-current="page"]')).toBe(false);
   });
 
   it("lands Team on agents and keeps it lit across the team pages", () => {

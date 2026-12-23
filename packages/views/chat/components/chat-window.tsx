@@ -345,6 +345,7 @@ export function ChatWindow() {
         conversation={c.conversation}
         unmountMessagesWhenInactive
         showMinimap={false}
+        onNewChat={c.handleNewChat}
         onMessagesReady={markContentReady}
         extraFocusRequest={openFocusRequest}
         inputHidden={!isOpen}
@@ -787,7 +788,6 @@ function SessionDropdown({
           isConfirmingAction && "bg-destructive/5 hover:bg-destructive/5",
         )}
       >
-        {isCurrent && <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-brand" />}
         {agent ? (
           <ActorAvatar
             actorType="agent"

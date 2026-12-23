@@ -39,6 +39,7 @@ export function InboxTabs({
   snoozed,
   expanded,
   size = "section",
+  inboxLabel,
   className,
 }: {
   tab: InboxTab;
@@ -52,6 +53,8 @@ export function InboxTabs({
   expanded?: boolean;
   /** `section` for the Work panel's header, `page` for a page header. */
   size?: "section" | "page";
+  /** Optional override for the primary Inbox tab label (e.g. "Needs me" in Multica 1.0). */
+  inboxLabel?: string;
   className?: string;
 }) {
   const { t } = useT("inbox");
@@ -64,7 +67,7 @@ export function InboxTabs({
   const [folding, setFolding] = useState<InboxTab | null>(null);
   const highlight = useTabSwitchMotion(listRef, tab, section, reduceMotion ? 0 : UI_MOTION_DURATION.standard, setFolding);
   const labels: Record<InboxTab, string> = {
-    inbox: t(($) => $.page.title),
+    inbox: inboxLabel ?? t(($) => $.page.title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   };

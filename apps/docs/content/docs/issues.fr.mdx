@@ -119,7 +119,7 @@ La bibliothèque contient les statuts disponibles. Le workflow d’un projet cho
 
 ## Propriétés personnalisées
 
-Les champs propres à votre équipe, comme la gravité, le client ou le budget, s'ajoutent sous forme de propriétés personnalisées. Un `owner` ou un `admin` de l'espace de travail les gère dans **Paramètres → Propriétés** ; un espace de travail peut avoir jusqu'à 20 propriétés actives.
+Les champs propres à votre équipe, comme la gravité, le client ou le budget, s'ajoutent sous forme de propriétés personnalisées. Un `owner` ou un `admin` de l'espace de travail les gère dans **Paramètres → Libellés et propriétés → Propriétés** ; un espace de travail peut avoir jusqu'à 20 propriétés actives.
 
 Les types disponibles sont texte, nombre, liste déroulante, sélection multiple, date, case à cocher, URL, membre, membres, liste de textes et liste d'URL. Le type ne peut plus être modifié après la création. Les propriétés servent dans les filtres ; un tableau peut aussi être regroupé par une propriété à liste déroulante, et les propriétés de type nombre ou date servent au tri.
 
@@ -213,7 +213,8 @@ Choisissez **Attendre une autre tâche** pour ajouter un prérequis qui doit se 
 - Ajouter un bloqueur ne modifie pas le statut de la tâche : utilisez le statut manuel `blocked` lorsque le travail est arrêté par une information manquante ou une condition externe.
 - Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche d'un statut en attente) ne lance pas d'exécution. Les @mentions directes et les réponses dans les commentaires s'exécutent normalement.
 - Dès que tous les bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, un agent ou un squad assigné démarre automatiquement et un membre assigné reçoit une notification **Les tâches attendues sont terminées** dans la boîte de réception. Si la tâche est dans un statut en attente, rien ne démarre tant qu'elle n'en sort pas.
-- Les tâches non terminées qui ont des bloqueurs ouverts affichent un drapeau rouge avec leur nombre dans les listes, tableaux et grilles ; survolez le drapeau pour voir les bloqueurs et si le responsable démarrera automatiquement ou sera notifié. Utilisez le filtre **Relations → Bloqué** (ou `multica issue list --blocked`) pour trouver les tâches en attente ; les tâches déjà terminées en sont exclues. Les bloqueurs situés dans des projets privés ou invisibles pour un invité sont comptés comme prérequis à accès restreint sans révéler leur titre.
+- Dans les listes complètes, les grilles, les tableaux et les couloirs, la mention **En attente de tâches** apparaît si une tâche inachevée a des prérequis en cours et que son statut autorise le démarrage automatique. Survolez cette mention pour voir les prérequis et la suite prévue.
+- Utilisez le filtre **Relations → Bloqué** (ou `multica issue list --blocked`) pour trouver les tâches en attente ; les tâches déjà terminées en sont exclues. Les bloqueurs situés dans des projets privés ou invisibles pour un invité sont comptés comme prérequis à accès restreint sans révéler leur titre.
 
 ### Marquer comme doublon
 

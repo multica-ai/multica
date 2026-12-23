@@ -363,18 +363,22 @@ function ScheduledRow({
     <IssueActionsContextMenu issue={issue}>
       <div
         {...{ [PEEK_TARGET_ATTR]: issue.id }}
-        className="flex border-b border-foreground/5 hover:bg-accent/30 transition-colors"
+        data-peeked={peeked ? "" : undefined}
+        className={cn(
+          "group/gantt-row flex border-b border-foreground/5 transition-colors hover:bg-accent/30",
+          peeked && "bg-brand/8 hover:bg-brand/11",
+        )}
         style={{ height: ROW_HEIGHT }}
       >
-        {/* Sticky label cell — it also carries the peeked mark, since its
-            opaque background covers the row's own. */}
+        {/* Sticky label cell — carries the opaque peeked brand tint so scrolled
+            timeline bars never show through, without a leading inset bar. */}
         <AppLink
           href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
           className={cn(
             "sticky left-0 z-1 flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
             peeked &&
-              "bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] shadow-[inset_2px_0_0_var(--brand)]",
+              "bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] group-hover/gantt-row:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]",
           )}
           style={{ width: LEFT_COL_WIDTH }}
           {...peekLinkProps}

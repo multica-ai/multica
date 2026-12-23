@@ -26,7 +26,6 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -121,22 +120,38 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
 describe("PreferencesTab — Language switcher", () => {
-  const location = Object.getOwnPropertyDescriptor(window, "location")!;
   const originalLang = document.documentElement.lang;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    Object.defineProperty(window, "location", location);
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
+    expect(navErrors).toEqual([]);
     document.documentElement.lang = originalLang;
   });
 
@@ -147,7 +162,7 @@ describe("PreferencesTab — Language switcher", () => {
     const trigger = screen.getByRole("combobox", { name: "Language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
-    await waitFor(() => expect(trigger.textContent).toContain(name));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
     expect(document.querySelector(".language-scene")).toBeNull();
   }
 
@@ -159,7 +174,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -173,7 +187,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -195,7 +208,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
     expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
@@ -211,7 +223,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
     expect(mockSetUser).not.toHaveBeenCalled();
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(mockReload).not.toHaveBeenCalled();
   });
 });
 
@@ -335,14 +346,15 @@ describe("PreferencesTab — Comments & chat", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    const select = screen.getByRole("combobox", { name: "When replying to a running agent" });
-    expect(select).toHaveTextContent("Add to current run");
+    const group = screen.getByRole("group", { name: "When replying to a running agent" });
+    const steer = within(group).getByRole("button", { name: "Add to current run" });
+    const afterRun = within(group).getByRole("button", { name: "Start after this run" });
+    expect(steer).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: "Start after this run" }));
+    await user.click(afterRun);
 
     expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
-    expect(select).toHaveTextContent("Start after this run");
+    expect(afterRun).toHaveAttribute("aria-pressed", "true");
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
@@ -387,9 +399,12 @@ describe("PreferencesTab — Create-issue fields", () => {
     expect(screen.queryByRole("switch", { name: "Assignee" })).not.toBeInTheDocument();
   });
 
-  it("persists toolbar field visibility toggles", async () => {
+  it("persists toolbar field visibility toggles and resets to defaults", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const resetBtn = screen.getByRole("button", { name: "Reset defaults" });
+    expect(resetBtn).toBeDisabled();
 
     await user.click(screen.getByRole("switch", { name: "Labels" }));
     await user.click(screen.getByRole("switch", { name: "Due date" }));
@@ -400,19 +415,29 @@ describe("PreferencesTab — Create-issue fields", () => {
       "project",
       "due_date",
     ]);
+    expect(resetBtn).toBeEnabled();
+
+    await user.click(resetBtn);
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual(
+      DEFAULT_ISSUE_CREATE_FIELDS,
+    );
+    expect(resetBtn).toBeDisabled();
   });
 });
 
-describe("PreferencesTab — Scope", () => {
+describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("labels where each group of settings is stored", () => {
+  it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
-    expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat.
-    expect(screen.getAllByText("This device only")).toHaveLength(2);
+    expect(screen.getByRole("region", { name: "Language & time" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chat & agents" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Comments & discussion" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Issues" })).toBeInTheDocument();
+    expect(screen.queryByText("Account · synced")).toBeNull();
+    expect(screen.queryByText("This device only")).toBeNull();
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {

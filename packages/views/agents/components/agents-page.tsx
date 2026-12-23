@@ -58,6 +58,7 @@ import {
   CollectionScopeItems,
   CollectionSearch,
 } from "../../layout/collection-page";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -722,6 +723,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <AgentListFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
