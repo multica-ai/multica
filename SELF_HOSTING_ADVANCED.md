@@ -653,6 +653,12 @@ of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
 replace client-supplied forwarding headers with the verified client address.
 If there are multiple proxies, verify each trusted hop in the chain.
 
+Every trusted proxy must write plain IP addresses to `X-Forwarded-For`, without
+a port. The backend reads the chain from right to left and stops at the first
+entry that is blank or not an IP address, such as `203.0.113.50:4711` or
+`unknown`. It then limits by the connecting proxy's address, so clients behind
+that proxy share a limit.
+
 For a container deployment, check the proxy's peer IP as seen by the backend.
 Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
 the entire Docker subnet, which could also include the frontend and other
