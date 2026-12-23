@@ -157,9 +157,9 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour ne reprendre ni la session ni le répertoire de travail précédents ; voir [Relancer avec une nouvelle session](#fresh-rerun).
+Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour relancer avec une nouvelle session. Les fichiers visibles dépendent des ressources du projet ; voir [Relancer avec une nouvelle session](#fresh-rerun).
 
-L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session et un nouveau répertoire de travail.
+L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session, selon les [mêmes règles de visibilité des fichiers](#fresh-rerun).
 
 ### Relancer avec une nouvelle session [#fresh-rerun]
 
@@ -171,7 +171,7 @@ Les fichiers visibles lors d'une relance avec `--fresh` dépendent de l'origine 
 |---|---|
 | Dépôt géré | Un nouveau répertoire de travail, sans les fichiers non commités de l'ancien. `multica repo checkout` part du `ref` indiqué, sinon de la branche par défaut du dépôt distant |
 | Répertoire local, `in_place` | Le même dossier, y compris les modifications non commitées |
-| Répertoire local, `worktree` | La branche non fusionnée de l'agent pour la même assignation ou le même fil de commentaires, si elle existe, avec vos modifications locales. Les autres fils de commentaires utilisent leurs propres branches |
+| Répertoire local, `worktree` | La branche de l'agent pour cette tâche, si Multica peut confirmer qu'elle lui appartient et si elle n'est pas encore fusionnée dans votre `HEAD`. Sinon, en général, votre `HEAD` actuel. Les exécutions d'attribution et tous les fils de commentaires de la tâche partagent cette branche. Vos modifications locales non commitées sont incluses |
 
 Pour les répertoires locaux, voir [Comment les exécutions partagent le répertoire](/project-resources#comment-les-exécutions-partagent-le-répertoire).
 

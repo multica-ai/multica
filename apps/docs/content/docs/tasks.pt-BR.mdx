@@ -157,9 +157,9 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para não reaproveitar a sessão nem o diretório de trabalho anteriores; consulte [Executar novamente com uma nova sessão](#fresh-rerun).
+Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para tentar novamente com uma nova sessão. Os arquivos visíveis dependem dos recursos do projeto; consulte [Executar novamente com uma nova sessão](#fresh-rerun).
 
-O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma sessão e um diretório de trabalho novos.
+O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma nova sessão, com as [mesmas regras sobre arquivos visíveis](#fresh-rerun).
 
 ### Executar novamente com uma nova sessão [#fresh-rerun]
 
@@ -171,7 +171,7 @@ Os arquivos visíveis em uma nova execução com `--fresh` dependem da origem do
 |---|---|
 | Repositório gerenciado | Um novo diretório de trabalho, sem os arquivos não commitados do anterior. `multica repo checkout` parte do `ref` indicado ou, se não houver, da branch padrão do repositório remoto |
 | Diretório local, `in_place` | A mesma pasta, incluindo alterações não commitadas |
-| Diretório local, `worktree` | A branch não mesclada do agente para a mesma atribuição ou o mesmo tópico de comentários, se existir, com suas alterações locais. Outros tópicos de comentários usam suas próprias branches |
+| Diretório local, `worktree` | A branch do agente para esta tarefa, se o Multica puder confirmar que ela lhe pertence e se ela ainda não tiver sido mesclada ao seu `HEAD`. Caso contrário, em geral, o seu `HEAD` atual. As execuções de atribuição e todos os tópicos de comentários da tarefa compartilham essa branch. Suas alterações locais não commitadas são incluídas |
 
 Para diretórios locais, consulte [Como as execuções compartilham o diretório](/project-resources#how-runs-share-the-directory).
 
