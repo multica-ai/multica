@@ -484,6 +484,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
+    const deferUpdateDuringCompositionRef = useRef(deferUpdateDuringComposition);
     // The document at `onUpdate` time, awaiting its debounce fire. The unmount
     // flush serializes this copy — it runs mid-teardown and can't assume the
     // editor instance is still readable. Holding the document rather than its
@@ -631,6 +632,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     quickActionMenuRef.current = quickActionMenu;
     slashSkillsRef.current = slashSkills ?? [];
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
+    deferUpdateDuringCompositionRef.current = deferUpdateDuringComposition;
 
     const queryClient = useQueryClient();
 
@@ -952,7 +954,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         onUpdateRef.current?.(pending, base);
       };
       const onPageHide = () => {
-        if (flushPendingOnUnmountRef.current) flushPending();
+        if (!flushPendingOnUnmountRef.current) return;
+        // Unconfirmed IME text stays local, as it does for the timer. The timer
+        // is left armed in case the back/forward cache restores the page.
+        const ed = pendingFlushRef.current?.editor;
+        if (deferUpdateDuringCompositionRef.current && ed && !ed.isDestroyed && ed.view.composing) return;
+        flushPending();
       };
       window.addEventListener("pagehide", onPageHide);
       return () => {

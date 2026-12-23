@@ -3656,6 +3656,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const descriptionEditingRef = useRef(false);
   const descriptionSaveInFlightRef = useRef(false);
   const descriptionSaveIssueIdRef = useRef(id);
+  // Its own mutation: the save gate below reopens from per-call callbacks, and
+  // any other write through a shared one (a title, a status) replaces those.
+  const descriptionUpdate = useUpdateIssue();
   const pendingDescriptionSaveRef = useRef<{
     markdown: string;
     baseMarkdown: string;
@@ -4170,8 +4173,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     draft: { markdown: string; baseMarkdown: string; attachmentIds: string[] },
   ) => {
     descriptionSaveInFlightRef.current = true;
-    handleUpdateField(
+    descriptionUpdate.mutateAsync(
       {
+        id: issue.id,
         description: draft.markdown,
         description_base: draft.baseMarkdown,
         attachment_ids:
@@ -4200,7 +4204,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           pendingDescriptionSaveRef.current = null;
         },
       },
-    );
+    ).catch((err: unknown) => {
+      // On the promise, not a callback, so it still shows after unmount.
+      toast.error(
+        errorCode(err) === "revision_conflict"
+          ? t(($) => $.revision.conflict)
+          : err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.detail.update_failed),
+      );
+    });
   };
 
   const queueDescriptionSave = (

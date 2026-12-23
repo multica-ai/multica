@@ -43,4 +43,49 @@ describe("ApiClient saves sent while the page closes", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0]?.[1]?.keepalive ?? false).toBe(false);
   });
+
+  it("shares one keepalive allowance between saves still on their way", async () => {
+    // The browser counts every keepalive body in flight, across clients, and
+    // fails the request that goes over.
+    const finish: Array<() => void> = [];
+    const fetchMock = vi.fn(
+      (_url: string, _init?: RequestInit) =>
+        new Promise<Response>((resolve) => finish.push(() => resolve(Response.json({})))),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const otherClient = new ApiClient("https://api.example.test");
+    window.dispatchEvent(new Event("pagehide"));
+
+    const description = client.updateIssue("issue-1", { description: "a".repeat(65_000) });
+    const project = otherClient.updateProject("project-1", { description: "b".repeat(1_000) });
+    finish.forEach((done) => done());
+    await Promise.all([description, project]);
+    const later = client.updateIssue("issue-1", { description: "c".repeat(65_000) });
+    finish.at(-1)?.();
+    await later;
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("gives the allowance back when a save fails", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit): Promise<Response> => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    window.dispatchEvent(new Event("pagehide"));
+
+    for (const text of ["a", "b"]) {
+      await expect(
+        client.updateIssue("issue-1", { description: text.repeat(65_000) }),
+      ).rejects.toThrow("Failed to fetch");
+    }
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
+  });
 });

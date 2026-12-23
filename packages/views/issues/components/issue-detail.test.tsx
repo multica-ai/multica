@@ -870,6 +870,41 @@ describe("IssueDetail (shared)", () => {
     );
   });
 
+  it("keeps saving the description after a title save overlapped one", async () => {
+    // Leaving the page saves both at once; the back/forward cache can then
+    // bring the same page back for more editing.
+    let resolveDescription!: (issue: Issue) => void;
+    const descriptionSave = new Promise<Issue>((resolve) => {
+      resolveDescription = resolve;
+    });
+    mockApiObj.updateIssue
+      .mockReturnValueOnce(descriptionSave)
+      .mockResolvedValue({ ...mockIssue, title: "My local title", revision: 5 });
+    renderIssueDetail();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Implement authentication" }));
+    const title = await screen.findByTestId("title-editor");
+    const description = await screen.findByDisplayValue("Add JWT auth to the backend");
+    fireEvent.change(description, { target: { value: "First local description" } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+    fireEvent.change(title, { target: { value: "My local title" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      resolveDescription({ ...mockIssue, description: "First local description", revision: 4 });
+      await descriptionSave;
+    });
+
+    fireEvent.change(description, { target: { value: "Second local description" } });
+
+    await waitFor(() =>
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({ description: "Second local description" }),
+      ),
+    );
+  });
+
   it("ignores a late description callback after switching issues", async () => {
     const queryClient = createTestQueryClient();
     const issue2: Issue = {

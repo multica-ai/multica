@@ -1059,16 +1059,19 @@ if (typeof window !== "undefined") {
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
 
-// Browsers reject a keepalive request whose body is over 64 KiB, so a larger
-// one goes out as an ordinary request.
+// Browsers cap the bodies of all keepalive requests in flight at 64 KiB
+// together, and fail the request that goes over. One that does not fit goes
+// out as an ordinary request. Module-level because every client shares the cap.
 const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+let keepaliveBytesInFlight = 0;
 
-function outlivesPage(body: BodyInit | null | undefined): boolean {
-  return (
-    pageClosing &&
-    typeof body === "string" &&
-    new TextEncoder().encode(body).length <= KEEPALIVE_BODY_LIMIT
-  );
+/** Bytes taken from the keepalive allowance; 0 means send it as usual. */
+function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
+  if (!pageClosing || typeof body !== "string") return 0;
+  const bytes = new TextEncoder().encode(body).length;
+  if (keepaliveBytesInFlight + bytes > KEEPALIVE_BODY_LIMIT) return 0;
+  keepaliveBytesInFlight += bytes;
+  return bytes;
 }
 
 export class ApiClient {
@@ -1486,12 +1489,13 @@ export class ApiClient {
 
     const { readOnly: _readOnly, ...requestInit } = init ?? {};
     const send = async () => {
+      const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
         return await fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
-          ...(outlivesPage(init?.body) ? { keepalive: true } : {}),
+          ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
       } catch (err) {
         observer?.onEnd({
@@ -1500,6 +1504,8 @@ export class ApiClient {
           error: err instanceof Error && err.name === "AbortError" ? "aborted" : String(err),
         });
         throw err;
+      } finally {
+        keepaliveBytesInFlight -= keepaliveBytes;
       }
     };
 

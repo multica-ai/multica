@@ -817,6 +817,39 @@ describe("ContentEditor", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("withholds IME candidates when the page closes, and saves once after they are confirmed", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(
+      <ContentEditor
+        value="base"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        deferUpdateDuringComposition
+        flushPendingOnUnmount
+      />,
+    );
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // The back/forward cache brought the page back.
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
   it("leaves a pending update to its timer when the page hides by default", () => {
     // A page restored from the back/forward cache keeps running, so an editor
     // that did not opt in must still emit once its pause is over.
