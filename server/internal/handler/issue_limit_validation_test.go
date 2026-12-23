@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,4 +279,21 @@ func TestListIssues_LimitClamp(t *testing.T) {
 			t.Fatalf("total: want %d, got %d", seeded, resp.Total)
 		}
 	})
+}
+
+// TestListIssuesRejectsOpenOnly pins that open_only=true, which used to return
+// every open issue without pagination, is refused rather than ignored: ignoring
+// it would answer 200 with finished issues mixed in.
+func TestListIssuesRejectsOpenOnly(t *testing.T) {
+	for name, resp := range map[string]*testutil.Response{
+		"GET":        testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, "/api/issues?open_only=true&limit=10", nil)),
+		"POST query": testutil.Call(t, testHandler.QueryIssues, newRequest(http.MethodPost, "/api/issues/query", map[string]string{"open_only": "true"})),
+	} {
+		body := resp.Want(http.StatusBadRequest).Text()
+		if !strings.Contains(body, "status_categories=unstarted,started") {
+			t.Errorf("%s: error %s does not name the replacement", name, body)
+		}
+	}
+	// Any other value never had an effect and still does not.
+	testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, "/api/issues?open_only=false&limit=1", nil)).Want(http.StatusOK)
 }
