@@ -1186,7 +1186,10 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(workingBadge?.className).toContain("text-muted-foreground");
     expect(workingBadge?.className).not.toContain("text-info");
     expect(workingBadge?.className).not.toContain("px-1");
-    expect(workingBadge?.querySelector("svg")).not.toBeNull();
+    expect(workingBadge?.querySelector("svg")).toBeNull();
+    const workingDot = workingBadge?.querySelector("span.rounded-full");
+    expect(workingDot?.className).toContain("bg-faint-foreground");
+    expect(workingDot?.className).not.toContain("bg-info");
 
     const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
     expect(unreadBadge).not.toBeNull();
