@@ -29,7 +29,7 @@ import {
   applyChatSessionUpdatedToCache,
   applyWorkspaceUpdatedToCache,
   handleInboxNew,
-  invalidateChatMessageQueries,
+  refreshChatMessageQueries,
   refetchPendingChatAggregate,
   resolveInboxSourceSlug,
 } from "./use-realtime-sync";
@@ -319,12 +319,12 @@ describe("applyChatSessionUpdatedToCache", () => {
   });
 });
 
-describe("invalidateChatMessageQueries", () => {
-  it("invalidates both legacy and paged chat message caches", () => {
+describe("refreshChatMessageQueries", () => {
+  it("invalidates both message caches of a conversation that is not open", () => {
     const qc = createQueryClient();
     const invalidate = vi.spyOn(qc, "invalidateQueries");
 
-    invalidateChatMessageQueries(qc, sessionId);
+    refreshChatMessageQueries(qc, sessionId);
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messages(sessionId) });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messagesPage(sessionId) });

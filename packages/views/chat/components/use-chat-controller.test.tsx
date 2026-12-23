@@ -58,6 +58,8 @@ const h = vi.hoisted(() => {
     setQueryData: vi.fn(),
     invalidateQueries: vi.fn(),
     cancelQueries: vi.fn(),
+    // No conversation is open in this cache, so a refresh invalidates.
+    getQueryCache: () => ({ find: () => undefined }),
   };
   return {
     store,

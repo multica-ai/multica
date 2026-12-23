@@ -121,6 +121,7 @@ import { useChatStore } from "../chat";
 import { refetchChatSessionsAfterCommit } from "../chat/session-list";
 import { connectedAppsKeys } from "../connected-apps/queries";
 import { upsertChatMessageToCaches } from "../chat/message-cache";
+import { refreshChatMessagePages } from "../chat/message-tail-refresh";
 import {
   promotePendingChatTask,
   removePendingChatTask,
@@ -212,12 +213,17 @@ function listsAnyTask(data: unknown, taskIds: ReadonlySet<string>): boolean {
 
 const logger = createLogger("realtime-sync");
 
-export function invalidateChatMessageQueries(
+/**
+ * Reconcile a session's message caches with the server after an event. The
+ * flat list is invalidated; the paged one refreshes only its newest rows while
+ * the conversation is open (see refreshChatMessagePages).
+ */
+export function refreshChatMessageQueries(
   qc: QueryClient,
   sessionId: string,
 ) {
   qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
-  qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+  void refreshChatMessagePages(qc, sessionId);
 }
 
 // refetchPendingChatAggregate marks the current user's cross-session pending
@@ -259,7 +265,7 @@ export function refetchPendingChatAggregate(
  * message_kind / quick_actions while still claiming the id that
  * applyChatDoneToCache is about to write properly.
  *
- * The invalidate stays: this payload has no `attachments`, so the reconciling
+ * The refresh stays: this payload has no `attachments`, so the reconciling
  * refetch is what fills them in for clients that did not send the message.
  */
 export function applyChatMessageToCache(
@@ -277,7 +283,7 @@ export function applyChatMessageToCache(
       created_at: payload.created_at ?? new Date().toISOString(),
     });
   }
-  invalidateChatMessageQueries(qc, sessionId);
+  refreshChatMessageQueries(qc, sessionId);
   qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
 }
 
@@ -332,7 +338,7 @@ export function applyChatDoneToCache(
   );
   // Authoritative refetch reconciles redaction / migrations / clients
   // that took the fallback branch above.
-  invalidateChatMessageQueries(qc, sessionId);
+  refreshChatMessageQueries(qc, sessionId);
   qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
 }
 
@@ -394,7 +400,7 @@ export async function applyChatQuickActionsToCache(
     // one request per supplement and cannot lose the pills: the server persists
     // the actions BEFORE broadcasting this event (SupplementChatQuickActions),
     // so the refetch this schedules reads them back.
-    invalidateChatMessageQueries(qc, sessionId);
+    refreshChatMessageQueries(qc, sessionId);
   }
   // Resolve the marker only when it belongs to THIS message: a late
   // supplement for turn N must not clear the marker turn N+1's chat:done
@@ -549,7 +555,7 @@ export function applyChatCancelFinalizedToCache(
       chatKeys.pendingTask(sessionId),
       (old) => removePendingChatTask(old, payload.task_id),
     );
-    invalidateChatMessageQueries(qc, sessionId);
+    refreshChatMessageQueries(qc, sessionId);
     qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
     const isInitiator =
       !!payload.initiator_user_id &&
@@ -2443,8 +2449,7 @@ export function useRealtimeSync(
       const id = getCurrentWsId();
       if (id) qc.invalidateQueries({ queryKey: chatKeys.myWakeups(id) });
       if (payload.task_id) {
-        qc.invalidateQueries({ queryKey: chatKeys.messages(payload.chat_session_id) });
-        qc.invalidateQueries({ queryKey: chatKeys.messagesPage(payload.chat_session_id) });
+        refreshChatMessageQueries(qc, payload.chat_session_id);
         qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
         invalidatePendingAggregate();
         invalidateSessionLists();
@@ -2483,7 +2488,7 @@ export function useRealtimeSync(
         chatKeys.pendingTask(payload.chat_session_id),
         (old) => promotePendingChatTask(old, payload.task_id, "running"),
       );
-      invalidateChatMessageQueries(qc, payload.chat_session_id);
+      refreshChatMessageQueries(qc, payload.chat_session_id);
       qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
       invalidatePendingAggregate();
     });
@@ -2500,7 +2505,7 @@ export function useRealtimeSync(
         chatKeys.pendingTask(payload.chat_session_id),
         (old) => promotePendingChatTask(old, payload.task_id, "running"),
       );
-      invalidateChatMessageQueries(qc, payload.chat_session_id);
+      refreshChatMessageQueries(qc, payload.chat_session_id);
       qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
       refreshWakeupTurns(payload.chat_session_id);
       invalidatePendingAggregate();
@@ -2527,7 +2532,7 @@ export function useRealtimeSync(
               payload.wait_reason,
             ),
         );
-        invalidateChatMessageQueries(qc, payload.chat_session_id);
+        refreshChatMessageQueries(qc, payload.chat_session_id);
         qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
         invalidatePendingAggregate();
       },
@@ -2553,7 +2558,7 @@ export function useRealtimeSync(
         (old) => removePendingChatTask(old, payload.task_id),
       );
       qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
-      invalidateChatMessageQueries(qc, payload.chat_session_id);
+      refreshChatMessageQueries(qc, payload.chat_session_id);
       refreshWakeupTurns(payload.chat_session_id);
       invalidatePendingAggregate();
       invalidateSessionLists();
@@ -2585,7 +2590,7 @@ export function useRealtimeSync(
       // chat:done normally clears this turn and refreshes its reply. If the
       // turn is still pending locally, recover the persisted outcome here.
       if (qc.getQueryData<ChatPendingTask>(pendingKey)?.task_id === payload.task_id) {
-        invalidateChatMessageQueries(qc, payload.chat_session_id);
+        refreshChatMessageQueries(qc, payload.chat_session_id);
         invalidateSessionLists();
       }
       qc.setQueryData<ChatPendingTask>(pendingKey, (old) =>
@@ -2613,7 +2618,7 @@ export function useRealtimeSync(
         chatKeys.pendingTask(payload.chat_session_id),
         (old) => removePendingChatTask(old, payload.task_id),
       );
-      invalidateChatMessageQueries(qc, payload.chat_session_id);
+      refreshChatMessageQueries(qc, payload.chat_session_id);
       qc.invalidateQueries({ queryKey: chatKeys.pendingTask(payload.chat_session_id) });
       refreshWakeupTurns(payload.chat_session_id);
       invalidatePendingAggregate();

@@ -29,6 +29,7 @@ import {
 } from "@multica/core/chat/queries";
 import { useMarkChatSessionRead } from "@multica/core/chat/mutations";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
+import { refreshChatMessagePages } from "@multica/core/chat/message-tail-refresh";
 import {
   enqueuePendingChatTask,
   hasOrderedFollowUps as computeHasOrderedFollowUps,
@@ -1358,7 +1359,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         }
 
         qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
-        qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
+        void refreshChatMessagePages(qc, targetSessionId);
         return true;
       };
 
