@@ -4,8 +4,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { RESOURCES } from "../../locales";
+import { NavigationProvider } from "../../navigation";
+import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
@@ -181,11 +184,24 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
+const navAdapter = {
+  pathname: "/acme/inbox",
+  searchParams: new URLSearchParams(),
+  hash: "",
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+  openInNewTab: vi.fn(),
+  getShareableUrl: (href: string) => href,
+};
+
 function wrap(ui: ReactNode, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
-        {ui}
+        <WorkspaceSlugProvider slug="acme">
+          <NavigationProvider value={navAdapter}>{ui}</NavigationProvider>
+        </WorkspaceSlugProvider>
       </I18nProvider>
     </QueryClientProvider>
   );
@@ -917,5 +933,143 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
     expect(await screen.findByText("Compact view")).toBeTruthy();
     expect(screen.queryByText("Show all workspace")).toBeNull();
+  });
+
+  it("preserves action-required prompt, inline archive & touch row menu without selecting, and top-level issue_identifier tooltip in compact mode", () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const onAction = vi.fn();
+
+    const questionItem = makeItem({
+      id: "wk-question",
+      issue_id: "iss-question",
+      issue_identifier: "MUL-11947",
+      type: "agent_question",
+      title: "Agent needs confirmation",
+      details: null,
+      read: false,
+    });
+    const commentItem = makeItem({
+      id: "wk-comment",
+      issue_id: "iss-comment",
+      issue_identifier: "MUL-11948",
+      type: "new_comment",
+      title: "Ordinary running inbox item",
+      details: null,
+      read: true,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-question",
+        issueId: "iss-question",
+        item: questionItem,
+        agentId: "agent-1",
+        status: "running",
+      },
+      {
+        kind: "inbox",
+        key: "iss-comment",
+        issueId: "iss-comment",
+        item: commentItem,
+        agentId: "agent-2",
+        status: "running",
+      },
+      {
+        kind: "issue",
+        key: "iss-team",
+        issueId: "iss-team",
+        agentId: "agent-3",
+        issueTitle: "Teammate active task",
+        issueIdentifier: "DEV-3",
+        status: "running",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "workspace",
+      },
+    ];
+
+    navAdapter.openInNewTab.mockClear();
+    const { container } = render(
+      wrap(
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction,
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey=""
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={onAction}
+          />
+        </InboxContextMenuProvider>,
+      ),
+    );
+
+    const questionRow = screen
+      .getByText("Agent needs confirmation")
+      .closest('[data-mc="inbox-item"]') as HTMLElement;
+    const commentRow = screen
+      .getByText("Ordinary running inbox item")
+      .closest('[data-mc="inbox-item"]') as HTMLElement;
+    const teamRow = container.querySelector(
+      '[data-mc="inbox-item"][data-working-scope="workspace"]',
+    ) as HTMLElement;
+    expect(teamRow).not.toBeNull();
+
+    // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
+    expect(
+      questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
+    ).toHaveTextContent("Waiting for your answer");
+    expect(
+      commentRow.querySelector('[data-slot="v1-compact-action-required"]'),
+    ).toBeNull();
+
+    // 3. Hover title uses top-level `item.issue_identifier` ("MUL-11947 · Full title").
+    expect(questionRow.getAttribute("title")).toBe("MUL-11947 · Agent needs confirmation");
+    expect(commentRow.getAttribute("title")).toBe("MUL-11948 · Ordinary running inbox item");
+    expect(teamRow.getAttribute("title")).toBe("DEV-5 · Queued after auto-archive");
+
+    // 2. Inline Archive button & touch `⋯` menu appear on inbox rows only and never select the row.
+    const archiveButton = questionRow.querySelector('button[aria-label="Archive"]') as HTMLElement;
+    const menuTrigger = questionRow.querySelector(
+      'button[aria-label="Notification actions"]',
+    ) as HTMLElement;
+    expect(archiveButton).not.toBeNull();
+    expect(menuTrigger).not.toBeNull();
+
+    // Pure workspace-other issue rows must not render Archive or Notification actions controls.
+    expect(teamRow.querySelector('button[aria-label="Archive"]')).toBeNull();
+    expect(teamRow.querySelector('button[aria-label="Notification actions"]')).toBeNull();
+
+    // Clicking Archive fires onAction without selecting the row.
+    fireEvent.click(archiveButton);
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("wk-question");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Opening the touch `⋯` menu does not select the row.
+    fireEvent.click(menuTrigger);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Modifier-click opens the issue in a new tab without selecting the row.
+    fireEvent.click(questionRow, { metaKey: true });
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith("/acme/issues/MUL-11947");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.click(teamRow, { metaKey: true });
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith("/acme/issues/DEV-5");
+    expect(onSelectIssue).not.toHaveBeenCalled();
   });
 });

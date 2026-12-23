@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
+import { Archive, Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,6 +37,7 @@ import type { InboxItem } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
@@ -48,6 +49,7 @@ import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
 import { InboxList, type InboxListLiveMotion } from "./inbox-list";
 import { InboxListItem, useTimeAgo } from "./inbox-list-item";
+import { InboxRowMenu } from "./inbox-row-menu";
 import {
   V1AnimatedInboxRow,
   V1CollapsedWorkingPulse,
@@ -60,6 +62,40 @@ import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
+
+/**
+ * Notification types that require explicit human input even while another
+ * agent run keeps the issue inside the `Working` shelf.
+ */
+const ACTION_REQUIRED_INBOX_TYPES = new Set<InboxItem["type"]>([
+  "agent_question",
+  "app_action_requested",
+  "app_action_reminder",
+  "app_connect_requested",
+]);
+
+function useOptionalIssueTabNavigate() {
+  const navigation = useOptionalNavigation();
+  return useCallback(
+    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
+      if (!navigation) return;
+      if (intent === "push") {
+        navigation.push(href);
+        return;
+      }
+      if (navigation.openInNewTab) {
+        if (intent === "foreground-tab") {
+          navigation.openInNewTab(href, undefined, { activate: true });
+        } else {
+          navigation.openInNewTab(href);
+        }
+        return;
+      }
+      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
+    },
+    [navigation],
+  );
+}
 
 function V1WorkingSettingsPopover({
   compact,
@@ -150,37 +186,22 @@ function V1CompactWorkingRow({
   entry,
   isSelected,
   onSelect,
+  onAction,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
   onSelect: () => void;
+  onAction?: () => void;
 }) {
+  const { t } = useT("inbox");
   const { t: tIssues } = useT("issues");
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useCallback(
-    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
-      if (!navigation) return;
-      if (intent === "push") {
-        navigation.push(href);
-        return;
-      }
-      if (navigation.openInNewTab) {
-        if (intent === "foreground-tab") {
-          navigation.openInNewTab(href, undefined, { activate: true });
-        } else {
-          navigation.openInNewTab(href);
-        }
-        return;
-      }
-      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
-    },
-    [navigation],
-  );
+  const openIssueInTab = useOptionalIssueTabNavigate();
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -197,8 +218,12 @@ function V1CompactWorkingRow({
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
   const identifier = isInbox
-    ? (entry.item.details?.issue_identifier ?? undefined)
+    ? (entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
+  const actionRequiredLabel =
+    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
+      ? typeLabels[entry.item.type]
+      : null;
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
   const createdAt = isInbox
@@ -227,6 +252,8 @@ function V1CompactWorkingRow({
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
+  const archiveLabel = t(($) => $.list.archive_tooltip);
+  const canArchive = isInbox && Boolean(onAction);
 
   return (
     <div
@@ -302,15 +329,61 @@ function V1CompactWorkingRow({
           <Skeleton className="h-3.5 w-3/4" />
         )}
       </div>
-      <span className="flex shrink-0 items-center tabular-nums">
-        {isQueued ? (
-          <span className="text-micro text-faint-foreground">
-            {tIssues(($) => $.agent_activity.status_queued)}
+      {actionRequiredLabel && (
+        <span
+          data-slot="v1-compact-action-required"
+          title={actionRequiredLabel}
+          className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
+        >
+          {actionRequiredLabel}
+        </span>
+      )}
+      <div className="flex shrink-0 items-center gap-1">
+        <div
+          className={cn(
+            "relative flex shrink-0 items-center justify-end tabular-nums",
+            canArchive && "min-w-5",
+          )}
+        >
+          <span
+            className={cn(
+              "flex items-center",
+              canArchive &&
+                "transition-opacity duration-100 motion-reduce:transition-none [@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-0",
+            )}
+          >
+            {isQueued ? (
+              <span className="text-micro text-faint-foreground">
+                {tIssues(($) => $.agent_activity.status_queued)}
+              </span>
+            ) : createdAt ? (
+              <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
+            ) : null}
           </span>
-        ) : createdAt ? (
-          <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
-        ) : null}
-      </span>
+          {canArchive && onAction && (
+            <DeferredTooltip
+              content={archiveLabel}
+              trigger={
+                <button
+                  type="button"
+                  aria-label={archiveLabel}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAction();
+                  }}
+                  className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                </button>
+              }
+            />
+          )}
+        </div>
+        {isInbox && openContextMenu && navigation && (
+          <InboxRowMenu item={entry.item} view="inbox" />
+        )}
+      </div>
     </div>
   );
 }
@@ -327,6 +400,9 @@ function V1WorkingIssueRow({
   onSelect: () => void;
 }) {
   const timeAgo = useTimeAgo();
+  const slug = useWorkspaceSlug();
+  const navigation = useOptionalNavigation();
+  const openIssueInTab = useOptionalIssueTabNavigate();
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
   // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
   // only fall back to `issueDetailOptions` if an older server omits them.
@@ -336,6 +412,11 @@ function V1WorkingIssueRow({
   });
   const title = issue?.title ?? entry.issueTitle;
   const identifier = issue?.identifier ?? entry.issueIdentifier;
+  const issueHref = slug
+    ? paths
+        .workspace(slug)
+        .issueDetail(issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }))
+    : null;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
   const statusColor = issue?.status ? colorOf(issue.status) : null;
@@ -349,8 +430,22 @@ function V1WorkingIssueRow({
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
-      onClick={onSelect}
+      onClick={(e) => {
+        if (issueHref && navigation) {
+          const intent = resolveClickIntent(e);
+          if (intent !== "push") {
+            openIssueInTab(issueHref, intent);
+            return;
+          }
+        }
+        onSelect();
+      }}
       onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
+      onAuxClick={(e) => {
+        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
+        e.preventDefault();
+        openIssueInTab(issueHref, "background-tab");
+      }}
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected ? "bg-accent" : "hover:bg-accent/50",
@@ -711,6 +806,7 @@ export function V1InboxSplitList({
           entry={entry}
           isSelected={entry.key === selectedKey}
           onSelect={() => selectWorkingEntry(entry)}
+          onAction={entry.kind === "inbox" ? () => onAction(entry.item.id) : undefined}
         />
       ) : entry.kind === "inbox" ? (
         <InboxListItem

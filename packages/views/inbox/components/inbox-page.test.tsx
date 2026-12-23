@@ -265,6 +265,7 @@ let rowActions: {
 } | null = null;
 vi.mock("./inbox-context-menu", () => ({
   useInboxContextMenu: () => null,
+  useInboxRowActions: () => null,
   InboxContextMenuProvider: ({
     actions,
     children,
