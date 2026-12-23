@@ -1347,6 +1347,18 @@ func (q *Queries) GetIssueRefInWorkspace(ctx context.Context, arg GetIssueRefInW
 	return i, err
 }
 
+const getIssueStatusKey = `-- name: GetIssueStatusKey :one
+SELECT status FROM issue
+WHERE id = $1
+`
+
+func (q *Queries) GetIssueStatusKey(ctx context.Context, issueID pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getIssueStatusKey, issueID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const issueHasDuplicates = `-- name: IssueHasDuplicates :one
 
 SELECT EXISTS (

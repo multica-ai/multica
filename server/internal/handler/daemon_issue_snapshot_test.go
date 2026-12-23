@@ -213,6 +213,9 @@ func TestClaimTaskByRuntime_RecordsItsOwnIssueSnapshot(t *testing.T) {
 	if stored.TitleSHA256 != sha256Hex(name+" issue") {
 		t.Errorf("stored title hash does not match the claimed issue's title")
 	}
+	if stored.Status != "in_progress" {
+		t.Errorf("stored status = %q, want in_progress", stored.Status)
+	}
 	if strings.Contains(string(raw), name+" issue") {
 		t.Errorf("snapshot must store a hash, never the issue text: %s", string(raw))
 	}

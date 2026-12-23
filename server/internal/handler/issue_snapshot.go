@@ -71,10 +71,18 @@ const (
 // The claim's CURRENT status and assignee reach the agent as their own response
 // fields, read straight off the issue row — they were never sourced from here,
 // so dropping status from the comparison did not affect them.
+//
+// Status is still stored as policy metadata, never as part of the comparison:
+// the next claim reads it to decide whether a configured phase transition
+// should start a fresh session. Older rows without it decode as empty and
+// simply do not match a configured transition. Status is refreshed when a
+// terminal run ends, because that is the status the next run is actually
+// moving away from.
 type issueStateSnapshot struct {
 	Version           int    `json:"v"`
 	TitleSHA256       string `json:"title_sha256"`
 	DescriptionSHA256 string `json:"description_sha256"`
+	Status            string `json:"status,omitempty"`
 }
 
 func sha256Hex(s string) string {
@@ -88,6 +96,7 @@ func buildIssueStateSnapshot(issue db.Issue) issueStateSnapshot {
 		Version:           issueSnapshotVersion,
 		TitleSHA256:       sha256Hex(issue.Title),
 		DescriptionSHA256: sha256Hex(issue.Description.String),
+		Status:            issue.Status,
 	}
 }
 

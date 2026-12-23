@@ -200,6 +200,21 @@ multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
 
+## Continuação da sessão
+
+Por padrão, uma execução de acompanhamento na mesma tarefa retoma a sessão anterior desse agente e dessa tarefa para manter o contexto da conversa. Para iniciar uma nova sessão quando a tarefa passa para outra fase do fluxo de trabalho, adicione transições de status explícitas ao `runtime_config` do agente:
+
+```json
+{
+  "fresh_session_status_transitions": [
+    { "from": "in_review", "to": "in_progress" },
+    { "from": "in_review", "to": "todo" }
+  ]
+}
+```
+
+Quando uma execução termina com a tarefa em `from` e a próxima execução automática de acompanhamento a assume em `to`, o servidor não entrega a sessão anterior e inicia uma nova, mas continua oferecendo o diretório de trabalho anterior para reutilização. A configuração é um array JSON de até 20 pares `{ "from", "to" }`; cada valor deve ser uma chave de status de tarefa não vazia, e `from` deve ser diferente de `to`. O status é registrado quando a execução termina. Se ele não estiver disponível, ou se a configuração estiver ausente ou malformada, a sessão é retomada como antes. Valores inválidos são rejeitados ao salvar o agente; valores malformados já armazenados são ignorados na reserva da execução.
+
 ## Duplicando um agente
 
 A duplicação reaproveita quase toda a configuração de trabalho, exceto o nome — incluindo instruções, sugestões de conversa, skills, argumentos personalizados, avatar, limite de concorrência e configurações de Acesso. O modelo, o nível de raciocínio e o nível de serviço também são copiados; se o runtime original estiver indisponível e a cópia precisar usar outro runtime, esses três campos são limpos e precisam ser selecionados novamente.

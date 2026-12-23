@@ -1374,6 +1374,16 @@ WHERE id = @task_id
   AND started_at IS NULL
   AND dispatched_at = @dispatched_at;
 
+-- name: SetTaskIssueSnapshotStatus :exec
+-- Keep the snapshot's status as the status the terminal run left behind.
+-- Title and description stay anchored at claim time because they describe what
+-- the run was handed; status is policy metadata the next claim uses to detect
+-- a configured phase transition. Rows without a snapshot stay untouched.
+UPDATE agent_task_queue
+SET issue_snapshot = jsonb_set(issue_snapshot, '{status}', to_jsonb(@status::text), true)
+WHERE id = @task_id
+  AND issue_snapshot IS NOT NULL;
+
 -- name: LockTaskClaimGeneration :one
 -- Claim finalization holds this row lock while it mints the task token, so a
 -- late handler for a superseded claim generation (the task was redelivered,

@@ -200,6 +200,21 @@ multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
 
+## Session continuation
+
+By default, a follow-up run on the same issue resumes the previous session for that agent and issue so the conversation carries over. To start a fresh session when an issue moves to another workflow phase, add explicit status transitions to the agent's `runtime_config`:
+
+```json
+{
+  "fresh_session_status_transitions": [
+    { "from": "in_review", "to": "in_progress" },
+    { "from": "in_review", "to": "todo" }
+  ]
+}
+```
+
+When a run ends with the issue in `from` and the next automatic follow-up run claims it in `to`, the server omits the previous session and starts fresh, while still offering the previous working directory for reuse. The setting is a JSON array of up to 20 `{ "from", "to" }` pairs; each side must be a non-empty issue status key, and `from` must differ from `to`. The status is recorded when the run ends. If it is unavailable, or the setting is omitted or malformed, the session resumes as before. Invalid values are rejected when you save the agent; malformed values already stored are ignored at claim time.
+
 ## Duplicating an agent
 
 Duplicating carries over most working configuration except the name, including instructions, conversation starters, skills, custom arguments, avatar, concurrency limit, and Access settings. The model, thinking level, and service tier come along too; if the original runtime is unavailable and the copy is forced onto another runtime, those three are cleared and must be re-selected.
