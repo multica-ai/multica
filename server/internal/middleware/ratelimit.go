@@ -199,24 +199,13 @@ func ClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
 // It only honors X-Forwarded-For when RemoteAddr is from a trusted proxy,
 // and aggregates IPv6 addresses to their /64 prefix.
 func extractIP(r *http.Request, trustedProxies []*net.IPNet) string {
-	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		remoteHost = r.RemoteAddr
-	}
+	remoteHost := remoteHostOf(r.RemoteAddr)
 
 	if len(trustedProxies) > 0 {
 		remoteIP := net.ParseIP(remoteHost)
 		if remoteIP != nil && isTrustedProxy(remoteIP, trustedProxies) {
-			if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-				// Walk right-to-left: the rightmost non-trusted entry is
-				// the last hop before the trusted proxy chain.
-				parts := strings.Split(xff, ",")
-				for i := len(parts) - 1; i >= 0; i-- {
-					candidate := net.ParseIP(strings.TrimSpace(parts[i]))
-					if candidate != nil && !isTrustedProxy(candidate, trustedProxies) {
-						return normalizeRateLimitIP(candidate)
-					}
-				}
+			if ip, ok := forwardedClientIP(r, trustedProxies); ok {
+				return ip
 			}
 		}
 	}
@@ -226,6 +215,43 @@ func extractIP(r *http.Request, trustedProxies []*net.IPNet) string {
 		return normalizeRateLimitIP(ip)
 	}
 	return remoteHost
+}
+
+// remoteHostOf extracts the host from RemoteAddr. Besides the host:port form,
+// it accepts a bracketed IPv6 literal without a port so net.ParseIP can read
+// it instead of carrying the brackets into the rate-limit key.
+func remoteHostOf(remoteAddr string) string {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	if strings.HasPrefix(remoteAddr, "[") && strings.HasSuffix(remoteAddr, "]") {
+		return strings.TrimSuffix(strings.TrimPrefix(remoteAddr, "["), "]")
+	}
+	return remoteAddr
+}
+
+// forwardedClientIP returns the rightmost non-trusted IP across all
+// X-Forwarded-For header lines. A malformed hop stops the walk and reports no
+// result, so extractIP falls back to RemoteAddr instead of trusting an earlier
+// entry that may have been supplied by the client.
+func forwardedClientIP(r *http.Request, trustedProxies []*net.IPNet) (string, bool) {
+	var hops []string
+	for _, line := range r.Header.Values("X-Forwarded-For") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		hops = append(hops, strings.Split(line, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		candidate := net.ParseIP(strings.TrimSpace(hops[i]))
+		if candidate == nil {
+			return "", false
+		}
+		if !isTrustedProxy(candidate, trustedProxies) {
+			return normalizeRateLimitIP(candidate), true
+		}
+	}
+	return "", false
 }
 
 func normalizeRateLimitIP(ip net.IP) string {

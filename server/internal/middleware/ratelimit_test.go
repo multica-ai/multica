@@ -200,6 +200,55 @@ func TestExtractIP_IPv6Normalization(t *testing.T) {
 	}
 }
 
+func TestExtractIP_ReadsAllForwardedForHeaderLines(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	req.RemoteAddr = "10.0.0.1:9000"
+	req.Header.Add("X-Forwarded-For", "198.51.100.1")
+	req.Header.Add("X-Forwarded-For", "203.0.113.50")
+
+	if got := extractIP(req, trusted); got != "203.0.113.50" {
+		t.Fatalf("extractIP = %q, want the rightmost non-trusted hop from the last header line", got)
+	}
+}
+
+func TestExtractIP_SkipsBlankForwardedForLines(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	req.RemoteAddr = "10.0.0.1:9000"
+	req.Header.Add("X-Forwarded-For", "   ")
+	req.Header.Add("X-Forwarded-For", "203.0.113.50")
+
+	if got := extractIP(req, trusted); got != "203.0.113.50" {
+		t.Fatalf("extractIP = %q, want the non-blank header line", got)
+	}
+}
+
+func TestExtractIP_MalformedForwardedForHopFallsBackToRemoteAddr(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	for _, xff := range []string{
+		"198.51.100.1, unknown, 10.0.0.5",
+		"198.51.100.1, , 10.0.0.5",
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+		req.RemoteAddr = "10.0.0.1:9000"
+		req.Header.Set("X-Forwarded-For", xff)
+		if got := extractIP(req, trusted); got != "10.0.0.1" {
+			t.Fatalf("extractIP(%q) = %q, want RemoteAddr fallback", xff, got)
+		}
+	}
+}
+
+func TestExtractIP_BracketedIPv6RemoteAddrWithoutPort(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	req.RemoteAddr = "[::1]"
+	withPort := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	withPort.RemoteAddr = "[::1]:9000"
+	if got, want := extractIP(req, nil), extractIP(withPort, nil); got != want {
+		t.Fatalf("extractIP([::1]) = %q, want same normalized key as port form %q", got, want)
+	}
+}
+
 func TestRateLimit_LuaScript_SetsTTL(t *testing.T) {
 	rdb := newRedisTestClient(t)
 	mw := RateLimit(rdb, 10, 30*time.Second, nil)
