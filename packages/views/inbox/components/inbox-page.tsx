@@ -183,7 +183,8 @@ export function InboxPage() {
   const showAutopilotQuotaRecoveryPrompt = useLimitRecoveryPrompt(
     "autopilot_quota",
   );
-  const { searchParams, replace, push } = useNavigation();
+  const { searchParams, replace, push, pushWithReturnPath, replaceReturnEntry, seedReturnPath } =
+    useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
   const wsPaths = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -634,8 +635,11 @@ export function InboxPage() {
   // next selection.
   const setSelectedKey = useCallback((key: string) => {
     setSelectedKeyState(key);
-    replace(inboxTabHref(wsPaths, tab, key));
-  }, [replace, wsPaths, tab]);
+    const href = inboxTabHref(wsPaths, tab, key);
+    // A phone's detail moving on to the next notification keeps its entry's
+    // way back to the list.
+    if (!replaceReturnEntry?.(href)) replace(href);
+  }, [replace, replaceReturnEntry, wsPaths, tab]);
 
   // A phone opens a row in place of its list, and the detail's header holds
   // the nav trigger rather than a way back, so the opening is a history entry:
@@ -646,8 +650,28 @@ export function InboxPage() {
       return;
     }
     setSelectedKeyState(key);
-    push(inboxTabHref(wsPaths, tab, key));
-  }, [isCompact, setSelectedKey, push, wsPaths, tab]);
+    const href = inboxTabHref(wsPaths, tab, key);
+    if (pushWithReturnPath) pushWithReturnPath(href);
+    else push(href);
+  }, [isCompact, setSelectedKey, push, pushWithReturnPath, wsPaths, tab]);
+
+  // A phone that lands straight on a notification (a link, a new tab) has no
+  // list under it in history, and the detail offers no way back of its own.
+  // Put the list there once, when the page first shows at phone width.
+  const landingChecked = useRef(false);
+  const cancelSeed = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!isCompact) {
+      // Widened before the first tap: the seed is no longer wanted.
+      cancelSeed.current?.();
+      cancelSeed.current = null;
+      return;
+    }
+    if (landingChecked.current) return;
+    landingChecked.current = true;
+    if (urlIssue) cancelSeed.current = seedReturnPath?.(inboxTabHref(wsPaths, tab)) ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first phone-width render is a landing
+  }, [isCompact]);
 
   const handleSelectWorkingIssue = useCallback(
     (issueId: string) => {

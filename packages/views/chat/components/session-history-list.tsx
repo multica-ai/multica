@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Virtuoso, type Components } from "react-virtuoso";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -58,6 +58,7 @@ export function SessionHistoryList({
   maxHeight,
   estimatedRowHeight = 56,
   animateExit = false,
+  scrollMemory,
 }: {
   sessions: ChatSession[];
   renderRow: (session: ChatSession) => ReactNode;
@@ -66,8 +67,25 @@ export function SessionHistoryList({
   estimatedRowHeight?: number;
   /** Smoothly collapse rows as they leave the list (for small/medium lists). */
   animateExit?: boolean;
+  /**
+   * With `animateExit`: restore this scroll offset on mount and keep it up to
+   * date from a passive scroll listener (one read per event, no writes).
+   */
+  scrollMemory?: { current: number };
 }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!scrollEl || !scrollMemory) return;
+    if (scrollMemory.current > 0) scrollEl.scrollTop = scrollMemory.current;
+    // Keep the offset as the user scrolls. Reading it on unmount is too late:
+    // the commit that swaps the list out can first remove the header above
+    // it, and the taller box clamps the offset before cleanup runs.
+    const remember = () => {
+      scrollMemory.current = scrollEl.scrollTop;
+    };
+    scrollEl.addEventListener("scroll", remember, { passive: true });
+    return () => scrollEl.removeEventListener("scroll", remember);
+  }, [scrollEl, scrollMemory]);
   const height =
     maxHeight == null
       ? "100%"
@@ -89,6 +107,7 @@ export function SessionHistoryList({
           scrollEl ? (
             <Virtuoso
               customScrollParent={scrollEl}
+              initialScrollTop={scrollMemory?.current}
               data={sessions}
               defaultItemHeight={estimatedRowHeight}
               increaseViewportBy={200}
