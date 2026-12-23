@@ -1,7 +1,15 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronDown,
+  MoreHorizontal,
+  Pencil,
+  Settings2,
+  Trash2,
+} from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -28,7 +36,7 @@ import {
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import type { Agent, ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -52,6 +60,9 @@ export function ChatSessionHeader({
   session,
   agent,
   onArchive,
+  squad,
+  mainLabel,
+  directAction,
   leading,
 }: {
   session: ChatSession;
@@ -60,6 +71,9 @@ export function ChatSessionHeader({
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
   onArchive?: (session: ChatSession) => void;
+  squad?: Squad;
+  mainLabel?: string;
+  directAction?: ReactNode;
   /**
    * Far-left control: the nav toggle while the list is collapsed, or the way
    * back to the list at compact widths. Nothing renders there without one.
@@ -67,6 +81,7 @@ export function ChatSessionHeader({
   leading?: ReactNode;
 }) {
   const { t } = useT("chat");
+  const { t: tLayout } = useT("layout");
   const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
@@ -90,7 +105,8 @@ export function ChatSessionHeader({
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const title = session.title?.trim() || t(($) => $.window.untitled);
+  const main = session.is_agent_main && mainLabel;
+  const title = session.title?.trim() || main || t(($) => $.window.untitled);
 
   useEffect(() => {
     clearPendingBlurCommit();
@@ -151,11 +167,14 @@ export function ChatSessionHeader({
   };
 
   const doArchive = () =>
-    onArchive
-      ? onArchive(session)
-      : setArchived.mutate({ sessionId: session.id, archived: true });
+    onArchive ? onArchive(session) : setArchived.mutate({ sessionId: session.id, archived: true });
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
 
+  const profile = session.squad_id
+    ? wsPaths.squadDetail(session.squad_id)
+    : agent
+      ? wsPaths.agentDetail(agent.id)
+      : "";
   const sessionMenuItems = (
     <>
       <DropdownMenuItem onClick={startRename}>
@@ -163,16 +182,14 @@ export function ChatSessionHeader({
         {t(($) => $.header.rename)}
       </DropdownMenuItem>
       {agent && (
-        <DropdownMenuItem
-          onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
-        >
+        <DropdownMenuItem onClick={() => push(session.squad_id ? profile : `${profile}?view=general`)}>
           <Settings2 className="h-4 w-4" />
-          {t(($) => $.header.agent_settings)}
+          {session.squad_id ? tLayout(($) => $.v1.open_squad) : t(($) => $.header.agent_settings)}
         </DropdownMenuItem>
       )}
-      {agent && !session.is_project_main && (
+      {agent && (!session.squad_id || squad) && !session.is_project_main && (
         <V1AgentSidebarMenuItem
-          entry={{ kind: "agent", agent }}
+          entry={squad ? { kind: "squad", squad } : { kind: "agent", agent }}
           iconClassName="h-4 w-4"
         />
       )}
@@ -271,6 +288,9 @@ export function ChatSessionHeader({
           }
         >
           <span className="min-w-0 truncate">{title}</span>
+          {main && title !== main && (
+            <span className="shrink-0 text-caption text-muted-foreground">· {main}</span>
+          )}
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         </DropdownMenuTrigger>
       </TooltipHint>
@@ -288,17 +308,17 @@ export function ChatSessionHeader({
           agent
             ? [
                 {
-                  href: wsPaths.agentDetail(agent.id),
+                  href: profile,
                   label: (
                     <>
                       <ActorAvatar
-                        actorType="agent"
-                        actorId={agent.id}
+                        actorType={session.squad_id ? "squad" : "agent"}
+                        actorId={session.squad_id ?? agent.id}
                         size="sm"
                         profileLink={false}
                         showStatusDot
                       />
-                      <span className="truncate">{agent.name}</span>
+                      <span className="truncate">{squad?.name ?? agent.name}</span>
                     </>
                   ),
                   className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",
@@ -309,28 +329,33 @@ export function ChatSessionHeader({
         leaf={leaf}
         actions={
           <div className="flex items-center gap-0.5">
-          {v1Enabled ? (
-            <ChatAutomationButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
-          ) : (
-            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <IconButton
-                  label={tCommon(($) => $.more_actions)}
-                  tooltipSide="bottom"
-                  className="text-muted-foreground"
-                />
-              }
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto">
-              {sessionMenuItems}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <ChatSidebarToggle />
+            {directAction}
+            {v1Enabled ? (
+              <ChatAutomationButton
+                sessionId={session.id}
+                wakeups={wakeups}
+                agentId={session.agent_id}
+              />
+            ) : (
+              <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <IconButton
+                    label={tCommon(($) => $.more_actions)}
+                    tooltipSide="bottom"
+                    className="text-muted-foreground"
+                  />
+                }
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto">
+                {sessionMenuItems}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ChatSidebarToggle />
           </div>
         }
       />

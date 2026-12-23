@@ -1,5 +1,7 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { squadListOptions } from "@multica/core/workspace/queries";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -35,6 +37,8 @@ import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
+import { AgentMainChat } from "./components/agent-main-chat";
+import { agentMainHref } from "./agent-main-href";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
@@ -48,6 +52,20 @@ import { ChatPeekScope } from "./components/chat-peek-scope";
  * is the complementary one-shot deep link for a NEW chat.
  */
 export function ChatPage() {
+  const { searchParams, pathname } = useNavigation();
+  const paths = useWorkspacePaths();
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const main = searchParams.get("main");
+  // Keep the previous composer and its URL synchronization unmounted
+  // while resolving a first visit. Explicit session links always win.
+  if (v1Enabled && main && pathname === paths.chat() && !searchParams.get("session")) {
+    const squadId = searchParams.get("squad") || undefined;
+    return <AgentMainChat key={paths.chat() + main + squadId} agentId={main} squadId={squadId} />;
+  }
+  return <ChatPageContent v1Enabled={v1Enabled} />;
+}
+
+function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
   const { t } = useT("chat");
   const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
@@ -61,8 +79,12 @@ export function ChatPage() {
   const isCompact = useIsCompact();
 
   const isSurfaceActive = isCurrentChatRoute && getCurrentSlug() === workspaceSlug;
+  const urlSession = searchParams.get("session") || null;
+  const urlSide = v1Enabled && !urlSession ? searchParams.get("side") : null;
   const c = useChatController({
     isActive: isSurfaceActive,
+    sideAgentId: urlSide,
+    squadId: urlSide ? searchParams.get("squad") || undefined : undefined,
   });
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
@@ -72,8 +94,7 @@ export function ChatPage() {
   });
   const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
   const reduceMotion = useReducedMotion();
-  const urlSession = searchParams.get("session") || null;
-  const urlAgent = searchParams.get("agent") || null;
+  const urlAgent = urlSide || searchParams.get("agent") || null;
   const urlNew = searchParams.get("new") === "1";
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
@@ -107,7 +128,6 @@ export function ChatPage() {
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
 
   const listCollapsed = useListColumnCollapsed();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   // Under Multica 1.0 the outer V1Sidebar replaces the always-on global thread
   // list so clicking an agent lands cleanly on a focused 1-on-1 conversation
   // stage; users can still toggle past threads on demand.
@@ -128,9 +148,7 @@ export function ChatPage() {
     sessionId: string | null;
     direction: ChatMessageEnterTransition;
   } | null>(null);
-  const [prevActiveSessionId, setPrevActiveSessionId] = useState<string | null>(
-    c.activeSessionId,
-  );
+  const [prevActiveSessionId, setPrevActiveSessionId] = useState<string | null>(c.activeSessionId);
   if (c.activeSessionId !== prevActiveSessionId) {
     setPrevActiveSessionId(c.activeSessionId);
     if (
@@ -142,9 +160,7 @@ export function ChatPage() {
     }
   }
   const activeTransition: ChatMessageEnterTransition | null =
-    sessionTransition?.sessionId === c.activeSessionId
-      ? sessionTransition.direction
-      : null;
+    sessionTransition?.sessionId === c.activeSessionId ? sessionTransition.direction : null;
 
   const handleSelect = (session: ChatSession) => {
     supersedeAgentIntent();
@@ -184,7 +200,7 @@ export function ChatPage() {
   };
 
   const changeProjectContext = (projectId: string | null) => {
-    if (projectId === c.activeProjectId) return;
+    if (c.currentSession?.squad_id || projectId === c.activeProjectId) return;
     c.handleProjectChange(projectId);
     if (!c.currentSession || projectId !== null) setComposingNew(true);
   };
@@ -220,7 +236,8 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the one-shot ?new=1 intent once per URL change
   }, [isCurrentChatRoute, workspaceSlug, urlNew]);
 
-  // URL → new chat: `?agent=<id>` one-shot deep link.
+  // Prefilled ?agent links are consumed once. Keep ?side in the URL until
+  // first send so refresh and the sidebar retain the selected recipient.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     if (!urlAgent) {
@@ -232,7 +249,7 @@ export function ChatPage() {
     if (agent) {
       consumedAgentIntent.current = urlAgent;
       startNewChat(agent);
-      replace(wsPaths.chat());
+      if (!urlSide) replace(wsPaths.chat());
       return;
     }
     if (c.agentsSettled) {
@@ -241,7 +258,7 @@ export function ChatPage() {
       replace(wsPaths.chat());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume when the URL param or the resolving agent list changes
-  }, [isCurrentChatRoute, workspaceSlug, urlAgent, c.availableAgents, c.agentsSettled]);
+  }, [isCurrentChatRoute, workspaceSlug, urlAgent, urlSide, c.availableAgents, c.agentsSettled]);
 
   const newChatButton = (
     <NewChatButton
@@ -252,15 +269,61 @@ export function ChatPage() {
     />
   );
 
+  const { data: squads } = useQuery({ ...squadListOptions(c.wsId), enabled: v1Enabled && !!c.wsId });
+  const squadId =
+    c.currentSession?.squad_id ?? (urlSide ? searchParams.get("squad") || undefined : undefined);
+  const squad = squads?.find((s) => s.id === squadId);
+  const agent = c.activeAgent;
+  const mainLabel = v1Enabled ? t(($) => $.page.main_chat) : undefined;
+  const unavailableSquad = squadId && squads && (!squad || squad.archived_at);
+  const canChat =
+    agent &&
+    !unavailableSquad &&
+    !c.isAgentArchived &&
+    !c.isAgentAccessRevoked &&
+    !c.currentSession?.is_project_main &&
+    !c.currentSession?.project_id &&
+    !c.currentSession?.channel_source;
+  const mainAction = v1Enabled && canChat && !c.currentSession?.is_agent_main && (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-muted-foreground"
+      onClick={() => push(agentMainHref(wsPaths.chat(), agent.id, c.sessions, squadId))}
+    >
+      <ArrowLeft />
+      {t(($) => $.page.back_main)}
+    </Button>
+  );
+  const openSide = () => {
+    if (!agent) return;
+    push(
+      `${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}${squadId ? `&squad=${encodeURIComponent(squadId)}` : ""}`,
+    );
+    setV1HistoryOpen(false);
+  };
+  const sideAction = v1Enabled && canChat && !urlSide && (
+    <Button variant="ghost" size="sm" onClick={openSide}>
+      <Plus />
+      {t(($) => $.page.new_side)}
+    </Button>
+  );
+
   const listHeader = (
-    <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
-      {newChatButton}
+    <PanelHeader
+      as="h1"
+      title={v1Enabled ? t(($) => $.bar.history) : t(($) => $.page.title)}
+      leading={<CollapsedNavTrigger />}
+    >
+      {v1Enabled && (effectiveListCollapsed || urlSide) ? null : newChatButton}
     </PanelHeader>
   );
 
   const listBody = (
     <div className="min-h-0 flex-1 px-2 py-1">
       <ChatThreadList
+        squads={squads}
+        mainLabel={mainLabel}
         sessions={c.sessions}
         agents={c.agents}
         activeSessionId={c.activeSessionId}
@@ -292,8 +355,7 @@ export function ChatPage() {
     setComposingNew(false);
   };
 
-  const hasActiveWakeup =
-    !!c.activeSessionId && c.wakeups.some((w) => w.status === "active");
+  const hasActiveWakeup = !!c.activeSessionId && c.wakeups.some((w) => w.status === "active");
   const emptyEnterClass =
     activeTransition && !reduceMotion
       ? activeTransition === "next"
@@ -305,7 +367,7 @@ export function ChatPage() {
 
   const v1HistoryToggle = v1Enabled ? (
     <IconButton
-      label={t(($) => $.page.title)}
+      label={t(($) => $.bar.history)}
       tooltipSide="bottom"
       aria-expanded={v1HistoryOpen}
       data-slot="v1-chat-history-toggle"
@@ -321,6 +383,8 @@ export function ChatPage() {
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
         <ChatSessionHeader
+          squad={squad}
+          mainLabel={mainLabel}
           leading={
             compactConversation ? (
               <IconButton
@@ -340,6 +404,7 @@ export function ChatPage() {
               <CollapsedNavTrigger />
             ) : undefined
           }
+          directAction={mainAction || sideAction}
           session={c.currentSession}
           agent={c.activeAgent}
           onArchive={handleArchive}
@@ -353,40 +418,61 @@ export function ChatPage() {
         </PageHeader>
       ) : null}
 
-      <ChatConversationBody
-        conversation={c.conversation}
-        enterTransition={activeTransition}
-        allowBodyFocusRedirect
-        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
-        inputContextItems={contextItems}
-        emptyState={
-          <div
-            key={c.activeSessionId ?? "new"}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-          >
-            <EmptyState
-              agent={c.activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </div>
-        }
-        hideActiveWakeupCards
-        beforeQueueSlot={
-          <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            {v1Enabled && c.activeSessionId ? (
-              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            ) : (
-              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            )}
-          </CollapsibleSlot>
-        }
-        inputProjects={c.projects}
-        inputProjectId={c.activeProjectId}
-        inputProjectContextUnsupported={c.projectContextUnsupported}
-        onInputProjectChange={changeProjectContext}
-        inputIsProjectUpdating={c.isProjectUpdating}
-      />
+      {unavailableSquad ? (
+        <div
+          role="alert"
+          className="flex flex-1 items-center justify-center text-body text-muted-foreground"
+        >
+          {t(($) => $.page.squad_unavailable)}
+        </div>
+      ) : (
+        <ChatConversationBody
+          conversation={
+            squad && c.conversation.agent
+              ? {
+                  ...c.conversation,
+                  agent: { ...c.conversation.agent, name: squad.name },
+                }
+              : c.conversation
+          }
+          enterTransition={activeTransition}
+          allowBodyFocusRedirect
+          onNewChat={squadId ? openSide : c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
+          inputContextItems={contextItems}
+          emptyState={
+            <div
+              key={c.activeSessionId ?? "new"}
+              className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+            >
+              <EmptyState
+                squadId={squadId}
+                agent={
+                  squad && c.activeAgent
+                    ? { ...c.activeAgent, name: squad.name, description: squad.description }
+                    : c.activeAgent
+                }
+                hasSessions={c.sessions.length > 0}
+                onPickPrompt={c.sendConversationStarter}
+              />
+            </div>
+          }
+          hideActiveWakeupCards
+          beforeQueueSlot={
+            <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+              {v1Enabled && c.activeSessionId ? (
+                <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+              ) : (
+                <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+              )}
+            </CollapsibleSlot>
+          }
+          inputProjects={squadId ? undefined : c.projects}
+          inputProjectId={c.activeProjectId}
+          inputProjectContextUnsupported={c.projectContextUnsupported}
+          onInputProjectChange={squadId ? undefined : changeProjectContext}
+          inputIsProjectUpdating={c.isProjectUpdating}
+        />
+      )}
     </div>
   );
 
@@ -429,11 +515,7 @@ export function ChatPage() {
     return (
       <div className="flex flex-1 flex-col min-h-0">
         {listHeader}
-        {noAgentPage ? (
-          noAgentState
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
-        )}
+        {noAgentPage ? noAgentState : <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>}
       </div>
     );
   }
@@ -442,7 +524,7 @@ export function ChatPage() {
   const hasTarget = !!c.activeSessionId || composingNew;
   const conversationStage = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {effectiveListCollapsed && !c.currentSession ? (
+      {(effectiveListCollapsed || (v1Enabled && composingNew)) && !c.currentSession ? (
         <PageHeader
           leading={
             v1Enabled ? (
@@ -456,20 +538,20 @@ export function ChatPage() {
           {v1Enabled && c.activeAgent ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <ActorAvatar
-                actorType="agent"
-                actorId={c.activeAgent.id}
+                actorType={squadId ? "squad" : "agent"}
+                actorId={squadId ?? c.activeAgent.id}
                 size="sm"
                 profileLink={false}
                 showStatusDot
               />
               <span className="truncate text-body font-medium text-foreground">
-                {c.activeAgent.name}
+                {squad?.name ?? c.activeAgent.name}
               </span>
             </div>
           ) : (
             <div className="flex-1" />
           )}
-          {newChatButton}
+          {(composingNew && mainAction) || newChatButton}
         </PageHeader>
       ) : null}
       {hasTarget ? (
@@ -501,9 +583,7 @@ export function ChatPage() {
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
       </ListColumn>
       {v1Enabled && !effectiveListCollapsed ? (
-        <WindowTitleBarProvider value={detailTitleBar}>
-          {conversationStage}
-        </WindowTitleBarProvider>
+        <WindowTitleBarProvider value={detailTitleBar}>{conversationStage}</WindowTitleBarProvider>
       ) : (
         conversationStage
       )}

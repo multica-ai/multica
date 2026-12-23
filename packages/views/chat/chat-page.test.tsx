@@ -43,6 +43,7 @@ const mockSelectSession = vi.hoisted(() => vi.fn());
 // a ref-driven fake the tests can steer. The thread-list stub stays
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
+vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("./components/chat-message-list", () => ({
   ChatMessageList: ({
     revealKey,
@@ -389,7 +390,7 @@ const agent: Agent = {
 
 const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
-function renderPage(search: string, { strict = false } = {}) {
+function renderPage(search: string, { strict = false, v1Enabled = false } = {}) {
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
@@ -410,7 +411,7 @@ function renderPage(search: string, { strict = false } = {}) {
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
           <NavigationProvider value={navigation}>
-            <ChatPage />
+            {v1Enabled ? <AppShellProvider v1Enabled><ChatPage /></AppShellProvider> : <ChatPage />}
           </NavigationProvider>
         </I18nProvider>
       </QueryClientProvider>
@@ -553,6 +554,29 @@ describe("ChatPage URL synchronization", () => {
       expect(replace).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("Agent side chat links", () => {
+  it("retains the agent in the URL until the first send creates a session", () => {
+    const { replace } = renderPage("side=agent-1", { strict: true, v1Enabled: true });
+    expect(mockStartNewChat).toHaveBeenCalledExactlyOnceWith(agent);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+
+    act(() => mockSetActiveSession("new-side"));
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=new-side");
+  });
+
+  it("only consumes side links under the new layout", () => {
+    renderPage("side=agent-1");
+    expect(mockStartNewChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit session links authoritative", () => {
+    renderPage("session=original&side=agent-1&main=agent-1", { v1Enabled: true });
+    expect(storeRef.current.activeSessionId).toBe("original");
+    expect(mockStartNewChat).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatPage ?agent= deep link", () => {
@@ -888,7 +912,7 @@ describe("ChatPage list column width isolation across multica_v1", () => {
     localStorage.setItem("list_column_width", "424");
 
     const { container } = renderInShell(true);
-    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
 
     const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
     const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;

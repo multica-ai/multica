@@ -150,7 +150,6 @@ import {
   isV1IssuesPath,
   isV1SettingsPath,
   isV1SidebarLayoutDefault,
-  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -165,6 +164,8 @@ import {
   type V1WorkspaceSidebarPrefs,
 } from "@multica/core/navigation";
 
+import { agentMainHref } from "../chat/agent-main-href";
+
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SQUADS: Squad[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
@@ -173,15 +174,23 @@ const WORKSPACE_SCOPE = { scope_type: "workspace" } as const;
 /** Core built-in issue views pinned in order inside the independent Issues section. */
 const V1_CORE_ISSUE_VIEWS: readonly BuiltinViewKey[] = ["working", "my_work", "all_issues"];
 
-function chatHrefForAgent(
-  chatBase: string,
-  sessions: readonly ChatSession[],
-  agentId: string,
-): string {
-  const existing = resolveLatestV1ChatSession(sessions, agentId);
-  return existing
-    ? `${chatBase}?session=${encodeURIComponent(existing.id)}`
-    : `${chatBase}?agent=${encodeURIComponent(agentId)}`;
+function sidebarChatHref(base: string, entry: V1SidebarAgentEntry, sessions: readonly ChatSession[]) {
+  return entry.kind === "squad"
+    ? agentMainHref(base, entry.squad.leader_id, sessions, entry.squad.id)
+    : agentMainHref(base, entry.agent.id, sessions);
+}
+
+function activeChatKey(params: Pick<URLSearchParams, "get">, sessions: readonly ChatSession[]) {
+  const id = params.get("session");
+  if (id) {
+    const session = sessions.find((s) => s.id === id);
+    if (!session) return null;
+    return session.squad_id ? squadEntryKey(session.squad_id) : agentEntryKey(session.agent_id);
+  }
+  const squad = params.get("squad");
+  if (squad) return squadEntryKey(squad);
+  const agent = params.get("main") ?? params.get("side") ?? params.get("agent");
+  return agent ? agentEntryKey(agent) : null;
 }
 
 function routeSegmentAfter(pathname: string, base: string): string | null {
@@ -981,14 +990,7 @@ function V1WorkspaceSidebarContent({
     if (squadId) return squadEntryKey(squadId);
     const agentId = routeSegmentAfter(pathname, p.agents());
     if (agentId && agentId !== "new") return agentEntryKey(agentId);
-    if (pathname === p.chat()) {
-      const sessionId = searchParams.get("session");
-      const queryAgentId = searchParams.get("agent");
-      const resolvedAgentId =
-        (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
-      if (resolvedAgentId) return agentEntryKey(resolvedAgentId);
-    }
-    return null;
+    return pathname === p.chat() ? activeChatKey(searchParams, sessions) : null;
   }, [pathname, searchParams, p, sessions]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
@@ -1132,10 +1134,7 @@ function V1WorkspaceSidebarContent({
   };
 
   const renderAgentRow = (entry: V1SidebarAgentEntry) => {
-    const primaryHref =
-      entry.kind === "squad"
-        ? p.squadDetail(entry.squad.id)
-        : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
+    const primaryHref = sidebarChatHref(p.chat(), entry, sessions);
     const profileHref =
       entry.kind === "squad"
         ? p.squadDetail(entry.squad.id)
@@ -1951,6 +1950,56 @@ function V1CollapsedPinItem({
   );
 }
 
+const railItemClass = (active: boolean) =>
+  cn(
+    "relative flex size-8 shrink-0 items-center justify-center rounded-nav-item transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+    active
+      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+      : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+  );
+
+function RailAgentLink({ entry, sessions }: { entry: V1SidebarAgentEntry; sessions: ChatSession[] }) {
+  const rowMenu = useRowMenu();
+  const { push } = useNavigation();
+  const p = useWorkspacePaths();
+  const { t } = useT("layout");
+  const name = entry.kind === "squad" ? entry.squad.name : entry.agent.name;
+  const avatarUrl = entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
+  const href = sidebarChatHref(p.chat(), entry, sessions);
+  return (
+    <>
+      <TooltipHint label={name} side="right">
+        <AppLink
+          href={href}
+          onContextMenu={entry.kind === "squad" ? rowMenu.openAtPointer : undefined}
+          aria-label={name}
+          aria-current={entry.active ? "page" : undefined}
+          className={railItemClass(entry.active)}
+        >
+          <ActorAvatar
+            name={name}
+            initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
+            avatarUrl={resolvePublicFileUrl(avatarUrl)}
+            isAgent={entry.kind === "agent"}
+            isSquad={entry.kind === "squad"}
+            size="xs"
+          />
+        </AppLink>
+      </TooltipHint>
+      {entry.kind === "squad" && rowMenu.menu.point && (
+        <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
+          <DropdownMenuContent align="start" anchor={rowMenu.anchor}>
+            <DropdownMenuItem onClick={() => push(p.squadDetail(entry.squad.id))}>
+              <Users />
+              {t(($) => $.v1.open_squad)}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
+  );
+}
+
 /**
  * Compact 52px icon-only state rendered inside `V1Sidebar` when collapsed (`>= 901px`),
  * shared identically by Web and Desktop. Mirrors the dynamic Agents list, static
@@ -2022,22 +2071,13 @@ function V1CollapsedRailContent({
     enabled: !guest && !!wsId,
   });
 
-  const activeSessionId = searchParams?.get("session") ?? null;
-  const activeAgentParam = searchParams?.get("agent") ?? null;
-  const activeAgentKey: V1AgentEntryKey | null = useMemo(() => {
-    const squadSeg = routeSegmentAfter(pathname, p.squads());
-    if (squadSeg) return squadEntryKey(squadSeg);
-    const agentSeg = routeSegmentAfter(pathname, p.agents());
-    if (agentSeg && agentSeg !== "new") return agentEntryKey(agentSeg);
-    if (isPathWithin(pathname, p.chat())) {
-      if (activeSessionId) {
-        const session = sessions.find((s) => s.id === activeSessionId);
-        if (session) return agentEntryKey(session.agent_id);
-      }
-      if (activeAgentParam) return agentEntryKey(activeAgentParam);
-    }
-    return null;
-  }, [pathname, p, activeSessionId, activeAgentParam, sessions]);
+  const activeAgentKey = useMemo<V1AgentEntryKey | null>(() => {
+    const squadId = routeSegmentAfter(pathname, p.squads());
+    if (squadId) return squadEntryKey(squadId);
+    const agentId = routeSegmentAfter(pathname, p.agents());
+    if (agentId && agentId !== "new") return agentEntryKey(agentId);
+    return pathname === p.chat() ? activeChatKey(searchParams, sessions) : null;
+  }, [pathname, searchParams, p, sessions]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
   const issueSegment = routeSegmentAfter(pathname, p.issues());
@@ -2107,14 +2147,6 @@ function V1CollapsedRailContent({
     );
   };
 
-  const railItemClass = (active: boolean) =>
-    cn(
-      "relative flex size-8 shrink-0 items-center justify-center rounded-nav-item transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-      active
-        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-        : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
-    );
-
   const renderRailSection = (sectionKey: V1SidebarSectionKey): ReactNode => {
     if (hiddenSectionSet.has(sectionKey)) return null;
 
@@ -2152,32 +2184,7 @@ function V1CollapsedRailContent({
           <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
           {visibleAgents.length > 0 ? (
             visibleAgents.map((entry) => {
-              const name = entry.kind === "squad" ? entry.squad.name : entry.agent.name;
-              const avatarUrl =
-                entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
-              const href =
-                entry.kind === "squad"
-                  ? p.squadDetail(entry.squad.id)
-                  : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
-              return (
-                <TooltipHint key={entry.key} label={name} side="right">
-                  <AppLink
-                    href={href}
-                    aria-label={name}
-                    aria-current={entry.active ? "page" : undefined}
-                    className={railItemClass(entry.active)}
-                  >
-                    <ActorAvatar
-                      name={name}
-                      initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
-                      avatarUrl={resolvePublicFileUrl(avatarUrl)}
-                      isAgent={entry.kind === "agent"}
-                      isSquad={entry.kind === "squad"}
-                      size="xs"
-                    />
-                  </AppLink>
-                </TooltipHint>
-              );
+              return <RailAgentLink key={entry.key} entry={entry} sessions={sessions} />;
             })
           ) : (
             <TooltipHint

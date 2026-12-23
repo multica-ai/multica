@@ -376,6 +376,8 @@ import {
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
+  ChatSessionSchema,
+  EMPTY_CHAT_SESSION,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
@@ -5087,16 +5089,29 @@ export class ApiClient {
   async createChatSession(
     data: {
       agent_id: string;
+      squad_id?: string;
+      agent_chat?: "main" | "side";
       title?: string;
       project_id?: string | null;
     },
     workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
-    return this.fetch("/api/chat/sessions", {
+    const raw: unknown = await this.fetch("/api/chat/sessions", {
       method: "POST",
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
+    const session = parseWithFallback(raw, ChatSessionSchema, EMPTY_CHAT_SESSION, {
+      endpoint: "POST /api/chat/sessions",
+    });
+    if (
+      !session.id ||
+      (data.agent_chat === "main" && !session.is_agent_main) ||
+      (data.squad_id && session.squad_id !== data.squad_id)
+    ) {
+      throw new Error("Invalid chat session response");
+    }
+    return session;
   }
 
   async deleteChatSession(id: string): Promise<void> {

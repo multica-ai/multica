@@ -5,6 +5,7 @@ import type { AgentPresenceDetail } from "../agents";
 import {
   DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
+  getV1LatestChatByAgent,
   agentEntryKey,
   computeAddAgent,
   computeAddProject,
@@ -26,7 +27,6 @@ import {
   isV1ProjectInSidebar,
   isV1SettingsPath,
   isV1SidebarLayoutDefault,
-  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -433,20 +433,9 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     expect(after.visible.map((e) => e.key)).toEqual(["agent:a-2", "agent:a-1", "agent:a-3"]);
   });
 
-  it("picks the session with the latest real message for navigation, ignoring newer renames and empty drafts", () => {
-    const sessions = [
-      makeSession("a-1", "2026-06-05T00:00:00Z", { id: "sess-empty", lastMessageAt: null }),
-      makeSession("a-1", "2026-06-04T00:00:00Z", {
-        id: "sess-renamed-older-msg",
-        lastMessageAt: "2026-06-01T00:00:00Z",
-      }),
-      makeSession("a-1", "2026-06-02T00:00:00Z", {
-        id: "sess-newest-msg",
-        lastMessageAt: "2026-06-02T00:00:00Z",
-      }),
-    ];
-    expect(resolveLatestV1ChatSession(sessions, "a-1")?.id).toBe("sess-newest-msg");
-    expect(resolveLatestV1ChatSession([sessions[0]!], "a-1")).toBeNull();
+  it("does not add a leader to personal contacts through a squad conversation", () => {
+    const session = { ...makeSession("a-1", "2026-06-05T00:00:00Z"), squad_id: "s-1" };
+    expect(getV1LatestChatByAgent([session]).has("a-1")).toBe(false);
   });
 
   it("migrates legacy pinnedAgentKeys and survives mixed-version old/new client writebacks without losing starred entries or order", () => {

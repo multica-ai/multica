@@ -68,6 +68,7 @@ const navState = vi.hoisted(() => ({
   sessions: [
     {
       id: "sess-ag-1",
+      is_agent_main: true,
       agent_id: "ag-1",
       status: "active",
       is_project_main: false,
@@ -654,6 +655,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.sessions = [
       {
         id: "sess-ag-1",
+        is_agent_main: true,
         agent_id: "ag-1",
         status: "active",
         is_project_main: false,
@@ -1047,13 +1049,53 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const opsSquadLink = screen.getByText("OpsSquad").closest("a");
     const leaderLink = screen.getByText("Lambda").closest("a");
 
-    expect(jsquadLink).toHaveAttribute("href", "/acme/squads/sq-1");
-    expect(opsSquadLink).toHaveAttribute("href", "/acme/squads/sq-2");
+    // Each squad links to its own private thread, never the leader's 1-on-1 chat.
+    expect(jsquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-1");
+    expect(opsSquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-2");
     expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
 
     expect(leaderLink).toHaveAttribute("aria-current", "page");
     expect(jsquadLink).not.toHaveAttribute("aria-current", "page");
     expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
+  });
+
+  it("selects a squad session in both modes without highlighting its leader", async () => {
+    navState.sessions.unshift({
+      ...navState.sessions[0],
+      id: "studio",
+      squad_id: "sq-2",
+    });
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=studio");
+    const { container } = renderV1Sidebar();
+    const rail = (name: string) =>
+      container.querySelector(`[data-slot="v1-sidebar-rail"] a[aria-label="${name}"]`);
+    await waitFor(() => {
+      for (const link of [screen.getByText("OpsSquad").closest("a"), rail("OpsSquad")]) {
+        expect(link).toHaveAttribute("aria-current", "page");
+        expect(link).toHaveAttribute("href", "/acme/chat?session=studio");
+      }
+      expect(rail("Lambda")).not.toHaveAttribute("aria-current");
+      expect(rail("JSquad")).not.toHaveAttribute("aria-current");
+    });
+    fireEvent.contextMenu(rail("OpsSquad")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open squad" }));
+    expect(navState.push).toHaveBeenCalledWith("/acme/squads/sq-2");
+  });
+
+  it.each(["side", "main"])("keeps the same agent selected in both sidebar modes on a %s link", async (intent) => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams(`${intent}=ag-1`);
+    const { container } = renderV1Sidebar();
+    // The agent can appear before the session query resolves.
+    await waitFor(() => {
+      const expanded = screen.getByText("Lambda").closest("a");
+      const rail = container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Lambda"]');
+      for (const link of [expanded, rail]) {
+        expect(link).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+        expect(link).toHaveAttribute("aria-current", "page");
+      }
+    });
   });
 
   it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {

@@ -556,29 +556,8 @@ function parseTimestamp(value: string | null | undefined): number {
  * messages so empty drafts and session renames never spoof chat activity.
  */
 export function getV1SessionMessageTimestamp(session: ChatSession): number {
-  if (session.status === "archived" || session.is_project_main) return 0;
+  if (session.status === "archived" || session.is_project_main || session.squad_id) return 0;
   return parseTimestamp(session.last_message?.created_at);
-}
-
-/**
- * Picks the 1:1 DM session for an agent with the most recent real message,
- * matching the exact timestamp used to include and order dynamic Agents rows.
- */
-export function resolveLatestV1ChatSession(
-  sessions: readonly ChatSession[],
-  agentId: string,
-): ChatSession | null {
-  let latest: ChatSession | null = null;
-  let latestTs = 0;
-  for (const session of sessions) {
-    if (session.agent_id !== agentId) continue;
-    const ts = getV1SessionMessageTimestamp(session);
-    if (ts > latestTs) {
-      latest = session;
-      latestTs = ts;
-    }
-  }
-  return latest;
 }
 
 /**

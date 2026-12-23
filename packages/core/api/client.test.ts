@@ -2653,6 +2653,16 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
   });
 
+  it("rejects a main or squad resolution that lost its identity", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubOk({ id: "ordinary" });
+    await expect(client.createChatSession({ agent_id: "a", agent_chat: "main" }))
+      .rejects.toThrow("Invalid chat session response");
+    stubOk({ id: "leader", is_agent_main: true });
+    await expect(client.createChatSession({ agent_id: "a", squad_id: "s", agent_chat: "main" }))
+      .rejects.toThrow("Invalid chat session response");
+  });
+
   // A chat send that started in one workspace must land there even if the
   // user switches workspaces while the request is in flight.
   it("binds chat session creation and sends to the given workspace id", async () => {
