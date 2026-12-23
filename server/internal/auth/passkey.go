@@ -12,7 +12,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
-// Passkeys as a second factor (MUL-11964).
+// Passkeys (MUL-11964): a second factor, and a way to sign in on their own.
 //
 // A passkey is bound to a relying party ID, a domain name, and a browser only
 // lets a page use it when the page's host is that domain or one below it, over
@@ -78,10 +78,12 @@ func NewPasskeyRelyingParty(appURL, rpIDOverride string, trustedOrigins []string
 		// decision this server makes.
 		AttestationPreference: protocol.PreferNoAttestation,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			// Discoverable where the authenticator can, so the credential is
-			// a passkey in the sense people know and not a bare security key
-			// handle.
-			ResidentKey: protocol.ResidentKeyRequirementPreferred,
+			// Discoverable, so the passkey can sign in on its own: the
+			// device has to find it without being told which account is
+			// signing in. An authenticator that cannot store one refuses to
+			// register here.
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
 			// The fingerprint, face or PIN check is what makes holding the
 			// device a factor separate from having the device unlocked in
 			// front of someone else.

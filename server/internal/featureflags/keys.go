@@ -49,12 +49,13 @@ const (
 	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
 	MulticaV1 = "multica_v1"
 	// TwoFactorAuth turns on two-step verification for sign-in (MUL-11964):
-	// people can add an authenticator app to their account, and an account
-	// that has one needs a second factor after its email code or Google
-	// sign-in. Off by default; FF_TWO_FACTOR_AUTH=true turns it on. It is a
-	// GLOBAL switch and also the way back: turning it off stops asking for a
-	// second factor and hides the settings, and keeps what people set up, so
-	// turning it on again restores it.
+	// people can add a passkey or an authenticator app to their account, and
+	// an account that has one needs a second factor after its email code or
+	// Google sign-in, or signs in with its passkey alone. Off by default;
+	// FF_TWO_FACTOR_AUTH=true turns it on. It is a GLOBAL switch and also the
+	// way back: turning it off stops asking for a second factor, stops
+	// signing in by passkey and hides the settings, and keeps what people set
+	// up, so turning it on again restores it.
 	TwoFactorAuth = "two_factor_auth"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation

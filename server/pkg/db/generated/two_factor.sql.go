@@ -169,6 +169,7 @@ type CreatePasskeyCeremonyParams struct {
 	TtlSeconds     float64     `json:"ttl_seconds"`
 }
 
+// user_id is NULL for a direct_sign_in ceremony, and only for that one.
 func (q *Queries) CreatePasskeyCeremony(ctx context.Context, arg CreatePasskeyCeremonyParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, createPasskeyCeremony,
 		arg.UserID,
@@ -256,6 +257,20 @@ func (q *Queries) CreateUserTwoFactor(ctx context.Context, userID pgtype.UUID) (
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteExpiredDirectSignInPasskeyCeremonies = `-- name: DeleteExpiredDirectSignInPasskeyCeremonies :exec
+DELETE FROM user_passkey_ceremony
+WHERE user_id IS NULL
+  AND expires_at <= now()
+`
+
+// Run before starting a ceremony from the sign-in page. Anyone can start
+// one, so they are dropped as soon as they expire; user_id IS NULL finds them
+// through the user_id index.
+func (q *Queries) DeleteExpiredDirectSignInPasskeyCeremonies(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredDirectSignInPasskeyCeremonies)
+	return err
 }
 
 const deleteExpiredLoginChallenges = `-- name: DeleteExpiredLoginChallenges :exec
@@ -662,6 +677,32 @@ WHERE user_id = $1
 func (q *Queries) ResetSecondFactorFailures(ctx context.Context, userID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, resetSecondFactorFailures, userID)
 	return err
+}
+
+const takeDirectSignInPasskeyCeremony = `-- name: TakeDirectSignInPasskeyCeremony :one
+DELETE FROM user_passkey_ceremony
+WHERE id = $1
+  AND user_id IS NULL
+  AND purpose = 'direct_sign_in'
+  AND expires_at > now()
+RETURNING id, user_id, purpose, login_token_hash, session, expires_at, created_at
+`
+
+// A ceremony started from the sign-in page belongs to no account, so it is
+// found by its ID alone. Single use, like the others.
+func (q *Queries) TakeDirectSignInPasskeyCeremony(ctx context.Context, id pgtype.UUID) (UserPasskeyCeremony, error) {
+	row := q.db.QueryRow(ctx, takeDirectSignInPasskeyCeremony, id)
+	var i UserPasskeyCeremony
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Purpose,
+		&i.LoginTokenHash,
+		&i.Session,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const takePasskeyCeremony = `-- name: TakePasskeyCeremony :one

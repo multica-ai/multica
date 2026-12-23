@@ -22,8 +22,9 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Passkeys as a second factor (MUL-11964). See two_factor.go for the flows
-// they take part in.
+// Passkeys (MUL-11964): a second factor next to authenticator codes, and a
+// way to sign in on their own. See two_factor.go for the flows they take part
+// in.
 //
 // A passkey signs a challenge the server hands out, so everything it does
 // takes two requests, a ceremony:
@@ -42,9 +43,14 @@ import (
 //     that takes a second factor).
 //   - sign_in: the second step of one pending sign-in
 //     (BeginPasskeySignIn, then CompleteTwoFactorLogin).
+//   - direct_sign_in: a sign-in the passkey answers on its own
+//     (BeginDirectPasskeySignIn, CompleteDirectPasskeySignIn). It is the one
+//     ceremony started before any account is known.
 //
 // Every ceremony asks for user verification: the device checks a fingerprint,
-// a face or a PIN before it signs.
+// a face or a PIN before it signs. That is why a passkey can stand in for
+// both steps of a sign-in: the device is something the person has, and what
+// unlocks it is something they are or know.
 
 const (
 	passkeyFailedCode            = "passkey_failed"
@@ -56,6 +62,9 @@ const (
 	passkeyCeremonyRegister = "register"
 	passkeyCeremonyVerify   = "verify"
 	passkeyCeremonySignIn   = "sign_in"
+	// passkeyCeremonyDirectSignIn has no passkeyCeremonyScope: it belongs to
+	// no account, and has its own queries.
+	passkeyCeremonyDirectSignIn = "direct_sign_in"
 
 	// maxPasskeysPerAccount bounds what one account stores and what a sign-in
 	// lists for the browser to choose from.
@@ -69,6 +78,7 @@ const (
 var (
 	errPasskeyLimitReached      = errors.New("passkey limit reached")
 	errPasskeyAlreadyRegistered = errors.New("passkey already registered")
+	errPasskeyAccountUnknown    = errors.New("no account for this passkey")
 )
 
 type PasskeyResponse struct {
@@ -105,6 +115,13 @@ type PasskeyRenameRequest struct {
 
 type PasskeySignInBeginRequest struct {
 	Challenge string `json:"challenge"`
+}
+
+// DirectPasskeySignInRequest is a passkey's answer to a ceremony started from
+// the sign-in page.
+type DirectPasskeySignInRequest struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
 }
 
 // passkeyCeremonyScope is what a ceremony was started for. A sign_in ceremony
@@ -598,6 +615,13 @@ func (h *Handler) acceptPasskey(ctx context.Context, userID pgtype.UUID, scope p
 		slog.Info("two-step verification: passkey answer rejected", append([]any{"user_id", uuidToString(userID)}, passkeyErrorAttrs(err)...)...)
 		return false, nil
 	}
+	return h.recordPasskeyUse(ctx, userID, passkeys, credential)
+}
+
+// recordPasskeyUse is the last check on an answer the library accepted, and
+// stores what the answer changed: the signature counter and when the passkey
+// was last used. It returns false when the answer is refused after all.
+func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, passkeys []storedPasskey, credential *webauthn.Credential) (bool, error) {
 	if credential.Authenticator.CloneWarning {
 		// The signature counter went backwards: two devices may be using a
 		// copy of the same key.
@@ -621,6 +645,165 @@ func (h *Handler) acceptPasskey(ctx context.Context, userID pgtype.UUID, scope p
 		return true, nil
 	}
 	return false, nil
+}
+
+// passkeySignInAvailable reports whether this server lets a passkey sign in
+// on its own.
+func (h *Handler) passkeySignInAvailable(ctx context.Context) bool {
+	return h.Passkeys != nil && h.twoFactorSwitchedOn(ctx)
+}
+
+// BeginDirectPasskeySignIn — POST /auth/passkey/begin
+//
+// Starts a sign-in that a passkey answers on its own. Nothing names an
+// account yet, so the options list no passkeys: the browser offers the ones
+// the device holds for this site, and the one that signs names its account.
+func (h *Handler) BeginDirectPasskeySignIn(w http.ResponseWriter, r *http.Request) {
+	if !h.passkeySignInAvailable(r.Context()) {
+		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
+		return
+	}
+	assertion, session, err := h.Passkeys.BeginDiscoverableLogin()
+	if err != nil {
+		slog.Error("passkey sign-in: begin failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to start passkey sign-in")
+		return
+	}
+	raw, err := json.Marshal(session)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start passkey sign-in")
+		return
+	}
+	// Best effort: a failed sweep only leaves rows that can no longer be used.
+	if err := h.Queries.DeleteExpiredDirectSignInPasskeyCeremonies(r.Context()); err != nil {
+		slog.Warn("passkey sign-in: failed to sweep expired ceremonies", append(logger.RequestAttrs(r), "error", err)...)
+	}
+	id, err := h.Queries.CreatePasskeyCeremony(r.Context(), db.CreatePasskeyCeremonyParams{
+		Purpose:    passkeyCeremonyDirectSignIn,
+		Session:    raw,
+		TtlSeconds: auth.PasskeyCeremonyTTL.Seconds(),
+	})
+	if err != nil {
+		slog.Warn("passkey sign-in: store ceremony failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to start passkey sign-in")
+		return
+	}
+	writePasskeyCeremony(w, uuidToString(id), assertion.Response)
+}
+
+// CompleteDirectPasskeySignIn — POST /auth/passkey/finish
+//
+// Signs in the account a passkey belongs to. The passkey was added by that
+// account after it proved a factor it already had, and it signs only after
+// the device verified its user, so this takes no second step.
+//
+// Every refusal is the same answer, whether the passkey is unknown, was
+// removed, or belongs to an account that is gone.
+func (h *Handler) CompleteDirectPasskeySignIn(w http.ResponseWriter, r *http.Request) {
+	var req DirectPasskeySignInRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Ceremony) == "" || len(req.Credential) == 0 {
+		writeError(w, http.StatusBadRequest, "ceremony and credential are required")
+		return
+	}
+	if !h.passkeySignInAvailable(r.Context()) {
+		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
+		return
+	}
+
+	user, ok, err := h.acceptDirectPasskeySignIn(r, req)
+	if err != nil {
+		slog.Error("passkey sign-in: check failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to sign in")
+		return
+	}
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, passkeyFailedCode, "the passkey could not be verified")
+		return
+	}
+	// The other sign-ins check this at their first step.
+	if !auth.IsEmailAccessAllowed(user.Email) {
+		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
+		return
+	}
+	if !h.writeSession(w, r, user) {
+		return
+	}
+	slog.Info("user logged in with passkey", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
+}
+
+// acceptDirectPasskeySignIn checks a passkey's answer to a ceremony started
+// from the sign-in page and returns the account it signs in. ok is false for
+// anything short of a valid signature, with user verification, from a passkey
+// a live account has here; the reason is logged, not returned.
+func (h *Handler) acceptDirectPasskeySignIn(r *http.Request, req DirectPasskeySignInRequest) (user db.User, ok bool, err error) {
+	ctx := r.Context()
+	ceremonyID, err := util.ParseUUID(strings.TrimSpace(req.Ceremony))
+	if err != nil {
+		return db.User{}, false, nil
+	}
+	row, err := h.Queries.TakeDirectSignInPasskeyCeremony(ctx, ceremonyID)
+	if isNotFound(err) {
+		return db.User{}, false, nil
+	}
+	if err != nil {
+		return db.User{}, false, err
+	}
+	var session webauthn.SessionData
+	if err := json.Unmarshal(row.Session, &session); err != nil {
+		return db.User{}, false, err
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(req.Credential)
+	if err != nil {
+		slog.Info("passkey sign-in: answer could not be read", append(logger.RequestAttrs(r), passkeyErrorAttrs(err)...)...)
+		return db.User{}, false, nil
+	}
+
+	var (
+		passkeys  []storedPasskey
+		lookupErr error
+	)
+	// The library hands over the user handle the passkey returned, which is
+	// the ID of the account it was registered to, and then checks the answer
+	// against that account's passkeys.
+	_, credential, err := h.Passkeys.ValidatePasskeyLogin(func(_, userHandle []byte) (webauthn.User, error) {
+		var userID pgtype.UUID
+		if len(userHandle) != len(userID.Bytes) {
+			return nil, errPasskeyAccountUnknown
+		}
+		copy(userID.Bytes[:], userHandle)
+		userID.Valid = true
+
+		found, err := h.Queries.GetUser(ctx, userID)
+		if isNotFound(err) || (err == nil && found.DeletedAt.Valid) {
+			return nil, errPasskeyAccountUnknown
+		}
+		if err != nil {
+			lookupErr = err
+			return nil, err
+		}
+		if passkeys, err = h.listPasskeys(ctx, found.ID); err != nil {
+			lookupErr = err
+			return nil, err
+		}
+		user = found
+		return newPasskeyUser(found.ID, found.Email, found.Name, passkeys), nil
+	}, session, parsed)
+	if lookupErr != nil {
+		return db.User{}, false, lookupErr
+	}
+	if err != nil {
+		slog.Info("passkey sign-in: answer rejected", append(logger.RequestAttrs(r), passkeyErrorAttrs(err)...)...)
+		return db.User{}, false, nil
+	}
+	ok, err = h.recordPasskeyUse(ctx, user.ID, passkeys, credential)
+	if err != nil || !ok {
+		return db.User{}, false, err
+	}
+	return user, true, nil
 }
 
 // RenamePasskey — PATCH /api/me/two-factor/passkeys/{id}

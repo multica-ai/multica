@@ -17,6 +17,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/twofactor"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -86,7 +87,9 @@ type passkeyOptions struct {
 	} `json:"user"`
 	UserVerification       string `json:"userVerification"`
 	AuthenticatorSelection struct {
-		UserVerification string `json:"userVerification"`
+		UserVerification   string `json:"userVerification"`
+		ResidentKey        string `json:"residentKey"`
+		RequireResidentKey bool   `json:"requireResidentKey"`
 	} `json:"authenticatorSelection"`
 	AllowCredentials   []passkeyDescriptor `json:"allowCredentials"`
 	ExcludeCredentials []passkeyDescriptor `json:"excludeCredentials"`
@@ -279,6 +282,32 @@ func signInWithPasskey(t *testing.T, email string, passkey *softPasskey) *testut
 	return completePasskeySignIn(t, challenge, ceremony.Ceremony, passkey.get(t, ceremony.Options))
 }
 
+// beginDirectSignIn starts a sign-in from the sign-in page, where nothing
+// names an account yet.
+func beginDirectSignIn(t *testing.T) passkeyCeremony {
+	t.Helper()
+	var ceremony passkeyCeremony
+	testutil.Call(t, testHandler.BeginDirectPasskeySignIn, testutil.JSONRequest(http.MethodPost, "/auth/passkey/begin", nil)).
+		Want(http.StatusOK).JSON(&ceremony)
+	// No account owns the row, so the per-user cleanup does not reach it.
+	dbfx.Cleanup(t, `DELETE FROM user_passkey_ceremony WHERE id = $1`, ceremony.Ceremony)
+	return ceremony
+}
+
+func completeDirectSignIn(t *testing.T, ceremony string, credential json.RawMessage) *testutil.Response {
+	t.Helper()
+	return testutil.Call(t, testHandler.CompleteDirectPasskeySignIn, testutil.JSONRequest(http.MethodPost, "/auth/passkey/finish",
+		map[string]any{"ceremony": ceremony, "credential": credential}))
+}
+
+// signInWithPasskeyAlone runs one whole sign-in that starts with the passkey
+// and returns the last response.
+func signInWithPasskeyAlone(t *testing.T, passkey *softPasskey) *testutil.Response {
+	t.Helper()
+	ceremony := beginDirectSignIn(t)
+	return completeDirectSignIn(t, ceremony.Ceremony, passkey.get(t, ceremony.Options))
+}
+
 func signInMethodsOf(t *testing.T, email string) []string {
 	t.Helper()
 	return toStrings(passEmailFirstFactor(t, email).Want(http.StatusForbidden).Map()["methods"])
@@ -302,6 +331,11 @@ func TestPasskeyTurnsOnTwoFactorAndSignsIn(t *testing.T) {
 		Want(http.StatusOK).JSON(&ceremony)
 	if ceremony.Options.RP.ID != testPasskeyRPID || ceremony.ExpiresIn != 300 || ceremony.Options.AuthenticatorSelection.UserVerification != "required" {
 		t.Fatalf("registration options = %+v", ceremony)
+	}
+	// Discoverable, or the passkey could not sign in without an account
+	// being named first.
+	if selection := ceremony.Options.AuthenticatorSelection; selection.ResidentKey != "required" || !selection.RequireResidentKey {
+		t.Fatalf("registration must ask for a discoverable passkey, got %+v", selection)
 	}
 	if status := twoFactorStatusOf(t, userID); status.Enabled {
 		t.Fatal("two-step verification must stay off until the passkey is verified")
@@ -857,4 +891,274 @@ func TestResetRemovesPasskeys(t *testing.T) {
 		}
 	}
 	passEmailFirstFactor(t, email).Want(http.StatusOK)
+}
+
+// A passkey signs in on its own: the account is the one it was registered
+// to, and no second step follows.
+func TestPasskeySignsInOnItsOwn(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	outbox := captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	passkey, _ := enrollPasskey(t, userID, email)
+	sent := func() int {
+		outbox.mu.Lock()
+		defer outbox.mu.Unlock()
+		return len(outbox.sent)
+	}
+	notices := sent()
+
+	// The options name no passkey: the device offers what it holds.
+	ceremony := beginDirectSignIn(t)
+	if ceremony.Options.RPID != testPasskeyRPID || ceremony.Options.UserVerification != "required" ||
+		len(ceremony.Options.AllowCredentials) != 0 || ceremony.ExpiresIn != 300 {
+		t.Fatalf("sign-in options = %+v", ceremony)
+	}
+	resp := completeDirectSignIn(t, ceremony.Ceremony, passkey.get(t, ceremony.Options)).Want(http.StatusOK)
+	var session LoginResponse
+	resp.JSON(&session)
+	if session.Token == "" || session.User.ID != userID || session.User.Email != email {
+		t.Fatalf("session = %+v, want one for the passkey's account", session)
+	}
+	if got := resp.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if len(resp.Result().Cookies()) == 0 {
+		t.Fatal("a passkey sign-in must set the session cookies")
+	}
+	if status := twoFactorStatusOf(t, userID); status.Passkeys[0].LastUsedAt == nil {
+		t.Fatal("a used passkey must record when it was used")
+	}
+	// A sign-in is not a change to the account: it sends no notice.
+	if got := sent(); got != notices {
+		t.Fatalf("notices after a passkey sign-in = %d, want %d", got, notices)
+	}
+	// The ceremony bought one session.
+	wantTwoFactorError(t, completeDirectSignIn(t, ceremony.Ceremony, passkey.get(t, ceremony.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+
+	// Each account signs in with its own passkey, whatever else is pending.
+	otherID, otherEmail := newTwoFactorUser(t)
+	otherPasskey, _ := enrollPasskey(t, otherID, otherEmail)
+	first, second := beginDirectSignIn(t), beginDirectSignIn(t)
+	var other LoginResponse
+	completeDirectSignIn(t, second.Ceremony, otherPasskey.get(t, second.Options)).Want(http.StatusOK).JSON(&other)
+	completeDirectSignIn(t, first.Ceremony, passkey.get(t, first.Options)).Want(http.StatusOK).JSON(&session)
+	if other.User.ID != otherID || session.User.ID != userID {
+		t.Fatalf("signed in %s and %s, want %s and %s", other.User.ID, session.User.ID, otherID, userID)
+	}
+
+	// The email code and Google still stop at the second step, and the
+	// passkey still answers it.
+	signInWithPasskey(t, email, passkey).Want(http.StatusOK)
+
+	// The sign-in page learns that it can offer this from the public config.
+	if cfg := testutil.Decode[AppConfig](t, testHandler.GetConfig, testutil.JSONRequest(http.MethodGet, "/api/config", nil), http.StatusOK); !cfg.PasskeySignInAvailable {
+		t.Fatal("config must report passkey sign-in as available")
+	}
+}
+
+// Signing in with a passkey alone has nothing else to lean on, so the answer
+// has to be a verified signature from a passkey a live account still has, to
+// a ceremony started for exactly this.
+func TestPasskeyAloneThatIsRefused(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	userID, email := newTwoFactorUser(t)
+	passkey, _ := enrollPasskey(t, userID, email)
+	otherID, otherEmail := newTwoFactorUser(t)
+	otherPasskey, _ := enrollPasskey(t, otherID, otherEmail)
+
+	refuse := func(name string, answer func(ceremony passkeyCeremony) (string, json.RawMessage)) {
+		t.Helper()
+		ceremonyID, credential := answer(beginDirectSignIn(t))
+		resp := completeDirectSignIn(t, ceremonyID, credential)
+		body := resp.Want(http.StatusBadRequest).Map()
+		if body["code"] != passkeyFailedCode {
+			t.Fatalf("%s: error code = %v, want %s", name, body["code"], passkeyFailedCode)
+		}
+		if _, has := body["token"]; has || len(resp.Result().Cookies()) != 0 {
+			t.Fatalf("%s: a refused passkey must not get a session", name)
+		}
+	}
+
+	refuse("a passkey no account has", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		stranger := newSoftPasskey(t)
+		stranger.userHandle = passkey.userHandle
+		return ceremony.Ceremony, stranger.get(t, ceremony.Options)
+	})
+	refuse("another account named with this passkey", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		claimed := *otherPasskey
+		claimed.userHandle = passkey.userHandle
+		return ceremony.Ceremony, claimed.get(t, ceremony.Options)
+	})
+	refuse("another key with the same credential ID", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		forged := newSoftPasskey(t)
+		forged.credentialID, forged.userHandle = passkey.credentialID, passkey.userHandle
+		return ceremony.Ceremony, forged.get(t, ceremony.Options)
+	})
+	refuse("no account named", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		anonymous := *passkey
+		anonymous.userHandle = nil
+		return ceremony.Ceremony, anonymous.get(t, ceremony.Options)
+	})
+	refuse("a user handle that is not an account ID", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		odd := *passkey
+		odd.userHandle = []byte("not-an-account")
+		return ceremony.Ceremony, odd.get(t, ceremony.Options)
+	})
+	refuse("another origin", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		phished := *passkey
+		phished.origin = "https://app.example.test.attacker.test"
+		return ceremony.Ceremony, phished.get(t, ceremony.Options)
+	})
+	refuse("no user verification", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		unverified := *passkey
+		unverified.userVerified = false
+		return ceremony.Ceremony, unverified.get(t, ceremony.Options)
+	})
+	refuse("the challenge of another ceremony", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		return ceremony.Ceremony, passkey.get(t, beginDirectSignIn(t).Options)
+	})
+	refuse("a ceremony that expired", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		dbfx.Exec(t, `UPDATE user_passkey_ceremony SET expires_at = now() - interval '1 second' WHERE id = $1`, ceremony.Ceremony)
+		return ceremony.Ceremony, passkey.get(t, ceremony.Options)
+	})
+	refuse("a ceremony that does not exist", func(ceremony passkeyCeremony) (string, json.RawMessage) {
+		return "not-a-ceremony", passkey.get(t, ceremony.Options)
+	})
+	// The ceremonies of the other flows belong to an account that already
+	// proved something; none of them is a way in.
+	refuse("a ceremony started for a second step", func(_ passkeyCeremony) (string, json.RawMessage) {
+		var secondStep passkeyCeremony
+		beginPasskeySignIn(t, startSignIn(t, email)).Want(http.StatusOK).JSON(&secondStep)
+		return secondStep.Ceremony, passkey.get(t, secondStep.Options)
+	})
+	refuse("a ceremony started for a settings change", func(_ passkeyCeremony) (string, json.RawMessage) {
+		proof := passkeyProof(t, userID, passkey)
+		return proof["ceremony"].(string), proof["credential"].(json.RawMessage)
+	})
+
+	// And a ceremony started from the sign-in page answers nothing else.
+	challenge := startSignIn(t, email)
+	direct := beginDirectSignIn(t)
+	wantTwoFactorError(t, completePasskeySignIn(t, challenge, direct.Ceremony, passkey.get(t, direct.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+	direct = beginDirectSignIn(t)
+	wantTwoFactorError(t, testutil.Call(t, testHandler.DisableTwoFactor, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/disable",
+		map[string]any{"method": twoFactorMethodPasskey, "ceremony": direct.Ceremony, "credential": passkey.get(t, direct.Options)})),
+		http.StatusBadRequest, passkeyFailedCode)
+	if status := twoFactorStatusOf(t, userID); !status.Enabled {
+		t.Fatal("two-step verification must still be on")
+	}
+
+	// Single use: a ceremony that was answered wrongly is gone, so the right
+	// answer to the same challenge comes too late.
+	spent := beginDirectSignIn(t)
+	wantTwoFactorError(t, completeDirectSignIn(t, spent.Ceremony, newSoftPasskey(t).get(t, spent.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+	wantTwoFactorError(t, completeDirectSignIn(t, spent.Ceremony, passkey.get(t, spent.Options)),
+		http.StatusBadRequest, passkeyFailedCode)
+
+	// A signature counter that goes backwards means the key may have been
+	// copied.
+	passkey.signCount = 7
+	signInWithPasskeyAlone(t, passkey).Want(http.StatusOK)
+	passkey.signCount = 3
+	wantTwoFactorError(t, signInWithPasskeyAlone(t, passkey), http.StatusBadRequest, passkeyFailedCode)
+	passkey.signCount = 8
+	signInWithPasskeyAlone(t, passkey).Want(http.StatusOK)
+
+	// An answer has to be there at all.
+	testutil.Call(t, testHandler.CompleteDirectPasskeySignIn, testutil.JSONRequest(http.MethodPost, "/auth/passkey/finish",
+		map[string]any{"ceremony": beginDirectSignIn(t).Ceremony})).Want(http.StatusBadRequest)
+}
+
+// A passkey stops signing in when it is removed, when two-step verification
+// is turned off, and when its account can no longer sign in at all.
+func TestPasskeyAloneFollowsTheAccount(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+
+	// Removed: the other passkey still works.
+	userID, email := newTwoFactorUser(t)
+	kept, _ := enrollPasskey(t, userID, email)
+	removed, added := addPasskey(t, userID, passkeyProof(t, userID, kept), "Spare")
+	signInWithPasskeyAlone(t, removed).Want(http.StatusOK)
+	testutil.Call(t, testHandler.RemovePasskey, testutil.WithURLParams(sessionRequest(userID, http.MethodPost,
+		"/api/me/two-factor/passkeys/"+added.Passkey.ID+"/remove", passkeyProof(t, userID, kept)), "id", added.Passkey.ID)).
+		Want(http.StatusOK)
+	wantTwoFactorError(t, signInWithPasskeyAlone(t, removed), http.StatusBadRequest, passkeyFailedCode)
+	signInWithPasskeyAlone(t, kept).Want(http.StatusOK)
+
+	// Turned off: the passkeys go with it, and the email code alone signs in.
+	testutil.Call(t, testHandler.DisableTwoFactor,
+		sessionRequest(userID, http.MethodPost, "/api/me/two-factor/disable", passkeyProof(t, userID, kept))).Want(http.StatusOK)
+	wantTwoFactorError(t, signInWithPasskeyAlone(t, kept), http.StatusBadRequest, passkeyFailedCode)
+	passEmailFirstFactor(t, email).Want(http.StatusOK)
+
+	// A deleted account answers like a passkey nobody has.
+	deletedID, deletedEmail := newTwoFactorUser(t)
+	orphan, _ := enrollPasskey(t, deletedID, deletedEmail)
+	dbfx.Exec(t, `UPDATE "user" SET deleted_at = now() WHERE id = $1`, deletedID)
+	wantTwoFactorError(t, signInWithPasskeyAlone(t, orphan), http.StatusBadRequest, passkeyFailedCode)
+
+	// An account the allowlist shuts out is told so, as at the email step.
+	blockedID, blockedEmail := newTwoFactorUser(t)
+	blocked, _ := enrollPasskey(t, blockedID, blockedEmail)
+	allowlist, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(allowlist)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	resp := signInWithPasskeyAlone(t, blocked).Want(http.StatusForbidden)
+	if body := resp.Map(); body["error"] != ErrEmailNotAllowed.Error() || body["token"] != nil || len(resp.Result().Cookies()) != 0 {
+		t.Fatalf("shut-out account = %v", body)
+	}
+	auth.SetAccessAllowlist(nil)
+	signInWithPasskeyAlone(t, blocked).Want(http.StatusOK)
+}
+
+// Signing in with a passkey alone is part of two-step verification: it is
+// off with the flag, and on a server that has no relying party.
+func TestPasskeyAloneWhenUnavailable(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	userID, email := newTwoFactorUser(t)
+	passkey, _ := enrollPasskey(t, userID, email)
+	ceremony := beginDirectSignIn(t)
+	answer := passkey.get(t, ceremony.Options)
+
+	configSaysAvailable := func() bool {
+		t.Helper()
+		return testutil.Decode[AppConfig](t, testHandler.GetConfig,
+			testutil.JSONRequest(http.MethodGet, "/api/config", nil), http.StatusOK).PasskeySignInAvailable
+	}
+	wantUnavailable := func(name string) {
+		t.Helper()
+		wantTwoFactorError(t, testutil.Call(t, testHandler.BeginDirectPasskeySignIn,
+			testutil.JSONRequest(http.MethodPost, "/auth/passkey/begin", nil)), http.StatusForbidden, passkeysNotAvailableCode)
+		wantTwoFactorError(t, completeDirectSignIn(t, ceremony.Ceremony, answer), http.StatusForbidden, passkeysNotAvailableCode)
+		if configSaysAvailable() {
+			t.Fatalf("%s: config must not offer passkey sign-in", name)
+		}
+	}
+
+	t.Run("flag off", func(t *testing.T) {
+		withFeatureFlag(t, testHandler, featureflags.TwoFactorAuth, false)
+		wantUnavailable("flag off")
+	})
+	t.Run("no relying party", func(t *testing.T) {
+		prev := testHandler.Passkeys
+		testHandler.Passkeys = nil
+		t.Cleanup(func() { testHandler.Passkeys = prev })
+		wantUnavailable("no relying party")
+	})
+
+	// Neither refusal spent the ceremony: back on, the answer still signs in.
+	if !configSaysAvailable() {
+		t.Fatal("config must offer passkey sign-in again")
+	}
+	completeDirectSignIn(t, ceremony.Ceremony, answer).Want(http.StatusOK)
 }

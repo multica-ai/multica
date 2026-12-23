@@ -206,9 +206,10 @@ DELETE FROM user_passkey
 WHERE user_id = $1;
 
 -- name: CreatePasskeyCeremony :one
+-- user_id is NULL for a direct_sign_in ceremony, and only for that one.
 INSERT INTO user_passkey_ceremony (user_id, purpose, login_token_hash, session, expires_at)
 VALUES (
-    sqlc.arg(user_id),
+    sqlc.narg(user_id),
     sqlc.arg(purpose),
     sqlc.narg(login_token_hash),
     sqlc.arg(session),
@@ -225,6 +226,16 @@ WHERE id = sqlc.arg(id)
   AND user_id = sqlc.arg(user_id)
   AND purpose = sqlc.arg(purpose)
   AND login_token_hash IS NOT DISTINCT FROM sqlc.narg(login_token_hash)
+  AND expires_at > now()
+RETURNING *;
+
+-- name: TakeDirectSignInPasskeyCeremony :one
+-- A ceremony started from the sign-in page belongs to no account, so it is
+-- found by its ID alone. Single use, like the others.
+DELETE FROM user_passkey_ceremony
+WHERE id = sqlc.arg(id)
+  AND user_id IS NULL
+  AND purpose = 'direct_sign_in'
   AND expires_at > now()
 RETURNING *;
 
@@ -247,6 +258,14 @@ WHERE user_id = sqlc.arg(user_id)
 -- name: DeleteExpiredPasskeyCeremonies :exec
 DELETE FROM user_passkey_ceremony
 WHERE expires_at < now() - interval '1 hour';
+
+-- name: DeleteExpiredDirectSignInPasskeyCeremonies :exec
+-- Run before starting a ceremony from the sign-in page. Anyone can start
+-- one, so they are dropped as soon as they expire; user_id IS NULL finds them
+-- through the user_id index.
+DELETE FROM user_passkey_ceremony
+WHERE user_id IS NULL
+  AND expires_at <= now();
 
 -- name: DeletePasskeyCeremoniesByUser :exec
 DELETE FROM user_passkey_ceremony

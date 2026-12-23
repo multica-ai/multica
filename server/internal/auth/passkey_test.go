@@ -88,6 +88,9 @@ func TestPasskeyRelyingPartyFollowsTheAppURL(t *testing.T) {
 			if got := rp.Config.AuthenticatorSelection.UserVerification; got != protocol.VerificationRequired {
 				t.Errorf("user verification = %q, want it required", got)
 			}
+			if got := rp.Config.AuthenticatorSelection.ResidentKey; got != protocol.ResidentKeyRequirementRequired {
+				t.Errorf("resident key = %q, want it required", got)
+			}
 			if !rp.Config.Timeouts.Login.Enforce || rp.Config.Timeouts.Login.Timeout != PasskeyCeremonyTTL ||
 				!rp.Config.Timeouts.Registration.Enforce || rp.Config.Timeouts.Registration.Timeout != PasskeyCeremonyTTL {
 				t.Errorf("timeouts = %+v, want both enforced at %s", rp.Config.Timeouts, PasskeyCeremonyTTL)

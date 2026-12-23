@@ -51,6 +51,9 @@ import (
 //  2. POST /auth/two-factor exchanges the challenge and a second factor for
 //     the session.
 //
+// Or with a passkey alone (POST /auth/passkey/begin, then /finish), which
+// takes no second step: see two_factor_passkey.go.
+//
 // The challenge is a random string whose digest is stored, not a signed
 // token: the auth middleware accepts any JWT signed with the session key that
 // carries a subject, so a signed "pending" token could be mistaken for a
@@ -1274,15 +1277,27 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		h.notifyRecoveryCodeUsed(r.Context(), user)
 	}
 
+	if !h.writeSession(w, r, user) {
+		return
+	}
+	slog.Info("user logged in with second factor", append(logger.RequestAttrs(r),
+		"user_id", uuidToString(user.ID), "first_factor", pending.FirstFactor, "second_factor", req.Method)...)
+}
+
+// writeSession answers a sign-in that has passed everything it needed with
+// the account's session: the token, the auth cookies and the signed-in user.
+// When the session cannot be issued it answers with the error instead and
+// returns false.
+func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
-			return
+			return false
 		}
-		slog.Warn("two-step sign-in failed", append(logger.RequestAttrs(r), "error", err)...)
+		slog.Warn("sign-in failed to issue a token", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to generate token")
-		return
+		return false
 	}
 	if err := auth.SetAuthCookies(w, tokenString); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
@@ -1292,12 +1307,10 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 			http.SetCookie(w, cookie)
 		}
 	}
-
-	slog.Info("user logged in with second factor", append(logger.RequestAttrs(r),
-		"user_id", uuidToString(user.ID), "first_factor", pending.FirstFactor, "second_factor", req.Method)...)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token: tokenString,
 		User:  h.userToResponse(user),
 	})
+	return true
 }

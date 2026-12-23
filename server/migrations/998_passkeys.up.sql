@@ -1,5 +1,5 @@
--- Passkeys as a second factor (MUL-11964), next to the authenticator codes
--- and recovery codes of 993.
+-- Passkeys (MUL-11964): a second factor next to the authenticator codes and
+-- recovery codes of 993, and a way to sign in on their own.
 --
 -- No foreign keys (repo rule): account deletion removes a user's rows in
 -- application code.
@@ -29,12 +29,16 @@ CREATE TABLE IF NOT EXISTS user_passkey (
 --
 -- purpose keeps a challenge to the flow it was issued for. A sign_in ceremony
 -- also names the pending sign-in it belongs to (auth_login_challenge.token_hash).
+-- A direct_sign_in ceremony is started from the sign-in page, before any
+-- account is known, and is the only kind without a user_id: the passkey that
+-- answers it names the account.
 CREATE TABLE IF NOT EXISTS user_passkey_ceremony (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id          UUID NOT NULL,
-    purpose          TEXT NOT NULL CHECK (purpose IN ('register', 'verify', 'sign_in')),
+    user_id          UUID,
+    purpose          TEXT NOT NULL CHECK (purpose IN ('register', 'verify', 'sign_in', 'direct_sign_in')),
     login_token_hash TEXT,
     session          JSONB NOT NULL,
     expires_at       TIMESTAMPTZ NOT NULL,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((user_id IS NULL) = (purpose = 'direct_sign_in'))
 );

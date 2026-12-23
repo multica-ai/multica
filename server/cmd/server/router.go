@@ -1831,6 +1831,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authVerifyRL).Post("/auth/two-factor", h.CompleteTwoFactorLogin)
 	// Starts the passkey ceremony that step can be answered with.
 	r.With(authVerifyRL).Post("/auth/two-factor/passkey", h.BeginPasskeySignIn)
+	// Signing in with a passkey alone: it carries both factors.
+	r.With(authVerifyRL).Post("/auth/passkey/begin", h.BeginDirectPasskeySignIn)
+	r.With(authVerifyRL).Post("/auth/passkey/finish", h.CompleteDirectPasskeySignIn)
 	// `multica login --remote` redeems its one-time code here (MUL-11130).
 	// Public because the CLI has no credential yet; redeeming also needs the
 	// PKCE verifier only that CLI holds.
