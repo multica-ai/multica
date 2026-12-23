@@ -4053,7 +4053,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		// body are cancelled in the same transaction, so any failure above
 		// rolls back with them still queued.
 		if err == nil && oldContent != req.Content {
-			cancelled, err = qtx.CancelAgentTasksByTriggerComment(r.Context(), existing.ID)
+			cancelled, err = qtx.CancelAgentTasksByTriggerComment(r.Context(), db.CancelAgentTasksByTriggerCommentParams{
+				IssueID:   existing.IssueID,
+				CommentID: existing.ID,
+			})
 			if err == nil {
 				err = service.SettleTerminalTaskState(r.Context(), qtx, cancelled...)
 			}
@@ -4542,7 +4545,10 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 			return out, err
 		}
 	}
-	out.CancelledTasks, err = qtx.CancelAgentTasksByTriggerComment(ctx, target.ID)
+	out.CancelledTasks, err = qtx.CancelAgentTasksByTriggerComment(ctx, db.CancelAgentTasksByTriggerCommentParams{
+		IssueID:   target.IssueID,
+		CommentID: target.ID,
+	})
 	if err != nil {
 		return out, err
 	}
