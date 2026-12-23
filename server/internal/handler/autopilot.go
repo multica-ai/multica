@@ -55,9 +55,10 @@ type AutopilotResponse struct {
 	AssigneeID         string  `json:"assignee_id"`
 	Status             string  `json:"status"`
 	PauseReason        *string `json:"pause_reason"`
-	ExecutionMode       string  `json:"execution_mode"`
-	TargetChatSessionID *string `json:"target_chat_session_id,omitempty"`
-	IssueTitleTemplate  *string `json:"issue_title_template"`
+	ExecutionMode       string          `json:"execution_mode"`
+	TargetChatSessionID *string         `json:"target_chat_session_id,omitempty"`
+	QuietHours          json.RawMessage `json:"quiet_hours"`
+	IssueTitleTemplate  *string         `json:"issue_title_template"`
 	CreatedByType      string  `json:"created_by_type"`
 	CreatedByID        string  `json:"created_by_id"`
 	LastRunAt          *string `json:"last_run_at"`
@@ -221,6 +222,7 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		PauseReason:        textToPtr(a.PauseReason),
 		ExecutionMode:       a.ExecutionMode,
 		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
+		QuietHours:          a.QuietHours,
 		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:      a.CreatedByType,
 		CreatedByID:        uuidToString(a.CreatedByID),
@@ -383,22 +385,24 @@ type CreateAutopilotRequest struct {
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
 	AssigneeID         string            `json:"assignee_id"`
-	ExecutionMode       string            `json:"execution_mode"`
-	TargetChatSessionID *string           `json:"target_chat_session_id,omitempty"`
-	IssueTitleTemplate  *string           `json:"issue_title_template"`
-	Subscribers        []SubscriberInput `json:"subscribers"`
+	ExecutionMode       string                     `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id,omitempty"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours,omitempty"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
+	Subscribers         []SubscriberInput          `json:"subscribers"`
 }
 
 type UpdateAutopilotRequest struct {
-	Title              *string `json:"title"`
-	Description        *string `json:"description"`
-	ProjectID          *string `json:"project_id"`
-	AssigneeType       *string `json:"assignee_type"`
-	AssigneeID         *string `json:"assignee_id"`
-	Status             *string `json:"status"`
-	ExecutionMode       *string `json:"execution_mode"`
-	TargetChatSessionID *string `json:"target_chat_session_id"`
-	IssueTitleTemplate  *string `json:"issue_title_template"`
+	Title               *string                    `json:"title"`
+	Description         *string                    `json:"description"`
+	ProjectID           *string                    `json:"project_id"`
+	AssigneeType        *string                    `json:"assignee_type"`
+	AssigneeID          *string                    `json:"assignee_id"`
+	Status              *string                    `json:"status"`
+	ExecutionMode       *string                    `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -967,6 +971,11 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.QuietHours != nil && !req.QuietHours.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+		return
+	}
+
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
 		WorkspaceID:         wsUUID,
 		Title:               req.Title,
@@ -980,6 +989,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
 		ProjectID:           projectID,
 		TargetChatSessionID: targetChatSessionID,
+		QuietHours:          req.QuietHours.JSON(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -1188,6 +1198,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		params.IssueTitleTemplate = ptrToText(req.IssueTitleTemplate)
+	}
+	if _, ok := rawFields["quiet_hours"]; ok {
+		if req.QuietHours != nil && !req.QuietHours.Valid() {
+			writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+			return
+		}
+		params.QuietHoursSet = true
+		params.QuietHours = req.QuietHours.JSON()
 	}
 	if _, ok := rawFields["project_id"]; ok {
 		projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, prev.WorkspaceID)

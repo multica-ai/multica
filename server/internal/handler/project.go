@@ -765,7 +765,11 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		project = bindingRes.Project
 	}
 	if req.CheckinQuietHours != nil || req.CheckinEnabled != nil || req.CheckinIntervalSeconds != nil {
-		project, err = qtx.UpdateProjectCheckinConfig(r.Context(), checkinConfig(project, req.CheckinEnabled, req.CheckinIntervalSeconds, req.CheckinQuietHours))
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := qtx.GetWorkspace(r.Context(), project.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		project, err = qtx.UpdateProjectCheckinConfig(r.Context(), checkinConfig(project, req.CheckinEnabled, req.CheckinIntervalSeconds, req.CheckinQuietHours, false, wsQuiet))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to configure project check-in")
 			return
@@ -1000,8 +1004,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	_, checkinEnabledSet := rawFields["checkin_enabled"]
 	_, checkinIntervalSet := rawFields["checkin_interval_seconds"]
 	_, quietSet := rawFields["checkin_quiet_hours"]
+	clearQuietHours := quietSet && req.CheckinQuietHours == nil
 	checkinSet := checkinEnabledSet || checkinIntervalSet || quietSet
-	if quietSet && (req.CheckinQuietHours == nil || !req.CheckinQuietHours.Valid()) {
+	if quietSet && req.CheckinQuietHours != nil && !req.CheckinQuietHours.Valid() {
 		writeError(w, http.StatusBadRequest, "invalid check-in quiet hours")
 		return
 	}
@@ -1207,7 +1212,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if checkinSet {
-			config := checkinConfig(updated, req.CheckinEnabled, req.CheckinIntervalSeconds, req.CheckinQuietHours)
+			var wsQuiet *service.CheckinQuietHours
+			if ws, wsErr := qtx.GetWorkspace(r.Context(), updated.WorkspaceID); wsErr == nil {
+				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+			}
+			config := checkinConfig(updated, req.CheckinEnabled, req.CheckinIntervalSeconds, req.CheckinQuietHours, clearQuietHours, wsQuiet)
 			if config.CheckinEnabled && (!updated.LeadAgentID.Valid || !updated.ChatSessionID.Valid) {
 				writeError(w, http.StatusBadRequest, "assign a Lead Agent before enabling proactive check-in")
 				return
@@ -1767,7 +1776,7 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkinConfig also schedules idle resumes. Omitted preferences survive older clients.
-func checkinConfig(p db.Project, enabled *bool, interval *int32, hours *service.CheckinQuietHours) db.UpdateProjectCheckinConfigParams {
+func checkinConfig(p db.Project, enabled *bool, interval *int32, hours *service.CheckinQuietHours, clearQuietHours bool, wsQuiet *service.CheckinQuietHours) db.UpdateProjectCheckinConfigParams {
 	now := time.Now().UTC()
 	cfg := db.UpdateProjectCheckinConfigParams{
 		ID:                     p.ID,
@@ -1775,6 +1784,7 @@ func checkinConfig(p db.Project, enabled *bool, interval *int32, hours *service.
 		CheckinEnabled:         p.CheckinEnabled,
 		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(p.CheckinIntervalSeconds),
 		CheckinQuietHours:      hours.JSON(),
+		CheckinQuietHoursClear: clearQuietHours,
 		CheckinLastActivityAt:  pgtype.Timestamptz{Time: now, Valid: true},
 	}
 	if enabled != nil {
@@ -1790,8 +1800,10 @@ func checkinConfig(p db.Project, enabled *bool, interval *int32, hours *service.
 		return cfg
 	}
 	candidate := now.Add(time.Duration(cfg.CheckinIntervalSeconds) * time.Second)
-	window := service.ProjectQuietHours(p.CheckinQuietHours)
-	if hours != nil {
+	window, _ := service.ResolveEffectiveQuietHours(p.CheckinQuietHours, wsQuiet)
+	if clearQuietHours {
+		window, _ = service.ResolveEffectiveQuietHours(nil, wsQuiet)
+	} else if hours != nil {
 		// Turning quiet hours on must not delay an already legitimate slot.
 		sameCadence := p.CheckinEnabled && cfg.CheckinIntervalSeconds == p.CheckinIntervalSeconds
 		if hours.Enabled && !window.Enabled && sameCadence && p.CheckinNextAt.Valid && p.CheckinNextAt.Time.After(now) {

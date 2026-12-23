@@ -212,7 +212,10 @@ FOR SHARE;
 UPDATE project SET
     checkin_enabled = $3,
     checkin_interval_seconds = $4,
-    checkin_quiet_hours = COALESCE(sqlc.narg('checkin_quiet_hours')::jsonb, checkin_quiet_hours),
+    checkin_quiet_hours = CASE
+      WHEN @checkin_quiet_hours_clear::boolean THEN NULL
+      ELSE COALESCE(sqlc.narg('checkin_quiet_hours')::jsonb, checkin_quiet_hours)
+    END,
     checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
     checkin_next_at = sqlc.narg('checkin_next_at'),
     checkin_last_activity_at = COALESCE(sqlc.narg('checkin_last_activity_at'), checkin_last_activity_at),

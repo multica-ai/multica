@@ -408,6 +408,31 @@ func autopilotHandler(
 			}}, nil
 		}
 
+		// Respect effective quiet hours (per-autopilot override or workspace default).
+		// Manual runs and webhook triggers are unaffected; scheduled runs falling
+		// inside quiet hours are skipped cleanly and next_run_at advances past the
+		// quiet window so the UI shows the true upcoming run.
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := queries.GetWorkspace(ctx, autopilot.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+		tz := DefaultAutopilotScheduleTimezone
+		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
+			tz = trigger.Timezone.String
+		}
+		if quiet, quietEnd := effQuiet.Boundary(in.PlanTime); quiet {
+			if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, quietEnd.Add(-time.Second), quietEnd.Add(-time.Second), effQuiet); ok {
+				_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
+					ID:        trigger.ID,
+					NextRunAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()},
+				})
+			}
+			return HandlerResult{RowsAffected: 0, Result: map[string]any{
+				"skipped_reason": "quiet_hours",
+			}}, nil
+		}
+
 		run, err := dispatcher.DispatchAutopilotForPlan(
 			ctx, autopilot, trigger.ID, "schedule", nil, in.PlanTime,
 		)
@@ -415,22 +440,7 @@ func autopilotHandler(
 			return HandlerResult{}, fmt.Errorf("dispatch for plan: %w", err)
 		}
 
-		// Advance the display-only next_run_at to the upcoming slot and
-		// bump last_fired_at in the same write, so the trigger UI stops
-		// showing a "next run" that has already fired (MUL-3749). The
-		// value stays on the app local clock — consistent with the trigger
-		// create/update display path — but is floored at the plan_time
-		// that just fired (see advancedNextRun), so a lagging app clock can
-		// never recompute the slot we just dispatched. Errors are not
-		// fatal: the canonical record is autopilot_run.created_at and the
-		// next dispatch refreshes the value regardless; on a cron/timezone
-		// parse failure we fall back to the last_fired_at-only bump so the
-		// fire is still recorded.
-		tz := DefaultAutopilotScheduleTimezone
-		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
-			tz = trigger.Timezone.String
-		}
-		if next, ok := advancedNextRun(trigger.CronExpression.String, tz, in.PlanTime, time.Now()); ok {
+		if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, in.PlanTime, time.Now(), effQuiet); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
 			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
@@ -469,6 +479,29 @@ func advancedNextRun(cronExpr, timezone string, planTime, now time.Time) (time.T
 	next, err := service.NextOccurrenceAfterUTC(cronExpr, timezone, anchor)
 	if err != nil {
 		return time.Time{}, false
+	}
+	return next, true
+}
+
+// advancedNextRunWithQuietHours computes the next cron occurrence after
+// max(now, planTime) that falls outside quietHours (bounded to 8 hops to
+// avoid unbounded loops on pathological schedules).
+func advancedNextRunWithQuietHours(cronExpr, timezone string, planTime, now time.Time, quietHours service.CheckinQuietHours) (time.Time, bool) {
+	next, ok := advancedNextRun(cronExpr, timezone, planTime, now)
+	if !ok || next.IsZero() || !quietHours.Enabled {
+		return next, ok
+	}
+	for range 8 {
+		quiet, end := quietHours.Boundary(next)
+		if !quiet {
+			return next, true
+		}
+		// Advance to the first cron occurrence at or after quiet window end.
+		candidate, err := service.NextOccurrenceAfterUTC(cronExpr, timezone, end.Add(-time.Nanosecond))
+		if err != nil || candidate.IsZero() {
+			return time.Time{}, false
+		}
+		next = candidate
 	}
 	return next, true
 }

@@ -60,13 +60,13 @@ FOR UPDATE;
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
-    target_chat_session_id,
+    target_chat_session_id, quiet_hours,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
     $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
-    sqlc.narg('target_chat_session_id'),
+    sqlc.narg('target_chat_session_id'), sqlc.narg('quiet_hours')::jsonb,
     $7, $8
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
@@ -86,6 +86,10 @@ UPDATE autopilot SET
     issue_title_template = sqlc.narg('issue_title_template'),
     project_id = sqlc.narg('project_id'),
     target_chat_session_id = sqlc.narg('target_chat_session_id'),
+    quiet_hours = CASE
+      WHEN @quiet_hours_set::boolean THEN sqlc.narg('quiet_hours')::jsonb
+      ELSE quiet_hours
+    END,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -705,9 +709,10 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
+JOIN workspace w ON w.id = a.workspace_id
 WHERE t.kind = 'schedule'
   AND t.enabled = TRUE
   AND a.status = 'active'

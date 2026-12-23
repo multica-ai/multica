@@ -21,6 +21,9 @@ type ChatWakeupResponse struct {
 	ID               string          `json:"id"`
 	ChatSessionID    string          `json:"chat_session_id"`
 	ChatSessionTitle string          `json:"chat_session_title,omitempty"`
+	ProjectID        *string         `json:"project_id,omitempty"`
+	ProjectTitle     string          `json:"project_title,omitempty"`
+	IsProjectMain    bool            `json:"is_project_main,omitempty"`
 	AgentID          string          `json:"agent_id"`
 	Title            string          `json:"title"`
 	Instruction      string          `json:"instruction"`
@@ -326,7 +329,22 @@ func (h *Handler) FinishChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ended, err := h.chatWakeups().Finish(r.Context(), task, id)
+	var body struct {
+		Silent bool   `json:"silent"`
+		Note   string `json:"note"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	var (
+		ended db.ChatWakeup
+		err   error
+	)
+	if body.Silent {
+		ended, err = h.chatWakeups().FinishSilent(r.Context(), task, id, body.Note)
+	} else {
+		ended, err = h.chatWakeups().Finish(r.Context(), task, id)
+	}
 	if err != nil {
 		chatWakeupError(w, err)
 		return
@@ -496,6 +514,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		item.ChatSessionTitle = row.ChatSessionTitle
+		item.ProjectID = uuidToPtr(row.SessionProjectID)
+		item.ProjectTitle = row.ProjectTitle
+		item.IsProjectMain = row.SessionIsProjectMain
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)

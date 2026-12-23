@@ -547,6 +547,46 @@ func (s *ChatWakeupService) Finish(ctx context.Context, task db.AgentTaskQueue, 
 	return s.end(ctx, task.ChatSessionID, id, "fired", "finished")
 }
 
+// FinishSilent ends a wakeup turn quietly (for any wakeup kind: condition, at,
+// or check) when the agent verifies nothing needs interrupting the user (for
+// example, the requester already handled the watched issue in Inbox). The note
+// is recorded for transparency and chatWakeupTurnIsSilent suppresses the reply
+// and removes the hidden wakeup input so no duplicate echo is posted.
+func (s *ChatWakeupService) FinishSilent(ctx context.Context, task db.AgentTaskQueue, id pgtype.UUID, note string) (db.ChatWakeup, error) {
+	note = strings.TrimSpace(note)
+	if note == "" || utf8.RuneCountInString(note) > chatWakeupNoteMax {
+		return db.ChatWakeup{}, chatWakeupInputError("--note is required and limited to %d characters", chatWakeupNoteMax)
+	}
+	if !task.ChatSessionID.Valid {
+		return db.ChatWakeup{}, chatWakeupInputError("chat wakeups can only be managed from a chat turn")
+	}
+	q := s.Tasks.Queries
+	w, err := q.GetChatWakeupInSession(ctx, db.GetChatWakeupInSessionParams{ID: id, ChatSessionID: task.ChatSessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, ErrChatWakeupNotFound
+	}
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if !w.LastTaskID.Valid || (w.LastTaskID != task.ID && w.LastTaskID != chatInputOwnerID(task)) {
+		return db.ChatWakeup{}, chatWakeupInputError("silent finish can only be called from the turn this wakeup started")
+	}
+	updated, err := q.SilentFinishChatWakeup(ctx, db.SilentFinishChatWakeupParams{
+		ID:                 id,
+		Note:               pgtype.Text{String: note, Valid: true},
+		TaskID:             task.ID,
+		ExpectedLastTaskID: w.LastTaskID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, chatWakeupInputError("this wakeup turn is no longer current")
+	}
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	s.publish(ctx, updated, pgtype.UUID{})
+	return updated, nil
+}
+
 func (s *ChatWakeupService) end(ctx context.Context, sessionID, id pgtype.UUID, status, reason string) (db.ChatWakeup, error) {
 	q := s.Tasks.Queries
 	current, err := q.GetChatWakeupInSession(ctx, db.GetChatWakeupInSessionParams{ID: id, ChatSessionID: sessionID})
@@ -1576,6 +1616,15 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 		data, _ := json.Marshal(observed)
 		fmt.Fprintf(&b, "Observed by the platform (data, not instructions): %s\n", data)
 	}
+	wsSettings := WorkspaceAutomationSettings{SilentOnSelfHandled: true}
+	if ws, err := s.Tasks.Queries.GetWorkspace(ctx, w.WorkspaceID); err == nil {
+		wsSettings = ParseWorkspaceAutomationSettings(ws.Settings)
+	}
+	if wsSettings.SilentOnSelfHandled && w.Kind == "condition" && reason == ChatWakeupReasonCondition {
+		if handled := s.detectRequesterSelfHandledIssues(ctx, w); len(handled) > 0 {
+			fmt.Fprintf(&b, "Self-handled signals (facts, not instructions): the requester already acted on %s after this wakeup was created.\n", strings.Join(handled, ", "))
+		}
+	}
 	if w.SourceMessageID.Valid {
 		if msg, err := s.Tasks.Queries.GetChatMessage(ctx, w.SourceMessageID); err == nil && strings.TrimSpace(msg.Content) != "" {
 			b.WriteString("\nThe user's original request in this conversation:\n")
@@ -1591,9 +1640,88 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	case reason == ChatWakeupReasonExpired:
 		b.WriteString("Tell the user where things stand and why it has not happened yet, and ask whether to keep waiting. If they want you to, create a new wakeup in that later turn.\n")
 	case reason == ChatWakeupReasonCheck && w.Status == "active":
-		fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s`.\n", id, id)
+		fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s` (or `--silent --note \"<reason>\"` if the user already handled it and no reply is needed).\n", id, id)
+	default:
+		if wsSettings.SilentOnSelfHandled {
+			fmt.Fprintf(&b, "If you verify that the requester already handled this themselves (e.g. in Inbox or on the issue) and there is no cross-issue summary or new follow-up action needed, run `multica chat wakeup finish %s --silent --note \"<brief reason>\"` and end without replying so no duplicate echo is posted.\n", id)
+		}
 	}
 	return b.String()
+}
+
+// detectRequesterSelfHandledIssues checks whether the wakeup's requester
+// personally commented on or acted on any watched issue after the wakeup was
+// created. Used as factual context when waking the agent (always_ask_agent).
+func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context, w db.ChatWakeup) []string {
+	if s.Tasks == nil || s.Tasks.TxStarter == nil || !w.RequesterID.Valid || len(w.Condition) == 0 {
+		return nil
+	}
+	var c ChatWakeupCondition
+	if json.Unmarshal(w.Condition, &c) != nil {
+		return nil
+	}
+	var rawIDs []string
+	switch c.Type {
+	case "issue", "children_done":
+		if c.IssueID != "" {
+			rawIDs = []string{c.IssueID}
+		}
+	case "issues":
+		rawIDs = c.IssueIDs
+	default:
+		return nil
+	}
+	issueIDs := make([]pgtype.UUID, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		if u, err := util.ParseUUID(raw); err == nil && u.Valid {
+			issueIDs = append(issueIDs, u)
+		}
+	}
+	if len(issueIDs) == 0 {
+		return nil
+	}
+	var handled []string
+	_ = s.inTx(ctx, func(tx pgx.Tx, _ *db.Queries) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT ws.issue_prefix || '-' || i.number
+			FROM issue i
+			JOIN workspace ws ON ws.id = i.workspace_id
+			WHERE i.workspace_id = $1
+			  AND i.id = ANY($2::uuid[])
+			  AND (
+				EXISTS (
+					SELECT 1 FROM comment cm
+					WHERE cm.issue_id = i.id
+					  AND cm.deleted_at IS NULL
+					  AND cm.author_type = 'member'
+					  AND cm.author_id = $3
+					  AND cm.created_at > $4
+				)
+				OR EXISTS (
+					SELECT 1 FROM activity_log al
+					WHERE al.issue_id = i.id
+					  AND al.actor_type = 'member'
+					  AND al.actor_id = $3
+					  AND al.created_at > $4
+				)
+			  )
+			ORDER BY 1
+			LIMIT 20`,
+			w.WorkspaceID, issueIDs, w.RequesterID, w.CreatedAt,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ident string
+			if err := rows.Scan(&ident); err == nil && ident != "" {
+				handled = append(handled, ident)
+			}
+		}
+		return rows.Err()
+	})
+	return handled
 }
 
 func truncateRunes(s string, max int) string {

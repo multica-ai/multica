@@ -108,15 +108,16 @@ func (s *ProjectCheckinService) Tick(ctx context.Context) error {
 }
 
 type projectCheckinChangeSummary struct {
-	Manual         bool
-	ChangedIssues  []string
-	NewComments    int64
-	ResourcesMoved bool
-	OverviewMoved  bool
-	StalledIssues  []string
-	HasAnyChange   bool
-	OverviewHash   string
-	ResourcesHash  string
+	Manual             bool
+	ChangedIssues      []string
+	NewComments        int64
+	ResourcesMoved     bool
+	OverviewMoved      bool
+	StalledIssues      []string
+	InboxNeedsMeIssues []string
+	HasAnyChange       bool
+	OverviewHash       string
+	ResourcesHash      string
 }
 
 // A check-in is a single chat turn, including any runtime retries. Only the
@@ -146,11 +147,12 @@ type checkinSnapshot struct {
 	ResourcesHash  string    `json:"resources_hash"`
 }
 
-func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, now time.Time) (ProjectCheckinStatus, checkinSnapshot, error) {
+func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, wsQuiet *CheckinQuietHours, now time.Time) (ProjectCheckinStatus, checkinSnapshot, error) {
 	state := ProjectCheckinStatus{Status: "idle"}
 	if p.CheckinEnabled && p.CheckinNextAt.Valid {
 		state.NextAt = &p.CheckinNextAt.Time
-		if quiet, boundary := ProjectQuietHours(p.CheckinQuietHours).Boundary(now); !boundary.IsZero() {
+		effHours, _ := ResolveEffectiveQuietHours(p.CheckinQuietHours, wsQuiet)
+		if quiet, boundary := effHours.Boundary(now); !boundary.IsZero() {
 			state.Quiet = quiet
 			state.QuietBoundary = &boundary
 			if quiet && !state.NextAt.After(now) {
@@ -270,7 +272,13 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if !manual {
 			result.CheckinNextAt = pgtype.Timestamptz{Time: now.Add(interval), Valid: true}
 		}
-		hours := ProjectQuietHours(proj.CheckinQuietHours)
+		var wsSettings WorkspaceAutomationSettings
+		if ws, wsErr := qtx.GetWorkspace(ctx, proj.WorkspaceID); wsErr == nil {
+			wsSettings = ParseWorkspaceAutomationSettings(ws.Settings)
+		} else {
+			wsSettings = ParseWorkspaceAutomationSettings(nil)
+		}
+		hours, _ := ResolveEffectiveQuietHours(proj.CheckinQuietHours, wsSettings.QuietHours)
 		record := func(outcome, note string) error {
 			if !manual && result.CheckinNextAt.Valid {
 				result.CheckinNextAt.Time = hours.Next(result.CheckinNextAt.Time)
@@ -360,7 +368,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			}
 		}
 
-		state, snapshot, err := latestProjectCheckin(ctx, qtx, proj, now)
+		state, snapshot, err := latestProjectCheckin(ctx, qtx, proj, wsSettings.QuietHours, now)
 		if err != nil {
 			return err
 		}
@@ -452,6 +460,9 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		changes.Manual = manual
+		if !manual && wsSettings.CheckinDedupeInbox && session.CreatorID.Valid {
+			changes.InboxNeedsMeIssues = s.listActiveInboxIssuesForProject(ctx, tx, proj.WorkspaceID, proj.ID, session.CreatorID)
+		}
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
 			ProjectCheckin: true, ProjectID: util.UUIDToString(proj.ID), Manual: manual, ScannedAt: now,
@@ -698,6 +709,9 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 			fmt.Fprintf(&b, "  - %s\n", line)
 		}
 	}
+	if len(changes.InboxNeedsMeIssues) > 0 {
+		fmt.Fprintf(&b, "- Issues already active in the user's Inbox (Needs me): %s\n", strings.Join(changes.InboxNeedsMeIssues, ", "))
+	}
 	b.WriteString("\nInstructions & guardrails:\n")
 	if changes.Manual {
 		fmt.Fprintf(&b, "1. Use `multica issue list --project %s` and `multica issue get` to check current blockers, pending reviews and decisions, and stalled work (in progress without activity for over two hours). Include unchanged issues. Send at most one brief.\n", projectID)
@@ -705,6 +719,9 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 		fmt.Fprintf(&b, "1. Inspect only the changed issues/comments above (using `multica issue get` / `multica issue list --project %s`).\n", projectID)
 	}
 	b.WriteString("2. Only reply to the user if something genuinely needs their attention, decision, or review (e.g., review-ready deliverables not yet summarized, blockers, stalled work, or important new team feedback). Include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links and concrete proposed next steps.\n")
+	if len(changes.InboxNeedsMeIssues) > 0 {
+		b.WriteString("   Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
+	}
 	b.WriteString("3. Do not create issues or edit the Project Overview during a check-in. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
 	fmt.Fprintf(&b, "4. If nothing warrants interrupting the user, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
 	return b.String()
@@ -775,6 +792,40 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 		})
 	}
 	return updated, nil
+}
+
+func (s *ProjectCheckinService) listActiveInboxIssuesForProject(
+	ctx context.Context,
+	tx pgx.Tx,
+	workspaceID, projectID, userID pgtype.UUID,
+) []string {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT ws.issue_prefix || '-' || i.number
+		FROM inbox_item ii
+		JOIN issue i ON i.id = ii.issue_id
+		JOIN workspace ws ON ws.id = i.workspace_id
+		WHERE ii.workspace_id = $1
+		  AND ii.recipient_type = 'member'
+		  AND ii.recipient_id = $2
+		  AND ii.archived = FALSE
+		  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= now())
+		  AND i.project_id = $3
+		ORDER BY 1
+		LIMIT 15`,
+		workspaceID, userID, projectID,
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ident string
+		if err := rows.Scan(&ident); err == nil && ident != "" {
+			out = append(out, ident)
+		}
+	}
+	return out
 }
 
 func (s *ProjectCheckinService) inTx(ctx context.Context, fn func(pgx.Tx, *db.Queries) error) error {
