@@ -654,7 +654,7 @@
       "deferred": "adiada para {{time}} pelo silêncio",
       "deferred_override": "adiada para {{time}} pelo silêncio próprio",
       "checkin_started": "Verificação iniciada",
-      "checkin_lead_unavailable": "Você não pode usar o agente responsável por este projeto",
+      "checkin_owner_only": "Só quem criou o chat do projeto pode gerenciar a verificação",
       "checkin_needs_lead": "Defina primeiro um agente responsável pelo projeto",
       "read_only": "Você não pode editar esta rotina",
       "load_error": "Não foi possível carregar as rotinas",

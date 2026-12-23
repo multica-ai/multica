@@ -239,16 +239,17 @@ RETURNING *;
 -- name: ListDueProjectCheckinIDs :many
 SELECT id FROM project
 WHERE checkin_enabled = TRUE
+  AND channel_checkin_user_id IS NULL
   AND archived_at IS NULL
   AND lead_agent_id IS NOT NULL
-  AND (chat_session_id IS NOT NULL OR channel_checkin_user_id IS NOT NULL)
+  AND chat_session_id IS NOT NULL
   AND checkin_next_at IS NOT NULL
   AND checkin_next_at <= now()
   -- Leave a due slot intact while a check-in is in flight. Don't let a
   -- batch of long-running reviews starve other projects in the meantime.
   AND NOT EXISTS (
     SELECT 1 FROM agent_task_queue t
-    WHERE (t.chat_session_id = project.chat_session_id OR project.channel_checkin_user_id IS NOT NULL)
+    WHERE t.chat_session_id = project.chat_session_id
       AND (t.id = project.checkin_last_task_id OR t.chat_input_task_id = project.checkin_last_task_id)
       AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   )
@@ -300,15 +301,7 @@ SELECT m.content, m.created_at
 FROM chat_message m
 JOIN agent_task_queue t ON t.id = m.task_id
 JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
-JOIN chat_session cs ON cs.id = m.chat_session_id
-JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
-WHERE p.id = @project_id AND m.role = 'assistant'
-  AND ((p.channel_checkin_user_id IS NULL AND cs.id = p.chat_session_id)
-       OR (p.channel_checkin_user_id IS NOT NULL AND cs.is_project_channel AND EXISTS (
-           SELECT 1 FROM project_channel_post post
-           WHERE post.workspace_id = p.workspace_id AND post.project_id = p.id
-             AND post.session_id = cs.id AND post.proactive AND post.id = post.root_id
-       )))
+WHERE m.chat_session_id = $1 AND m.role = 'assistant'
   AND t.status = 'completed'
   AND root.context @> '{"project_checkin":true}'::jsonb
 ORDER BY m.created_at DESC, m.id DESC
@@ -331,21 +324,15 @@ RETURNING *;
 -- name: RecordProjectCheckinSilent :one
 UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
-    -- An in-flight private turn can still finish silently after promotion.
-    -- Never publish its note in the new destination.
-    checkin_last_note = CASE WHEN channel_checkin_user_id IS NULL OR @is_channel::boolean
-                             THEN sqlc.narg(checkin_last_note)::text END,
-    checkin_last_silent_task_id = @checkin_last_silent_task_id
-WHERE id = @id AND workspace_id = @workspace_id
-  AND archived_at IS NULL AND checkin_last_task_id = @original_task_id
+    checkin_last_note = $3,
+    checkin_last_silent_task_id = $4
+WHERE id = $1 AND workspace_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
--- name: TouchProjectCheckinActivity :one
+-- name: TouchProjectCheckinActivityByChatSession :one
 UPDATE project SET
     checkin_last_activity_at = now()
-WHERE workspace_id = @workspace_id AND id = @project_id AND archived_at IS NULL
-  AND ((channel_checkin_user_id IS NULL AND chat_session_id = sqlc.narg(session_id)::uuid)
-    OR (channel_checkin_user_id IS NOT NULL AND sqlc.narg(session_id)::uuid IS NULL))
+WHERE workspace_id = $1 AND chat_session_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
 -- name: ShouldSilenceProjectCheckin :one
@@ -353,37 +340,8 @@ RETURNING *;
 -- A user message (including an old steer) always takes precedence.
 SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM project p
-    WHERE p.checkin_last_silent_task_id = @task_id AND (p.chat_session_id = @chat_session_id OR EXISTS (SELECT 1 FROM chat_session cs WHERE cs.id = @chat_session_id AND cs.is_project_channel AND cs.project_id=p.id))
+    WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
 )) AND NOT EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'
 ))::boolean AS is_silent;
-
--- name: SetChannelCheckinUser :one
-UPDATE project SET channel_checkin_user_id = @requester,
-    checkin_last_note = CASE WHEN channel_checkin_user_id IS NOT NULL THEN checkin_last_note END
-WHERE id = @project_id AND workspace_id = @workspace_id
-RETURNING *;
-
--- name: ReserveProjectAnnouncement :one
--- Never copy the private dispatch instruction into the public post.
-INSERT INTO project_channel_post (id,workspace_id,project_id,session_id,lead_id,author_id,request_id,root_id,body,proactive)
-SELECT @input_id, @workspace_id, @project_id, @session_id, @lead_id, @requester, @input_id,
-       COALESCE(src.root_id, @input_id), '', true
-FROM (SELECT 1) AS seed
-LEFT JOIN project_channel_post src ON src.id = sqlc.narg(source_id)::uuid
- AND src.workspace_id = @workspace_id AND src.project_id = @project_id AND src.session_id = @session_id
-WHERE sqlc.narg(source_id)::uuid IS NULL OR src.id IS NOT NULL
-RETURNING id;
-
--- name: ListActiveProjectCheckinSessions :many
--- Archive only active public check-ins. A project can have multiple
--- execution sessions, including one started before a lead change.
-SELECT DISTINCT cs.id
-FROM chat_session cs
-JOIN agent_task_queue t ON t.chat_session_id = cs.id
-JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
-WHERE cs.workspace_id = @workspace_id AND cs.project_id = @project_id AND cs.is_project_channel
-  AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-  AND root.context @> '{"project_checkin":true}'::jsonb
-ORDER BY cs.id;

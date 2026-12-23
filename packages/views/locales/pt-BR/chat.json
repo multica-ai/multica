@@ -431,6 +431,13 @@
     "queue_label": "Retomada: {{title}}",
     "queue_fallback": "Retomada"
   },
+  "quote": {
+    "reply": "Citar e responder",
+    "clear": "Remover citação",
+    "you": "Você",
+    "unavailable": "Mensagem original indisponível",
+    "send_failed_toast": "A mensagem citada não está mais disponível. Remova a citação para enviar."
+  },
   "minimap": {
     "aria_label": "Resumo da conversa",
     "heading": "Conversa · {{count}} turnos",

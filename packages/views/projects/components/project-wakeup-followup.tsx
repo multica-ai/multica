@@ -48,30 +48,20 @@ function useTiming(wakeup: ChatWakeup) {
   return { reminder, next, deadline, interval, due: chat(($) => $.wakeup.due, { time: deadline }) };
 }
 
-/** Only the main channel names who asked, and only they may change a follow-up there. */
-function useRequester(wakeup: ChatWakeup, me: string | undefined) {
-  const { t } = useT("projects");
-  if (!wakeup.requester_id) return { mine: true, label: "" };
-  const mine = wakeup.requester_id === me;
-  const name = wakeup.requester_name;
-  return { mine, label: mine ? t(($) => $.wakeup.by_you) : name ? t(($) => $.wakeup.by, { name }) : "" };
-}
-
-function FollowupRow({ wakeup, me, onSelect }: { wakeup: ChatWakeup; me?: string; onSelect: () => void }) {
+function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect: () => void }) {
   const { t } = useT("projects");
   const { t: chat } = useT("chat");
   const locale = useLocale();
   const { reminder, next, interval, due } = useTiming(wakeup);
-  const requester = useRequester(wakeup, me);
   const condition = wakeup.kind === "condition";
   const Icon = condition ? ListChecks : Clock;
   const report = wakeupReportState(wakeup);
   const waiting = wakeup.progress?.items.filter((item) => !item.satisfied);
-  const hint = requester.label || (waiting?.length
+  const hint = waiting?.length
     ? chat(($) => $.wakeup.waiting, {
         name: new Intl.ListFormat(locale).format(waiting.map((item) => item.title || item.identifier)),
       })
-    : interval);
+    : interval;
   const state = report ? chat(($) => $.wakeup.report[report]) : reminder ? chat(($) => $.wakeup.kind.at) : due;
   const body = (
     <>
@@ -88,7 +78,7 @@ function FollowupRow({ wakeup, me, onSelect }: { wakeup: ChatWakeup; me?: string
           )}
         </span>
         <span className="flex min-w-0 gap-1 text-caption text-muted-foreground tabular-nums">
-          {(!report || requester.label) && hint && (
+          {!report && hint && (
             <><span className="truncate">{hint}</span><span aria-hidden>·</span></>
           )}
           <span className={cn("shrink-0", report === "failed" && "text-destructive")}>{state}</span>
@@ -101,7 +91,7 @@ function FollowupRow({ wakeup, me, onSelect }: { wakeup: ChatWakeup; me?: string
     return (
       <div className="flex items-center gap-2 border border-transparent px-2 py-1.5">
         {body}
-        {report === "failed" && requester.mine && (
+        {report === "failed" && (
           <RetryButton
             wakeup={wakeup}
             sessionId={wakeup.chat_session_id}
@@ -127,12 +117,11 @@ function FollowupRow({ wakeup, me, onSelect }: { wakeup: ChatWakeup; me?: string
 
 interface FollowupListProps {
   wakeups: ChatWakeup[];
-  me?: string;
   onSelect: (id: string) => void;
 }
 
 /** The first screen shows at most four rows, so it never scrolls. */
-export function FollowupSection({ wakeups, me, onSelect }: FollowupListProps) {
+export function FollowupSection({ wakeups, onSelect }: FollowupListProps) {
   const { t } = useT("projects");
   const { t: autopilots } = useT("autopilots");
   if (!wakeups.length) return null;
@@ -143,7 +132,7 @@ export function FollowupSection({ wakeups, me, onSelect }: FollowupListProps) {
         {autopilots(($) => $.automation.tabs.followups)}
         <span className="tabular-nums">{wakeups.length}</span>
       </h3>
-      {shown.map((w) => <FollowupRow key={w.id} wakeup={w} me={me} onSelect={() => onSelect(w.id)} />)}
+      {shown.map((w) => <FollowupRow key={w.id} wakeup={w} onSelect={() => onSelect(w.id)} />)}
       {shown.length < wakeups.length && (
         <Button
           data-panel-page={ALL_PAGE}
@@ -160,12 +149,12 @@ export function FollowupSection({ wakeups, me, onSelect }: FollowupListProps) {
   );
 }
 
-export function FollowupListPage({ wakeups, me, onSelect, onBack }: FollowupListProps & { onBack: () => void }) {
+export function FollowupListPage({ wakeups, onSelect, onBack }: FollowupListProps & { onBack: () => void }) {
   const { t: autopilots } = useT("autopilots");
   return (
     <PanelPage title={autopilots(($) => $.automation.tabs.followups)} aside={wakeups.length} onBack={onBack}>
       <div className="max-h-[22rem] overflow-y-auto p-1.5">
-        {wakeups.map((w) => <FollowupRow key={w.id} wakeup={w} me={me} onSelect={() => onSelect(w.id)} />)}
+        {wakeups.map((w) => <FollowupRow key={w.id} wakeup={w} onSelect={() => onSelect(w.id)} />)}
       </div>
     </PanelPage>
   );
@@ -179,7 +168,7 @@ function Schedule({ wakeup }: { wakeup: ChatWakeup }) {
     {
       icon: Clock,
       label: reminder ? chat(($) => $.wakeup.timing_reminder) : t(($) => $.wakeup.next_check),
-      value: wakeup.kind === "condition" ? null : next,
+      value: next,
     },
     { icon: RefreshCw, label: t(($) => $.wakeup.interval), value: interval },
     { icon: CalendarClock, label: t(($) => $.wakeup.deadline), value: reminder ? null : deadline },
@@ -196,9 +185,8 @@ function Schedule({ wakeup }: { wakeup: ChatWakeup }) {
   );
 }
 
-export function FollowupDetail({ wakeup, me, onBack }: {
+export function FollowupDetail({ wakeup, onBack }: {
   wakeup: ChatWakeup;
-  me?: string;
   onBack: () => void;
 }) {
   const { t } = useT("projects");
@@ -209,13 +197,11 @@ export function FollowupDetail({ wakeup, me, onBack }: {
   const [editing, setEditing] = useState(false);
   const condition = wakeup.kind === "condition";
   const { due } = useTiming(wakeup);
-  const requester = useRequester(wakeup, me);
   const sessionId = wakeup.chat_session_id;
   const items = wakeup.progress?.items;
   return (
     <PanelPage
       title={condition ? t(($) => $.wakeup.conditional) : t(($) => $.wakeup.timed)}
-      aside={requester.label}
       onBack={onBack}
     >
       <section className="p-3">
@@ -236,8 +222,8 @@ export function FollowupDetail({ wakeup, me, onBack }: {
         {items && items.length > 0 && (
           <WakeupIssueList items={[...items].sort((a, b) => Number(a.satisfied) - Number(b.satisfied))} />
         )}
-        {(!condition || !requester.mine) && <Schedule wakeup={wakeup} />}
-        {!requester.mine ? null : editing ? (
+        {!condition && <Schedule wakeup={wakeup} />}
+        {editing ? (
           <WakeupTimingEditor wakeup={wakeup} sessionId={sessionId} onClose={() => setEditing(false)} />
         ) : (
           <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-3">

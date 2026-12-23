@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Hash, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, Workflow, X as XIcon, User, UserMinus } from "@multica/ui/icons";
+import { CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Lock, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, Workflow, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -209,7 +209,9 @@ export function CreateProjectModal({
     if (draft.leadAgentId) {
       return draft.leadAgentId;
     }
-    return null;
+    return workbenchEnabled && workbenchAgents.length === 1
+      ? workbenchAgents[0]!.agent.id
+      : null;
   });
   const updateLeadAgentId = (next: string | null) => {
     setLeadAgentId(next);
@@ -417,6 +419,15 @@ export function CreateProjectModal({
     [workbenchAgents, leadAgentId],
   );
 
+  // Only auto-select when there is a single candidate; with multiple agents,
+  // let the user pick intentionally instead of silently picking the first one.
+  useEffect(() => {
+    if (!workbenchEnabled) return;
+    if (workbenchAgents.length === 1 && !selectedLeadOption) {
+      setLeadAgentId(workbenchAgents[0]!.agent.id);
+    }
+  }, [workbenchEnabled, workbenchAgents, selectedLeadOption]);
+
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
 
@@ -432,7 +443,7 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
-    if (workbenchEnabled && leadAgentPopoverOpen) return;
+    if (workbenchEnabled && (!selectedLeadOption || leadAgentPopoverOpen)) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -480,15 +491,15 @@ export function CreateProjectModal({
         start_date: startDate || undefined,
         due_date: dueDate || undefined,
         ...(workflowId ? { workflow_id: workflowId } : {}),
-        ...(workbenchEnabled && selectedLeadOption
-          ? { lead_agent_id: selectedLeadOption.agent.id, trigger_lead_kickoff: true }
+        ...(workbenchEnabled && leadAgentId
+          ? { lead_agent_id: leadAgentId, trigger_lead_kickoff: true }
           : {}),
         // Server attaches these in the same transaction as the project.
         resources,
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
-      if (workbenchEnabled && selectedLeadOption) recordRecentLeadAgentId(wsId, selectedLeadOption.agent.id);
+      if (workbenchEnabled && leadAgentId) recordRecentLeadAgentId(wsId, leadAgentId);
       clearDraft();
       onClose();
       toast.success(t(($) => $.create_project.toast_created));
@@ -983,7 +994,7 @@ export function CreateProjectModal({
               </div>
             </div>
 
-            {/* Optional Lead Agent Row — inline dropdown popover, no secondary page */}
+            {/* Required Lead Agent Row — inline dropdown popover, no secondary page */}
             <div className="space-y-2" data-testid="create-project-lead-agent-section">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
@@ -991,12 +1002,12 @@ export function CreateProjectModal({
                     {t(($) => $.create_project.lead_agent_label)}
                   </span>
                   <span className="text-caption text-faint-foreground">
-                    {t(($) => $.create_project.lead_agent_optional)}
+                    {t(($) => $.create_project.lead_agent_required)}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 text-micro text-faint-foreground">
-                  <Hash className="size-3" aria-hidden="true" />
-                  <span>{tProjects(($) => $.channel.main)} · {visibility === "private" ? tProjects(($) => $.channel.project) : tProjects(($) => $.channel.workspace)}</span>
+                  <Lock className="size-3" aria-hidden="true" />
+                  <span>{t(($) => $.create_project.lead_chat_private_note)}</span>
                 </span>
               </div>
 
@@ -1104,12 +1115,6 @@ export function CreateProjectModal({
                       data-testid="create-project-lead-agent-popover"
                       className="w-(--anchor-width) max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0"
                     >
-                      <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={() => {
-                        updateLeadAgentId(null);
-                        setLeadAgentPopoverOpen(false);
-                      }}>
-                        {t(($) => $.create_project.choose_lead_agent_placeholder)}
-                      </Button>
                       <LeadAgentSelectorList
                         wsId={wsId}
                         options={workbenchAgents}
@@ -1276,6 +1281,7 @@ export function CreateProjectModal({
                   onClick={handleSubmit}
                   disabled={
                     !hasTitle ||
+                    !selectedLeadOption ||
                     submitting ||
                     (sourceMode === "repos" && hasRejectedRepoRef)
                   }

@@ -162,6 +162,7 @@
   "revision": {
     "conflict": "任务或评论已发生变化。已刷新到最新版本，请比较后重新保存。",
     "compare_title": "标题存在并发修改，请比较两个版本。",
+    "compare_description": "描述存在并发修改，请比较两个版本。",
     "compare_comment": "评论存在并发修改，请比较两个版本。",
     "server_version": "服务端最新版本",
     "local_version": "你的本地版本",
@@ -584,7 +585,6 @@
     "prop_due_date": "截止日期",
     "prop_project": "项目",
     "prop_labels": "标签",
-    "add_property_action": "添加属性",
     "activity_section": "动态",
     "subscribe": "订阅",
     "unsubscribe": "取消订阅",
@@ -641,25 +641,21 @@
     "pull_requests_empty_title": "暂无关联 PR。",
     "guest_readonly_note": "访客可以查看和评论，不能修改任务属性。",
     "open_issue_page": "在任务页打开",
-    "add_row": {
-      "wakeups": "添加唤醒",
-      "pull_requests": "添加 Pull Request",
-      "environments": "添加环境",
-      "relations": "添加关系",
-      "pair": "添加{{first}}或{{second}}",
-      "many": "添加...",
-      "noun": {
-        "wakeups": "唤醒",
-        "pull_requests": "Pull Request",
-        "environments": "环境",
-        "relations": "关系"
-      },
-      "menu": {
-        "wakeups": "唤醒",
-        "pull_requests": "Pull Request",
-        "environments": "环境",
-        "relations": "关系"
-      }
+    "add": {
+      "action": "添加",
+      "linked": "关联内容",
+      "custom": "自定义属性",
+      "wakeups": "唤醒",
+      "pull_requests": "Pull Request",
+      "environments": "环境",
+      "relations": "关系"
+    },
+    "unsaved": {
+      "description": "描述未保存，修改还留在这台设备上",
+      "title": "标题未保存",
+      "offline": "已离线，联网后自动保存",
+      "discard_description": "放弃修改",
+      "discard_title": "恢复原标题"
     },
     "footer": {
       "created": "{{creator}} 创建于 {{date}}",

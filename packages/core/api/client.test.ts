@@ -2566,6 +2566,19 @@ describe("ApiClient", () => {
       expect(sent.queue_after_task_id).toBe("head");
     });
 
+    it("sendChatMessage sends only the id of the quoted message", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m2", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await new ApiClient("https://api.example.test").sendChatMessage("session-1", "change this", undefined, {
+        quotedMessage: { id: "m1", role: "assistant", content: "Plan A" },
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "change this", steer: true, quoted_message_id: "m1",
+      });
+    });
+
     it("sendChatMessage explicitly opts out of steering for Queue message", async () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
         message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z",

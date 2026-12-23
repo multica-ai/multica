@@ -52,6 +52,7 @@
     "./issues/wakeups": "./issues/wakeups.ts",
     "./issues/environments": "./issues/environments.ts",
     "./issues/mutations": "./issues/mutations.ts",
+    "./issues/use-issue-text-save": "./issues/use-issue-text-save.ts",
     "./issues/undo": "./issues/undo.ts",
     "./issues/timeline-sort": "./issues/timeline-sort.ts",
     "./issues/comment-thread": "./issues/comment-thread.ts",

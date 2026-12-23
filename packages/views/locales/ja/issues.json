@@ -162,6 +162,7 @@
   "revision": {
     "conflict": "タスクまたはコメントが変更されました。最新版に更新したので、比較してからもう一度保存してください。",
     "compare_title": "タイトルが同時に変更されました。両方の内容を比較してください。",
+    "compare_description": "説明が同時に変更されました。両方の内容を比較してください。",
     "compare_comment": "コメントが同時に変更されました。両方の内容を比較してください。",
     "server_version": "サーバー上の最新版",
     "local_version": "ローカル版",
@@ -584,7 +585,6 @@
     "prop_due_date": "期限",
     "prop_project": "プロジェクト",
     "prop_labels": "ラベル",
-    "add_property_action": "プロパティを追加",
     "activity_section": "アクティビティ",
     "subscribe": "購読",
     "unsubscribe": "購読解除",
@@ -641,25 +641,21 @@
     "pull_requests_empty_title": "関連する PR はありません。",
     "guest_readonly_note": "ゲストは閲覧とコメントのみ可能で、タスクのプロパティは変更できません。",
     "open_issue_page": "タスクページで開く",
-    "add_row": {
-      "wakeups": "ウェイクアップを追加",
-      "pull_requests": "Pull request を追加",
-      "environments": "環境を追加",
-      "relations": "関係を追加",
-      "pair": "{{first}}または{{second}}を追加",
-      "many": "追加...",
-      "noun": {
-        "wakeups": "ウェイクアップ",
-        "pull_requests": "Pull request",
-        "environments": "環境",
-        "relations": "関係"
-      },
-      "menu": {
-        "wakeups": "ウェイクアップ",
-        "pull_requests": "Pull request",
-        "environments": "環境",
-        "relations": "関係"
-      }
+    "add": {
+      "action": "追加",
+      "linked": "関連コンテンツ",
+      "custom": "カスタムプロパティ",
+      "wakeups": "ウェイクアップ",
+      "pull_requests": "Pull request",
+      "environments": "環境",
+      "relations": "関係"
+    },
+    "unsaved": {
+      "description": "説明を保存できませんでした。変更はこのデバイスに残っています。",
+      "title": "タイトルを保存できませんでした",
+      "offline": "オフラインです。再接続すると自動で保存されます。",
+      "discard_description": "変更を破棄",
+      "discard_title": "元のタイトルに戻す"
     },
     "footer": {
       "created": "{{creator}} が {{date}} に作成",

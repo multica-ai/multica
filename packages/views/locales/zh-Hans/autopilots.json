@@ -650,7 +650,7 @@
       "deferred": "免打扰顺延至 {{time}}",
       "deferred_override": "单独免打扰，顺延至 {{time}}",
       "checkin_started": "已开始巡检",
-      "checkin_lead_unavailable": "你无法调用这个项目的主管",
+      "checkin_owner_only": "只有项目主聊的创建者可以管理巡检",
       "checkin_needs_lead": "请先为项目设置智能体负责人",
       "read_only": "你没有编辑此例行的权限",
       "load_error": "无法加载例行",

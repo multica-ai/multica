@@ -81,7 +81,7 @@ export function useProjectCheckin(project: Project) {
   const workspace = wsSlug ? workspaces.find((w) => w.slug === wsSlug) : undefined;
   const workspaceQuiet = parseWorkspaceAutomationSettings(workspace?.settings).quietHours;
   const update = useUpdateProject();
-  const sessionId = project.channel_checkin ? project.id : project.chat_session_id ?? "";
+  const sessionId = project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
   const start = useRunProjectCheckin(project.id, sessionId);
@@ -108,7 +108,7 @@ export function useProjectCheckin(project: Project) {
     save(change: UpdateProjectRequest) {
       if (disabled) return;
       void update
-        .mutateAsync({ id: project.id, expected_lead_agent_id: project.lead_agent_id, ...change })
+        .mutateAsync({ id: project.id, ...change })
         .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
     },
   };
@@ -229,11 +229,9 @@ function DailyTimeControl({ value, nextAt, disabled, onSave }: {
 }
 
 /** The first screen's check-in block: when it runs next, what it last said, and its switch. */
-export function CheckinSummary({ project, checkin, canRun, onSettings, onBrief }: {
+export function CheckinSummary({ project, checkin, onSettings, onBrief }: {
   project: Project;
   checkin: Checkin;
-  /** False for a private check-in that reports to someone else. */
-  canRun: boolean;
   onSettings: () => void;
   onBrief: (brief: { title: string; content: string }) => void;
 }) {
@@ -292,7 +290,7 @@ export function CheckinSummary({ project, checkin, canRun, onSettings, onBrief }
           onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked, checkin_interval_seconds: interval })}
         />
       </div>
-      {!locked && canRun && (
+      {!locked && (
         <div className="flex min-h-7 items-center justify-between gap-2 px-2">
           <div role="status" className={cn("min-w-0 text-pretty text-caption tabular-nums", TONES[latest.tone])}>
             {latest.text}
@@ -325,9 +323,6 @@ export function CheckinSummary({ project, checkin, canRun, onSettings, onBrief }
             {running ? t(($) => $.wakeup.running) : latest.retry ? t(($) => $.wakeup.retry) : t(($) => $.wakeup.run_now)}
           </Button>
         </div>
-      )}
-      {!locked && project.channel_checkin === false && checkin.sessionId && (
-        <p className="px-2 pt-0.5 pb-1 text-balance text-caption text-muted-foreground">{t(($) => $.channel.legacyCheckin)}</p>
       )}
     </section>
   );
@@ -415,7 +410,7 @@ export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEdi
           onSave={(value) => save({ checkin_quiet_hours: value })}
         />
         <CheckinInstructionsRow
-          saved={saved && project.channel_checkin === false ? { default_instructions: saved.default_instructions, instructions: "" } : saved}
+          saved={saved}
           draft={instructionsDraft}
           onOpen={onEditInstructions}
         />

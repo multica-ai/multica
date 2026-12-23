@@ -650,7 +650,7 @@
       "deferred": "방해 금지로 {{time}}까지 연기",
       "deferred_override": "개별 방해 금지로 {{time}}까지 연기",
       "checkin_started": "점검을 시작했습니다",
-      "checkin_lead_unavailable": "이 프로젝트의 리드 에이전트를 사용할 수 없습니다",
+      "checkin_owner_only": "프로젝트 채팅을 만든 사람만 점검을 관리할 수 있습니다",
       "checkin_needs_lead": "먼저 프로젝트의 담당 에이전트를 지정하세요",
       "read_only": "이 루틴을 편집할 권한이 없습니다",
       "load_error": "루틴을 불러올 수 없습니다",

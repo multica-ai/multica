@@ -88,7 +88,7 @@ const conditional = rule("Research", {
 const timed = rule("Attachments");
 const failed = rule("Export", { status: "fired", last_task_id: "report", last_task_status: "failed" });
 
-function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}, props: { me?: string; canRun?: boolean } = {}) {
+function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const anchor = createRef<HTMLElement>();
   const ui = (rules: ChatWakeup[]) => (
@@ -99,7 +99,6 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}, props: {
             anchor={anchor}
             project={{ ...project, ...overrides }}
             wakeups={rules}
-            {...props}
           />
         </header>
       </I18nProvider>
@@ -125,7 +124,6 @@ describe("Project wakeups", () => {
     await openSettings();
     fireEvent.click(await screen.findByRole("switch", { name: "Quiet hours" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_quiet_hours: { enabled: true, start: "23:00", end: "08:00", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     }));
   });
@@ -146,7 +144,6 @@ describe("Project wakeups", () => {
     fireEvent.keyDown(start, { key: "ArrowUp" });
     fireEvent.keyDown(start, { key: "Enter" });
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_quiet_hours: { ...hours, start: "09:00" },
     }));
   });
@@ -192,32 +189,11 @@ describe("Project wakeups", () => {
     expect(screen.queryByRole("button", { name: /more$/ })).toBeNull();
   });
 
-  it("names who asked in a shared list and lets only them change a follow-up", async () => {
-    const asked = (id: string, by: string, fields: Partial<ChatWakeup> = {}) =>
-      rule(id, { chat_session_id: `room-${id}`, requester_id: by, requester_name: by === "me" ? "Ana" : "Morgan", ...fields });
-    mount([
-      asked("Mine", "me"),
-      asked("Theirs", "peer", { instruction: "" }),
-      asked("Their export", "peer", { status: "fired", last_task_id: "report", last_task_status: "failed" }),
-    ], {}, { me: "me" });
-    expect(await screen.findByText("Asked by you")).toBeInTheDocument();
-    expect(screen.getAllByText("Asked by Morgan")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Theirs/ }));
-    expect(screen.queryByRole("button", { name: "Cancel follow-up" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Adjust timing" })).toBeNull();
-    back();
-    fireEvent.click(screen.getByRole("button", { name: /^Mine/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel follow-up" }));
-    await waitFor(() => expect(api.cancelChatWakeup).toHaveBeenCalledWith("room-Mine", "Mine"));
-  });
-
   it("does not count issues or check-ins and preserves the cadence when turning off", async () => {
     const { trigger } = mount([conditional, timed]);
     expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 2 follow-ups");
     fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_enabled: false,
       checkin_interval_seconds: 14400,
     }));
@@ -231,7 +207,7 @@ describe("Project wakeups", () => {
     await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "30 min" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(projects.wakeup.update_failed));
-    expect(api.updateProject).toHaveBeenCalledWith("project", { expected_lead_agent_id: "lead", checkin_interval_seconds: 1800 });
+    expect(api.updateProject).toHaveBeenCalledWith("project", { checkin_interval_seconds: 1800 });
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
   });
 
@@ -240,7 +216,7 @@ describe("Project wakeups", () => {
     await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "1 hr" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
-      expected_lead_agent_id: "lead", checkin_interval_seconds: 3600,
+      checkin_interval_seconds: 3600,
     }));
   });
 
@@ -306,25 +282,6 @@ describe("Project wakeups", () => {
     expect(screen.getByText(projects.wakeup.archived)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check-in settings" })).toBeNull();
   });
-
-  it("warns on the first screen only while check-ins still go to the private chat", async () => {
-    mount([], { channel_checkin: false }, { canRun: false });
-    expect(await screen.findByText(projects.channel.legacyCheckin)).toBeInTheDocument();
-    // The private result belongs to its owner, and so does running it.
-    expect(screen.queryByTestId("project-checkin-run")).toBeNull();
-    expect(screen.queryByText(projects.wakeup.description)).toBeNull();
-  });
-
-  it("moves the channel's connected-app limit to the instructions page", async () => {
-    api.getProjectCheckin.mockResolvedValue({ status: "idle", instructions: "", default_instructions: "Default text" });
-    mount([], { channel_checkin: true });
-    await screen.findByText(projects.wakeup.description);
-    expect(screen.queryByText(projects.channel.legacyCheckin)).toBeNull();
-    expect(screen.queryByText(projects.channel.checkin)).toBeNull();
-    await openSettings();
-    fireEvent.click(await screen.findByRole("button", { name: /^Check-in instructions/ }));
-    expect(screen.getByText(projects.channel.checkin)).toBeInTheDocument();
-  });
 });
 
 describe("Daily check-in time", () => {
@@ -373,7 +330,6 @@ describe("Daily check-in time", () => {
     expect(screen.queryByLabelText("Hour")).toBeNull();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_interval_seconds: 86400, checkin_daily_time: { time: "10:00", timezone: here },
     }));
   });
@@ -383,7 +339,6 @@ describe("Daily check-in time", () => {
     await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_interval_seconds: 86400,
     }));
   });
@@ -401,7 +356,6 @@ describe("Daily check-in time", () => {
     expect(api.updateProject).not.toHaveBeenCalled();
     fireEvent.keyDown(hour, { key: "Enter" });
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
-      expected_lead_agent_id: "lead",
       checkin_interval_seconds: 86400, checkin_daily_time: { time: "15:07", timezone: here },
     }));
   });
@@ -416,14 +370,6 @@ describe("Check-in instructions", () => {
     await waitFor(async () => expect(await row()).toHaveAccessibleName(`Check-in instructions${current}`));
     fireEvent.click(await row());
   };
-
-  it("starts the public editor from defaults even when the owner has private instructions", async () => {
-    api.getProjectCheckin.mockResolvedValue({ ...status, instructions: "Private instructions" });
-    mount([], { channel_checkin: false });
-    await open("Default");
-    expect(field()).toHaveValue("Default text");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  });
 
   it("saves the text once it differs, then returns to its row", async () => {
     api.getProjectCheckin.mockResolvedValue(status);
@@ -441,19 +387,21 @@ describe("Check-in instructions", () => {
     fireEvent.click(save);
     await waitFor(async () => expect(await row()).toHaveAccessibleName("Check-in instructionsCustom"));
     expect(await row()).toHaveFocus();
-    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { expected_lead_agent_id: "lead", checkin_instructions: "Only blocked issues." });
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_instructions: "Only blocked issues." });
   });
 
   it("restores the default only after saving", async () => {
     api.getProjectCheckin.mockResolvedValue({ ...status, instructions: "Mine" });
     mount([]);
     await open("Custom");
+    expect(field()).toHaveValue("Mine");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Restore default" }));
     expect(field()).toHaveValue("Default text");
     expect(api.updateProject).not.toHaveBeenCalled();
     api.getProjectCheckin.mockResolvedValue(status);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { expected_lead_agent_id: "lead", checkin_instructions: null }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_instructions: null }));
     await waitFor(async () => expect(await row()).toHaveAccessibleName("Check-in instructionsDefault"));
   });
 

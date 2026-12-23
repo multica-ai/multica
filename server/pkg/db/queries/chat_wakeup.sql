@@ -77,36 +77,10 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) AS t ON w.last_task_id IS NOT NULL
 WHERE w.workspace_id = @workspace_id
-  AND s.creator_id = @owner_id
+  AND s.creator_id = @owner_id AND NOT s.is_project_channel
   AND s.status = 'active'
   AND (w.status = 'active' OR w.ended_at > now() - interval '7 days')
 ORDER BY (w.status = 'active') DESC, w.created_at DESC
-LIMIT 100;
-
--- name: ListProjectChannelWakeups :many
--- What the lead still owes a project's main channel, across its discussions:
--- recent reports that were not delivered, then active wakeups by deadline.
-SELECT
-    sqlc.embed(w),
-    COALESCE(t.status, '')::text AS last_task_status,
-    COALESCE(u.name, '')::text AS requester_name
-FROM chat_session AS s
-JOIN chat_wakeup AS w ON w.chat_session_id = s.id
-LEFT JOIN "user" AS u ON u.id = w.requester_id
-LEFT JOIN LATERAL (
-    SELECT status FROM agent_task_queue
-    WHERE chat_session_id = w.chat_session_id
-      AND (id = w.last_task_id OR chat_input_task_id = w.last_task_id)
-    ORDER BY created_at DESC
-    LIMIT 1
-) AS t ON w.last_task_id IS NOT NULL
-WHERE s.workspace_id = @workspace_id
-  AND s.project_id = @project_id
-  AND s.is_project_channel
-  AND s.status = 'active'
-  AND (w.status = 'active'
-       OR (w.status IN ('fired', 'expired') AND w.ended_at > now() - interval '7 days' AND t.status <> 'completed'))
-ORDER BY (w.status = 'active'), w.expires_at
 LIMIT 100;
 
 -- name: ListDueChatWakeups :many

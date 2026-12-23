@@ -165,6 +165,7 @@
   "revision": {
     "conflict": "La tâche ou le commentaire a changé. La dernière version a été rechargée ; comparez-les avant d'enregistrer à nouveau.",
     "compare_title": "Le titre a été modifié en parallèle. Comparez les deux versions.",
+    "compare_description": "La description a été modifiée en parallèle. Comparez les deux versions.",
     "compare_comment": "Le commentaire a été modifié en parallèle. Comparez les deux versions.",
     "server_version": "Dernière version du serveur",
     "local_version": "Votre version locale",
@@ -594,7 +595,6 @@
     "prop_due_date": "Date d'échéance",
     "prop_project": "Projet",
     "prop_labels": "Étiquettes",
-    "add_property_action": "Ajouter une propriété",
     "activity_section": "Activité",
     "subscribe": "S'abonner",
     "unsubscribe": "Se désabonner",
@@ -652,25 +652,21 @@
     "pull_requests_empty_title": "Aucune pull request associée.",
     "guest_readonly_note": "Les invités peuvent consulter et commenter, mais pas modifier les propriétés de la tâche.",
     "open_issue_page": "Ouvrir la page de la tâche",
-    "add_row": {
-      "wakeups": "Ajouter un réveil",
-      "pull_requests": "Ajouter une pull request",
-      "environments": "Ajouter un environnement",
-      "relations": "Ajouter une relation",
-      "pair": "Ajouter {{first}} ou {{second}}",
-      "many": "Ajouter...",
-      "noun": {
-        "wakeups": "un réveil",
-        "pull_requests": "une pull request",
-        "environments": "un environnement",
-        "relations": "une relation"
-      },
-      "menu": {
-        "wakeups": "Réveil",
-        "pull_requests": "Pull request",
-        "environments": "Environnement",
-        "relations": "Relations"
-      }
+    "add": {
+      "action": "Ajouter",
+      "linked": "Contenu associé",
+      "custom": "Propriétés personnalisées",
+      "wakeups": "Réveil",
+      "pull_requests": "Pull request",
+      "environments": "Environnement",
+      "relations": "Relations"
+    },
+    "unsaved": {
+      "description": "Description non enregistrée. Vos modifications sont conservées sur cet appareil.",
+      "title": "Titre non enregistré",
+      "offline": "Vous êtes hors ligne. Les modifications seront enregistrées à la reconnexion.",
+      "discard_description": "Abandonner les modifications",
+      "discard_title": "Rétablir le titre d'origine"
     },
     "footer": {
       "created": "Créée par {{creator}} · {{date}}",

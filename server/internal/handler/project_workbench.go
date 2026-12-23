@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/featureflags"
@@ -24,6 +25,7 @@ import (
 
 var (
 	errLeadAgentProjectAccessDenied = errors.New("lead agent owner cannot access private project")
+	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
 )
 
 func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
@@ -55,10 +57,16 @@ func (h *Handler) fillProjectChatOwner(ctx context.Context, resp *ProjectRespons
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	owner := uuidToString(rows[0].CreatorID)
-	if owner != "" {
-		resp.ChatSessionOwnerID = &owner
-		resp.ChatSessionAgentID = uuidToPtr(rows[0].AgentID)
+	applyProjectChatBinding(resp, rows[0])
+}
+
+func applyProjectChatBinding(resp *ProjectResponse, session db.ListChatSessionCreatorsRow) {
+	resp.ChatSessionOwnerID = uuidToPtr(session.CreatorID)
+	// A channel lead change did not authorize handing over the owner's private
+	// history. Offer the existing owner-only activation picker until the owner
+	// confirms a lead. Keep the stored session for the normal swap transaction.
+	if resp.LeadAgentID != nil && *resp.LeadAgentID != uuidToString(session.AgentID) {
+		resp.ChatSessionID = nil
 	}
 }
 
@@ -76,20 +84,16 @@ func (h *Handler) fillProjectChatOwners(ctx context.Context, resps []ProjectResp
 	if err != nil {
 		return
 	}
-	ownerBySession := make(map[string]db.ListChatSessionCreatorsRow, len(rows))
+	bySession := make(map[string]db.ListChatSessionCreatorsRow, len(rows))
 	for _, row := range rows {
-		if owner := uuidToString(row.CreatorID); owner != "" {
-			ownerBySession[uuidToString(row.ID)] = row
-		}
+		bySession[uuidToString(row.ID)] = row
 	}
 	for i := range resps {
 		if resps[i].ChatSessionID == nil {
 			continue
 		}
-		if owner, ok := ownerBySession[*resps[i].ChatSessionID]; ok {
-			o := uuidToString(owner.CreatorID)
-			resps[i].ChatSessionAgentID = uuidToPtr(owner.AgentID)
-			resps[i].ChatSessionOwnerID = &o
+		if session, ok := bySession[*resps[i].ChatSessionID]; ok {
+			applyProjectChatBinding(&resps[i], session)
 		}
 	}
 }
@@ -159,19 +163,30 @@ func (h *Handler) validateProjectLeadAgent(
 }
 
 type projectWorkbenchBindingResult struct {
-	Project        db.Project
-	Session        *db.ChatSession
-	SessionCreated bool
+	Project         db.Project
+	Session         *db.ChatSession
+	SessionCreated  bool
+	SessionUpdated  bool
+	NoticeMessage   *db.ChatMessage
+	ReassignedTasks []db.AgentTaskQueue
+	CancelledTasks  []db.AgentTaskQueue
+	RestoredDrafts  []service.RestoredChatDraft
 }
 
-// Keep the compatibility chat pinned to its original agent. A new lead
-// receives only shared project discussions, never a private handoff.
+// bindOrSwapProjectLeadAgentTx attaches or hot-swaps a Project's Lead Agent
+// inside the caller's transaction while isolating CLI resume pointers per
+// (chat_session_id, agent_id) so the new Lead never resumes the previous Lead's
+// provider session. Queued human follow-up tasks on the outgoing Lead are
+// re-authorized and reassigned to the incoming Lead (or restored to draft when
+// the incoming Lead has no runtime), while stale queued system tasks are
+// cancelled so the outgoing Lead can never claim them after the swap.
 func (h *Handler) bindOrSwapProjectLeadAgentTx(
 	ctx context.Context,
 	qtx *db.Queries,
 	project db.Project,
 	agent db.Agent,
 	creatorUserID pgtype.UUID,
+	preparedSwap ...service.PreparedChatTaskEnqueue,
 ) (projectWorkbenchBindingResult, error) {
 	var out projectWorkbenchBindingResult
 
@@ -217,18 +232,338 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		return out, nil
 	}
 
-	// Clearing an assignment may have archived the legacy room. Only
-	// restore the same room, never replace its agent or resume its wakeups.
-	if !project.LeadAgentID.Valid {
-		if _, err := qtx.SetChatSessionArchived(ctx, db.SetChatSessionArchivedParams{ID: project.ChatSessionID, Archived: false}); err != nil {
-			return out, err
+	if _, err := qtx.LockChatSessionForRuntimeBind(ctx, project.ChatSessionID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Prior session was deleted; create a fresh main chat session cleanly.
+			project.ChatSessionID = pgtype.UUID{Valid: false}
+			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, project, agent, creatorUserID)
+		}
+		return out, fmt.Errorf("lock project chat session: %w", err)
+	}
+	session, err := qtx.GetChatSession(ctx, project.ChatSessionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			project.ChatSessionID = pgtype.UUID{Valid: false}
+			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, project, agent, creatorUserID)
+		}
+		return out, fmt.Errorf("load project chat session: %w", err)
+	}
+	if session.CreatorID.Valid && creatorUserID.Valid && session.CreatorID != creatorUserID {
+		return out, errProjectChatNotOwner
+	}
+
+	// If the main chat was archived when Lead Agent was previously cleared,
+	// reactivate it on re-bind while preserving chat history and keeping
+	// previously disabled check-in / cancelled wakeups turned off.
+	if session.Status != "active" {
+		reactivated, reactErr := qtx.SetChatSessionArchived(ctx, db.SetChatSessionArchivedParams{
+			ID:       session.ID,
+			Archived: false,
+		})
+		if reactErr != nil {
+			return out, fmt.Errorf("restore archived project chat session: %w", reactErr)
+		}
+		session = reactivated
+		out.SessionUpdated = true
+	}
+
+	if session.AgentID != agent.ID {
+		oldAgentID := session.AgentID
+		// Lock old and new agent rows in canonical UUID order AFTER chat_session
+		// (project -> chat_session -> agent -> agent_task_queue) to serialize
+		// queued task reassignment/cancellation with daemon claim and prevent
+		// deadlocks under concurrent reverse swaps.
+		firstAgent, secondAgent := oldAgentID, agent.ID
+		if uuidToString(secondAgent) < uuidToString(firstAgent) {
+			firstAgent, secondAgent = secondAgent, firstAgent
+		}
+		if _, err := qtx.GetAgentForClaimUpdate(ctx, firstAgent); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("lock agent for lead swap: %w", err)
+		}
+		if _, err := qtx.GetAgentForClaimUpdate(ctx, secondAgent); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("lock target agent for lead swap: %w", err)
+		}
+
+		// Persist the outgoing agent's resume pointer before clearing/restoring
+		// for the incoming agent.
+		if err := qtx.UpsertChatSessionAgentState(ctx, db.UpsertChatSessionAgentStateParams{
+			ChatSessionID: session.ID,
+			AgentID:       oldAgentID,
+			RuntimeID:     session.RuntimeID,
+			SessionID:     session.SessionID,
+			WorkDir:       session.WorkDir,
+		}); err != nil {
+			return out, fmt.Errorf("save outgoing agent session state: %w", err)
+		}
+
+		nextRuntimeID := agent.RuntimeID
+		var nextSessionID pgtype.Text
+		var nextWorkDir pgtype.Text
+		if prior, err := qtx.GetChatSessionAgentState(ctx, db.GetChatSessionAgentStateParams{
+			ChatSessionID: session.ID,
+			AgentID:       agent.ID,
+		}); err == nil {
+			if prior.RuntimeID.Valid {
+				nextRuntimeID = prior.RuntimeID
+			}
+			nextSessionID = prior.SessionID
+			nextWorkDir = prior.WorkDir
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("load incoming agent session state: %w", err)
+		}
+
+		updatedSession, err := qtx.UpdateChatSessionAgent(ctx, db.UpdateChatSessionAgentParams{
+			ID:        session.ID,
+			AgentID:   agent.ID,
+			RuntimeID: nextRuntimeID,
+			SessionID: nextSessionID,
+			WorkDir:   nextWorkDir,
+		})
+		if err != nil {
+			return out, fmt.Errorf("update project chat session agent: %w", err)
+		}
+		session = updatedSession
+		out.SessionUpdated = true
+
+		// Migrate any undelivered ('pending') mid-turn supplements on the
+		// outgoing Lead's active turn(s) so the old Lead can never claim them
+		// and user input is never stranded. Already-claimed ('delivering') and
+		// 'delivered' supplements stay on the finishing turn to avoid duplicate
+		// execution; if a 'delivering' supplement later rejects/ends unacked,
+		// terminal settlement re-authorizes it for B or restores it to draft.
+		hasPrepared := len(preparedSwap) > 0
+		runningOld, err := qtx.LockRunningChatTasksForSessionByAgent(ctx, db.LockRunningChatTasksForSessionByAgentParams{
+			ChatSessionID: session.ID,
+			AgentID:       oldAgentID,
+		})
+		if err != nil {
+			return out, fmt.Errorf("lock running tasks for outgoing lead: %w", err)
+		}
+		if len(runningOld) > 0 {
+			runningIDs := make([]pgtype.UUID, 0, len(runningOld))
+			for _, rt := range runningOld {
+				runningIDs = append(runningIDs, rt.ID)
+			}
+			pendingSups, err := qtx.LockPendingChatTaskSupplementsByTasks(ctx, runningIDs)
+			if err != nil {
+				return out, fmt.Errorf("lock pending chat supplements for outgoing lead: %w", err)
+			}
+			for _, sup := range pendingSups {
+				authorID := sup.AuthorID
+				if !authorID.Valid {
+					authorID = session.CreatorID
+				}
+				authorMatchesPrepared := !creatorUserID.Valid || !authorID.Valid || authorID == creatorUserID
+				if agent.RuntimeID.Valid && hasPrepared && authorMatchesPrepared && h.TaskService != nil {
+					next, err := service.CreateReauthorizedChatSupplementTaskTx(
+						ctx, qtx, session.ID, agent.ID, agent.RuntimeID,
+						authorID, sup.MessageID, preparedSwap[0],
+					)
+					if err != nil {
+						return out, fmt.Errorf("migrate pending chat supplement to new lead: %w", err)
+					}
+					out.ReassignedTasks = append(out.ReassignedTasks, next)
+					continue
+				}
+				dr, err := service.RestoreUndeliveredChatSupplementToDraftTx(
+					ctx, qtx, session.ID, sup.TaskID, sup.MessageID, authorID,
+				)
+				if err != nil {
+					return out, fmt.Errorf("restore pending chat supplement during lead swap: %w", err)
+				}
+				if dr != nil {
+					out.RestoredDrafts = append(out.RestoredDrafts, *dr)
+				}
+			}
+		}
+
+		// Handle queued tasks left on the outgoing Lead so it can never claim
+		// them after the swap: human follow-ups are re-authorized and migrated
+		// to the incoming Lead (or safely returned to chat_draft_restore if the
+		// incoming Lead has no runtime); queued system turns are cancelled.
+		queuedOld, err := qtx.ListQueuedTasksForSessionByAgent(ctx, db.ListQueuedTasksForSessionByAgentParams{
+			ChatSessionID: session.ID,
+			AgentID:       oldAgentID,
+		})
+		if err != nil {
+			return out, fmt.Errorf("list queued tasks for outgoing lead: %w", err)
+		}
+		for _, qTask := range queuedOld {
+			isHumanFollowup := qTask.MessageKind == protocol.ChatMessageKindMessage && !qTask.AutopilotRunID.Valid
+			authorMatchesPrepared := !creatorUserID.Valid || !qTask.InitiatorUserID.Valid || qTask.InitiatorUserID == creatorUserID
+			if isHumanFollowup && agent.RuntimeID.Valid && hasPrepared && authorMatchesPrepared && h.TaskService != nil {
+				reassigned, err := h.TaskService.ReassignQueuedChatTaskTx(
+					ctx,
+					qtx,
+					qTask.ID,
+					session.ID,
+					agent.ID,
+					agent.RuntimeID,
+					preparedSwap[0],
+				)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return out, fmt.Errorf("reassign queued follow-up to new lead: %w", err)
+				}
+				if err == nil {
+					out.ReassignedTasks = append(out.ReassignedTasks, reassigned)
+					continue
+				}
+			}
+			cancelled, err := qtx.CancelPendingAgentTask(ctx, db.CancelPendingAgentTaskParams{
+				ID:              qTask.ID,
+				ChatSessionID:   session.ID,
+				CancelledByType: pgtype.Text{String: "system", Valid: true},
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return out, fmt.Errorf("cancel stale queued task during lead swap: %w", err)
+			}
+			inputTaskID := cancelled.ID
+			if cancelled.ChatInputTaskID.Valid {
+				inputTaskID = cancelled.ChatInputTaskID
+			}
+			if isHumanFollowup {
+				// Preserve each unprocessed human message (including undelivered
+				// supplements retained onto a network-retry input batch) as its
+				// own FIFO draft restore so nothing is silently lost.
+				msgs, msgErr := qtx.LockUserChatInputByTask(ctx, inputTaskID)
+				if msgErr != nil {
+					return out, fmt.Errorf("load queued user input for draft restore: %w", msgErr)
+				}
+				if len(msgs) > 0 {
+					initiatorID := cancelled.InitiatorUserID
+					if !initiatorID.Valid {
+						initiatorID = session.CreatorID
+					}
+					delIDs := make([]pgtype.UUID, 0, len(msgs))
+					for _, m := range msgs {
+						detached, detachErr := qtx.DetachAttachmentsFromChatMessage(ctx, m.ID)
+						if detachErr != nil {
+							return out, fmt.Errorf("detach attachments for draft restore: %w", detachErr)
+						}
+						attIDs := make([]pgtype.UUID, 0, len(detached))
+						for _, a := range detached {
+							attIDs = append(attIDs, a.ID)
+						}
+						if _, drErr := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
+							ID:            m.ID,
+							ChatSessionID: session.ID,
+							TaskID:        cancelled.ID,
+							Content:       m.Content,
+							AttachmentIds: attIDs,
+							CreatedAt:     m.CreatedAt,
+						}); drErr != nil {
+							return out, fmt.Errorf("persist draft restore during lead swap: %w", drErr)
+						}
+						delIDs = append(delIDs, m.ID)
+						out.RestoredDrafts = append(out.RestoredDrafts, service.RestoredChatDraft{
+							ChatSessionID:   session.ID,
+							TaskID:          cancelled.ID,
+							MessageID:       m.ID,
+							InitiatorUserID: initiatorID,
+						})
+					}
+					if delErr := qtx.DeleteChatMessagesByID(ctx, delIDs); delErr != nil {
+						return out, fmt.Errorf("remove restored queued input message: %w", delErr)
+					}
+				}
+			} else {
+				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, inputTaskID)
+			}
+			out.CancelledTasks = append(out.CancelledTasks, cancelled)
+		}
+		if len(out.CancelledTasks) > 0 {
+			if err := service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, out.CancelledTasks...); err != nil {
+				return out, fmt.Errorf("settle cancelled swap tasks: %w", err)
+			}
+		}
+
+		noticeText := fmt.Sprintf("Switched Lead Agent to %s. Chat history and Overview remain intact.", agent.Name)
+		notice, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+			ChatSessionID: session.ID,
+			Role:          "assistant",
+			Content:       noticeText,
+			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindProjectNotice, Valid: true},
+		})
+		if err != nil {
+			return out, fmt.Errorf("insert lead swap notice: %w", err)
+		}
+		out.NoticeMessage = &notice
+	}
+
+	updated, err := qtx.SetProjectLeadAgentAndChatSession(ctx, db.SetProjectLeadAgentAndChatSessionParams{
+		ID:            project.ID,
+		WorkspaceID:   project.WorkspaceID,
+		LeadAgentID:   agent.ID,
+		ChatSessionID: session.ID,
+	})
+	if err != nil {
+		return out, fmt.Errorf("update project lead agent: %w", err)
+	}
+	out.Project = updated
+	out.Session = &session
+	return out, nil
+}
+
+func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID string, res projectWorkbenchBindingResult) {
+	if res.Session == nil {
+		return
+	}
+	sessResp := chatSessionToResponse(*res.Session)
+	ownerID := uuidToString(res.Session.CreatorID)
+	if ownerID == "" {
+		ownerID = userID
+	}
+	if res.SessionUpdated && h.TaskService != nil {
+		bgCtx := context.Background()
+		for _, t := range res.ReassignedTasks {
+			h.TaskService.FinalizeAutomatedChatTurnEnqueue(bgCtx, t)
+		}
+		if len(res.CancelledTasks) > 0 {
+			h.TaskService.BroadcastCancelledTasks(bgCtx, workspaceID, res.CancelledTasks)
+		}
+		if err := (&service.ChatWakeupService{Tasks: h.TaskService}).ReauthorizeForAgentSwap(bgCtx, res.Session.ID); err != nil {
+			slog.Warn("reauthorize chat wakeups after lead agent swap failed",
+				"chat_session_id", uuidToString(res.Session.ID),
+				"error", err,
+			)
+		}
+	} else if len(res.CancelledTasks) > 0 {
+		for _, t := range res.CancelledTasks {
+			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
+				"task_id":         uuidToString(t.ID),
+				"agent_id":        uuidToString(t.AgentID),
+				"chat_session_id": sessResp.ID,
+				"status":          t.Status,
+			})
 		}
 	}
-	updated, err := qtx.SetProjectLeadAgentAndChatSession(ctx, db.SetProjectLeadAgentAndChatSessionParams{
-		ID: project.ID, WorkspaceID: project.WorkspaceID, LeadAgentID: agent.ID,
-	})
-	out.Project = updated
-	return out, err
+	for _, dr := range res.RestoredDrafts {
+		initiator := uuidToString(dr.InitiatorUserID)
+		if initiator == "" {
+			initiator = ownerID
+		}
+		h.publishChat(protocol.EventChatCancelFinalized, workspaceID, "system", ownerID, sessResp.ID, protocol.ChatCancelFinalizedPayload{
+			Outcome:         protocol.ChatCancelOutcomeRestored,
+			ChatSessionID:   sessResp.ID,
+			TaskID:          uuidToString(dr.TaskID),
+			InitiatorUserID: initiator,
+			MessageID:       uuidToString(dr.MessageID),
+		})
+	}
+	// Project main chats are isolated from the regular Agent Chat list, so we
+	// deliberately do NOT broadcast EventChatSessionCreated / EventChatSessionUpdated
+	// into the global chat sidebar cache. Only emit the in-thread notice message
+	// so open Project Workbench views render lead-swap notices live.
+	if res.NoticeMessage != nil {
+		msgResp := chatMessageToResponse(*res.NoticeMessage, nil)
+		h.publishChat(protocol.EventChatMessage, workspaceID, "agent", ownerID, sessResp.ID, map[string]any{
+			"chat_session_id": sessResp.ID,
+			"message":         msgResp,
+		})
+	}
 }
 
 // EditProjectDescription applies targeted old_string -> new_string edits to a
@@ -529,7 +864,6 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	resp := projectToResponse(updated)
-	resp.CheckinLastNote = textToPtr(updated.CheckinLastNote)
 	h.fillProjectChatOwner(r.Context(), &resp, updated)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -711,6 +1045,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	leadAgent db.Agent,
 	session db.ChatSession,
 	createdResources []db.ProjectResource,
+	isLegacyAdoption bool,
 ) {
 	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
 		return
@@ -745,7 +1080,29 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 		return
 	}
 
-	prompt := buildProjectLeadKickoffPrompt(project, createdResources, nil, "", false)
+	resources := createdResources
+	if isLegacyAdoption && len(resources) == 0 {
+		if loaded, rerr := h.Queries.ListProjectResources(ctx, project.ID); rerr == nil {
+			resources = loaded
+		}
+	}
+
+	var existingIssues []db.ListIssuesRow
+	issuePrefix := ""
+	if isLegacyAdoption {
+		if ws, werr := h.Queries.GetWorkspace(ctx, project.WorkspaceID); werr == nil {
+			issuePrefix = ws.IssuePrefix
+		}
+		if issues, ierr := h.Queries.ListIssues(ctx, db.ListIssuesParams{
+			WorkspaceID: project.WorkspaceID,
+			ProjectID:   project.ID,
+			Limit:       15,
+		}); ierr == nil {
+			existingIssues = issues
+		}
+	}
+
+	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption)
 	ctxJSON, _ := json.Marshal(projectKickoffTaskContext{
 		ProjectKickoff: true,
 		ProjectID:      uuidToString(project.ID),
@@ -759,23 +1116,23 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	// The opening is a new public topic with an isolated execution session.
-	current, err := qtx.LockProjectForCheckin(ctx, project.ID)
-	if err != nil || current.ArchivedAt.Valid || current.LeadAgentID != leadAgent.ID {
+	// Defense-in-depth single-shot check: never enqueue if a human message or
+	// active turn already exists on this session.
+	hasUserMsg, err := qtx.ChatSessionHasUserMessage(ctx, session.ID)
+	if err != nil || hasUserMsg {
 		return
 	}
-	room, err := service.NewProjectTopic(ctx, qtx, current, session.CreatorID)
-	if err != nil {
-		slog.Warn("project opening topic failed", "error", err)
+	hasActive, err := qtx.HasActiveChatTaskInSession(ctx, session.ID)
+	if err != nil || hasActive {
 		return
 	}
 
 	task, err := h.TaskService.EnqueueAutomatedChatTurnTx(ctx, qtx, service.AutomatedChatTurnParams{
-		ChatSessionID: room.ID, ForceFreshSession: true,
-		RequesterID: session.CreatorID,
-		Content:     prompt,
-		MessageKind: protocol.ChatMessageKindProjectKickoff,
-		TaskContext: ctxJSON,
+		ChatSessionID: session.ID,
+		RequesterID:   session.CreatorID,
+		Content:       prompt,
+		MessageKind:   protocol.ChatMessageKindProjectKickoff,
+		TaskContext:   ctxJSON,
 		// Match direct chat priority. A message sent before claim must stay
 		// behind the opening turn just as it does after claim.
 		Priority: 2,

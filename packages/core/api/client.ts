@@ -378,7 +378,6 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
-  ProjectChannelSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -1057,6 +1056,29 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
   return false;
 }
 
+// The browser cancels requests still in flight when their page goes away. A
+// save sent from a `pagehide` handler has to be `keepalive` to arrive.
+let pageClosing = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
+  window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
+}
+
+// Browsers cap the bodies of all keepalive requests in flight at 64 KiB
+// together, and fail the request that goes over. One that does not fit goes
+// out as an ordinary request. Module-level because every client shares the cap.
+const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+let keepaliveBytesInFlight = 0;
+
+/** Bytes taken from the keepalive allowance; 0 means send it as usual. */
+function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
+  if (!pageClosing || typeof body !== "string") return 0;
+  const bytes = new TextEncoder().encode(body).length;
+  if (keepaliveBytesInFlight + bytes > KEEPALIVE_BODY_LIMIT) return 0;
+  keepaliveBytesInFlight += bytes;
+  return bytes;
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -1472,11 +1494,13 @@ export class ApiClient {
 
     const { readOnly: _readOnly, ...requestInit } = init ?? {};
     const send = async () => {
+      const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
         return await fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
+          ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
       } catch (err) {
         observer?.onEnd({
@@ -1485,6 +1509,8 @@ export class ApiClient {
           error: err instanceof Error && err.name === "AbortError" ? "aborted" : String(err),
         });
         throw err;
+      } finally {
+        keepaliveBytesInFlight -= keepaliveBytes;
       }
     };
 
@@ -5223,8 +5249,10 @@ export class ApiClient {
       steer: boolean;
       preserve_order?: boolean;
       attachment_ids?: string[];
+      quoted_message_id?: string;
     } = { content, steer: options?.queue !== true };
     if (options?.preserveOrder) body.preserve_order = true;
+    if (options?.quotedMessage) body.quoted_message_id = options.quotedMessage.id;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
@@ -5608,35 +5636,6 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
-  }
-
-  async getProjectChannel(id: string, workspace: WorkspaceScope) {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/channel`, { headers: workspaceHeader(workspace) });
-    return parseWithFallback<typeof ProjectChannelSchema._output>(raw, ProjectChannelSchema, { messages: [], can_call: false, lead: null, visibility: "" }, { endpoint: "GET /api/projects/:id/channel" });
-  }
-
-  /** What the lead still owes the main channel; empty on an older server. */
-  async listProjectChannelWakeups(id: string): Promise<ChatWakeup[]> {
-    let raw: unknown;
-    try {
-      raw = await this.fetch<unknown>(`/api/projects/${id}/channel/wakeups`);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) return [];
-      throw err;
-    }
-    return parseWithFallback(raw, ChatWakeupListSchema, EMPTY_CHAT_WAKEUP_LIST, {
-      endpoint: "GET /api/projects/:id/channel/wakeups",
-    });
-  }
-
-  async postProjectChannel(id: string, data: {
-    request?: string; root?: string; reply?: string; lead?: string; body?: string;
-    excerpt?: string; broadcast?: boolean; follow?: boolean; read?: boolean;
-    supplement?: string; stop?: string; visibility?: string;
-  }, workspace: WorkspaceScope): Promise<void> {
-    await this.fetch(`/api/projects/${id}/channel`, {
-      method: "POST", headers: workspaceHeader(workspace), body: JSON.stringify(data),
-    });
   }
 
   async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {

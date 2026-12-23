@@ -7,8 +7,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Raw transcripts, results and errors stay private to the chat creator or
-// the requesting member of a shared project discussion. Task
+// A chat session is creator-private, and so is everything its tasks produce:
+// the transcript, the reply in result, and the failure text in error. Task
 // lists stay workspace-wide because presence and workload views count every
 // run, so they keep a foreign chat task's row and drop only its content.
 
@@ -31,20 +31,15 @@ func (h *Handler) redactForeignChatTaskContent(ctx context.Context, viewerID str
 	if err != nil {
 		return err
 	}
-	owners := make(map[pgtype.UUID]db.ListChatSessionCreatorsRow, len(rows))
+	owners := make(map[pgtype.UUID]string, len(rows))
 	for _, row := range rows {
-		owners[row.ID] = row
+		owners[row.ID] = uuidToString(row.CreatorID)
 	}
 	for i, t := range tasks {
 		if !t.ChatSessionID.Valid {
 			continue
 		}
-		session := owners[t.ChatSessionID]
-		owner := session.CreatorID
-		if session.IsProjectChannel {
-			owner = t.InitiatorUserID
-		}
-		if owner.Valid && uuidToString(owner) == viewerID {
+		if owner, ok := owners[t.ChatSessionID]; ok && owner != "" && owner == viewerID {
 			continue
 		}
 		resp[i].Result = nil

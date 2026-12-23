@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { use, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -42,7 +42,7 @@ import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@m
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillSummary, Attachment, ChatSendOptions, Project } from "@multica/core/types";
+import type { AgentSkillSummary, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
@@ -61,6 +61,8 @@ import { useCommentDraftStore, useCommentComposerStore, type RunningAgentReply }
 import { composeAnnotatedReply, EMPTY_REPLY_ANNOTATIONS, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { ReplyAnnotations } from "../../issues/components/reply-annotations";
 import type { ChatAnnotations } from "./use-chat-annotations";
+import { ChatQuoteContext, QuoteBar } from "./chat-quote";
+import { CollapsibleSlot } from "./collapsible-slot";
 
 const logger = createLogger("chat.ui");
 const EMPTY_UPLOADS: DraftUpload[] = [];
@@ -110,6 +112,8 @@ export interface ChatInputHandle {
   hasDraft: () => boolean;
   /** Focus the composer editor directly. */
   focus: () => void;
+  /** Reply to a message: replaces the draft's quote, keeps its text, takes focus. */
+  quote: (message: ChatQuotedMessage) => void;
   /** Focus the composer and insert typed or pasted text (used by type/paste-anywhere). */
   focusAndInsertText: (text: string) => void;
   /** Upload dropped or pasted files directly into the composer. */
@@ -139,6 +143,7 @@ interface ChatInputProps {
     id: string;
     content: string;
     attachments?: Attachment[];
+    quotedMessage?: ChatQuotedMessage;
     /**
      * Draft slot this restore targets. When set, the restore only fires while
      * the user is viewing that session — a fire-and-forget send that later
@@ -358,6 +363,9 @@ export function ChatInput({
   const setInputDraft = useChatStore((s) => s.setInputDraft);
   const setInputDraftAttachments = useChatStore((s) => s.setInputDraftAttachments);
   const clearInputDraft = useChatStore((s) => s.clearInputDraft);
+  const setInputDraftQuote = useChatStore((s) => s.setInputDraftQuote);
+  const canQuote = Boolean(use(ChatQuoteContext)?.onQuote);
+  const draftQuote = useChatStore((s) => (canQuote ? s.inputDraftQuotes[draftKey] : undefined));
   const [isEmpty, setIsEmpty] = useState(!inputDraft.trim());
   // `isEmpty` tracks the LIVE editor, which the persisted draft lags by a
   // debounce, so the send affordance cannot be derived from `inputDraft` alone.
@@ -601,10 +609,11 @@ export function ChatInput({
     return !!(
       drafts.inputDrafts[draftKey]?.trim() ||
       drafts.inputDraftAttachments[draftKey]?.length ||
+      (canQuote && drafts.inputDraftQuotes[draftKey]) ||
       hasAnnotations ||
       editorRef.current?.hasActiveUploads?.()
     );
-  }, [annotationDraftKey, commitDraft, draftKey]);
+  }, [annotationDraftKey, canQuote, commitDraft, draftKey]);
   const stopGuardUntilRef = useRef(0);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const historySavedDraftRef = useRef("");
@@ -624,6 +633,10 @@ export function ChatInput({
     hasDraft: () => hasDraft() ||
       !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
     focus: () => {
+      editorRef.current?.focus("end");
+    },
+    quote: (message) => {
+      setInputDraftQuote(draftKey, message);
       editorRef.current?.focus("end");
     },
     focusAndInsertText: (text: string) => {
@@ -647,7 +660,7 @@ export function ChatInput({
       }
     },
     containsNode: (node: Node) => Boolean(composerRef.current?.contains(node)),
-  }), [commitDraft, hasDraft]);
+  }), [commitDraft, draftKey, hasDraft, setInputDraftQuote]);
 
   useEffect(() => {
     if (!restoreDraftRequest) {
@@ -675,6 +688,7 @@ export function ChatInput({
       inputDraft.trim() ||
       draftUploads.length > 0 ||
       annotations.length > 0 ||
+      draftQuote ||
       loadedDraftKey !== draftKey ||
       uploadGate.uploading ||
       hasDraft()
@@ -696,6 +710,9 @@ export function ChatInput({
       draftKey,
       (restoreDraftRequest.attachments ?? []).map(attachmentToDraftUpload),
     );
+    if (restoreDraftRequest.quotedMessage) {
+      setInputDraftQuote(draftKey, restoreDraftRequest.quotedMessage);
+    }
     setIsEmpty(!restoreDraftRequest.content.trim());
     onRestoreDraftApplied?.();
   }, [
@@ -703,6 +720,7 @@ export function ChatInput({
     inputDraft,
     draftUploads,
     annotations.length,
+    draftQuote,
     loadedDraftKey,
     uploadGate.uploading,
     hasDraft,
@@ -711,6 +729,7 @@ export function ChatInput({
     restoreDraftRequest,
     setInputDraft,
     setInputDraftAttachments,
+    setInputDraftQuote,
   ]);
 
   // Drop zone wraps the rounded card so a drop anywhere on the input
@@ -808,6 +827,9 @@ export function ChatInput({
       const draftUploadsSnapshot = [
         ...(useChatStore.getState().inputDraftAttachments[keyAtSend] ?? EMPTY_UPLOADS),
       ];
+      const quoteAtSend = canQuote
+        ? useChatStore.getState().inputDraftQuotes[keyAtSend]
+        : undefined;
       // Context is for the message it went with; the next one starts without.
       const pageKeyAtSend = attachedPage ? attachedPageKey : null;
       let committed = false;
@@ -932,7 +954,8 @@ export function ChatInput({
             useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).length > 0,
         );
         const composerStillEmpty =
-          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations;
+          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations &&
+          !(canQuote && liveStore.inputDraftQuotes[keyAtSend]);
         if (composerStillEmpty) {
           // When annotations were attached, `content` has already been composed
           // with markdown blockquotes — restore the raw editor draft plus the
@@ -950,6 +973,7 @@ export function ChatInput({
           if (draftUploadsSnapshot.length > 0) {
             setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
           }
+          if (quoteAtSend) setInputDraftQuote(keyAtSend, quoteAtSend);
           if (annotationKeyAtSend && sentAnnotationsSnapshot.length > 0) {
             const commentDraftStore = useCommentDraftStore.getState();
             for (const annotation of sentAnnotationsSnapshot) {
@@ -984,6 +1008,7 @@ export function ChatInput({
         onSend(...sendArgs, {
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+          quotedMessage: quoteAtSend,
         }),
       );
 
@@ -1332,6 +1357,11 @@ export function ChatInput({
           togglePageContext();
         }}
       >
+        <CollapsibleSlot slotKey="chat-quote-slot" visible={!!draftQuote}>
+          {draftQuote && (
+            <QuoteBar quoted={draftQuote} onClear={() => setInputDraftQuote(draftKey, null)} />
+          )}
+        </CollapsibleSlot>
         {annotationDraftKey && annotations.length > 0 && (
           <div className="px-3 pt-3">
             <ReplyAnnotations draftKey={annotationDraftKey} annotations={annotations} disabled={submitting}

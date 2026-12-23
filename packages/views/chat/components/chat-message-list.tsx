@@ -103,6 +103,7 @@ import {
 } from "../lib/copy-text";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
+import { commentHighlightQuietRowClass } from "../../issues/components/comment-highlight";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import {
   ChatWakeupCards,
@@ -111,6 +112,7 @@ import {
   wakeupReportState,
 } from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
+import { ChatQuoteContext, QuotedMessageLine, QuoteReplyButton } from "./chat-quote";
 import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
@@ -193,8 +195,8 @@ interface ChatMessageListProps {
   statusPillLabelOverrides?: TaskStatusPillStageOverrides;
   /** Inline dashed-border queued bubbles rendered at the timeline tail (U2). */
   queue?: InlineChatQueueProps;
-  /** Resend a user prompt (or retry a failed assistant turn from its preceding user prompt). */
-  onResendMessage?: (content: string) => void | Promise<unknown>;
+  /** Resend a user message or retry the input matched to a failed assistant turn. */
+  onResendMessage?: (message: ChatMessage) => void | Promise<unknown>;
   /** Active conversation agent ID for contextual agent-settings recovery links. */
   agentId?: string | null;
   /** Start a fresh chat session (contextual recovery for context-overflow failures). */
@@ -587,7 +589,7 @@ export function ChatMessageList({
   const { minimapTurns, retryTargetByIndex } = useMemo(() => {
     const turns: ChatTurnMinimapItem[] = [];
     const retryTargets = new Map<number, FailureRetryTarget>();
-    const userPromptByTaskId = new Map<string, string>();
+    const userMessageByTaskId = new Map<string, ChatMessage>();
     const wakeupIdByTaskId = new Map<string, string>();
     const projectCheckinTaskIds = new Set<string>();
 
@@ -620,8 +622,8 @@ export function ChatMessageList({
         msg.role === "user" &&
         (!msg.message_kind || msg.message_kind === "message")
       ) {
-        if (msg.task_id && !userPromptByTaskId.has(msg.task_id)) {
-          userPromptByTaskId.set(msg.task_id, msg.content);
+        if (msg.task_id && !userMessageByTaskId.has(msg.task_id)) {
+          userMessageByTaskId.set(msg.task_id, msg);
         }
         const nextItem = renderItems[i + 1];
         const isNextLive = nextItem?.kind === "live";
@@ -648,11 +650,11 @@ export function ChatMessageList({
         (msg.input_task_id || msg.task_id)
       ) {
         const ownerTaskId = msg.input_task_id ?? msg.task_id!;
-        const matchedPrompt =
-          userPromptByTaskId.get(ownerTaskId) ??
-          (msg.task_id ? userPromptByTaskId.get(msg.task_id) : undefined);
-        if (matchedPrompt && matchedPrompt.trim().length > 0) {
-          retryTargets.set(i, { kind: "user", prompt: matchedPrompt });
+        const input =
+          userMessageByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? userMessageByTaskId.get(msg.task_id) : undefined);
+        if (input?.content.trim()) {
+          retryTargets.set(i, { kind: "user", message: input });
           continue;
         }
         const matchedWakeupId =
@@ -684,13 +686,16 @@ export function ChatMessageList({
     return { minimapTurns: turns, retryTargetByIndex: retryTargets };
   }, [renderItems, wakeupById, wakeups]);
 
+  const quote = use(ChatQuoteContext);
   const revealSourceRef = annotations?.revealSourceRef;
   useEffect(() => {
     if (!revealSourceRef) return;
     revealSourceRef.current = (messageId) => {
+      // Even when the message still has to load: a list that follows the live
+      // end takes the older page for new output and scrolls back down.
+      disengage();
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
-      disengage();
       runExplicitScroll(() => {
         virtuosoRef.current?.scrollToIndex({ index, align: "center" });
       });
@@ -904,7 +909,13 @@ export function ChatMessageList({
                 CHAT_COLUMN,
                 prevIsUser ? "pt-0.5" : "pt-[var(--chat-message-padding-y,0.5rem)]",
                 nextIsUser ? "pb-0.5" : "pb-[var(--chat-message-padding-y,0.5rem)]",
+                quote && commentHighlightQuietRowClass,
               )}
+              data-comment-highlighted={
+                quote?.highlightedId && item.kind === "message" && item.message.id === quote.highlightedId
+                  ? "true"
+                  : undefined
+              }
               data-mc="chat-message"
               data-role={item.kind === "live" ? "assistant" : item.message.role}
               data-turn-anchor={isUserRow && item.kind === "message" ? item.message.id : undefined}
@@ -1115,7 +1126,7 @@ const MessageBubble = memo(function MessageBubble({
   createdWakeups?: ChatWakeup[];
   /** Suppress live countdown on historical active receipts when the bottom strip owns live status. */
   hideActiveWakeupTiming?: boolean;
-  onResendMessage?: (content: string) => void | Promise<unknown>;
+  onResendMessage?: ChatMessageListProps["onResendMessage"];
   agentId?: string | null;
   onNewChat?: () => void;
   freshContextMode?: "new_chat" | "project" | "in_place";
@@ -1187,7 +1198,7 @@ const MessageBubble = memo(function MessageBubble({
         isSteerPending={isSteerPending}
         onResend={
           onResendMessage && !quickActionsDisabled
-            ? () => onResendMessage(message.content)
+            ? () => onResendMessage(message)
             : undefined
         }
       />
@@ -1199,7 +1210,7 @@ const MessageBubble = memo(function MessageBubble({
     if (retryTarget.kind === "user" && onResendMessage) {
       failureRetryAction = {
         kind: "user",
-        run: () => onResendMessage(retryTarget.prompt),
+        run: () => onResendMessage(retryTarget.message),
       };
     } else if (retryTarget.kind === "wakeup" && onRetryWakeup) {
       failureRetryAction = {
@@ -1385,6 +1396,7 @@ function UserMessageBubble({
         </TooltipTrigger>
         <TooltipContent side="top">{t(($) => $.message_list.copy_action)}</TooltipContent>
       </Tooltip>
+      <QuoteReplyButton message={message} className="size-6" />
       {onResend && (
         <Tooltip>
           <TooltipTrigger
@@ -1438,6 +1450,7 @@ function UserMessageBubble({
           {actionsBar}
         </div>
         <div className="flex min-w-0 max-w-[82%] flex-col items-end gap-1.5">
+          <QuotedMessageLine quoted={message.quoted_message} />
           {media.length > 0 && (
             <AttachmentDownloadProvider attachments={message.attachments ?? []}>
               <div
@@ -2024,6 +2037,7 @@ function MessageFooter({
       {showCopy && (
         <MessageCopyButton content={copyContent} />
       )}
+      {!isPending && <QuoteReplyButton message={message} />}
     </div>
   );
 }
@@ -2108,7 +2122,7 @@ function ElapsedCaption({
 }
 
 type FailureRetryTarget =
-  | { kind: "user"; prompt: string }
+  | { kind: "user"; message: ChatMessage }
   | { kind: "wakeup"; wakeupId: string }
   | { kind: "project_checkin" };
 

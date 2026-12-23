@@ -34,6 +34,7 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
+  ChatMessageSchema,
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
@@ -1145,6 +1146,28 @@ describe("ChatDraftRestoresResponseSchema", () => {
       { endpoint: "test" },
     );
     expect(parsed).toEqual(EMPTY_CHAT_DRAFT_RESTORES);
+  });
+});
+
+describe("quoted chat messages", () => {
+  const message = { id: "m2", chat_session_id: "s1", role: "user", content: "change this" };
+
+  it("reads the quote wherever a message can carry one", () => {
+    const quoted_message = { id: "m1", role: "assistant", content: "Plan A" };
+    expect(ChatMessageSchema.parse({ ...message, quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatQueuedTaskSchema.parse({ task_id: "t1", quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatDraftRestoresResponseSchema.parse({ restores: [{ ...message, quoted_message }] })
+      .restores[0]?.quoted_message).toEqual(quoted_message);
+  });
+
+  it("drops a malformed quote, not the message", () => {
+    for (const quoted_message of [null, "m1", {}, { id: 7 }]) {
+      const parsed = ChatMessageSchema.parse({ ...message, quoted_message });
+      expect(parsed.quoted_message).toBeUndefined();
+      expect(parsed.content).toBe("change this");
+    }
+    expect(ChatMessageSchema.parse({ ...message, quoted_message: { id: "m1", role: "robot" } }).quoted_message)
+      .toEqual({ id: "m1" });
   });
 });
 
