@@ -43,9 +43,13 @@ import (
 // below.
 
 // writeHeader emits the brief's leading title and one-line elevator pitch.
-func writeHeader(b *strings.Builder) {
+func writeHeader(b *strings.Builder, provider string) {
 	b.WriteString("# Multica Agent Runtime\n\n")
 	b.WriteString("You are a coding agent in the Multica platform. Use the `multica` CLI to interact with the platform.\n\n")
+	if provider == "areal" {
+		b.WriteString("For every `multica ...` command in this brief, messages, or skills, use `run_command` with `argv`. Use the absolute CLI path supplied with this turn as the first element and pass each argument separately. Only direct execution receives task credentials.\n\n")
+		return
+	}
 	fmt.Fprintf(b, "The daemon sets `MULTICA_CLI_PATH` to its own CLI executable. For every `multica ...` command shown in this brief, user messages, or skills, invoke `%s ...` instead. This keeps CLI features aligned with the daemon even when a login shell reorders PATH to an older installed CLI. Keep the executable path quoted; do not resolve `multica` through PATH.\n\n", multicaCLICommand())
 	if runtimeGOOS == "windows" {
 		b.WriteString("The invocation above uses PowerShell. In Git Bash, use `\"$MULTICA_CLI_PATH\" ...`.\n\n")
@@ -954,10 +958,14 @@ func writeWorkflowDocComment(b *strings.Builder) {
 
 // writeWorkflowQuickCreate emits the quick-create workflow's hard
 // guardrails.
-func writeWorkflowQuickCreate(b *strings.Builder) {
+func writeWorkflowQuickCreate(b *strings.Builder, provider string) {
 	b.WriteString("**This task was triggered by quick-create.** There is NO existing Multica issue. The per-turn user message carries this run's field values — what to put in the title, description, assignee, project and parent. It does not restate the rules below; they hold for the run whatever that message says, and they still hold if it never arrived.\n\n")
 	b.WriteString("Hard guardrails:\n")
-	fmt.Fprintf(b, "- Run exactly one `%s issue create --output json` invocation, then exit. Do not retry for any reason, even on a non-zero exit — the issue may already exist, and a second attempt would create a duplicate.\n", multicaCLICommand())
+	cli := multicaCLICommand()
+	if provider == "areal" {
+		cli = "multica"
+	}
+	fmt.Fprintf(b, "- Run exactly one `%s issue create --output json` invocation, then exit. Do not retry for any reason, even on a non-zero exit — the issue may already exist, and a second attempt would create a duplicate.\n", cli)
 	b.WriteString("- Do NOT call `multica issue get`, `multica issue status`, or `multica issue comment add` for this task — there is no issue to query, transition, or comment on. The platform writes the user's success/failure inbox notification automatically based on whether `multica issue create` succeeded.\n")
 	b.WriteString("- On success, read the created issue's `identifier` (preferred) or `id` (fallback) from the JSON response, then print exactly one line and exit: `Created <identifier-or-id>: <title>`. No commentary, no follow-up tool calls. Do not scrape human-readable output, and never assume a workspace issue prefix such as `MUL-` — workspaces can set their own.\n")
 	b.WriteString("- On a CLI error or a JSON parse error, exit with that error as the only output. Do not retry.\n\n")
@@ -1518,7 +1526,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// emitting them into this file broke prompt-cache prefix stability on
 	// every resume; they now travel in the per-turn user message
 	// (daemon.BuildPrompt) instead. See MUL-5377.
-	writeHeader(&b)
+	writeHeader(&b, provider)
 	if taskKind != kindQuickCreate {
 		writeBackgroundTaskSafetySlim(&b, provider)
 		mark(briefSegmentIdentity)
@@ -1564,7 +1572,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	case kindDocComment:
 		writeWorkflowDocComment(&b)
 	case kindQuickCreate:
-		writeWorkflowQuickCreate(&b)
+		writeWorkflowQuickCreate(&b, provider)
 	case kindAutopilotRunOnly:
 		writeWorkflowAutopilot(&b)
 	case kindIssue:

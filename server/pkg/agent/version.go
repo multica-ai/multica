@@ -24,6 +24,7 @@ var MinVersions = map[string]string{
 	"qwen":        "0.20.0",    // stream-json protocol captured and verified against Qwen Code 0.20.0
 	"droid":       "1.8.0",     // native exec stream-json envelope verified against the official executable
 	"dim":         "0.3.10",    // cross-run session/load: per-process lock releases on graceful exit
+	"areal":       "0.1.30",    // ACP task credentials, turn usage and HTTP MCP header validation
 	"mcode":       "0.1.2",     // ACP v1 session/new, prompt, MCP capability forwarding
 	"muse":        "1.4.10",    // MSP stable surface: session/start, turn/start, item stream
 	"devin":       "3000.3.22", // devin acp --model was introduced in 3000.3.22

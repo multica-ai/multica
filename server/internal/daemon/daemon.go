@@ -7721,6 +7721,7 @@ var runtimeDisplayNameOverrides = map[string]string{
 	"qoderclicn": "Qoder CN",
 	"qwen":       "Qwen Code",
 	"qwenpaw":    "QwenPaw",
+	"areal":      "AReaL Harness",
 	"mcode":      "MiniMax Code",
 	"muse":       "Muse Code",
 	"museapp":    "Muse app",
@@ -8227,7 +8228,10 @@ func piSessionRecordedCwd(path string) (string, bool) {
 // this conversation can still be found from THIS run's environment, for
 // providers that key their sessions somewhere other than the cwd.
 //
-// Only Hermes does today: its transcripts live in `<HERMES_HOME>/state.db`,
+// AReaL stores sessions under MulticaConfigRoot/areal, so a reused cwd
+// alone cannot carry a session across fresh task environments.
+//
+// Hermes transcripts live in `<HERMES_HOME>/state.db`,
 // which is the per-task overlay under envRoot. Forwarding a session id into a
 // database that does not hold it is what produced a conversation restarting
 // from zero every turn (GH #6806), so the question has to be about the
@@ -8245,6 +8249,9 @@ func piSessionRecordedCwd(path string) (string, bool) {
 // Every other provider is keyed by cwd or handles its independently addressed
 // store in gateResumeToReachableSession, so this predicate returns true.
 func sessionHomeReachable(provider string, env *execenv.Environment, envReused bool) bool {
+	if provider == "areal" {
+		return envReused
+	}
 	if provider != "hermes" {
 		return true
 	}

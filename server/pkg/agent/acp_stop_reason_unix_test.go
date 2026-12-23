@@ -48,7 +48,7 @@ done
 func TestACPBackendsFailAbnormalStopReason(t *testing.T) {
 	t.Parallel()
 
-	backends := []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "mcode", "reasonix", "opencode"}
+	backends := []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "areal", "mcode", "reasonix", "opencode"}
 	cases := []struct {
 		name       string
 		stopReason string
@@ -83,10 +83,12 @@ func TestACPBackendsFailAbnormalStopReason(t *testing.T) {
 					CLIVersion:     "1.15.0",
 					Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 					Env: map[string]string{
-						"ACP_STOP_REASON": tc.stopReason,
-						"ACP_CHUNK":       tc.chunk,
-						"HOME":            t.TempDir(),
-						"KIMI_CODE_HOME":  t.TempDir(),
+						"MULTICA_TASK_CONFIG_ROOT": t.TempDir(),
+						"MULTICA_CLI_PATH":         fakePath,
+						"ACP_STOP_REASON":          tc.stopReason,
+						"ACP_CHUNK":                tc.chunk,
+						"HOME":                     t.TempDir(),
+						"KIMI_CODE_HOME":           t.TempDir(),
 						// Pin OpenCode to ACP even if the host selects the run transport.
 						opencodeTransportEnv: "",
 					},

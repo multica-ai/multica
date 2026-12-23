@@ -1331,6 +1331,13 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 	}
 }
 
+func TestArealUsesProjectSkills(t *testing.T) {
+	dir := t.TempDir()
+	if got := skillsDirPath(dir, "areal"); got != filepath.Join(dir, ".agents", "skills") {
+		t.Fatalf("unexpected project skill root %q", got)
+	}
+}
+
 func TestMcodeUsesNativeProjectSkillRoot(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()

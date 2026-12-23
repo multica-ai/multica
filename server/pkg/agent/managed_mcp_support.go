@@ -9,6 +9,7 @@ package agent
 // for the rest.
 var managedMcpSupport = map[string]bool{
 	"antigravity": true, // from agy 1.5.31, see LoadsManagedMcp
+	"areal":       true,
 	"claude":      true,
 	"codearts":    true,
 	"codebuddy":   true,

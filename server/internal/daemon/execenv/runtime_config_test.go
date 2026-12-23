@@ -30,6 +30,15 @@ func platformSkillFixture() SkillContextForEnv {
 	}
 }
 
+func TestArealBriefRequiresDirectCLIExecution(t *testing.T) {
+	for _, ctx := range []TaskContextForEnv{{IssueID: "issue"}, {QuickCreatePrompt: "create"}} {
+		brief := buildMetaSkillContent("areal", ctx)
+		if strings.Contains(brief, "MULTICA_CLI_PATH") || !strings.Contains(brief, "`run_command` with `argv`") {
+			t.Fatal("AReaL brief must direct the agent to use argv without shell expansion")
+		}
+	}
+}
+
 func TestSubIssueCreationSectionPresentForIssueRuns(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

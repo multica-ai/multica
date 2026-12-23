@@ -103,6 +103,7 @@ var contextFileLoadProbes = map[string]string{
 	"pi":       "1.5.2",
 	"hermes":   "0.18.2",
 	"kiro":     "2.13.0",
+	"areal":    "0.1.30",
 	"mcode":    "0.1.2",
 }
 

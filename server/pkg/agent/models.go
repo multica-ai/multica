@@ -331,6 +331,10 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
+	case "areal":
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverArealModels(callCtx, runtimeCmd)
+		})
 	case "mcode":
 		// MCode advertises its catalog as the `model` config option in
 		// session/new, which the shared ACP parser reads. A runtime that
