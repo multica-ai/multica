@@ -3,10 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -66,5 +69,44 @@ func TestAgentMainChat(t *testing.T) {
 	first, second := read(<-result), read(<-result)
 	if !first.IsAgentMain || first.ID != second.ID || first.ID == main.ID || first.ID == projectChat || first.ID == channel.ID || first.ID == side.ID {
 		t.Fatalf("concurrent main chats: %s / %s", first.ID, second.ID)
+	}
+}
+
+func TestAgentMainChatRecovery(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agent, runtime, _ := createRuntimeGuardAgent(t, ctx)
+	main := dbfx.ChatSession(t, agent, testutil.Cols{"is_agent_main": true})
+	side := dbfx.ChatSession(t, agent, testutil.Cols{"is_agent_main": false})
+	add := func(session, role, body, status string) string {
+		task := dbfx.Task(t, agent, testutil.Cols{"chat_session_id": session, "runtime_id": runtime, "status": status})
+		return dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": session, "task_id": task, "role": role, "content": body})
+	}
+	add(main, "user", "Original constraint: offline only.", "completed")
+	for i := 0; i < 34; i++ {
+		add(main, "assistant", fmt.Sprintf("reply %02d", i), "completed")
+	}
+	add(side, "user", "outside scope", "completed")
+	add(main, "user", "queued future input", "queued")
+	current := add(main, "user", "retry input", "failed")
+	h, _ := newWorkbenchHandler(t, true)
+	cs, err := h.Queries.GetChatSession(ctx, parseUUID(main))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.agentChatRecovery(ctx, cs, []pgtype.UUID{parseUUID(current)})
+	if !strings.Contains(got, "offline only") || !strings.Contains(got, "reply 33") || !strings.Contains(got, "omitted") || strings.Index(got, "offline only") > strings.Index(got, "reply 33") {
+		t.Fatalf("lost opening or latest messages: %s", got)
+	}
+	for _, forbidden := range []string{"outside scope", "queued future input", "retry input", "reply 05"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("unexpected context %q", forbidden)
+		}
+	}
+	off, _ := newWorkbenchHandler(t, false)
+	if off.agentChatRecovery(ctx, cs, nil) != "" {
+		t.Fatal("disabled workspace supplied history")
 	}
 }

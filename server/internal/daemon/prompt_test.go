@@ -2561,3 +2561,17 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildChatPromptPrivateRecovery(t *testing.T) {
+	task := Task{ChatSessionID: "chat", PriorSessionID: "session", ChatMessage: "current question", ChatRecoveryContext: "user: \"original constraint\"\n"}
+	if warm := buildChatPrompt(task); strings.Contains(warm, "original constraint") || strings.Count(warm, "current question") != 1 {
+		t.Fatalf("warm session duplicated history: %s", warm)
+	}
+	// Local resume rejection rebuilds the prompt after clearing PriorSessionID.
+	task.PriorSessionID = ""
+	task.PriorSessionResumeUnavailable = true
+	cold := buildChatPrompt(task)
+	if !strings.Contains(cold, "original constraint") || !strings.Contains(cold, "multica chat search") || strings.Count(cold, "current question") != 1 || strings.Index(cold, "original constraint") > strings.Index(cold, "User message:") {
+		t.Fatalf("cold start lost historical context or mixed it with input: %s", cold)
+	}
+}
