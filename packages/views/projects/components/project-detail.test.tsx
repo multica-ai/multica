@@ -920,7 +920,7 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
-  it("opens the shared workbench without the activation action for another member", async () => {
+  it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
@@ -933,8 +933,10 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-is-mobile", "false");
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
     expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
   });
 
   it("renders ProjectWorkbench in mobile mode on narrow viewports for the chat owner", async () => {
@@ -998,7 +1000,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
   });
 
-  it("opens the shared mobile workbench for another member", async () => {
+  it("keeps standard shared project view on mobile for a non-owner member", () => {
     mocks.isMobile = true;
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
@@ -1012,8 +1014,8 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-is-mobile", "true");
-    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-page")).toBeInTheDocument();
   });
 
   it("renders ProjectWorkbench for the chat owner when the workspace flag is enabled", async () => {
@@ -1032,7 +1034,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
   });
 
-  it("opens the shared channel on a legacy project without a bound chat session", async () => {
+  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
@@ -1045,7 +1047,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-workbench-lead-picker-activate")).toBeInTheDocument();
   });
 });

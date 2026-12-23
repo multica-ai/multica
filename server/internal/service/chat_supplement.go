@@ -362,7 +362,7 @@ func checkActiveChatSessionForSupplement(
 		WorkspaceID:   session.WorkspaceID,
 		ChatSessionID: session.ID,
 	})
-	if pErr != nil || loadedProj.ArchivedAt.Valid {
+	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
 		return false, db.Project{}, false
 	}
 	return true, loadedProj, true
@@ -469,9 +469,6 @@ func (s *TaskService) broadcastRestoredChatDraft(ctx context.Context, dr Restore
 	}
 	ownerID := util.UUIDToString(sess.CreatorID)
 	initiatorID := util.UUIDToString(dr.InitiatorUserID)
-	if sess.IsProjectChannel {
-		ownerID = initiatorID
-	}
 	if initiatorID == "" {
 		initiatorID = ownerID
 	}

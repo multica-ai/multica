@@ -378,7 +378,6 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
-  ProjectChannelSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -5608,21 +5607,6 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
-  }
-
-  async getProjectChannel(id: string, workspace: WorkspaceScope) {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/channel`, { headers: workspaceHeader(workspace) });
-    return parseWithFallback<typeof ProjectChannelSchema._output>(raw, ProjectChannelSchema, { messages: [], can_call: false, lead: null, visibility: "" }, { endpoint: "GET /api/projects/:id/channel" });
-  }
-
-  async postProjectChannel(id: string, data: {
-    request?: string; root?: string; reply?: string; lead?: string; body?: string;
-    excerpt?: string; broadcast?: boolean; follow?: boolean; read?: boolean;
-    supplement?: string; stop?: string; visibility?: string;
-  }, workspace: WorkspaceScope): Promise<void> {
-    await this.fetch(`/api/projects/${id}/channel`, {
-      method: "POST", headers: workspaceHeader(workspace), body: JSON.stringify(data),
-    });
   }
 
   async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {

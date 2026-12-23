@@ -16,8 +16,7 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { createPathWithParams } from "../../agents/create/squad-param";
-import { currentPath, useNavigation } from "../../navigation";
+import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -30,7 +29,6 @@ import {
 interface ProjectWorkbenchLeadPickerProps {
   leadAgentId: string | null | undefined;
   onSelect: (agentId: string) => void;
-  beforeCreateAgent?: () => void;
   disabled?: boolean;
   /** "swap" renders the compact header switcher; "activate" renders the in-place adoption popover on legacy Projects. */
   variant?: "swap" | "activate";
@@ -48,7 +46,6 @@ interface ProjectWorkbenchLeadPickerProps {
 export function ProjectWorkbenchLeadPicker({
   leadAgentId,
   onSelect,
-  beforeCreateAgent,
   disabled = false,
   variant = "swap",
   projectTitle = "",
@@ -88,22 +85,13 @@ export function ProjectWorkbenchLeadPicker({
     [options, draftAgentId],
   );
 
+  if (options.length === 0) return null;
+
   const handleCreateAgent = () => {
     setAdoptDropdownOpen(false);
     setOpen(false);
-    beforeCreateAgent?.();
-    router.push(createPathWithParams(wsPaths.newAgent(), {
-      from: "project-channel",
-      returnTo: currentPath(router),
-    }));
+    router.push(wsPaths.newAgent());
   };
-
-  if (options.length === 0) return (
-    <Button variant="outline" size="xs" disabled={disabled} onClick={handleCreateAgent} aria-label={t(($) => $.workbench.lead_picker_create_agent)}>
-      <MessageSquarePlus />
-      <span className="hidden @min-[540px]:inline">{t(($) => $.workbench.lead_picker_create_agent)}</span>
-    </Button>
-  );
 
   if (variant === "activate") {
     return (
@@ -116,7 +104,7 @@ export function ProjectWorkbenchLeadPicker({
           render={
             <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-caption sm:px-2.5">
               <MessageSquarePlus className="size-3.5 text-muted-foreground" />
-              <span className="hidden @min-[460px]:inline">{t(($) => $.workbench.adopt_trigger)}</span>
+              <span className="hidden sm:inline">{t(($) => $.workbench.adopt_trigger)}</span>
             </Button>
           }
         />
@@ -244,7 +232,7 @@ export function ProjectWorkbenchLeadPicker({
 
             <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
               <Lock className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-              <span>{t(($) => $.channel.assign)}</span>
+              <span>{t(($) => $.workbench.adopt_private_note)}</span>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">

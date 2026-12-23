@@ -172,9 +172,9 @@ WHERE owner_id = $1
   AND journal_encrypted = '';
 
 -- name: ListAccountDeletionChatSessions :many
--- Shared project queues belong to their project, even if the first caller leaves.
+-- Every chat the account started, in every workspace and state.
 SELECT * FROM chat_session
-WHERE creator_id = $1 AND NOT is_project_channel
+WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC;
 
 -- name: DeletePersonalDataByUser :exec

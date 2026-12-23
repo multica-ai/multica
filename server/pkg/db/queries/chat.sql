@@ -8,8 +8,8 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, is_project_channel)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.arg('is_project_channel')
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
@@ -303,7 +303,7 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id, agent_id, is_project_channel FROM chat_session
+SELECT id, creator_id FROM chat_session
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: GetPublicChatSessionInWorkspace :one
@@ -696,7 +696,7 @@ DO UPDATE SET
 -- LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 -- with FOR UPDATE: a concurrent write blocks here and then writes no row once
 -- the delete commits (MUL-11572; the foreign keys used to do this).
-SELECT id, is_project_channel FROM chat_session
+SELECT id FROM chat_session
 WHERE id = $1
 FOR UPDATE;
 
@@ -2353,7 +2353,7 @@ WHERE chat_session_id = $1;
 -- The finalizer's half of the protocol. No rows means the session is already
 -- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 -- nothing to lock and nothing to restore into.
-SELECT cs.id, cs.is_project_channel
+SELECT cs.id
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1

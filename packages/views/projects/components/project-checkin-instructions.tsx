@@ -61,10 +61,8 @@ export function CheckinInstructionsRow({ saved, draft, onOpen }: {
   );
 }
 
-export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, onDraftChange, onBack, startFresh }: {
-  startFresh?: boolean;
+export function CheckinInstructionsPage({ projectId, sessionId, draft, onDraftChange, onBack }: {
   projectId: string;
-  leadId: string | null | undefined;
   sessionId: string;
   draft: string | undefined;
   onDraftChange: (draft: string | undefined) => void;
@@ -72,13 +70,8 @@ export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, o
 }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
-  const { data } = useQuery(projectCheckinOptions(wsId, projectId, sessionId));
-  // A legacy instruction belongs to its private chat. The first public edit
-  // starts from the default, even when the editor owns the old room.
-  const saved: Instructions = startFresh
-    ? { instructions: "", default_instructions: data?.default_instructions }
-    : data ?? {};
-  const save = useUpdateProjectCheckinInstructions(projectId, sessionId, leadId);
+  const saved: Instructions = useQuery(projectCheckinOptions(wsId, projectId, sessionId)).data ?? {};
+  const save = useUpdateProjectCheckinInstructions(projectId, sessionId);
   const title = t(($) => $.wakeup.instructions.title);
   const defaultText = saved.default_instructions ?? "";
   const text = draft ?? (saved.instructions || defaultText);
