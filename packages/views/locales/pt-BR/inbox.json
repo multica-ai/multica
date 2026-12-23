@@ -56,6 +56,7 @@
       "days": "{{count}} d"
     },
     "archived_title": "Arquivadas",
+    "waiting_title": "Aguardando",
     "snoozed_title": "Adiados",
     "archived_empty": "Nenhuma notificação arquivada",
     "unarchive_tooltip": "Desarquivar",
@@ -201,6 +202,7 @@
     "unarchive_failed": "Falha ao desarquivar",
     "archived_load_failed": "Falha ao carregar notificações arquivadas",
     "load_failed": "Falha ao carregar notificações",
+    "waiting_load_failed": "Falha ao carregar as tarefas em espera",
     "filters_load_failed": "Não foi possível carregar os filtros",
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
@@ -232,6 +234,11 @@
     "subtree_one": "Esta tarefa e sua {{count}} subtarefa",
     "subtree_other": "Esta tarefa e suas {{count}} subtarefas",
     "subtree_unknown": "Esta tarefa e suas subtarefas"
+  },
+  "waiting": {
+    "resumes_at": "Retoma {{time}}",
+    "view_empty": "Nada aguardando",
+    "view_empty_description": "Quando um agente aguarda o merge de um PR, o fim da CI ou um horário definido, a tarefa espera aqui."
   },
   "snooze": {
     "action": "Adiar",

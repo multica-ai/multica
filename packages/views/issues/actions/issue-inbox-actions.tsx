@@ -58,7 +58,7 @@ import {
 import { useLocale, useT } from "../../i18n";
 
 /** Shared Inbox notification state & actions for an open issue detail header. */
-function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
+function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
@@ -66,17 +66,17 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { rows, kept, notifications, activityByIssueId, activeIssueIds, agentFilter } =
     useFilteredInboxRows(
       wsId,
-      isSnoozedView ? null : issueId,
-      !isSnoozedView,
+      issueOnly ? null : issueId,
+      !issueOnly,
     );
   const actionRequiredIssueIds = useV1ActionRequiredIssueIds(
     wsId,
     notifications,
-    v1Enabled && !isSnoozedView,
+    v1Enabled && !issueOnly,
   );
   const { waitingIssueIds } = useV1WaitingIssues(
     wsId,
-    v1Enabled && !isSnoozedView,
+    v1Enabled && !issueOnly,
   );
   const inFlightIssueIds = combineV1WorkingIssueIds(activeIssueIds, waitingIssueIds);
   const heldInNeedsMeIssueIds = combineV1NeedsMeHeldIssueIds(
@@ -273,14 +273,14 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 export function IssueInboxBar({
   issueId,
   movingOn = false,
-  isSnoozedView = false,
+  issueOnly = false,
   onOpenMoreMenu,
   registerUnsubscribeShortcut = true,
 }: {
   issueId: string;
   movingOn?: boolean;
-  /** Opened from the Snoozed tab: show only its snooze controls without touching the live Inbox list. */
-  isSnoozedView?: boolean;
+  /** Opened from a tab that lists issues (Waiting, Snoozed): show only its snooze controls without touching the live Inbox list. */
+  issueOnly?: boolean;
   /** Opens the header's unified `⋯` menu when `⇧E` needs an unsubscribe scope choice. */
   onOpenMoreMenu?: () => void;
   /** Disabled for guests, whose standalone `InboxMoreMenu` owns `⇧E`. */
@@ -303,7 +303,7 @@ export function IssueInboxBar({
     unsubscribeItem,
     snoozeItem,
     moveOn,
-  } = useIssueInboxNotification(issueId, isSnoozedView);
+  } = useIssueInboxNotification(issueId, issueOnly);
 
   // Remember that this issue showed controls, so while the page is still
   // handing off to the next notification (`movingOn`) it stays up instead of
@@ -409,16 +409,16 @@ export function IssueInboxBar({
  */
 export function IssueInboxMoreMenuItems({
   issueId,
-  isSnoozedView = false,
+  issueOnly = false,
   isArchivedView = false,
 }: {
   issueId: string;
-  isSnoozedView?: boolean;
+  issueOnly?: boolean;
   isArchivedView?: boolean;
 }) {
   const { item, settled, snoozed, canMarkDone, toggleReadItem, markDoneItem, unsubscribeItem } = useIssueInboxNotification(
     issueId,
-    isSnoozedView || isArchivedView,
+    issueOnly || isArchivedView,
   );
 
   if (isArchivedView) {
@@ -449,16 +449,16 @@ export function IssueInboxMoreMenuItems({
  */
 export function IssueInboxGuestMoreMenu({
   issueId,
-  isSnoozedView = false,
+  issueOnly = false,
   isArchivedView = false,
 }: {
   issueId: string;
-  isSnoozedView?: boolean;
+  issueOnly?: boolean;
   isArchivedView?: boolean;
 }) {
   const { item, settled, snoozed, toggleReadItem, unsubscribeItem } = useIssueInboxNotification(
     issueId,
-    isSnoozedView || isArchivedView,
+    issueOnly || isArchivedView,
   );
 
   if (isArchivedView) {

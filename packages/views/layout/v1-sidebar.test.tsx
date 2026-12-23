@@ -1533,7 +1533,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     }
   });
 
-  it("shares the running + waiting breakdown tooltip across expanded sidebar and collapsed rail (1 running + 2 waiting) while keeping waiting mentions in Needs me", async () => {
+  it("counts only running tasks beside Inbox, names waiting ones in the label, and keeps waiting mentions in Needs me", async () => {
     const makeWaiting = (issueId: string, overrides: Partial<IssueWaitingSummaryRow> = {}): IssueWaitingSummaryRow => ({
       id: `w-${issueId}`,
       issue_id: issueId,
@@ -1594,22 +1594,20 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       makeWaiting("iss-mention-wait"),
     ];
 
-    // 1. Expanded sidebar: 1 running + 2 waiting = 3, Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
+    // 1. Expanded sidebar: 1 running (2 more waiting), Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
     const expanded = renderV1Sidebar(true);
     await screen.findByText("JSquad");
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
-      ).toBe("3"),
+      ).toBe("1"),
     );
     expect(
       document.querySelector('[data-slot="v1-inbox-unread-badge"]')?.textContent,
     ).toBe("1");
-    fireEvent.mouseEnter(document.querySelector('[data-slot="v1-inbox-working-badge"]')!);
-    fireEvent.focus(document.querySelector('[data-slot="v1-inbox-working-badge"]')!);
     expanded.unmount();
 
-    // 2. Collapsed 52px rail shares the exact same breakdown label ("1 running · 2 waiting") and Needs me count.
+    // 2. Collapsed 52px rail says both ("1 running · 2 waiting") beside the Needs me count.
     const collapsed = renderV1Sidebar(false);
     await screen.findByText("Inbox");
     const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
@@ -1620,7 +1618,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
     collapsed.unmount();
 
-    // 3. Waiting-only (0 running + 2 waiting) with only a waiting status_changed unread -> no rail unread dot and waiting-only label.
+    // 3. Nothing running: tasks that only wait raise no count, label or unread dot.
     navState.activeTasks = [];
     navState.inboxUnread = 1;
     navState.inboxItems = [
@@ -1648,9 +1646,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await screen.findByText("Inbox");
     const railWaitingOnly = waitingOnly.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     const railInboxWaitingOnly = railWaitingOnly.querySelector('a[href="/acme/inbox"]');
-    expect(railInboxWaitingOnly?.getAttribute("aria-label")).toBe(
-      "Inbox · 2 waiting to resume",
-    );
+    expect(railInboxWaitingOnly?.getAttribute("aria-label")).toBe("Inbox");
     expect(
       railInboxWaitingOnly?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]'),
     ).toBeNull();

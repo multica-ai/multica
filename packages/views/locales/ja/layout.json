@@ -215,7 +215,6 @@
       "show_more_agents": "さらに {{count}} 件を表示…",
       "show_fewer_agents": "表示を減らす",
       "running_tasks_other": "進行中の実行 {{count}} 件",
-      "waiting_tasks_other": "再開待ち {{count}} 件",
       "running_and_waiting_tasks": "実行中 {{running}} 件 · 待機中 {{waiting}} 件",
       "all_agents": "すべてのエージェント",
       "my_agents": "マイエージェント",

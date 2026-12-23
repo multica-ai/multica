@@ -10,6 +10,7 @@ import {
   Archive,
   Check,
   Filter,
+  Hourglass,
   Inbox,
   Undo2,
 } from "@multica/ui/icons";
@@ -48,7 +49,7 @@ import { executeMarkDoneUndo } from "./use-mark-done-archive";
 /**
  * The empty detail canvas of `/inbox`:
  * - Prompt to pick a row when the Work panel's tab still lists any.
- * - Quiet empty states for the Snoozed and Archived tabs.
+ * - Quiet empty states for the Waiting, Snoozed and Archived tabs.
  * - Filtered-empty state when active filters hid remaining notifications
  *   (never confused with true Inbox Zero).
  * - Calm Inbox Zero state with MulticaBleedMark, persistent inline undo for
@@ -198,6 +199,20 @@ export function InboxEmptyState({
             <Inbox />
           </EmptyMedia>
           <EmptyDescription>{t(($) => $.detail.select_prompt)}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
+  if (tab === "waiting") {
+    return (
+      <Empty className="min-h-0 overflow-hidden">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Hourglass />
+          </EmptyMedia>
+          <EmptyTitle>{t(($) => $.waiting.view_empty)}</EmptyTitle>
+          <EmptyDescription>{t(($) => $.waiting.view_empty_description)}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );

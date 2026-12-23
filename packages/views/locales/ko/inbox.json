@@ -54,6 +54,7 @@
       "days": "{{count}}일"
     },
     "archived_title": "보관됨",
+    "waiting_title": "대기 중",
     "snoozed_title": "미뤄둔 항목",
     "archived_empty": "보관된 알림이 없습니다",
     "unarchive_tooltip": "보관 해제",
@@ -198,6 +199,7 @@
     "unarchive_failed": "보관 해제에 실패했습니다",
     "archived_load_failed": "보관된 알림을 불러오지 못했습니다",
     "load_failed": "알림을 불러오지 못했습니다",
+    "waiting_load_failed": "대기 중인 태스크를 불러오지 못했습니다",
     "filters_load_failed": "필터를 불러올 수 없습니다",
     "delete_failed": "알림을 삭제하지 못했습니다. 다시 시도해 주세요.",
     "unsubscribe_archive_failed": "구독 해제에 실패했습니다",
@@ -227,6 +229,11 @@
     "this_issue": "이 태스크만",
     "subtree_other": "이 태스크와 하위 태스크 {{count}}개",
     "subtree_unknown": "이 태스크와 하위 태스크"
+  },
+  "waiting": {
+    "resumes_at": "{{time}}에 재개",
+    "view_empty": "대기 중인 태스크가 없습니다",
+    "view_empty_description": "에이전트가 PR 병합, CI 완료 또는 지정한 시간을 기다리는 동안 태스크가 여기에서 대기합니다."
   },
   "snooze": {
     "action": "다시 알림",
