@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -76,6 +77,13 @@ type CommentResponse struct {
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
+	// ReplyActions are 1..3 deterministic built-in issue actions attached by an
+	// agent run (MUL-11939). Unforgeable by regular members.
+	ReplyActions json.RawMessage `json:"reply_actions,omitempty"`
+	// ReplyActionsText carries the agent's original prose before the Markdown
+	// fallback summary is appended to Content, so clients that render the
+	// interactive action bar avoid showing the fallback twice.
+	ReplyActionsText *string `json:"reply_actions_text,omitempty"`
 	// ActorSource records an unforgeable server-stamped write origin (e.g.
 	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
 	// external client name at write time (e.g. "Claude Code", "Codex").
@@ -173,6 +181,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
+		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),
 		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
 		Reactions:               reactions,
@@ -698,12 +707,20 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			fc := st.FoldedCount
 			resp[i].FoldedCount = &fc
 		}
-		// Apply the summary projection last so it clips whatever content the
-		// chosen read mode produced, uniformly across every mode.
-		if summary {
+	}
+
+	h.decorateCommentReplyActions(r, uuidToString(issue.WorkspaceID), resp)
+
+	// Apply the summary projection last so it clips whatever content the
+	// chosen read mode produced, uniformly across every mode.
+	if summary {
+		for i := range resp {
 			clipped, truncated := summarizeContent(resp[i].Content)
 			resp[i].Content = clipped
 			resp[i].ContentTruncated = &truncated
+			// Summary mode bounds the response to 200 runes; omit the full
+			// unclipped prose copy so long bodies never bypass the budget.
+			resp[i].ReplyActionsText = nil
 		}
 	}
 
@@ -884,6 +901,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ActorSourceLabel: r.ActorSourceLabel,
 					Revision:         r.Revision,
 					DeletedAt:        r.DeletedAt,
+					ReplyActions:     r.ReplyActions,
 				}
 				if !r.ParentID.Valid {
 					root := c
@@ -984,6 +1002,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ActorSourceLabel: r.ActorSourceLabel,
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
+				ReplyActions:     r.ReplyActions,
 			}
 			if !r.ParentID.Valid {
 				root := c
@@ -1078,6 +1097,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ActorSourceLabel: r.ActorSourceLabel,
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
+				ReplyActions:     r.ReplyActions,
 			})
 		}
 
@@ -1138,7 +1158,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-					DeletedAt: r.DeletedAt,
+					DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
 					ReplyCount:        int(r.ReplyCount),
@@ -1187,7 +1207,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-				DeletedAt: r.DeletedAt,
+				DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
 				ReplyCount:        int(r.ReplyCount),
@@ -1612,6 +1632,9 @@ type CreateCommentRequest struct {
 	// Question makes the comment an agent question card (MUL-7067). Only an
 	// agent posting from its task token may set it.
 	Question *agentquestion.Payload `json:"question,omitempty"`
+	// ReplyActions attaches 1..3 built-in one-click issue actions below an
+	// agent's reply (MUL-11939). Only an agent run may set it.
+	ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
 }
 
 type CommentTriggerPreviewRequest struct {
@@ -1919,6 +1942,22 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	var replyActionsJSON []byte
+	if len(req.ReplyActions) > 0 {
+		if authorType != "agent" {
+			writeError(w, http.StatusForbidden, "only an agent run can attach reply actions")
+			return
+		}
+		if req.Type != "comment" {
+			writeError(w, http.StatusBadRequest, "reply actions can only be attached to a comment")
+			return
+		}
+		encoded, ok := h.normalizeAndValidateReplyActions(w, r, issue, req.ReplyActions)
+		if !ok {
+			return
+		}
+		replyActionsJSON = encoded
+	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -2082,6 +2121,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
 		Question:           scanned.Question,
+		ReplyActions:       replyActionsJSON,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -2187,6 +2227,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
+	h.decorateCommentReplyAction(r, uuidToString(issue.WorkspaceID), &resp)
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
 	createdPayload := map[string]any{
@@ -4092,6 +4133,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 	resp.IssueRevision = issueRevision
 	slog.Info("comment updated", append(logger.RequestAttrs(r), "comment_id", commentId)...)
 	eventPayload := map[string]any{"comment": resp}
@@ -4187,6 +4229,7 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 	comment := updated.Comment()
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, h.groupReactions(r, []pgtype.UUID{comment.ID})[cid], h.groupAttachments(r, []pgtype.UUID{comment.ID})[cid])
+	h.decorateCommentReplyAction(r, uuidToString(workspaceID), &resp)
 	resp.IssueRevision = updated.IssueRevision
 	payload := map[string]any{"comment": resp}
 	if updated.IssueRevision > 0 {
@@ -4890,6 +4933,7 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		clearedReactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 		clearedAtt := h.groupAttachments(r, []pgtype.UUID{c.ID})
 		clearedResp := commentToResponse(c, clearedReactions[clearedID], clearedAtt[clearedID])
+		h.decorateCommentReplyAction(r, workspaceID, &clearedResp)
 		slog.Info("comment unresolved (replaced)", append(logger.RequestAttrs(r), "comment_id", clearedID)...)
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": clearedResp})
 	}
@@ -4898,6 +4942,7 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 
 	// Suppress the target event on a re-resolve no-op so consumers do not
 	// re-process an unchanged thread (notifications, log spam). Cleared siblings
@@ -4930,6 +4975,7 @@ func (h *Handler) UnresolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 
 	if wasResolved {
 		slog.Info("comment unresolved", append(logger.RequestAttrs(r), "comment_id", cid)...)

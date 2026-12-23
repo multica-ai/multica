@@ -924,8 +924,10 @@ func TestCodexRawErrorNotificationRetryingIgnored(t *testing.T) {
 	c.onSemanticActivity = func(activity string) {
 		activities = append(activities, activity)
 	}
-	c.onReconnect = func(reason string) {
+	var counted []bool
+	c.onReconnect = func(reason string, isCounted bool) {
 		reconnects = append(reconnects, reason)
+		counted = append(counted, isCounted)
 	}
 	c.onTurnDone = func(aborted bool) {
 		t.Fatal("retrying error should not finish the turn")
@@ -948,6 +950,9 @@ func TestCodexRawErrorNotificationRetryingIgnored(t *testing.T) {
 	}
 	if got := strings.Join(reconnects, "|"); got != strings.Join(want, "|") {
 		t.Fatalf("reconnect reasons = %q, want %q", reconnects, want)
+	}
+	if !slices.Equal(counted, []bool{true, false}) {
+		t.Fatalf("reconnect counted = %v, want [true false]", counted)
 	}
 }
 
@@ -1068,6 +1073,35 @@ func TestCodexFirstTurnNoProgressTimeoutExplicitOverride(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := codexFirstTurnNoProgressTimeout(tc.semantic, tc.configured); got != tc.want {
 				t.Fatalf("codexFirstTurnNoProgressTimeout(%s, %s) = %s, want %s", tc.semantic, tc.configured, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexReconnectCounted(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		message string
+		want    bool
+	}{
+		{message: "Reconnecting... 1/5", want: true},
+		{message: "Reconnecting... 5/5", want: true},
+		{message: "Reconnecting... waiting for network", want: false},
+		{message: "Reconnecting... 0/5", want: false},
+		{message: "Reconnecting... 6/5", want: false},
+		{message: "Reconnecting... +2/5", want: false},
+		{message: "Reconnecting... 2/5 ", want: false},
+		{message: "Reconnecting... 2/", want: false},
+		{message: "Reconnecting... 2/5; request timed out", want: false},
+		{message: "2/5", want: false},
+		{message: "", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.message, func(t *testing.T) {
+			if got := codexReconnectCounted(tc.message); got != tc.want {
+				t.Fatalf("codexReconnectCounted(%q) = %v, want %v", tc.message, got, tc.want)
 			}
 		})
 	}
@@ -5608,6 +5642,175 @@ func TestCodexExecuteRecoveredReconnectIsNotReported(t *testing.T) {
 	if strings.Contains(result.Error, "kept reconnecting") {
 		t.Fatalf("a recovered reconnect must not be reported, got %q", result.Error)
 	}
+}
+
+func TestCodexExecuteFirstTurnReconnectExtendsWindow(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	fakePath := writeFakeCodexAppServer(t, ""+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
+		`read line`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-slow"}}}'`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-slow","turn":{"id":"turn-slow"}}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr-slow","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-slow","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
+		`sleep 1.2`+"\n"+
+		// A repeated turn/started resets the semantic timer without counting as progress.
+		`echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-slow","turn":{"id":"turn-slow"}}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-slow","error":{"message":"Reconnecting... 2/5","additionalDetails":"request timed out"},"willRetry":true}}'`+"\n"+
+		`sleep 1.4`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-slow","item":{"type":"agentMessage","id":"msg-1","text":"Slow but done"}}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-slow","turn":{"id":"turn-slow","status":"completed"}}}'`+"\n")
+
+	// The default first-turn window is 4/5 of the semantic timeout: 2s.
+	result := executeFakeCodex(t, fakePath, ExecOptions{
+		Timeout:                   15 * time.Second,
+		SemanticInactivityTimeout: 2500 * time.Millisecond,
+	})
+	if result.Status != "completed" {
+		t.Fatalf("a recovered reconnect must not fail the turn: status=%q error=%q", result.Status, result.Error)
+	}
+	if result.Output != "Slow but done" {
+		t.Fatalf("expected output from the slow turn, got %q", result.Output)
+	}
+}
+
+// TestCodexExecuteFirstTurnReconnectLoop runs a reconnect every 200ms for 4s
+// with no progress. Each reconnect follows a repeated turn/started, which
+// resets the semantic timer without counting as progress, so the semantic
+// timeout never limits the wait: only the re-arm rules decide when it fails.
+func TestCodexExecuteFirstTurnReconnectLoop(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	cases := []struct {
+		name      string
+		message   string
+		opts      ExecOptions
+		wantAfter string
+		rearmed   bool
+	}{
+		{
+			// Default window 800ms; five restarts 200ms apart end at 1.6s.
+			name:    "counted reconnects stop restarting at the cap",
+			message: "Reconnecting... 1/5",
+			opts:    ExecOptions{Timeout: 8 * time.Second, SemanticInactivityTimeout: time.Second},
+			rearmed: true,
+		},
+		{
+			name:      "uncounted reconnects keep the original deadline",
+			message:   "Reconnecting... waiting for network",
+			opts:      ExecOptions{Timeout: 8 * time.Second, SemanticInactivityTimeout: time.Second},
+			wantAfter: "after 800ms:",
+		},
+		{
+			name:      "an explicit first-turn timeout is never extended",
+			message:   "Reconnecting... 1/5",
+			opts:      ExecOptions{Timeout: 8 * time.Second, SemanticInactivityTimeout: time.Second, FirstTurnNoProgressTimeout: 400 * time.Millisecond},
+			wantAfter: "after 400ms:",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, ""+
+				`read line`+"\n"+
+				`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
+				`read line`+"\n"+
+				`read line`+"\n"+
+				`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-offline"}}}'`+"\n"+
+				`read line`+"\n"+
+				`echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+				`i=0`+"\n"+
+				`while [ $i -lt 20 ]; do`+"\n"+
+				`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-offline","turn":{"id":"turn-offline"}}}'`+"\n"+
+				`  echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-offline","error":{"message":"`+tc.message+`"},"willRetry":true}}'`+"\n"+
+				`  sleep 0.2`+"\n"+
+				`  i=$((i+1))`+"\n"+
+				`done`+"\n")
+
+			started := time.Now()
+			result := executeFakeCodex(t, fakePath, tc.opts)
+			elapsed := time.Since(started)
+			if result.Status != "timeout" {
+				t.Fatalf("expected timeout, got status=%q error=%q", result.Status, result.Error)
+			}
+			for _, want := range []string{
+				CodexFirstTurnNoProgressMarker,
+				"Codex kept reconnecting to the model service",
+				tc.wantAfter,
+			} {
+				if !strings.Contains(result.Error, want) {
+					t.Fatalf("expected error to contain %q, got %q", want, result.Error)
+				}
+			}
+			if tc.rearmed && strings.Contains(result.Error, "after 800ms:") {
+				t.Fatalf("an extended wait must report the time actually waited, got %q", result.Error)
+			}
+			if elapsed >= 3*time.Second {
+				t.Fatalf("reconnect loop must fail before the fixture ends, took %s", elapsed)
+			}
+		})
+	}
+}
+
+// TestCodexExecuteFirstTurnReconnectRearmRespectsExecutionTimeout: a restart
+// that would outlast the execution timeout is skipped, so the first-turn
+// watchdog still fires and the model-catalog retry recovers the run.
+func TestCodexExecuteFirstTurnReconnectRearmRespectsExecutionTimeout(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	fakePath := writeFakeCodexAppServer(t, ""+
+		`STATE="$(dirname "$0")/attempts"`+"\n"+
+		`ATTEMPT=$(cat "$STATE" 2>/dev/null || echo 0)`+"\n"+
+		`ATTEMPT=$((ATTEMPT+1))`+"\n"+
+		`echo "$ATTEMPT" > "$STATE"`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
+		`read line`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-short"}}}'`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+		`echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-short","turn":{"id":"turn-short"}}}'`+"\n"+
+		`if [ "$ATTEMPT" = "1" ]; then`+"\n"+
+		`  echo 'ERROR codex_models_manager::manager: failed to refresh available models: timeout waiting for child process to exit' >&2`+"\n"+
+		`  sleep 1.5`+"\n"+
+		// Window 2s, execution timeout 3s: a restart at 1.5s would end at 3.5s.
+		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-short","turn":{"id":"turn-short"}}}'`+"\n"+
+		`  echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-short","error":{"message":"Reconnecting... 2/5"},"willRetry":true}}'`+"\n"+
+		`  sleep 3`+"\n"+
+		`else`+"\n"+
+		`  echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-short","item":{"type":"agentMessage","id":"msg-1","text":"Recovered"}}}'`+"\n"+
+		`  echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-short","turn":{"id":"turn-short","status":"completed"}}}'`+"\n"+
+		`fi`+"\n")
+
+	result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
+		Timeout:                   3 * time.Second,
+		SemanticInactivityTimeout: 2500 * time.Millisecond,
+	}, 20*time.Second)
+	if result.Status != "completed" {
+		t.Fatalf("expected the catalog retry to recover the run: status=%q error=%q", result.Status, result.Error)
+	}
+	assertCodexAttemptCount(t, fakePath, "2")
 }
 
 // TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho replays GH #5901:

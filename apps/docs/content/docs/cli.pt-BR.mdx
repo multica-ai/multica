@@ -523,6 +523,8 @@ Arquivos de configuração da CLI contêm tokens que podem acessar o Multica com
 
 As tabelas abaixo cobrem todos os comandos de nível superior atuais, agrupados da mesma forma que a própria CLI os agrupa. Todos os comandos aceitam as flags globais `--server-url`, `--workspace-id`, `--profile` e `--debug`. `--output` é registrado por comando e o formato padrão varia: comandos `list` usam tabela por padrão, enquanto comandos `get` e `create` geralmente usam JSON. A lista completa de flags é definida por `multica <command> --help`.
 
+Em caso de erro HTTP 401, 403 ou 5xx da API, compartilhe apenas o trecho de diagnóstico no fim da mensagem, como `(HTTP 401, request_id=…)`, se houver. Um proxy pode alterar o ID gerado pela CLI, por isso os logs do servidor podem mostrar outro ID. Evite publicar a saída de `--debug`, pois ela pode conter caminhos de URL e corpos de resposta.
+
 ### Anexos de tarefas
 
 Em `issue create`, `issue update` e `issue comment add`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.

@@ -238,7 +238,7 @@ AI 代理會先弄清專案怎麼啟動，用 `MULTICA_PORT` 寫好埠，啟動�
 
 - **只支援 macOS 和 Linux。** 在 Windows 上不會識別服務，`multica env start` 會提示暫不支援。
 - **localhost 位址只能在執行它的機器上開啟。** 環境執行在另一台機器上（例如建置機或同事的電腦）時，側欄會註明；請在那台機器上開啟，或者自己轉發埠。
-- **systemd 下重新啟動守護程序。** 在 Linux 上開啟了[開機自啟](/daemon-runtimes#autostart)時，重新啟動或更新守護程序會同時停止它託管的宣告式環境，之後需要重新啟動。
+- **systemd 下重新啟動守護程序。** 在 Linux 上開啟了[開機自啟](/daemon-runtimes#autostart)時，從終端機停止或重新啟動守護程序會同時停止它託管的宣告式環境，之後需要重新啟動。CLI 更新和「執行時」裡的[「重新啟動 CLI」](/daemon-runtimes#restarting-cli)不會停止它們。
 - **一個環境只在一台機器上。** 環境執行在啟動它的那次執行所在的機器上，不會隨任務遷移。
 
 ## 接下來

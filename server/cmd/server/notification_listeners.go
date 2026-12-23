@@ -1231,6 +1231,9 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			issueID = c.IssueID
 			commentID = c.ID
 			commentContent = c.Content
+			if c.ReplyActionsText != nil {
+				commentContent = *c.ReplyActionsText
+			}
 			authorType = c.AuthorType
 			authorID = c.AuthorID
 			commentType = c.Type

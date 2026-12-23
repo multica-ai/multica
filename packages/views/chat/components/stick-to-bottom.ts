@@ -434,6 +434,18 @@ export interface StickToBottom {
   hasReachedLiveEnd: boolean;
 }
 
+/** True when the browser currently holds a non-collapsed text selection inside `container`. */
+function hasSelectionIn(container: HTMLElement | null): boolean {
+  if (!container || typeof window === "undefined") return false;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+  const { anchorNode, focusNode } = selection;
+  return Boolean(
+    (anchorNode && container.contains(anchorNode)) ||
+      (focusNode && container.contains(focusNode)),
+  );
+}
+
 /**
  * Keeps `scrollEl` pinned to the bottom while the reader follows the live
  * end. Viewport resizes (the composer) are observed here; content resizes
@@ -456,7 +468,7 @@ export function useStickToBottom(
   options?: {
     /** Skip waiting for the live-end row when restoring a saved non-bottom offset. */
     initialRestored?: boolean;
-    /** Suppress automatic bottom-pinning while a newly sent turn is top-anchored. */
+    /** Suppress automatic bottom-pinning while the reader is quoting or top-anchored. */
     suppressed?: boolean;
   },
 ): StickToBottom {
@@ -511,8 +523,29 @@ export function useStickToBottom(
   const pinRef = useRef(pinToLiveEnd);
   pinRef.current = pinToLiveEnd;
   const pin = useCallback(() => {
-    if (activeRef.current && !suppressedRef.current) pinRef.current();
-  }, []);
+    if (activeRef.current && !suppressedRef.current && !hasSelectionIn(scrollEl)) {
+      pinRef.current();
+    }
+  }, [scrollEl]);
+
+  // If new output grew below the fold while auto-follow was suppressed (e.g.
+  // during chat quotation), disengage follow before releasing suppression so
+  // finishing or closing the quotation leaves the viewport calmly parked
+  // instead of snapping down to the bottom.
+  const prevSuppressedRef = useRef(suppressed);
+  useEffect(() => {
+    const wasSuppressed = prevSuppressedRef.current;
+    prevSuppressedRef.current = suppressed;
+    if (
+      wasSuppressed &&
+      !suppressed &&
+      scrollEl &&
+      follow.isFollowing() &&
+      distanceFromBottom(scrollEl) > DISENGAGE_SCROLL_UP_PX
+    ) {
+      follow.disengage();
+    }
+  }, [follow, scrollEl, suppressed]);
 
   // Polled rather than driven off Virtuoso's callbacks: `atBottomStateChange`
   // still reads true from before the rows existed, `itemsRendered` reports
@@ -561,6 +594,12 @@ export function useStickToBottom(
   // so it can never promote staged reader input.
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
+    if (suppressedRef.current || hasSelectionIn(scrollEl)) {
+      if (follow.isFollowing() && distanceFromBottom(scrollEl) > DISENGAGE_SCROLL_UP_PX) {
+        follow.disengage();
+      }
+      return;
+    }
     if (follow.onResize(scrollEl)) pin();
   }, [scrollEl, follow, pin]);
 
@@ -582,7 +621,10 @@ export function useStickToBottom(
         if (!activeRef.current) return;
         const allowed =
           explicitScrollAllowedRef.current ||
-          (follow.isFollowing() && !suppressedRef.current && !follow.isPointerOrTouchHeld());
+          (follow.isFollowing() &&
+            !suppressedRef.current &&
+            !follow.isPointerOrTouchHeld() &&
+            !hasSelectionIn(scrollEl));
         if (!allowed) return;
         return (prevScrollTo as (...a: unknown[]) => void).apply(scrollEl, args);
       }) as HTMLElement["scrollTo"];
@@ -746,8 +788,11 @@ export function useStickToBottom(
   }, [clearExplicitScroll, follow]);
 
   const isFollowing = useCallback(
-    () => !suppressedRef.current && follow.isFollowing(),
-    [follow],
+    () =>
+      !suppressedRef.current &&
+      !hasSelectionIn(scrollEl) &&
+      follow.isFollowing(),
+    [follow, scrollEl],
   );
   const isLatched = useCallback(
     () => !suppressedRef.current && follow.isLatched(),

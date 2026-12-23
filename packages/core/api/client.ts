@@ -166,7 +166,6 @@ import type {
   Project,
   ArchiveProjectResponse,
   ProjectCheckinStatus,
-  ProjectProgressDetail,
   ProjectActivityPage,
   CreateProjectRequest,
   UpdateProjectRequest,
@@ -468,8 +467,6 @@ import {
   ProjectSchema,
   ArchiveProjectResponseSchema,
   ProjectCheckinStatusSchema,
-  ProjectProgressDetailSchema,
-  EMPTY_PROJECT_PROGRESS_DETAIL,
   ProjectActivityPageSchema,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
@@ -5589,13 +5586,6 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin/run`, { method: "POST" });
     return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
       { status: "unknown", manual: false, overdue: false }, { endpoint: "POST /api/projects/:id/checkin/run" });
-  }
-
-  async getProjectProgress(id: string): Promise<ProjectProgressDetail> {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/progress`);
-    return parseWithFallback(raw, ProjectProgressDetailSchema, EMPTY_PROJECT_PROGRESS_DETAIL, {
-      endpoint: "GET /api/projects/:id/progress",
-    });
   }
 
   async listProjectActivity(

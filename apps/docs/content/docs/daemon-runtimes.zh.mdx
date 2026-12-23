@@ -250,7 +250,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 缓存在三个条件同时满足时删除：已经没有工作区或项目引用这个仓库，没有剩余 worktree，并且 30 天内没有运行从它检出。之后需要时会重新克隆。新建缓存默认使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，远端不支持时自动回退完整克隆），拉取时执行 `git fetch --prune origin` 及时清理远端已删除分支。清理删掉过期的智能体分支后，守护进程会在该仓库没有活跃 worktree 或本地环境时按单仓粒度执行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可通过 `MULTICA_GC_REPO_PRUNE_AGE` 调整），前台操作到达时自动抢占中止。
 
-仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。仅允许仓库内相对路径且已被忽略的未跟踪路径。
+仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。本地目录的 `worktree` 模式下，这一步最多用 60 秒，超时后运行照常开始，未处理完的路径不会出现在 worktree 中。仅允许仓库内相对路径且已被忽略的未跟踪路径。
 
 ### 运行启动的进程 [#run-processes]
 

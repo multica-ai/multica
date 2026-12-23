@@ -506,6 +506,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 下表覆蓋當前全部頂層命令，按 CLI 自身的分組排列。所有命令都接受全域性 flag `--server-url`、`--workspace-id`、`--profile` 和 `--debug`。`--output` 是逐命令註冊的 flag，預設格式因命令而異：`list` 類預設表格，`get`、`create` 類多預設 JSON。完整引數以 `multica <command> --help` 為準。
 
+遇到 HTTP 401、403 或 5xx API 錯誤時，如果提示末尾有 `(HTTP 401, request_id=…)` 這類診斷資訊，求助時只需分享這一段。代理伺服器可能改寫 CLI 產生的請求 ID，導致伺服器記錄中的 ID 不同。請勿公開 `--debug` 輸出，其中可能包含 URL 路徑和回應本文。
+
 ### 任務附件
 
 `issue create`、`issue update` 和 `issue comment add` 的每個 `--attachment` 接受一個完整檔案路徑，保留檔名中的逗號和雙引號。多個檔案須重複 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 時不新增附件；顯式傳入空路徑會報錯。所有本地路徑都通過檢查後才開始上傳。

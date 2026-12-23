@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1192,6 +1193,29 @@ func TestUpdateAutopilotTrigger_AcceptsEnabledAndLabelOnWebhookKind(t *testing.T
 	}
 }
 
+// A null trigger_payload in the response alone cannot tell whether the
+// database sent the full webhook body to the handler.
+type runListProjection struct {
+	db.DBTX
+	sawResult, sawPayload bool
+}
+
+func (d *runListProjection) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := d.DBTX.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range rows.FieldDescriptions() {
+		switch field.Name {
+		case "trigger_payload":
+			d.sawPayload = true
+		case "result":
+			d.sawResult = true
+		}
+	}
+	return rows, nil
+}
+
 func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 	// List endpoint omits trigger_payload; the new GET /runs/{runId}
 	// endpoint must return it intact.
@@ -1206,17 +1230,25 @@ func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 	}, nil)
 	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, post))
 	runID := uuidToString(delivery.AutopilotRunID)
+	dbfx.Exec(t, `UPDATE autopilot_run SET result = '{"summary":"list result"}' WHERE id = $1`, runID)
 
 	// LIST: trigger_payload should be omitted (slim response).
 	wList := httptest.NewRecorder()
 	reqList := newRequest("GET", "/api/autopilots/"+apID+"/runs", nil)
 	reqList = withURLParam(reqList, "id", apID)
-	testHandler.ListAutopilotRuns(wList, reqList)
+	projection := &runListProjection{DBTX: testPool}
+	h := *testHandler
+	h.Queries = db.New(projection)
+	h.ListAutopilotRuns(wList, reqList)
+	if projection.sawPayload || !projection.sawResult {
+		t.Errorf("run list fetched trigger_payload=%v, result=%v, want false, true", projection.sawPayload, projection.sawResult)
+	}
 	if wList.Code != http.StatusOK {
 		t.Fatalf("list: expected 200, got %d body=%s", wList.Code, wList.Body.String())
 	}
-	if strings.Contains(wList.Body.String(), `"answer":42`) {
-		t.Fatalf("list response should NOT carry trigger_payload, body=%s", wList.Body.String())
+	if !strings.Contains(wList.Body.String(), `"trigger_payload":null`) ||
+		!strings.Contains(wList.Body.String(), `"result":{"summary":"list result"}`) {
+		t.Fatalf("expected a null trigger payload and the run result, got %s", wList.Body.String())
 	}
 
 	// DETAIL: trigger_payload should be present.

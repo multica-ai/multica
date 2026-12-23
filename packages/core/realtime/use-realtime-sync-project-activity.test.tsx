@@ -237,19 +237,6 @@ describe("useRealtimeSync — project recent activity", () => {
     expect(listProjects).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes project progress when a label is deleted", async () => {
-    const { anyHandlers } = mount(false);
-    const progressKey = projectKeys.progress("ws-1", "project-1");
-    qc.setQueryData(progressKey, { by_label: [] });
-
-    act(() => {
-      for (const handler of anyHandlers) handler({ type: "label:deleted", payload: { label_id: "label-1" } });
-    });
-    await advance(200);
-
-    expect(qc.getQueryState(progressKey)?.isInvalidated).toBe(true);
-  });
-
   it("leaves the project list alone on non-status, non-project issue:updated edits until an activity view opens", async () => {
     const { handlers } = mount(false);
     const fullIssue = {

@@ -751,10 +751,7 @@ func runDocHistory(cmd *cobra.Command, args []string) error {
 		if ref := strVal(v, "action_ref"); action == "restore" && ref != "" {
 			action = "restore of v" + ref
 		}
-		saved := strVal(v, "updated_at")
-		if len(saved) >= 16 {
-			saved = strings.Replace(saved[:16], "T", " ", 1)
-		}
+		saved := tableTime(strVal(v, "updated_at"))
 		rows = append(rows, []string{
 			strVal(v, "number"), saved, docActor(v, "author_type", "author_id"),
 			action, oneLine(strVal(v, "message"), 60),

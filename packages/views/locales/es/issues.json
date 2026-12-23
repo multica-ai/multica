@@ -1000,6 +1000,22 @@
       "hide_all": "Contraer proceso",
       "minimap_folded_one": "{{count}} pase interno (contraído)",
       "minimap_folded_other": "{{count}} pases internos (contraídos)"
+    },
+    "reply_actions": {
+      "group_label": "Acciones sugeridas",
+      "set_status": "Marcar como {{status}}",
+      "already_status": "Ya está en {{status}}",
+      "status_unavailable": "Este estado no está disponible en el flujo de trabajo actual.",
+      "mark_duplicate": "Marcar duplicado · {{identifier}}",
+      "already_duplicate": "Duplicado de {{identifier}}",
+      "assign_to": "Asignar a {{name}}",
+      "already_assigned": "Asignado a {{name}}",
+      "unassign": "Quitar asignación",
+      "already_unassigned": "Sin asignar",
+      "set_priority": "Prioridad: {{priority}}",
+      "already_priority": "Prioridad {{priority}}",
+      "resolve_thread": "Resolver hilo",
+      "already_resolved": "Hilo resuelto"
     }
   },
   "reply": {

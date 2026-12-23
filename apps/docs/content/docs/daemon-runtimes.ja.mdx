@@ -249,7 +249,7 @@ Multica が管理する作業ディレクトリを使う未アーカイブのチ
 
 キャッシュが削除されるのは、どのワークスペースやプロジェクトからもリポジトリが参照されず、worktree が残っておらず、30 日間どの実行もそこからチェックアウトしていない、という 3 つがそろったときだけです。必要になれば再びクローンされます。新規キャッシュは既定で `--filter=blob:none` の部分クローンを使い（`MULTICA_REPO_PARTIAL_CLONE`、非対応リモートでは自動的にフルクローンへフォールバック）、フェッチ時は `git fetch --prune origin` で削除済みリモートブランチを整理します。古いエージェントブランチを消したあと、デーモンはそのリポジトリにアクティブな worktree やローカル環境がないときにリポジトリ単位で `git reflog expire --expire=7.days --all` と `git gc --prune=7.days`（`MULTICA_GC_REPO_PRUNE_AGE` で変更可能）を実行し、フォアグラウンド操作が来ると自動で中断します。
 
-リポジトリに `.multica/worktree.toml`（`cow`、`shared`、任意の `copy_budget`）または `.worktreeinclude` を置くと、`.gitignore` 対象の依存ディレクトリを新しい worktree で再利用でき、毎回の再インストールを避けられます。`cow` はコピーオンライト（macOS APFS の `clonefile`、Linux Btrfs/XFS の `FICLONE`）で複製し、非対応時は上限付きコピー（既定 `2 GiB` / `50,000` 項目）へフォールバックします。`shared` はシンボリックリンク（Windows ではディレクトリジャンクション）で共有し、worktree 削除前に安全にリンク解除されます。対象はリポジトリ相対かつ `.gitignore` 済みの未追跡パスに限られます。
+リポジトリに `.multica/worktree.toml`（`cow`、`shared`、任意の `copy_budget`）または `.worktreeinclude` を置くと、`.gitignore` 対象の依存ディレクトリを新しい worktree で再利用でき、毎回の再インストールを避けられます。`cow` はコピーオンライト（macOS APFS の `clonefile`、Linux Btrfs/XFS の `FICLONE`）で複製し、非対応時は上限付きコピー（既定 `2 GiB` / `50,000` 項目）へフォールバックします。`shared` はシンボリックリンク（Windows ではディレクトリジャンクション）で共有し、worktree 削除前に安全にリンク解除されます。ローカルディレクトリの `worktree` モードでは、この処理は 60 秒で打ち切られ、間に合わなかったパスがないまま実行が始まります。対象はリポジトリ相対かつ `.gitignore` 済みの未追跡パスに限られます。
 
 ### 実行が起動したプロセス [#run-processes]
 

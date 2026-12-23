@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -28,9 +29,25 @@ import (
 
 // issueRefEvents may name issues other than the one they are about.
 var issueRefEvents = map[string]bool{
-	protocol.EventIssueCreated:    true,
-	protocol.EventIssueUpdated:    true,
-	protocol.EventActivityCreated: true,
+	protocol.EventIssueCreated:      true,
+	protocol.EventIssueUpdated:      true,
+	protocol.EventActivityCreated:   true,
+	protocol.EventCommentCreated:    true,
+	protocol.EventCommentUpdated:    true,
+	protocol.EventCommentResolved:   true,
+	protocol.EventCommentUnresolved: true,
+}
+
+func isCommentRefEvent(eventType string) bool {
+	switch eventType {
+	case protocol.EventCommentCreated,
+		protocol.EventCommentUpdated,
+		protocol.EventCommentResolved,
+		protocol.EventCommentUnresolved:
+		return true
+	default:
+		return false
+	}
 }
 
 // duplicateMarkKeys are an issue event's top-level ids of both ends of a
@@ -50,6 +67,38 @@ var duplicateMarkKeys = []string{"duplicate_of_issue_id", "prev_duplicate_of_iss
 const projectRefPrefix = "project:"
 
 func visitIssueRefs(eventType string, top, issue map[string]json.RawMessage, omitOriginal bool, strip func(id string) bool) {
+	if isCommentRefEvent(eventType) {
+		comment := jsonObject(top["comment"])
+		if len(comment["reply_actions"]) == 0 {
+			return
+		}
+		visible, encoded, changed := replyaction.FilterActions(comment["reply_actions"], func(id string) bool {
+			return !strip(id)
+		})
+		if !changed {
+			return
+		}
+		comment = maps.Clone(comment)
+		hasQuestion := len(comment["question"]) > 0 && string(comment["question"]) != "null"
+		baseText := jsonString(comment["reply_actions_text"])
+		if _, hasText := comment["reply_actions_text"]; !hasText {
+			baseText = jsonString(comment["content"])
+		}
+		if len(visible) == 0 {
+			delete(comment, "reply_actions")
+			delete(comment, "reply_actions_text")
+			if !hasQuestion {
+				comment["content"], _ = json.Marshal(baseText)
+			}
+		} else {
+			comment["reply_actions"] = encoded
+			if !hasQuestion {
+				comment["content"], _ = json.Marshal(replyaction.RenderFallback(baseText, visible))
+			}
+		}
+		top["comment"], _ = json.Marshal(comment)
+		return
+	}
 	if eventType == protocol.EventActivityCreated {
 		entry := jsonObject(top["entry"])
 		action := jsonString(entry["action"])
@@ -95,7 +144,7 @@ func visitIssueRefs(eventType string, top, issue map[string]json.RawMessage, omi
 // duplicateMarkMoved reports whether e changes what an issue is a duplicate
 // of: a duplicate activity, or an issue event whose two ends differ.
 func duplicateMarkMoved(e *outboundEvent) bool {
-	if e.Type == protocol.EventActivityCreated {
+	if e.Type == protocol.EventActivityCreated || isCommentRefEvent(e.Type) {
 		return true
 	}
 	// Usually cached by IssueRefReaders. An unreadable frame reports no move;

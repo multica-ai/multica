@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
 import { cn } from "@multica/ui/lib/utils";
 import { isWakeupsTab, wakeupCountsOptions, wakeupsHref } from "../autopilots/components/wakeups-tab";
 import { useT } from "../i18n";
@@ -43,39 +42,6 @@ function SectionTabBar({ label, items }: { label: string; items: readonly TabIte
         </AppLink>
       ))}
     </nav>
-  );
-}
-
-/**
- * Compact header switcher linking All issues, My issues, and Saved views
- * under Multica 1.0's single `Issues` base entry. Renders nothing while
- * `multica_v1` is off or outside the app shell.
- */
-export function V1IssuesTabs({ withDivider = false }: { withDivider?: boolean } = {}) {
-  const shell = useAppShell();
-  if (!shell?.v1Enabled) return null;
-  return <V1IssuesTabsInner withDivider={withDivider} />;
-}
-
-function V1IssuesTabsInner({ withDivider }: { withDivider: boolean }) {
-  const { t } = useT("layout");
-  const p = useWorkspacePaths();
-  const { pathname } = useNavigation();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
-
-  const items: TabItem[] = [
-    { label: t(($) => $.v1.issues_all), href: p.issues(), active: isPathWithin(pathname, p.issues()) },
-    { label: t(($) => $.v1.issues_mine), href: p.myIssues(), active: isPathWithin(pathname, p.myIssues()) },
-    ...(!guest
-      ? [{ label: t(($) => $.v1.issues_views), href: p.views(), active: isPathWithin(pathname, p.views()) }]
-      : []),
-  ];
-
-  return (
-    <>
-      <SectionTabBar label={t(($) => $.nav.issues)} items={items} />
-      {withDivider ? <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" /> : null}
-    </>
   );
 }
 

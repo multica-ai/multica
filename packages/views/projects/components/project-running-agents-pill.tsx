@@ -89,12 +89,15 @@ export function buildRunningAgentIssueEntries(
     }
   }
 
+  const seenKeys = new Set<string>();
   const entries: RunningAgentIssueEntry[] = [];
   for (const agent of workingAgents) {
     if (!Array.isArray(agent.issue_ids)) continue;
     for (const issueId of agent.issue_ids) {
       if (!issueId) continue;
       const key = `${agent.id}:${issueId}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
       entries.push({
         key,
         agentId: agent.id,
@@ -188,26 +191,28 @@ function RunningAgentIssueRow({
       />
 
       <div className="min-w-0 flex-1">
+        {issue?.title ? (
+          <div className="truncate text-caption font-medium text-foreground">
+            {issue.title}
+          </div>
+        ) : (
+          <Skeleton className="my-0.5 h-3.5 w-36" />
+        )}
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-caption font-medium text-foreground">
-            {displayAgentName}
-          </span>
           {issue?.identifier && (
             <>
-              <span aria-hidden="true" className="shrink-0 text-micro text-faint-foreground">
-                ·
-              </span>
               <span className="shrink-0 font-mono text-micro text-muted-foreground">
                 {issue.identifier}
               </span>
+              <span aria-hidden="true" className="shrink-0 text-micro text-faint-foreground">
+                ·
+              </span>
             </>
           )}
+          <span className="truncate text-micro text-muted-foreground">
+            {displayAgentName}
+          </span>
         </div>
-        {issue?.title ? (
-          <div className="truncate text-caption text-muted-foreground">{issue.title}</div>
-        ) : (
-          <Skeleton className="mt-1 h-3.5 w-36" />
-        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
@@ -228,10 +233,12 @@ function RunningAgentIssueRow({
 function RunningAgentsPopoverBody({
   wsId,
   entries,
+  uniqueAgentCount,
   onNavigate,
 }: {
   wsId: string;
   entries: readonly RunningAgentIssueEntry[];
+  uniqueAgentCount: number;
   onNavigate: () => void;
 }) {
   const { t } = useT("projects");
@@ -244,11 +251,6 @@ function RunningAgentsPopoverBody({
     for (const issue of issues) map.set(issue.id, issue);
     return map;
   }, [issues]);
-
-  const uniqueIssueCount = useMemo(
-    () => new Set(entries.map((entry) => entry.issueId)).size,
-    [entries],
-  );
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const hasStartTime = entries.some((e) => e.startedAt !== null);
@@ -265,7 +267,7 @@ function RunningAgentsPopoverBody({
           {t(($) => $.workbench.running_agents_title)}
         </PopoverTitle>
         <span className="shrink-0 text-micro tabular-nums text-faint-foreground">
-          {t(($) => $.workbench.running_agents_issues, { count: uniqueIssueCount })}
+          {t(($) => $.workbench.running_agents_agents, { count: uniqueAgentCount })}
         </span>
       </div>
       <div
@@ -293,13 +295,14 @@ interface ProjectRunningAgentsPillProps {
 }
 
 /**
- * Compact left-aligned running-agents pill anchored directly above the Project
- * Workbench chat composer (MUL-11895, Option A).
+ * Compact left-aligned running-issues pill anchored directly above the Project
+ * Workbench chat composer (MUL-11895, MUL-11931).
  *
  * Reads the server-authoritative project-scoped `/api/working-agents?type=issue&project=<id>`
- * projection (kept live via WebSocket task invalidation) and opens an upward
- * popover listing each running `(agent, issue)` pair so clicking opens the
- * issue in-place in the right workbench pane without leaving chat.
+ * projection (kept live via WebSocket task invalidation), displays the
+ * deduplicated count of running issues alongside participating agent avatars,
+ * and opens an upward popover listing each running `(agent, issue)` pair so
+ * clicking opens the issue in-place in the right workbench pane without leaving chat.
  */
 export function ProjectRunningAgentsPill({
   projectId,
@@ -332,15 +335,19 @@ export function ProjectRunningAgentsPill({
     }
     return ids;
   }, [entries]);
+  const uniqueIssueCount = useMemo(
+    () => new Set(entries.map((entry) => entry.issueId)).size,
+    [entries],
+  );
 
-  const hasRunning = entries.length > 0;
+  const hasRunning = uniqueIssueCount > 0;
 
   useEffect(() => {
     if (!hasRunning || !visible) setOpen(false);
   }, [hasRunning, visible]);
 
   const label = t(($) => $.workbench.running_agents_pill, {
-    count: uniqueAgentIds.length,
+    count: uniqueIssueCount,
   });
 
   return (
@@ -380,6 +387,7 @@ export function ProjectRunningAgentsPill({
               <RunningAgentsPopoverBody
                 wsId={wsId}
                 entries={entries}
+                uniqueAgentCount={uniqueAgentIds.length}
                 onNavigate={() => setOpen(false)}
               />
             </PopoverContent>

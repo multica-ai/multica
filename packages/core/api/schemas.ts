@@ -90,7 +90,6 @@ import type {
   IssueUnread,
   Label,
   Project,
-  ProjectProgressDetail,
   ProjectActivityPage,
   ListProjectsResponse,
   MemberWithUser,
@@ -914,6 +913,58 @@ export const SidebarProjectPrefsDocSchema = z.object({
 
 export type SidebarProjectPrefsDoc = z.infer<typeof SidebarProjectPrefsDocSchema>;
 
+/**
+ * The `v1_sidebar` preference document (Multica 1.0 single sidebar). Lenient
+ * on unknown/missing fields so older and newer Web/Desktop clients coexist
+ * cleanly across rolling deploys.
+ */
+export const V1SidebarPrefsDocSchema = z.object({
+  pinnedAgentKeys: z
+    .array(z.unknown())
+    .catch([])
+    .transform((keys) => keys.filter((k): k is string => typeof k === "string")),
+  dismissedAgents: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .transform((map) => {
+      const clean: Record<string, number> = {};
+      for (const [key, value] of Object.entries(map)) {
+        if (typeof value === "number" && Number.isFinite(value)) clean[key] = value;
+      }
+      return clean;
+    }),
+  addedProjectIds: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  removedProjectIds: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  projectOrder: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  agentsCollapsed: z.boolean().optional().catch(undefined),
+  projectsCollapsed: z.boolean().optional().catch(undefined),
+  issuesCollapsed: z.boolean().optional().catch(undefined),
+  inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
+  showDocs: z.boolean().optional().catch(undefined),
+  showAutomation: z.boolean().optional().catch(undefined),
+  hiddenSections: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
+  sectionOrder: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
+});
+
+export type V1SidebarPrefsDoc = z.infer<typeof V1SidebarPrefsDocSchema>;
+
 export interface CreateIssueViewRequest {
   name: string;
   scope_type: "workspace" | "my" | "project";
@@ -1325,12 +1376,47 @@ const AgentQuestionAnswerSchema = z.object({
   })),
 }).nullable().optional().catch(undefined);
 
+const CommentReplyActionItemSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("set_status"), status: z.string().min(1) }),
+  z.object({
+    type: z.literal("mark_duplicate"),
+    duplicate_of_issue_id: z.string().min(1),
+    duplicate_of_identifier: z.string().optional().catch(undefined),
+  }),
+  z.object({
+    type: z.literal("assign"),
+    assignee_type: z.string().optional().catch(undefined),
+    assignee_id: z.string().optional().catch(undefined),
+  }),
+  z.object({
+    type: z.literal("set_priority"),
+    priority: z.enum(["urgent", "high", "medium", "low", "none"]),
+  }),
+  z.object({ type: z.literal("resolve_thread") }),
+]);
+
+// Lenient per-item parse: a future action type from a newer server drops just
+// that item instead of blanking the whole comment or timeline.
+const CommentReplyActionsSchema = z
+  .array(z.unknown())
+  .transform((items) =>
+    items.flatMap((item) => {
+      const parsed = CommentReplyActionItemSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  )
+  .nullable()
+  .optional()
+  .catch(undefined);
+
 const agentQuestionFields = {
   question: AgentQuestionSchema,
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
   question_dismissed: z.boolean().optional().catch(undefined),
+  reply_actions: CommentReplyActionsSchema,
+  reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
 const TimelineEntrySchema = z.object({
@@ -2041,42 +2127,6 @@ export const ProjectCheckinStatusSchema = z.object({
   next_at: z.string().optional().catch(undefined),
   overdue: z.boolean().catch(false),
 });
-
-export const ProjectProgressDetailSchema = z.object({
-  progress: ProjectProgressSchema,
-  by_assignee: z.array(z.object({
-    assignee_type: z.enum(["member", "agent", "squad"]).nullable().catch(null),
-    assignee_id: z.string().nullable().default(null),
-    scope: z.number().default(0),
-    completed: z.number().default(0),
-    started: z.number().default(0),
-  }).loose()).default([]),
-  // Older servers omit it; the label breakdown then has nothing to show.
-  by_label: z.array(z.object({
-    label_id: z.string().nullable().default(null),
-    scope: z.number().default(0),
-    completed: z.number().default(0),
-    started: z.number().default(0),
-  }).loose()).default([]).catch([]),
-  history: z.array(z.object({
-    date: z.string(),
-    scope: z.number().default(0),
-    started: z.number().default(0),
-    completed: z.number().default(0),
-  }).loose()).default([]),
-  forecast: z.object({
-    completion_date: z.string(),
-    weekly_velocity: z.number(),
-  }).loose().nullable().default(null).catch(null),
-}).loose();
-
-export const EMPTY_PROJECT_PROGRESS_DETAIL: ProjectProgressDetail = {
-  progress: { unit: "issues", scope: 0, completed: 0, started: 0, unstarted: 0, cancelled: 0, percent: 0 },
-  by_assignee: [],
-  by_label: [],
-  history: [],
-  forecast: null,
-};
 
 export const ProjectActivityPageSchema = z.object({
   entries: z.array(z.object({

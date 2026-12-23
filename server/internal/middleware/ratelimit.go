@@ -63,7 +63,8 @@ func ParseTrustedProxies(raw string) []*net.IPNet {
 //
 // trustedProxies controls X-Forwarded-For handling: when the direct
 // connection (RemoteAddr) originates from a CIDR in the list, the
-// rightmost non-trusted IP in the XFF chain is used as the client IP.
+// rightmost non-trusted IP in the XFF chain is used as the client IP;
+// a blank or unparseable entry to its right falls back to RemoteAddr.
 // When the list is empty (default), XFF is never consulted — only
 // RemoteAddr is used. This matches the project's conservative trust
 // model (see health_realtime.go).
@@ -201,21 +202,25 @@ func ClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
 func extractIP(r *http.Request, trustedProxies []*net.IPNet) string {
 	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		remoteHost = r.RemoteAddr
+		// No port: a bare address, possibly a bracketed IPv6 literal.
+		remoteHost = strings.Trim(r.RemoteAddr, "[]")
 	}
 
 	if len(trustedProxies) > 0 {
 		remoteIP := net.ParseIP(remoteHost)
 		if remoteIP != nil && isTrustedProxy(remoteIP, trustedProxies) {
-			if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-				// Walk right-to-left: the rightmost non-trusted entry is
-				// the last hop before the trusted proxy chain.
-				parts := strings.Split(xff, ",")
-				for i := len(parts) - 1; i >= 0; i-- {
-					candidate := net.ParseIP(strings.TrimSpace(parts[i]))
-					if candidate != nil && !isTrustedProxy(candidate, trustedProxies) {
-						return normalizeRateLimitIP(candidate)
-					}
+			// Repeated header lines are one list (RFC 9110 section 5.3).
+			// Walk it right-to-left: the rightmost non-trusted entry is
+			// the last hop before the trusted proxy chain. A blank or
+			// unparseable entry ends the walk, so RemoteAddr is used.
+			hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+			for i := len(hops) - 1; i >= 0; i-- {
+				hop := net.ParseIP(strings.TrimSpace(hops[i]))
+				if hop == nil {
+					break
+				}
+				if !isTrustedProxy(hop, trustedProxies) {
+					return normalizeRateLimitIP(hop)
 				}
 			}
 		}

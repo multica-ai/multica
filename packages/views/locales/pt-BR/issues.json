@@ -1022,6 +1022,22 @@
       "hide_all": "Recolher processo",
       "minimap_folded_one": "{{count}} repasse interno (recolhido)",
       "minimap_folded_other": "{{count}} repasses internos (recolhidos)"
+    },
+    "reply_actions": {
+      "group_label": "Ações sugeridas",
+      "set_status": "Marcar como {{status}}",
+      "already_status": "Já está em {{status}}",
+      "status_unavailable": "Este status não está disponível no fluxo de trabalho atual.",
+      "mark_duplicate": "Marcar duplicado · {{identifier}}",
+      "already_duplicate": "Duplicado de {{identifier}}",
+      "assign_to": "Atribuir a {{name}}",
+      "already_assigned": "Atribuído a {{name}}",
+      "unassign": "Remover atribuição",
+      "already_unassigned": "Sem responsável",
+      "set_priority": "Prioridade: {{priority}}",
+      "already_priority": "Prioridade {{priority}}",
+      "resolve_thread": "Resolver tópico",
+      "already_resolved": "Tópico resolvido"
     }
   },
   "reply": {
