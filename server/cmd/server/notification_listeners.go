@@ -417,14 +417,15 @@ func publishInboxBatchArchived(
 
 // notifySubscribers queries the subscriber table for an issue, excludes the
 // actor and any extra IDs, and creates inbox items for each remaining member
-// subscriber. Publishes an inbox:new event for each notification.
+// subscriber. Announces each notification on pub, which is a Deferred when the
+// rows are written inside a transaction.
 // If the issue has a parent and the notification type is in the bubble
 // allowlist, parent issue subscribers are also notified (deduplicated
 // against direct subscribers).
 func notifySubscribers(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	issueID string,
 	issueStatus string,
 	workspaceID string,
@@ -436,7 +437,7 @@ func notifySubscribers(
 	body string,
 	details []byte,
 ) {
-	notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+	notifySubscribersWithDetailsOverride(ctx, queries, pub, issueID, issueStatus, workspaceID, e,
 		exclude, notifType, severity, title, body, details, nil, nil)
 }
 
@@ -448,7 +449,7 @@ func notifySubscribers(
 func notifySubscribersWithDetailsOverride(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	issueID string,
 	issueStatus string,
 	workspaceID string,
@@ -462,7 +463,7 @@ func notifySubscribersWithDetailsOverride(
 	overrideRecipients map[string]bool,
 	overrideDetails []byte,
 ) {
-	notified := notifyIssueAndParentSubscribers(ctx, queries, bus, issueID, issueStatus,
+	notified := notifyIssueAndParentSubscribers(ctx, queries, pub, issueID, issueStatus,
 		workspaceID, e, exclude, notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 
 	// Project watchers hear about every issue in the project, after the
@@ -474,7 +475,7 @@ func notifySubscribersWithDetailsOverride(
 	for id := range notified {
 		projectExclude[id] = true
 	}
-	notifyProjectSubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+	notifyProjectSubscribersWithDetailsOverride(ctx, queries, pub, issueID, issueStatus, workspaceID, e,
 		projectExclude, notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 }
 
@@ -484,7 +485,7 @@ func notifySubscribersWithDetailsOverride(
 func notifyIssueAndParentSubscribers(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	issueID string,
 	issueStatus string,
 	workspaceID string,
@@ -498,7 +499,7 @@ func notifyIssueAndParentSubscribers(
 	overrideRecipients map[string]bool,
 	overrideDetails []byte,
 ) map[string]bool {
-	notified, tierSuppressed := notifyIssueSubscribers(ctx, queries, bus,
+	notified, tierSuppressed := notifyIssueSubscribers(ctx, queries, pub,
 		issueID, issueID, issueStatus, workspaceID, e, exclude,
 		notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 
@@ -540,7 +541,7 @@ func notifyIssueAndParentSubscribers(
 	// Query subscribers from the parent issue, but the inbox item still
 	// points to the sub-issue so the user navigates to the actual change.
 	parentID := util.UUIDToString(issue.ParentIssueID)
-	parentNotified, _ := notifyIssueSubscribers(ctx, queries, bus,
+	parentNotified, _ := notifyIssueSubscribers(ctx, queries, pub,
 		parentID, issueID, issueStatus, workspaceID, e, parentExclude,
 		notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 	for id := range parentNotified {
@@ -557,7 +558,7 @@ func notifyIssueAndParentSubscribers(
 func notifyProjectSubscribers(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	issueID string,
 	issueStatus string,
 	workspaceID string,
@@ -569,14 +570,14 @@ func notifyProjectSubscribers(
 	body string,
 	details []byte,
 ) {
-	notifyProjectSubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+	notifyProjectSubscribersWithDetailsOverride(ctx, queries, pub, issueID, issueStatus, workspaceID, e,
 		exclude, notifType, severity, title, body, details, nil, nil)
 }
 
 func notifyProjectSubscribersWithDetailsOverride(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	issueID string,
 	issueStatus string,
 	workspaceID string,
@@ -615,7 +616,7 @@ func notifyProjectSubscribersWithDetailsOverride(
 		if overrideRecipients[subID] && len(overrideDetails) > 0 {
 			rowDetails = overrideDetails
 		}
-		createMemberInboxItem(ctx, queries, bus, subID, workspaceID, e, issueID, issueStatus,
+		createMemberInboxItem(ctx, queries, pub, subID, workspaceID, e, issueID, issueStatus,
 			notifType, severity, title, body, rowDetails, userPrefs)
 	}
 }
@@ -625,7 +626,7 @@ func notifyProjectSubscribersWithDetailsOverride(
 func createMemberInboxItem(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	recipientID string,
 	workspaceID string,
 	e events.Event,
@@ -638,7 +639,7 @@ func createMemberInboxItem(
 	details []byte,
 	prefs inbox.Preferences,
 ) bool {
-	_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipientID,
+	_, inserted, err := inbox.Deliver(ctx, queries, pub, issueNotification(e, "member", recipientID,
 		workspaceID, issueID, issueStatus, notifType, severity, title, body, details, prefs))
 	if err != nil {
 		slog.Error("member notification creation failed",
@@ -660,7 +661,7 @@ func createMemberInboxItem(
 func notifyIssueSubscribers(
 	ctx context.Context,
 	queries *db.Queries,
-	bus *events.Bus,
+	pub inbox.Publisher,
 	subscriberIssueID string,
 	targetIssueID string,
 	issueStatus string,
@@ -762,7 +763,7 @@ func notifyIssueSubscribers(
 		if overrideRecipients[subID] && len(overrideDetails) > 0 {
 			rowDetails = overrideDetails
 		}
-		if createMemberInboxItem(ctx, queries, bus, subID, workspaceID, e, targetIssueID, issueStatus,
+		if createMemberInboxItem(ctx, queries, pub, subID, workspaceID, e, targetIssueID, issueStatus,
 			notifType, severity, title, body, rowDetails, userPrefs) {
 			notified[subID] = true
 		}

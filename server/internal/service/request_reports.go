@@ -81,15 +81,14 @@ const (
 
 // RequestRuns answers RequestProgress for the requests of one issue.
 type RequestRuns struct {
-	queries  *db.Queries
-	finished pgtype.UUID
-	runs     []db.ListRequestRunsRow
-	online   map[pgtype.UUID]bool
+	queries *db.Queries
+	runs    []db.ListRequestRunsRow
+	online  map[pgtype.UUID]bool
 }
 
 // LoadRequestRuns reads the runs behind an issue's requests. finished is the run
-// whose completion is being handled, or invalid; it counts as completed whatever
-// its row says. pending is the issue's pending reports, oldest first.
+// whose completion is being handled, or invalid; naming it only makes sure
+// Request knows it. pending is the issue's pending reports, oldest first.
 func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, finished pgtype.UUID, pending []db.IssuePendingReport) (*RequestRuns, error) {
 	since := pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
 	if len(pending) > 0 {
@@ -99,7 +98,7 @@ func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, finished pgtyp
 	if err != nil {
 		return nil, err
 	}
-	r := &RequestRuns{queries: q, finished: finished, runs: runs, online: map[pgtype.UUID]bool{}}
+	r := &RequestRuns{queries: q, runs: runs, online: map[pgtype.UUID]bool{}}
 	var waiting []pgtype.UUID
 	for _, run := range runs {
 		if isWaitingToStart(run.Status) && run.RuntimeID.Valid {
@@ -138,7 +137,7 @@ func (r *RequestRuns) Request(taskID pgtype.UUID) pgtype.UUID {
 // decides whether the attempt before it failed.
 func (r *RequestRuns) Running(request pgtype.UUID) bool {
 	for _, run := range r.runs {
-		if run.RequestTaskID != request || run.ID == r.finished {
+		if run.RequestTaskID != request {
 			continue
 		}
 		switch {
@@ -152,8 +151,9 @@ func (r *RequestRuns) Running(request pgtype.UUID) bool {
 }
 
 // Progress is where the request behind a pending report stands. Only the run
-// that ended last says how the request went: a run cancelled before others
-// finished their part does not take their result with it.
+// that ended last says how the request went, whichever run's event is being
+// handled: a run cancelled before others finished their part does not take their
+// result with it, and one that failed after them does.
 func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport) (RequestProgress, error) {
 	if r.Running(report.RequestTaskID) {
 		return RequestRunning, nil
@@ -162,9 +162,6 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 	for i, run := range r.runs {
 		if run.RequestTaskID != report.RequestTaskID {
 			continue
-		}
-		if run.ID == r.finished {
-			return RequestFinished, nil
 		}
 		if isWaitingToStart(run.Status) || run.EndedAt.Time.Before(report.CreatedAt.Time) {
 			continue

@@ -3,6 +3,16 @@
 -- concurrent task completions cannot deliver the same comment twice (MUL-10815).
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('issue_id')::uuid::text || ':issue_notify_settle', 0));
 
+-- name: LockIssueForReports :one
+-- Taken before any pending report of the issue is touched: the workspace, then
+-- the issue, the order CreateInboxItem locks them in. Deleting an issue locks it
+-- first and clears its reports afterwards, so taking them the other way round
+-- could deadlock with it. No row when the issue is gone.
+SELECT title, status FROM issue
+WHERE issue.id = @issue_id::uuid
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = issue.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF issue;
+
 -- name: GetTaskRequest :one
 -- The request a run works on, named by the run that started it on this issue:
 -- follow retries, agent handoffs and wakeups back until a run that no other run
@@ -120,6 +130,26 @@ ORDER BY created_at, comment_id;
 -- name: DeletePendingReport :exec
 DELETE FROM issue_pending_report
 WHERE issue_id = @issue_id AND comment_id = @comment_id;
+
+-- name: ListCommentRecipients :many
+-- The members who already have a notification for the comment, whether they read
+-- or archived it. is_handoff marks one shown live as work in progress.
+SELECT recipient_id, (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff
+FROM inbox_item
+WHERE issue_id = @issue_id
+  AND recipient_type = 'member'
+  AND type IN ('new_comment', 'mentioned')
+  AND details->>'comment_id' = sqlc.arg('comment_id')::uuid::text;
+
+-- name: MarkHandoffAsResult :exec
+-- Turns the live handoff rows of a comment into its request's result.
+UPDATE inbox_item
+SET details = (details - 'squad_handoff') || '{"squad_result": "true"}'::jsonb
+WHERE issue_id = @issue_id
+  AND recipient_type = 'member'
+  AND type = 'new_comment'
+  AND details->>'comment_id' = sqlc.arg('comment_id')::uuid::text
+  AND details->>'squad_handoff' = 'true';
 
 -- name: ListIssuesWithPendingReports :many
 -- Keyset-paged scan for the self-healing sweeper, longest waiting first.

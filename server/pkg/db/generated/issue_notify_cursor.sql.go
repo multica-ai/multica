@@ -200,6 +200,47 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 	return i, err
 }
 
+const listCommentRecipients = `-- name: ListCommentRecipients :many
+SELECT recipient_id, (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff
+FROM inbox_item
+WHERE issue_id = $1
+  AND recipient_type = 'member'
+  AND type IN ('new_comment', 'mentioned')
+  AND details->>'comment_id' = $2::uuid::text
+`
+
+type ListCommentRecipientsParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+type ListCommentRecipientsRow struct {
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	IsHandoff   bool        `json:"is_handoff"`
+}
+
+// The members who already have a notification for the comment, whether they read
+// or archived it. is_handoff marks one shown live as work in progress.
+func (q *Queries) ListCommentRecipients(ctx context.Context, arg ListCommentRecipientsParams) ([]ListCommentRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, listCommentRecipients, arg.IssueID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentRecipientsRow{}
+	for rows.Next() {
+		var i ListCommentRecipientsRow
+		if err := rows.Scan(&i.RecipientID, &i.IsHandoff); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssuesWithPendingReports = `-- name: ListIssuesWithPendingReports :many
 SELECT issue_id, workspace_id, min(created_at)::timestamptz AS waiting_since
 FROM issue_pending_report
@@ -434,6 +475,29 @@ func (q *Queries) ListRequestRuns(ctx context.Context, arg ListRequestRunsParams
 	return items, nil
 }
 
+const lockIssueForReports = `-- name: LockIssueForReports :one
+SELECT title, status FROM issue
+WHERE issue.id = $1::uuid
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = issue.workspace_id FOR KEY SHARE)
+FOR KEY SHARE OF issue
+`
+
+type LockIssueForReportsRow struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// Taken before any pending report of the issue is touched: the workspace, then
+// the issue, the order CreateInboxItem locks them in. Deleting an issue locks it
+// first and clears its reports afterwards, so taking them the other way round
+// could deadlock with it. No row when the issue is gone.
+func (q *Queries) LockIssueForReports(ctx context.Context, issueID pgtype.UUID) (LockIssueForReportsRow, error) {
+	row := q.db.QueryRow(ctx, lockIssueForReports, issueID)
+	var i LockIssueForReportsRow
+	err := row.Scan(&i.Title, &i.Status)
+	return i, err
+}
+
 const lockIssueNotifyCursor = `-- name: LockIssueNotifyCursor :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':issue_notify_settle', 0))
 `
@@ -442,6 +506,27 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':issue_notify_s
 // concurrent task completions cannot deliver the same comment twice (MUL-10815).
 func (q *Queries) LockIssueNotifyCursor(ctx context.Context, issueID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockIssueNotifyCursor, issueID)
+	return err
+}
+
+const markHandoffAsResult = `-- name: MarkHandoffAsResult :exec
+UPDATE inbox_item
+SET details = (details - 'squad_handoff') || '{"squad_result": "true"}'::jsonb
+WHERE issue_id = $1
+  AND recipient_type = 'member'
+  AND type = 'new_comment'
+  AND details->>'comment_id' = $2::uuid::text
+  AND details->>'squad_handoff' = 'true'
+`
+
+type MarkHandoffAsResultParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Turns the live handoff rows of a comment into its request's result.
+func (q *Queries) MarkHandoffAsResult(ctx context.Context, arg MarkHandoffAsResultParams) error {
+	_, err := q.db.Exec(ctx, markHandoffAsResult, arg.IssueID, arg.CommentID)
 	return err
 }
 

@@ -4,15 +4,18 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // requestFixture is one issue on which members ask agents for separate things
@@ -404,4 +407,215 @@ func TestRequestReports_AdoptsPendingCursor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A server from before issue_pending_report settles on the cursor and leaves
+// the report's row here. Whoever it told does not hear about the comment again.
+func TestRequestReports_DeliveredByOldServer(t *testing.T) {
+	settle := func(t *testing.T, fx *requestFixture, comment, settledAt string) {
+		t.Helper()
+		fx.f.Exec(t, `
+			INSERT INTO issue_notify_cursor (issue_id, workspace_id, last_settled_comment_id, settled_at, updated_at)
+			VALUES ($1, $2, $3, now() - $4::interval, now())
+			ON CONFLICT (issue_id) DO UPDATE
+			SET last_settled_comment_id = EXCLUDED.last_settled_comment_id, settled_at = EXCLUDED.settled_at
+		`, fx.issueID, testWorkspaceID, comment, settledAt)
+	}
+	tell := func(t *testing.T, fx *requestFixture, memberID, comment string) {
+		t.Helper()
+		fx.f.Exec(t, `
+			INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, issue_id, type, title, details, archived)
+			VALUES ($1, 'member', $2, $3, 'new_comment', 'report', jsonb_build_object('comment_id', $4::text, 'squad_result', 'true'), true)
+		`, testWorkspaceID, memberID, fx.issueID, comment)
+	}
+
+	t.Run("one of two people told", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
+		ask, runs := fx.ask(t, ann, "", fx.workerA)
+		report := fx.say(t, fx.workerA, runs[0], ask, "done")
+		fx.end(t, runs[0], "completed")
+		tell(t, fx, ann, report)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "told by the old server", ann, report)
+		fx.wantResults(t, "not told yet", ben, report)
+	})
+
+	t.Run("still writing the inbox rows", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		report := fx.say(t, fx.workerA, runs[0], ask, "done")
+		fx.end(t, runs[0], "completed")
+		settle(t, fx, report, "1 second")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "before the old server is done", me)
+		tell(t, fx, me, report)
+		settle(t, fx, report, "5 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after it", me, report)
+		if got := pendingReports(t, fx.issueID); len(got) != 0 {
+			t.Fatalf("pending = %v, want none", got)
+		}
+	})
+
+	t.Run("a later comment of the same request", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		fx.say(t, fx.workerA, runs[0], ask, "halfway")
+		report := fx.f.Comment(t, fx.issueID, "done", testutil.Cols{
+			"author_type": "agent", "author_id": fx.workerA, "source_task_id": runs[0], "parent_id": ask,
+		})
+		fx.end(t, runs[0], "completed")
+		settle(t, fx, report, "5 minutes")
+		tell(t, fx, me, report)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "at the end", me, report)
+	})
+
+	t.Run("only one of a run's answers in two threads", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
+		annAsks, runs := fx.ask(t, ann, "", fx.workerA)
+		benAsks, _ := fx.ask(t, ben, "")
+		forAnn := fx.say(t, fx.workerA, runs[0], annAsks, "yes")
+		forBen := fx.say(t, fx.workerA, runs[0], benAsks, "no")
+		fx.end(t, runs[0], "completed")
+		settle(t, fx, forBen, "5 minutes")
+		tell(t, fx, ann, forBen)
+		tell(t, fx, ben, forBen)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "at the end", ann, forAnn, forBen)
+		fx.wantResults(t, "at the end", ben, forAnn, forBen)
+	})
+}
+
+// A report stays pending until its notifications are stored, so a failed write
+// is made up for by the next sweep, and nobody hears about it twice.
+func TestRequestReports_RetriesFailedDelivery(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
+	announced := map[string]int{}
+	fx.bus.Subscribe(protocol.EventInboxNew, func(e events.Event) {
+		item := e.Payload.(map[string]any)["item"].(map[string]any)
+		announced[item["recipient_id"].(string)]++
+	})
+	ask, runs := fx.ask(t, ann, "", fx.workerA)
+	report := fx.say(t, fx.workerA, runs[0], ask, "done")
+
+	// Only Ben's row on this issue fails.
+	name := "fail_report_" + strings.ReplaceAll(fx.issueID, "-", "")
+	fx.f.Exec(t, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+name+`() CASCADE`) })
+	fx.f.Exec(t, `CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
+		WHEN (NEW.recipient_id = '`+ben+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid) EXECUTE FUNCTION `+name+`()`)
+	fx.complete(t, fx.workerA, runs[0])
+	if len(announced) != 0 {
+		t.Fatalf("announced %v for rows that were rolled back", announced)
+	}
+	if got := pendingReports(t, fx.issueID); !slices.Equal(got, []string{report}) {
+		t.Fatalf("pending = %v, want %s", got, report)
+	}
+
+	fx.f.Exec(t, `DROP FUNCTION `+name+`() CASCADE`)
+	sweepReports(t, fx.bus)
+	sweepReports(t, fx.bus)
+	fx.wantResults(t, "Ann after recovery", ann, report)
+	fx.wantResults(t, "Ben after recovery", ben, report)
+	if announced[ann] != 1 || announced[ben] != 1 {
+		t.Fatalf("announced %v, want once each", announced)
+	}
+}
+
+// The run that ended last decides, not the one whose event arrives last.
+func TestRequestReports_EventsOutOfOrder(t *testing.T) {
+	for _, lastStatus := range []string{"failed", "completed"} {
+		t.Run("helper "+lastStatus, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			ask, runs := fx.ask(t, me, "", fx.leaderID)
+			helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+			report := fx.say(t, fx.workerA, helper, ask, "halfway")
+			fx.end(t, runs[0], "completed")
+			fx.end(t, helper, lastStatus)
+
+			publishTaskCompletedEvent(fx.bus, fx.issueID, fx.leaderID, runs[0])
+			if lastStatus == "failed" {
+				fx.wantResults(t, "after the leader's event", me)
+				publishTaskFailedEvent(fx.bus, fx.issueID, fx.workerA, helper, false)
+				sweepReports(t, fx.bus)
+				fx.wantResults(t, "at the end", me)
+				return
+			}
+			publishTaskCompletedEvent(fx.bus, fx.issueID, fx.workerA, helper)
+			fx.wantResults(t, "at the end", me, report)
+		})
+	}
+}
+
+// A member who follows handoffs live gets the result too, once: the live row
+// becomes the result, and a comment the live fan-out left out is delivered.
+func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
+	follow := func(t *testing.T, fx *requestFixture, reason string) string {
+		me := fx.member(t, "me", reason)
+		setNotificationPref(t, me, inbox.SquadHandoffsPref, "all")
+		return me
+	}
+
+	t.Run("already shown live", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := follow(t, fx, "manual")
+		var refreshed, announced int
+		fx.bus.Subscribe(protocol.EventInboxBatchRead, func(e events.Event) {
+			if e.Payload.(map[string]any)["recipient_id"] == me {
+				refreshed++
+			}
+		})
+		fx.bus.Subscribe(protocol.EventInboxNew, func(events.Event) { announced++ })
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		_, other := fx.ask(t, me, "", fx.workerB)
+		step := fx.say(t, fx.workerA, runs[0], ask, "looking")
+		report := fx.say(t, fx.workerA, runs[0], ask, "done")
+		fx.f.Exec(t, `UPDATE inbox_item SET read = true WHERE recipient_id = $1 AND issue_id = $2`, me, fx.issueID)
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "while the other request runs", me, step, report)
+
+		handoff := map[string]bool{}
+		rows, err := testPool.Query(t.Context(), `
+			SELECT details->>'comment_id', COALESCE(details->>'squad_handoff' = 'true', false), read
+			FROM inbox_item WHERE recipient_id = $1 AND issue_id = $2 AND type = 'new_comment'`, me, fx.issueID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var isHandoff, read bool
+			if err := rows.Scan(&id, &isHandoff, &read); err != nil {
+				t.Fatal(err)
+			}
+			if !read {
+				t.Errorf("comment %s became unread again", id)
+			}
+			handoff[id] = isHandoff
+		}
+		if !handoff[step] || handoff[report] {
+			t.Fatalf("marked as handoff: progress %t, result %t; want only the progress", handoff[step], handoff[report])
+		}
+		if announced != 2 || refreshed != 1 {
+			t.Fatalf("announced %d, refreshed %d; want 2 live rows and one quiet refresh", announced, refreshed)
+		}
+		fx.complete(t, fx.workerB, other[0])
+	})
+
+	t.Run("left out live on someone else's issue", func(t *testing.T) {
+		fx := newRequestFixture(t, testutil.Cols{"assignee_type": "member", "assignee_id": testUserID})
+		me := follow(t, fx, "commenter")
+		_, runs := fx.ask(t, me, "", fx.workerA)
+		report := fx.say(t, fx.workerA, runs[0], "", "done")
+		fx.wantResults(t, "while the run goes on", me)
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "at the end", me, report)
+	})
 }

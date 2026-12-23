@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -142,7 +143,7 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 	return targetIDs, true
 }
 
-func publishIssueUnread(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID) {
+func publishIssueUnread(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID) {
 	rows, err := queries.MarkIssueUnreadForSubscribers(ctx, db.MarkIssueUnreadForSubscribersParams{
 		Outcome: outcome,
 		AgentID: agentUUID,
@@ -154,11 +155,11 @@ func publishIssueUnread(ctx context.Context, bus *events.Bus, queries *db.Querie
 		return
 	}
 	for _, row := range rows {
-		emitIssueUnreadChanged(bus, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
+		emitIssueUnreadChanged(pub, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
 	}
 }
 
-func publishIssueUnreadForSelected(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID) {
+func publishIssueUnreadForSelected(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID) {
 	if targetIDs == nil {
 		targetIDs = []pgtype.UUID{}
 	}
@@ -174,12 +175,12 @@ func publishIssueUnreadForSelected(ctx context.Context, bus *events.Bus, queries
 		return
 	}
 	for _, row := range rows {
-		emitIssueUnreadChanged(bus, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
+		emitIssueUnreadChanged(pub, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
 	}
 }
 
-func emitIssueUnreadChanged(bus *events.Bus, workspaceID, recipientID, issueID, agentID string) {
-	bus.Publish(events.Event{
+func emitIssueUnreadChanged(pub inbox.Publisher, workspaceID, recipientID, issueID, agentID string) {
+	pub.Publish(events.Event{
 		Type:        protocol.EventIssueUnreadChanged,
 		WorkspaceID: workspaceID,
 		ActorType:   "agent",
