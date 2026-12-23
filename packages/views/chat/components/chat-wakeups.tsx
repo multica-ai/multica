@@ -632,38 +632,78 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
 function AgentRoutineScheduleInline({
   wsId,
   routineId,
+  detailHref,
+  onNavigate,
   onClose,
 }: {
   wsId: string;
   routineId: string;
+  detailHref: string;
+  onNavigate: () => void;
   onClose: () => void;
 }) {
   const { t: common } = useT("common");
+  const { t: tAutopilots } = useT("autopilots");
   const { data: detail, isPending } = useQuery({
     ...autopilotDetailOptions(wsId, routineId),
     enabled: !!wsId && !!routineId,
   });
   const updateTrigger = useUpdateAutopilotTrigger();
-  const scheduleTrigger = detail?.triggers.find((trig) => trig.kind === "schedule") ?? null;
+  // Mirror AutopilotDialog's multi-schedule guard: only edit in place when the
+  // routine has a single unambiguous schedule trigger. With two or more (even
+  // when one is disabled), picking the first could write to the wrong row.
+  const scheduleTriggers = useMemo(
+    () => (detail?.triggers ?? []).filter((trig) => trig.kind === "schedule"),
+    [detail?.triggers],
+  );
+  const uniqueScheduleTrigger = scheduleTriggers.length === 1 ? scheduleTriggers[0]! : null;
   const initialConfig = useMemo<ScheduleConfig>(
     () =>
-      scheduleTrigger?.cron_expression
-        ? parseCron(scheduleTrigger.cron_expression, scheduleTrigger.timezone ?? browserTimezone())
+      uniqueScheduleTrigger?.cron_expression
+        ? parseCron(
+            uniqueScheduleTrigger.cron_expression,
+            uniqueScheduleTrigger.timezone ?? browserTimezone(),
+          )
         : getDefaultScheduleConfig(browserTimezone()),
-    [scheduleTrigger?.cron_expression, scheduleTrigger?.timezone],
+    [uniqueScheduleTrigger?.cron_expression, uniqueScheduleTrigger?.timezone],
   );
   const [draft, setDraft] = useState<ScheduleConfig | null>(null);
   const [valid, setValid] = useState(true);
   const value = draft ?? initialConfig;
 
-  if (isPending || !scheduleTrigger) return null;
+  if (isPending || scheduleTriggers.length === 0) return null;
+
+  if (scheduleTriggers.length >= 2) {
+    return (
+      <div
+        data-testid="agent-routine-multi-schedule-notice"
+        className="mt-1.5 rounded-md border border-dashed border-surface-border bg-background/70 p-2.5"
+      >
+        <p className="text-caption text-muted-foreground">
+          {tAutopilots(($) => $.dialog.schedule_multiple_notice, {
+            count: scheduleTriggers.length,
+          })}
+        </p>
+        <div className="mt-2 flex items-center justify-end">
+          <AppLink
+            href={detailHref}
+            onClick={onNavigate}
+            className="inline-flex items-center gap-1 text-caption font-medium text-brand hover:underline"
+          >
+            <span>{tAutopilots(($) => $.detail.edit)}</span>
+            <ArrowRight aria-hidden className="size-3" />
+          </AppLink>
+        </div>
+      </div>
+    );
+  }
 
   async function handleSave() {
-    if (!scheduleTrigger) return;
+    if (!uniqueScheduleTrigger) return;
     try {
       await updateTrigger.mutateAsync({
         autopilotId: routineId,
-        triggerId: scheduleTrigger.id,
+        triggerId: uniqueScheduleTrigger.id,
         cron_expression: toCron(value),
         timezone: value.timezone,
       });
@@ -780,6 +820,8 @@ function AgentRoutinePopoverRow({
         <AgentRoutineScheduleInline
           wsId={wsId}
           routineId={routine.id}
+          detailHref={href}
+          onNavigate={onNavigate}
           onClose={() => setEditingSchedule(false)}
         />
       )}

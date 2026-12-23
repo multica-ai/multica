@@ -2024,6 +2024,47 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 	return items, nil
 }
 
+const listScheduleTriggersInheritingWorkspaceQuietHours = `-- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
+SELECT t.id, t.cron_expression, t.timezone
+FROM autopilot_trigger t
+JOIN autopilot a ON a.id = t.autopilot_id
+WHERE a.workspace_id = $1
+  AND a.status != 'archived'
+  AND a.quiet_hours IS NULL
+  AND t.kind = 'schedule'
+  AND t.cron_expression IS NOT NULL
+  AND t.cron_expression <> ''
+`
+
+type ListScheduleTriggersInheritingWorkspaceQuietHoursRow struct {
+	ID             pgtype.UUID `json:"id"`
+	CronExpression pgtype.Text `json:"cron_expression"`
+	Timezone       pgtype.Text `json:"timezone"`
+}
+
+// Lists schedule triggers in a workspace whose autopilot inherits the
+// workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
+// updating workspace automation_quiet_hours can refresh their next_run_at.
+func (q *Queries) ListScheduleTriggersInheritingWorkspaceQuietHours(ctx context.Context, workspaceID pgtype.UUID) ([]ListScheduleTriggersInheritingWorkspaceQuietHoursRow, error) {
+	rows, err := q.db.Query(ctx, listScheduleTriggersInheritingWorkspaceQuietHours, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScheduleTriggersInheritingWorkspaceQuietHoursRow{}
+	for rows.Next() {
+		var i ListScheduleTriggersInheritingWorkspaceQuietHoursRow
+		if err := rows.Scan(&i.ID, &i.CronExpression, &i.Timezone); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAutopilotForUpdate = `-- name: LockAutopilotForUpdate :one
 SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
 WHERE id = $1 AND workspace_id = $2
@@ -2711,6 +2752,25 @@ func (q *Queries) SetAutopilotTriggerSigningSecret(ctx context.Context, arg SetA
 		&i.ScheduleChangedAt,
 	)
 	return i, err
+}
+
+const setTriggerNextRunOnly = `-- name: SetTriggerNextRunOnly :exec
+UPDATE autopilot_trigger
+SET next_run_at = $2,
+    updated_at = now()
+WHERE id = $1
+`
+
+type SetTriggerNextRunOnlyParams struct {
+	ID        pgtype.UUID        `json:"id"`
+	NextRunAt pgtype.Timestamptz `json:"next_run_at"`
+}
+
+// Refreshes the display-only next_run_at after a quiet-hours config change
+// or mid-tick quiet skip without touching last_fired_at.
+func (q *Queries) SetTriggerNextRunOnly(ctx context.Context, arg SetTriggerNextRunOnlyParams) error {
+	_, err := q.db.Exec(ctx, setTriggerNextRunOnly, arg.ID, arg.NextRunAt)
+	return err
 }
 
 const settleAutopilotRunFromTask = `-- name: SettleAutopilotRunFromTask :one

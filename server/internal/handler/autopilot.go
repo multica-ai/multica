@@ -1421,7 +1421,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
 			now := time.Now()
 			for _, trig := range triggers {
-				if trig.Kind != "schedule" || !trig.Enabled || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
+				if trig.Kind != "schedule" || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
 					continue
 				}
 				tz := "UTC"
@@ -1429,7 +1429,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 					tz = trig.Timezone.String
 				}
 				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
-					_ = qtx.AdvanceTriggerNextRun(r.Context(), db.AdvanceTriggerNextRunParams{
+					_ = qtx.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
 						ID:        trig.ID,
 						NextRunAt: nextRunTimestamp(next),
 					})

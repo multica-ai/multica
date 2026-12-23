@@ -620,6 +620,26 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Settings != nil {
+		wsQuiet := service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		effQuiet, _ := service.ResolveEffectiveQuietHours(nil, wsQuiet)
+		if triggers, tErr := h.Queries.ListScheduleTriggersInheritingWorkspaceQuietHours(r.Context(), ws.ID); tErr == nil && len(triggers) > 0 {
+			now := time.Now()
+			for _, trig := range triggers {
+				tz := "UTC"
+				if trig.Timezone.Valid && trig.Timezone.String != "" {
+					tz = trig.Timezone.String
+				}
+				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
+					_ = h.Queries.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
+						ID:        trig.ID,
+						NextRunAt: nextRunTimestamp(next),
+					})
+				}
+			}
+		}
+	}
+
 	slog.Info("workspace updated", append(logger.RequestAttrs(r), "workspace_id", id)...)
 	userID := requestUserID(r)
 	h.publish(protocol.EventWorkspaceUpdated, uuidToString(ws.ID), "member", userID, map[string]any{"workspace": h.workspaceToResponse(ws)})

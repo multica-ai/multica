@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { myChatWakeupsOptions } from "@multica/core/chat/queries";
-import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
 import { memberListOptions } from "@multica/core/workspace/queries";
-import type { Autopilot, ChatWakeup, MemberWithUser, Workspace } from "@multica/core/types";
+import type { Autopilot, AutopilotTrigger, ChatWakeup, MemberWithUser, Workspace } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider } from "../../navigation";
 import { ChatWakeupHeaderButton } from "../../chat/components/chat-wakeups";
@@ -365,5 +365,75 @@ describe("ChatWakeupHeaderButton Agent routines", () => {
     // Read-only routine renders status text without a switch.
     expect(screen.queryByRole("switch", { name: "Read-only patrol" })).not.toBeInTheDocument();
     expect(screen.getByText("Paused")).toBeInTheDocument();
+  });
+
+  it("guides to detail page instead of editing the wrong trigger when multiple schedules exist (mixed disabled + enabled)", () => {
+    mockUpdateTrigger.mockClear();
+    const routine: Autopilot = {
+      id: "ap-multi",
+      workspace_id: "ws-1",
+      title: "Multi-schedule routine",
+      description: null,
+      project_id: null,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+      status: "active",
+      execution_mode: "run_only",
+      issue_title_template: null,
+      created_by_type: "member",
+      created_by_id: "user-admin",
+      last_run_at: null,
+      created_at: "2026-12-23T00:00:00Z",
+      updated_at: "2026-12-23T00:00:00Z",
+      trigger_kinds: ["schedule"],
+      can_write: true,
+    };
+    const triggers: AutopilotTrigger[] = [
+      {
+        id: "trig-disabled",
+        autopilot_id: "ap-multi",
+        kind: "schedule",
+        enabled: false,
+        cron_expression: "0 9 * * *",
+        timezone: "Asia/Shanghai",
+        next_run_at: null,
+        last_fired_at: null,
+        webhook_token: null,
+        label: "Disabled morning",
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      },
+      {
+        id: "trig-enabled",
+        autopilot_id: "ap-multi",
+        kind: "schedule",
+        enabled: true,
+        cron_expression: "0 18 * * *",
+        timezone: "Asia/Shanghai",
+        next_run_at: "2026-12-24T10:00:00Z",
+        last_fired_at: null,
+        webhook_token: null,
+        label: "Active evening",
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      },
+    ];
+    const client = new QueryClient();
+    client.setQueryData(autopilotListOptions("ws-1").queryKey, {
+      autopilots: [routine],
+      total: 1,
+    });
+    client.setQueryData(autopilotDetailOptions("ws-1", "ap-multi").queryKey, {
+      autopilot: routine,
+      triggers,
+    });
+
+    wrap(<ChatWakeupHeaderButton sessionId="s-1" wakeups={[]} agentId="agent-1" />, client);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeups" }));
+    fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+
+    expect(screen.getByTestId("agent-routine-multi-schedule-notice")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    expect(mockUpdateTrigger).not.toHaveBeenCalled();
   });
 });

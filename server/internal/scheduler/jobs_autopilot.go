@@ -460,7 +460,7 @@ func autopilotHandler(
 			tz = trigger.Timezone.String
 		}
 		if quiet, quietEnd := effQuiet.Boundary(in.PlanTime); quiet {
-			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
+			_ = queries.SetTriggerNextRunOnly(ctx, db.SetTriggerNextRunOnlyParams{
 				ID:        trigger.ID,
 				NextRunAt: pgtype.Timestamptz{Time: quietEnd, Valid: !quietEnd.IsZero()},
 			})

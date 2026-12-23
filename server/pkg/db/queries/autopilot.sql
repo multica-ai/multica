@@ -327,6 +327,28 @@ SET next_run_at = sqlc.narg('next_run_at'),
     updated_at = now()
 WHERE id = $1;
 
+-- name: SetTriggerNextRunOnly :exec
+-- Refreshes the display-only next_run_at after a quiet-hours config change
+-- or mid-tick quiet skip without touching last_fired_at.
+UPDATE autopilot_trigger
+SET next_run_at = sqlc.narg('next_run_at'),
+    updated_at = now()
+WHERE id = $1;
+
+-- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
+-- Lists schedule triggers in a workspace whose autopilot inherits the
+-- workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
+-- updating workspace automation_quiet_hours can refresh their next_run_at.
+SELECT t.id, t.cron_expression, t.timezone
+FROM autopilot_trigger t
+JOIN autopilot a ON a.id = t.autopilot_id
+WHERE a.workspace_id = $1
+  AND a.status != 'archived'
+  AND a.quiet_hours IS NULL
+  AND t.kind = 'schedule'
+  AND t.cron_expression IS NOT NULL
+  AND t.cron_expression <> '';
+
 -- name: GetWebhookTriggerByToken :one
 -- Look up a webhook trigger by its public bearer token. Joined to autopilot
 -- so the webhook handler can derive the workspace from the trigger's parent
