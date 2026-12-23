@@ -165,4 +165,30 @@ func TestRealtimeMetricsHandler_NoToken_LoopbackOnly(t *testing.T) {
 			t.Fatalf("expected 200 when forwarding header is blank, got %d", rec.Code)
 		}
 	})
+
+	t.Run("blank first forwarding header line followed by nonblank returns 404", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			header string
+			value  string
+		}{
+			{"x-forwarded-for", "X-Forwarded-For", "203.0.113.10"},
+			{"x-forwarded-host", "X-Forwarded-Host", "metrics.example.com"},
+			{"x-forwarded-proto", "X-Forwarded-Proto", "https"},
+			{"x-real-ip", "X-Real-Ip", "203.0.113.10"},
+			{"forwarded", "Forwarded", "for=203.0.113.10;proto=https"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/health/realtime", nil)
+				req.RemoteAddr = "127.0.0.1:1234"
+				req.Header.Add(tc.header, "   ")
+				req.Header.Add(tc.header, tc.value)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("expected 404 for proxied loopback request (%s), got %d", tc.header, rec.Code)
+				}
+			})
+		}
+	})
 }
