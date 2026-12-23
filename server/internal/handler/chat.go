@@ -321,7 +321,8 @@ func (h *Handler) requireActiveProjectMainChat(
 		writeProjectArchived(w)
 		return false
 	}
-	if !proj.ChatSessionID.Valid || proj.ChatSessionID != session.ID {
+	if !proj.ChatSessionID.Valid || proj.ChatSessionID != session.ID ||
+		!proj.LeadAgentID.Valid || proj.LeadAgentID != session.AgentID {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		return false
 	}
@@ -381,7 +382,7 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.ChatSession{}, false
 	}
-	if session.IsProjectChannel || uuidToString(session.CreatorID) != userID {
+	if uuidToString(session.CreatorID) != userID {
 		writeError(w, http.StatusForbidden, "not your chat session")
 		return db.ChatSession{}, false
 	}
@@ -1113,8 +1114,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityParams{
-			WorkspaceID: session.WorkspaceID, ProjectID: session.ProjectID, SessionID: session.ID,
+		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
+			WorkspaceID:   session.WorkspaceID,
+			ChatSessionID: session.ID,
 		}); touchErr == nil {
 			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
 				"project_id": uuidToString(resumed.ID),
@@ -2331,7 +2333,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "task not found")
 			return
 		}
-		if cs.IsProjectChannel || uuidToString(cs.CreatorID) != userID {
+		if uuidToString(cs.CreatorID) != userID {
 			writeError(w, http.StatusForbidden, "not your task")
 			return
 		}
@@ -2572,11 +2574,11 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 type ChatMessageResponse struct {
 	ID            string  `json:"id"`
 	ChatSessionID string  `json:"chat_session_id"`
-	Role          string  `json:"role"`
-	Content       string  `json:"content"`
-	TaskID        *string `json:"task_id"`
-	InputTaskID   *string `json:"input_task_id,omitempty"`
-	CreatedAt     string  `json:"created_at"`
+	Role        string  `json:"role"`
+	Content     string  `json:"content"`
+	TaskID      *string `json:"task_id"`
+	InputTaskID *string `json:"input_task_id,omitempty"`
+	CreatedAt   string  `json:"created_at"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2734,14 +2736,14 @@ func normalizeMessageKind(kind string) string {
 
 // The activity update locks the project. Resume under that same lock so the
 // scheduler never sees an unadjusted due time or stale quiet hours.
-func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityParams) (db.Project, error) {
+func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Project{}, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
-	p, err := q.TouchProjectCheckinActivity(ctx, params)
+	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
 	if err != nil {
 		return db.Project{}, err
 	}

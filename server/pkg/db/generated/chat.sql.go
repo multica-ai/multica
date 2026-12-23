@@ -426,22 +426,21 @@ func (q *Queries) CreateChatMessage(ctx context.Context, arg CreateChatMessagePa
 }
 
 const createChatSession = `-- name: CreateChatSession :one
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, is_project_channel)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $6, COALESCE($7::uuid, gen_random_uuid()), $8
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel
 `
 
 type CreateChatSessionParams struct {
-	WorkspaceID      pgtype.UUID `json:"workspace_id"`
-	AgentID          pgtype.UUID `json:"agent_id"`
-	CreatorID        pgtype.UUID `json:"creator_id"`
-	Title            string      `json:"title"`
-	IsAgentIntro     bool        `json:"is_agent_intro"`
-	ProjectID        pgtype.UUID `json:"project_id"`
-	ID               pgtype.UUID `json:"id"`
-	IsProjectChannel bool        `json:"is_project_channel"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	AgentID      pgtype.UUID `json:"agent_id"`
+	CreatorID    pgtype.UUID `json:"creator_id"`
+	Title        string      `json:"title"`
+	IsAgentIntro bool        `json:"is_agent_intro"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	ID           pgtype.UUID `json:"id"`
 }
 
 // Callers take LockWorkspaceForChatSessionCreate first; the statement takes
@@ -462,7 +461,6 @@ func (q *Queries) CreateChatSession(ctx context.Context, arg CreateChatSessionPa
 		arg.IsAgentIntro,
 		arg.ProjectID,
 		arg.ID,
-		arg.IsProjectChannel,
 	)
 	var i ChatSession
 	err := row.Scan(
@@ -1315,7 +1313,7 @@ func (q *Queries) GetChatSessionAgentState(ctx context.Context, arg GetChatSessi
 
 const getChatSessionInWorkspace = `-- name: GetChatSessionInWorkspace :one
 SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel FROM chat_session
-WHERE id = $1 AND workspace_id = $2
+WHERE id = $1 AND workspace_id = $2 AND NOT is_project_channel
 `
 
 type GetChatSessionInWorkspaceParams struct {
@@ -1323,6 +1321,7 @@ type GetChatSessionInWorkspaceParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// Personal operations, including delete and cancel, never own a project channel.
 func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSessionInWorkspaceParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, getChatSessionInWorkspace, arg.ID, arg.WorkspaceID)
 	var i ChatSession
@@ -3151,15 +3150,14 @@ func (q *Queries) ListChatMessagesPageForChannelContext(ctx context.Context, arg
 }
 
 const listChatSessionCreators = `-- name: ListChatSessionCreators :many
-SELECT id, creator_id, agent_id, is_project_channel FROM chat_session
-WHERE id = ANY($1::uuid[])
+SELECT id, creator_id, agent_id FROM chat_session
+WHERE id = ANY($1::uuid[]) AND NOT is_project_channel
 `
 
 type ListChatSessionCreatorsRow struct {
-	ID               pgtype.UUID `json:"id"`
-	CreatorID        pgtype.UUID `json:"creator_id"`
-	AgentID          pgtype.UUID `json:"agent_id"`
-	IsProjectChannel bool        `json:"is_project_channel"`
+	ID        pgtype.UUID `json:"id"`
+	CreatorID pgtype.UUID `json:"creator_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
 }
 
 // Owners of a page of chat tasks, so task lists can hide the content of chat
@@ -3173,12 +3171,7 @@ func (q *Queries) ListChatSessionCreators(ctx context.Context, ids []pgtype.UUID
 	items := []ListChatSessionCreatorsRow{}
 	for rows.Next() {
 		var i ListChatSessionCreatorsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.CreatorID,
-			&i.AgentID,
-			&i.IsProjectChannel,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatorID, &i.AgentID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3922,15 +3915,10 @@ func (q *Queries) LockChatSessionForAppend(ctx context.Context, id pgtype.UUID) 
 }
 
 const lockChatSessionForDelete = `-- name: LockChatSessionForDelete :one
-SELECT id, is_project_channel FROM chat_session
+SELECT id FROM chat_session
 WHERE id = $1
 FOR UPDATE
 `
-
-type LockChatSessionForDeleteRow struct {
-	ID               pgtype.UUID `json:"id"`
-	IsProjectChannel bool        `json:"is_project_channel"`
-}
 
 // Acquires an exclusive (FOR UPDATE) row lock on chat_session(id). Used by
 // the delete path so that a concurrent SendChatMessage cannot enqueue a new
@@ -3940,11 +3928,11 @@ type LockChatSessionForDeleteRow struct {
 // LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 // with FOR UPDATE: a concurrent write blocks here and then writes no row once
 // the delete commits (MUL-11572; the foreign keys used to do this).
-func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) (LockChatSessionForDeleteRow, error) {
+func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForDelete, id)
-	var i LockChatSessionForDeleteRow
-	err := row.Scan(&i.ID, &i.IsProjectChannel)
-	return i, err
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const lockChatSessionForDraftWrite = `-- name: LockChatSessionForDraftWrite :one

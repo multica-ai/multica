@@ -36,10 +36,7 @@ import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
-import { ProjectChannel } from "./project-channel";
-
-export interface ProjectWorkbenchChatProps {
-  shared?: boolean;
+interface ProjectWorkbenchChatProps {
   project: Project;
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
@@ -153,15 +150,9 @@ function ProjectConversationHeader({
  * its own Space header, origin header, system-turn queue filter, and isolated
  * per-project draft slot.
  */
-export function ProjectWorkbenchChat(props: ProjectWorkbenchChatProps) {
-  if (props.shared) return <ProjectChannel {...props} legacy={<LegacyProjectChat {...props} />} />;
-  return <LegacyProjectChat {...props} />;
-}
-
-function LegacyProjectChat({
+export function ProjectWorkbenchChat({
   project,
   sessionId,
-  shared,
   onSwapLeadAgent,
   projectIssueStatusKey,
   swappingLead = false,
@@ -186,10 +177,9 @@ function LegacyProjectChat({
   useSuppressChatFab(visible && present);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const agentId = project.chat_session_agent_id ?? project.lead_agent_id;
   const leadAgent = useMemo(
-    () => agents.find((a) => a.id === agentId) ?? null,
-    [agents, agentId],
+    () => agents.find((a) => a.id === project.lead_agent_id) ?? null,
+    [agents, project.lead_agent_id],
   );
 
   const conversation = useChatConversation({
@@ -199,7 +189,7 @@ function LegacyProjectChat({
     keepMessagesLoaded: true,
     isReadOnly: isArchived,
     noAgent: false,
-    inputNoAgent: !agentId,
+    inputNoAgent: !project.lead_agent_id,
     draftKeyOverride: draftKey,
     editorKeyOverride: draftKey,
     filterQueuedTask: isSpaceUserQueuedTask,
@@ -322,7 +312,7 @@ function LegacyProjectChat({
             {project.title}
           </span>
           <ProjectWakeupControl
-            key={project.channel_checkin ? project.id : sessionId}
+            key={sessionId}
             anchor={headerRef}
             project={project}
             sessionId={sessionId}
@@ -332,12 +322,12 @@ function LegacyProjectChat({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
-          {shared ? <span className="text-caption text-muted-foreground">{leadAgent?.name}</span> : <ProjectWorkbenchLeadPicker
+          <ProjectWorkbenchLeadPicker
             leadAgentId={project.lead_agent_id}
             onSelect={onSwapLeadAgent}
             disabled={swappingLead || isArchived}
             variant="swap"
-          />}
+          />
           {(menu || canCompact) && (
             <DropdownMenu>
               <DropdownMenuTrigger

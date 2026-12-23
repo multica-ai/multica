@@ -148,8 +148,7 @@ function DailyTimeControl({ value, nextAt, disabled, onSave }: {
   );
 }
 
-export function ProjectCheckinSection({ project, canRun = true, instructionsDraft, onEditInstructions }: {
-  canRun?: boolean;
+export function ProjectCheckinSection({ project, instructionsDraft, onEditInstructions }: {
   project: Project;
   instructionsDraft: string | undefined;
   onEditInstructions: () => void;
@@ -169,7 +168,7 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
   const update = useUpdateProject();
   const enabled = Boolean(project.checkin_enabled);
   const interval = intervalOf(project);
-  const sessionId = project.channel_checkin ? project.id : project.chat_session_id ?? "";
+  const sessionId = project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
   const wsId = useWorkspaceId();
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
@@ -178,7 +177,6 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
   const disabled = update.isPending || closed || forbidden || !sessionId;
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
-  const saved = status.isError ? undefined : status.data;
   const running = start.isPending || run?.status === "running";
   const issue = running || start.context?.previousRunAt !== run?.at ? null : start.error;
   const refresh = status.isError || run?.status === "unknown";
@@ -203,7 +201,6 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
     if (disabled || (checked === enabled && seconds === interval && !daily)) return;
     void update.mutateAsync({
       id: project.id,
-      expected_lead_agent_id: project.lead_agent_id,
       checkin_enabled: checked,
       checkin_interval_seconds: seconds,
       ...(daily && { checkin_daily_time: daily }),
@@ -212,10 +209,9 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
 
   return (
     <section className="shrink-0 border-t border-surface-border p-4">
-      <p className="mb-2 text-caption text-muted-foreground">{project.channel_checkin ? t(($) => $.channel.checkin) : t(($) => $.channel.legacyCheckin)}</p>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-balance text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
-        {canRun && !closed && !forbidden && (
+        {!closed && !forbidden && (
           <Button
             data-testid="project-checkin-run"
             variant="outline"
@@ -303,7 +299,7 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
             workspaceDefault={wsSettings.quietHours}
             disabled={disabled}
             onSave={(value) => {
-              void update.mutateAsync({ id: project.id, expected_lead_agent_id: project.lead_agent_id, checkin_quiet_hours: value })
+              void update.mutateAsync({ id: project.id, checkin_quiet_hours: value })
                 .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
             }}
           />
@@ -312,7 +308,7 @@ export function ProjectCheckinSection({ project, canRun = true, instructionsDraf
       {!closed && !forbidden && (
         // The cached state is enough here, and keeps the row focusable on the way back from its page.
         <CheckinInstructionsRow
-          saved={saved && project.channel_checkin === false ? { default_instructions: saved.default_instructions, instructions: "" } : saved}
+          saved={status.isError ? undefined : status.data}
           draft={instructionsDraft}
           onOpen={onEditInstructions}
         />

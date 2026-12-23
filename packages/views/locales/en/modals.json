@@ -188,10 +188,11 @@
     "agent_online": "Online",
     "agent_offline": "Offline",
     "choose_lead_agent_title": "Choose Lead Agent",
+    "lead_agent_required": "Required",
+    "lead_chat_private_note": "Chat is private to you",
     "create_agent_cta": "Create agent",
-    "choose_lead_agent_placeholder": "Not now",
-    "lead_agent_offline_hint": "Offline. You can leave a message.",
-    "lead_agent_optional": "Optional"
+    "choose_lead_agent_placeholder": "Choose a Lead Agent...",
+    "lead_agent_offline_hint": "Offline. You can leave a message."
   },
   "create_issue": {
     "sr_dialog": "New issue",

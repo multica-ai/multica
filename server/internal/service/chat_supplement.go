@@ -240,6 +240,11 @@ func requeueChatTaskSupplementsWithService(
 		return out, fmt.Errorf("load chat session for supplement settlement: %w", err)
 	}
 
+	if session.IsProjectChannel {
+		// Supplements are channel posts. Leave their messages in place.
+		return out, nil
+	}
+
 	// Clearing Lead Agent is a sticky cancellation decision for that turn:
 	// even if the owner later re-binds Lead A or Lead B before the daemon's
 	// cancel-ack or rejection arrives, undelivered supplements must ONLY
@@ -320,6 +325,9 @@ func (s *TaskService) settleRetainedSupplementsWithoutRetryTx(
 	if err != nil {
 		return out, fmt.Errorf("load chat session for retained supplements: %w", err)
 	}
+	if session.IsProjectChannel {
+		return out, nil
+	}
 	if IsProjectLeadClearedTask(task) {
 		for _, row := range rows {
 			dr, restoreErr := RestoreUndeliveredChatSupplementToDraftTx(
@@ -344,7 +352,7 @@ func checkActiveChatSessionForSupplement(
 	q *db.Queries,
 	session db.ChatSession,
 ) (bool, db.Project, bool) {
-	if session.Status != "active" {
+	if session.IsProjectChannel || session.Status != "active" {
 		return false, db.Project{}, false
 	}
 	if !session.IsProjectMain {
@@ -362,7 +370,7 @@ func checkActiveChatSessionForSupplement(
 		WorkspaceID:   session.WorkspaceID,
 		ChatSessionID: session.ID,
 	})
-	if pErr != nil || loadedProj.ArchivedAt.Valid {
+	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
 		return false, db.Project{}, false
 	}
 	return true, loadedProj, true
@@ -467,11 +475,11 @@ func (s *TaskService) broadcastRestoredChatDraft(ctx context.Context, dr Restore
 		)
 		return
 	}
-	ownerID := util.UUIDToString(sess.CreatorID)
-	initiatorID := util.UUIDToString(dr.InitiatorUserID)
-	if sess.IsProjectChannel {
-		ownerID = initiatorID
+	ownerID := privateChatOwner(sess)
+	if ownerID == "" {
+		return
 	}
+	initiatorID := util.UUIDToString(dr.InitiatorUserID)
 	if initiatorID == "" {
 		initiatorID = ownerID
 	}

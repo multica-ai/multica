@@ -8,8 +8,8 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, is_project_channel)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.arg('is_project_channel')
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
@@ -289,8 +289,9 @@ SELECT * FROM chat_session
 WHERE id = $1;
 
 -- name: GetChatSessionInWorkspace :one
+-- Personal operations, including delete and cancel, never own a project channel.
 SELECT * FROM chat_session
-WHERE id = $1 AND workspace_id = $2;
+WHERE id = $1 AND workspace_id = $2 AND NOT is_project_channel;
 
 -- name: ListChatSessionGCStatuses :many
 -- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
@@ -303,8 +304,8 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id, agent_id, is_project_channel FROM chat_session
-WHERE id = ANY(@ids::uuid[]);
+SELECT id, creator_id, agent_id FROM chat_session
+WHERE id = ANY(@ids::uuid[]) AND NOT is_project_channel;
 
 -- name: GetPublicChatSessionInWorkspace :one
 -- A channel command is a durable control-plane record, not a public chat turn.
@@ -696,7 +697,7 @@ DO UPDATE SET
 -- LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 -- with FOR UPDATE: a concurrent write blocks here and then writes no row once
 -- the delete commits (MUL-11572; the foreign keys used to do this).
-SELECT id, is_project_channel FROM chat_session
+SELECT id FROM chat_session
 WHERE id = $1
 FOR UPDATE;
 

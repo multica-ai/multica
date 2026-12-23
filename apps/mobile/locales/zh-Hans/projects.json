@@ -73,7 +73,7 @@
     "activate_description": "选择一位 Lead Agent，开启此项目的专属 1:1 私密对话。",
     "activate_picker_title": "选择 Lead Agent",
     "swap_picker_title": "切换 Lead Agent",
-    "swap_picker_hint": "更换项目主管后，私聊仍由原来的智能体回复。",
+    "swap_picker_hint": "切换后历史对话与项目概览会完整保留。",
     "private_note": "此对话仅你本人可见。",
     "archived_readonly": "项目已归档，对话仅支持查看",
     "origin_with_lead": "你与 {{name}} 的专属项目对话。",

@@ -434,7 +434,16 @@ type runtimeMCPOverlayData struct {
 	ConnectedApps json.RawMessage
 }
 
-// A retry retains the audience of its chat, regardless of who requested it.
+// A channel's first caller isn't the owner of its tasks or their transcripts.
+func privateChatOwner(session db.ChatSession) string {
+	if session.IsProjectChannel {
+		return ""
+	}
+	return util.UUIDToString(session.CreatorID)
+}
+
+// Retry eligibility is rechecked under lock. Skip preparing personal apps
+// for an inactive channel even before that transaction starts.
 func (s *TaskService) retryRuntimeOverlay(ctx context.Context, parent db.AgentTaskQueue, agent db.Agent) (runtimeMCPOverlayData, error) {
 	if parent.ChatSessionID.Valid && s.Composio != nil {
 		session, err := s.Queries.GetChatSession(ctx, parent.ChatSessionID)
@@ -1273,10 +1282,7 @@ func (s *TaskService) taskAnalyticsContext(ctx context.Context, task db.AgentTas
 	if task.ChatSessionID.Valid {
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil {
 			tc.WorkspaceID = util.UUIDToString(cs.WorkspaceID)
-			tc.UserID = util.UUIDToString(cs.CreatorID)
-			if cs.IsProjectChannel {
-				tc.UserID = util.UUIDToString(task.InitiatorUserID)
-			}
+			tc.UserID = privateChatOwner(cs)
 		}
 	}
 	if task.AutopilotRunID.Valid {
@@ -2277,18 +2283,6 @@ func (s *TaskService) PrepareChatTaskEnqueue(
 }
 
 func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Queries, agent db.Agent, initiatorUserID pgtype.UUID) (PreparedChatTaskEnqueue, error) {
-	prepared, err := s.prepareChatAttribution(ctx, qtx, agent, initiatorUserID)
-	if err != nil {
-		return PreparedChatTaskEnqueue{}, err
-	}
-	prepared.runtimeOverlay, err = s.buildRuntimeMCPOverlayWithQueries(ctx, qtx, initiatorUserID, agent)
-	if err != nil {
-		return PreparedChatTaskEnqueue{}, err
-	}
-	return prepared, nil
-}
-
-func (s *TaskService) prepareChatAttribution(ctx context.Context, qtx *db.Queries, agent db.Agent, initiatorUserID pgtype.UUID) (PreparedChatTaskEnqueue, error) {
 	if agent.ArchivedAt.Valid {
 		return PreparedChatTaskEnqueue{}, ErrChatTaskAgentArchived
 	}
@@ -2310,9 +2304,14 @@ func (s *TaskService) prepareChatAttribution(ctx context.Context, qtx *db.Querie
 		return PreparedChatTaskEnqueue{}, err
 	}
 	attrSource, _, attrEvidenceKind, _ := attributionCreateParams(attr)
+	runtimeOverlay, err := s.buildRuntimeMCPOverlayWithQueries(ctx, qtx, initiatorUserID, agent)
+	if err != nil {
+		return PreparedChatTaskEnqueue{}, err
+	}
 	return PreparedChatTaskEnqueue{
 		accountableUser: attr.AccountableUserID,
 		attrSource:      attrSource, attrEvidenceKind: attrEvidenceKind,
+		runtimeOverlay: runtimeOverlay,
 	}, nil
 }
 
@@ -2791,6 +2790,9 @@ func (s *TaskService) sendDirectChatMessage(
 	submission *chatSubmission,
 	mode ChatSendMode,
 ) (*DirectChatSendResult, error) {
+	if session.IsProjectChannel {
+		return nil, ErrChatSessionNotFound
+	}
 	// Build the per-task Composio overlay before the transaction — it can do
 	// network I/O and must not run with a DB transaction open.
 	overlay, err := s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
@@ -2864,7 +2866,8 @@ func (s *TaskService) sendDirectChatMessage(
 			if projErr != nil {
 				return fmt.Errorf("reload project for chat send: %w", projErr)
 			}
-			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID {
+			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
+				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
 				return ErrProjectLeadInactive
 			}
 		}
@@ -3539,8 +3542,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			return nil, errors.New("queue action must be edit or remove")
 		}
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
-			session, err := qtx.LockChatSessionForTask(ctx, taskID)
-			if err != nil {
+			if _, err := qtx.LockChatSessionForTask(ctx, taskID); err != nil {
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
@@ -3556,11 +3558,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
 			}
-			if !session.IsProjectChannel {
-				cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
-				if err != nil {
-					return err
-				}
+			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
+			if err != nil {
+				return err
 			}
 			return SettleAutopilotRunsForTerminalTasks(ctx, qtx, task)
 		})
@@ -3663,8 +3663,7 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		deletedURLs []string
 	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		session, err := qtx.LockChatSessionForDelete(ctx, sessionID)
-		if err != nil {
+		if _, err := qtx.LockChatSessionForDelete(ctx, sessionID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -3673,15 +3672,13 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		if _, err := qtx.GetAgentForClaimUpdate(ctx, agentID); err != nil {
 			return fmt.Errorf("lock chat agent: %w", err)
 		}
+		var err error
 		tasks, err = qtx.CancelQueuedAgentTasksForSession(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("cancel queued chat tasks: %w", err)
 		}
 		if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
 			return err
-		}
-		if session.IsProjectChannel {
-			return nil
 		}
 		for _, task := range tasks {
 			cancelled, err := s.settleQueuedChatInput(ctx, qtx, task, "remove")
@@ -3895,16 +3892,12 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		// task row and then writes chat_message rows, whose FK takes a KEY SHARE
 		// lock on the session — two rows again, so it takes the session first.
 		session, err := qtx.LockChatSessionForTask(ctx, task.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || session.IsProjectChannel {
+			// Keep the original channel post linked to its input.
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("lock chat session for cancellation: %w", err)
-		}
-		// The shared post resolves its status through the original input.
-		// Keep that link and let the status replace a synthetic "Stopped." reply.
-		if session.IsProjectChannel {
-			return nil
 		}
 		if exists, err := qtx.HasChatTaskAssistantOutcome(ctx, task.ID); err != nil {
 			return err
@@ -4136,17 +4129,12 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 			// claim above still cleared the marker, so the sweeper stops retrying.
 			return nil
 		}
-		if !claimed.ChatSessionID.Valid {
+		if !claimed.ChatSessionID.Valid || session.IsProjectChannel {
 			return nil
 		}
 		chatSupplements, err = s.requeueChatTaskSupplements(ctx, qtx, claimed, pgtype.UUID{}, false)
 		if err != nil {
 			return err
-		}
-		// An in-flight supplement can defer settlement even for a shared
-		// turn. Resolve its delivery above, but never restore the public input.
-		if session.IsProjectChannel {
-			return nil
 		}
 		// A client requiring a synchronous Stop outcome may already have
 		// finalized the transcript while injection was still in flight.
@@ -9043,8 +9031,7 @@ type TaskScope struct {
 	IssueCreatorType string
 	IssueCreatorID   string
 	IssueRequesterID string
-	// ChatSessionOwnerID is the transcript recipient: the requester for
-	// shared project runs, the creator for private chats, empty otherwise.
+	// ChatSessionOwnerID is empty for shared channels and non-chat tasks.
 	ChatSessionOwnerID string
 	// DocPrivate is true when the task belongs to a private (or deleted) doc,
 	// restricting transcript delivery and access strictly to DocOwnerID.
@@ -9090,13 +9077,9 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.ChatSessionID.Valid {
 		cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
 		if err == nil {
-			owner := cs.CreatorID
-			if cs.IsProjectChannel {
-				owner = task.InitiatorUserID
-			}
 			return TaskScope{
 				WorkspaceID:        util.UUIDToString(cs.WorkspaceID),
-				ChatSessionOwnerID: util.UUIDToString(owner),
+				ChatSessionOwnerID: privateChatOwner(cs),
 			}, nil
 		}
 		note(err)
@@ -9161,7 +9144,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQueue, msg *db.ChatMessage, quickActionsPending bool) {
 	scope := s.ResolveTaskScope(ctx, task)
 	workspaceID := scope.WorkspaceID
-	if workspaceID == "" {
+	if workspaceID == "" || scope.ChatSessionOwnerID == "" {
 		return
 	}
 	payload := protocol.ChatDonePayload{
@@ -9186,7 +9169,7 @@ func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQu
 			session, sessionErr := s.Queries.GetChatSession(ctx, task.ChatSessionID)
 			origin, originErr := s.Queries.GetTaskChannelOrigin(ctx, task.ID)
 			if sessionErr == nil && originErr == nil && !origin.ChannelIngested &&
-				session.Status == "active" && !session.IsAgentIntro && !session.IsProjectChannel && util.UUIDToString(session.WorkspaceID) == workspaceID {
+				session.Status == "active" && !session.IsAgentIntro && util.UUIDToString(session.WorkspaceID) == workspaceID {
 				title := strings.TrimSpace(session.Title)
 				if title == "" {
 					title = "Chat reply"

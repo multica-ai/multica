@@ -593,7 +593,7 @@ SELECT atq.status,
        rt.owner_id AS runtime_owner_id,
        (atq.status = 'running' AND CASE
            WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN
-               cs.status = 'active'
+               cs.status = 'active' AND NOT cs.is_project_channel
                AND cs.agent_id = atq.agent_id
                AND (
                    NOT cs.is_project_main
@@ -602,6 +602,7 @@ SELECT atq.status,
                        WHERE p.chat_session_id = cs.id
                          AND p.workspace_id = cs.workspace_id
                          AND p.archived_at IS NULL
+                         AND p.lead_agent_id = atq.agent_id
                    )
                )
                AND EXISTS (

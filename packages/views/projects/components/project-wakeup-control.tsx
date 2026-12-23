@@ -129,9 +129,7 @@ function WakeupPanel({
         {current === INSTRUCTIONS_PAGE ? (
           <CheckinInstructionsPage
             projectId={project.id}
-            leadId={project.lead_agent_id}
-            sessionId={project.channel_checkin ? project.id : sessionId}
-            startFresh={project.channel_checkin === false}
+            sessionId={sessionId}
             draft={draft}
             onDraftChange={onDraftChange}
             onBack={() => setPage(null)}

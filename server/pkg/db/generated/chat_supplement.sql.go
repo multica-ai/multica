@@ -45,7 +45,7 @@ WITH next AS MATERIALIZED (
     WHERE s.task_id = $1
       AND s.status = 'pending'
       AND t.status = 'running'
-      AND cs.status = 'active'
+      AND cs.status = 'active' AND NOT cs.is_project_channel
       AND cs.agent_id = t.agent_id
       AND (
           NOT cs.is_project_main
@@ -54,6 +54,7 @@ WITH next AS MATERIALIZED (
               WHERE p.chat_session_id = cs.id
                 AND p.workspace_id = cs.workspace_id
                 AND p.archived_at IS NULL
+                AND p.lead_agent_id = t.agent_id
           )
       )
       AND NOT EXISTS (

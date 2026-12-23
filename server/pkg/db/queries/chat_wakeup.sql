@@ -77,7 +77,7 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) AS t ON w.last_task_id IS NOT NULL
 WHERE w.workspace_id = @workspace_id
-  AND s.creator_id = @owner_id
+  AND s.creator_id = @owner_id AND NOT s.is_project_channel
   AND s.status = 'active'
   AND (w.status = 'active' OR w.ended_at > now() - interval '7 days')
 ORDER BY (w.status = 'active') DESC, w.created_at DESC

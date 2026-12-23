@@ -12,20 +12,6 @@ const endpoints = ["list", "get", "create", "update"] as const;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("project API response boundaries", () => {
-  it("fails closed on a malformed channel or invalid permissions", async () => {
-    const feed = { visibility: "workspace", lead: "atlas", can_call: true, messages: [] };
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(Response.json({ ...feed, can_call: "true" }))
-      .mockResolvedValueOnce(Response.json({ ...feed, messages: [{ id: "missing-author" }] }))
-      .mockResolvedValueOnce(Response.json(null)));
-    const client = new ApiClient("https://api.example.test");
-    const read = () => client.getProjectChannel("project", { workspaceId: "workspace" });
-    expect(await read()).toEqual({ ...feed, can_call: false });
-    const empty = { visibility: "", lead: null, can_call: false, messages: [] };
-    expect(await read()).toEqual(empty);
-    expect(await read()).toEqual(empty);
-  });
-
   it.each(["getProjectCheckin", "runProjectCheckin"] as const)("parses %s without inventing a successful result", async (name) => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true, instructions: "", default_instructions: "Default" }))

@@ -116,7 +116,7 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("set chat wakeup input owner: %w", err)
 	}
-	message, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+	if _, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:                     dbid.NewV7(),
 		ChatSessionID:          session.ID,
 		Role:                   "user",
@@ -126,15 +126,8 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		ChannelIngested:        pgtype.Bool{Bool: deliver, Valid: true},
 		ChannelContextRevision: pgtype.Int8{Int64: contextRevision, Valid: contextRevision > 0},
 		WakeupID:               w.ID,
-	})
-	if err != nil {
+	}); err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create chat wakeup input: %w", err)
-	}
-	if session.IsProjectChannel {
-		_, err = qtx.ReserveProjectAnnouncement(ctx, db.ReserveProjectAnnouncementParams{InputID: message.ID, WorkspaceID: session.WorkspaceID, ProjectID: session.ProjectID, SessionID: session.ID, LeadID: task.AgentID, Requester: task.InitiatorUserID, SourceID: w.SourceMessageID})
-		if err != nil {
-			return db.AgentTaskQueue{}, fmt.Errorf("reserve project announcement: %w", err)
-		}
 	}
 	if forceFresh {
 		if err := qtx.ClearChannelChatContextPendingFresh(ctx, db.ClearChannelChatContextPendingFreshParams{
@@ -204,12 +197,7 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	}
 	// Other starters can hold every remaining pool connection while they wait
 	// on our project lock. Use the locked agent and transaction for all reads.
-	var prepared PreparedChatTaskEnqueue
-	if session.IsProjectChannel {
-		prepared, err = s.prepareChatAttribution(ctx, qtx, agent, requesterID)
-	} else {
-		prepared, err = s.prepareChatTaskEnqueue(ctx, qtx, agent, requesterID)
-	}
+	prepared, err := s.prepareChatTaskEnqueue(ctx, qtx, agent, requesterID)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -248,22 +236,15 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if msgKind == "" {
 		msgKind = protocol.ChatMessageKindWakeup
 	}
-	message, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+	if _, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:            dbid.NewV7(),
 		ChatSessionID: session.ID,
 		Role:          "user",
 		Content:       params.Content,
 		TaskID:        task.ID,
 		MessageKind:   pgtype.Text{String: msgKind, Valid: true},
-	})
-	if err != nil {
+	}); err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create automated chat input: %w", err)
-	}
-	if session.IsProjectChannel {
-		_, err = qtx.ReserveProjectAnnouncement(ctx, db.ReserveProjectAnnouncementParams{InputID: message.ID, WorkspaceID: session.WorkspaceID, ProjectID: session.ProjectID, SessionID: session.ID, LeadID: task.AgentID, Requester: task.InitiatorUserID, SourceID: pgtype.UUID{}})
-		if err != nil {
-			return db.AgentTaskQueue{}, fmt.Errorf("reserve project announcement: %w", err)
-		}
 	}
 	if err := qtx.TouchChatSession(ctx, session.ID); err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("touch chat session: %w", err)
