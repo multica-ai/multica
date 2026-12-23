@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { configStore } from "@multica/core/config";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -699,6 +700,24 @@ describe("SettingsPage under multica_v1", () => {
 
     expect(screen.getByRole("combobox", { name: "Go to settings page" })).toBeInTheDocument();
     expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("restores the inner ListColumn on wide screens when the user opted into classic layout under multica_v1", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    useV1LayoutOverrideStore.setState({ classicByUserId: { "user-1": true } });
+    const { container, unmount } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+    try {
+      expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+      expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
+    } finally {
+      unmount();
+      useV1LayoutOverrideStore.setState({ classicByUserId: {} });
+    }
   });
 
   it("control: keeps the inner ListColumn and its resize handle on wide screens when multica_v1 is off", () => {

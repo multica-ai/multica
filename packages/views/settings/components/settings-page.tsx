@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lock, Search, X } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
@@ -45,7 +45,7 @@ import {
 import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
-import { useListColumnCollapsed } from "../../layout/app-shell-context";
+import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
 import { WorkspaceAvatar } from "../../workspace/workspace-avatar";
 import { useT } from "../../i18n";
@@ -134,7 +134,9 @@ export function SettingsPage({
   const isGuest = role === "guest";
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
-  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const shell = useAppShell();
+  const { v1LayoutEnabled } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
   const sidebar = useSidebarSafe();
   const hideInnerListColumn = v1Enabled && !sidebar?.isCompact;
   const listCollapsed = useListColumnCollapsed();

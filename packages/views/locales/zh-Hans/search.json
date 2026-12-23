@@ -47,7 +47,9 @@
     "copy_issue_link": "复制任务链接",
     "copy_identifier": "复制编号（{{identifier}}）",
     "fold_all_comments": "收起全部评论",
-    "unfold_all_comments": "展开全部评论"
+    "unfold_all_comments": "展开全部评论",
+    "switch_to_classic_layout": "切回旧版布局",
+    "switch_to_new_layout": "切回新版布局"
   },
   "issue": {
     "change_status": "更改状态...",

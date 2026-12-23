@@ -243,7 +243,9 @@
     "get_more_themes": "取得更多主題...",
     "appearance_settings": "外觀設定",
     "language": "語言",
-    "shortcuts": "快捷鍵"
+    "shortcuts": "快捷鍵",
+    "switch_to_classic_layout": "切回舊版版面",
+    "switch_to_new_layout": "切回新版版面"
   },
   "collection": {
     "filter": "篩選",

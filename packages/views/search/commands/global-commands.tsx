@@ -7,6 +7,7 @@ import {
   ArrowLeftRight,
   CheckCheck,
   FolderPlus,
+  LayoutTemplate,
   MessageCircleQuestion,
   MessageSquare,
   Palette,
@@ -17,10 +18,10 @@ import { nextContentWidth, useAppearanceStore } from "@multica/core/appearance";
 import { useChatStore } from "@multica/core/chat";
 import type { CommandBarContext } from "@multica/core/command-bar";
 import { useConfigStore } from "@multica/core/config";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useShortcut } from "@multica/core/shortcuts";
@@ -72,10 +73,19 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const inbox = inboxContext?.kind === "inbox" ? inboxContext : null;
   const { pathname } = navigation;
   const chatPath = p.chat();
-  // Read the workspace flag directly too because Desktop mounts SearchCommand
-  // outside AppShellProvider.
-  const shellV1 = useAppShell()?.v1Enabled ?? false;
-  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true || shellV1;
+  // Read the workspace flag & local override directly too because Desktop
+  // mounts SearchCommand outside AppShellProvider.
+  const shell = useAppShell();
+  const {
+    userId,
+    v1LayoutEnabled,
+    canToggleLayout: workspaceCanToggleLayout,
+    toggleLayout,
+  } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
+  const canToggleLayout = shell
+    ? shell.workspaceV1 && Boolean(userId)
+    : workspaceCanToggleLayout;
   const floatingChatEnabled = useOptionalFloatingChatEnabled();
   const canUseFloatingChat = useCanUseFloatingChatSurface(
     floatingChatEnabled && !v1Enabled,
@@ -210,6 +220,34 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
           );
         },
       },
+      ...(canToggleLayout
+        ? [
+            {
+              id: "toggle-v1-layout",
+              label: v1Enabled
+                ? t(($) => $.commands.switch_to_classic_layout)
+                : t(($) => $.commands.switch_to_new_layout),
+              icon: LayoutTemplate,
+              keywords: [
+                "layout",
+                "classic",
+                "old",
+                "legacy",
+                "new",
+                "v1",
+                "1.0",
+                "sidebar",
+                "布局",
+                "旧版",
+                "新版",
+                "经典",
+                "侧栏",
+                "切换",
+              ],
+              run: toggleLayout,
+            },
+          ]
+        : []),
       {
         id: "feedback",
         label: t(($) => $.commands.send_feedback),
@@ -221,6 +259,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     return guest ? commands.filter((command) => !MEMBER_ONLY_COMMAND_IDS.has(command.id)) : commands;
   }, [
     archiveAllRead,
+    canToggleLayout,
     canUseFloatingChat,
     chatPath,
     createIssueShortcut,
@@ -237,6 +276,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     tSettings,
     themeStoreEnabled,
     toggleChatShortcut,
+    toggleLayout,
     v1Enabled,
   ]);
 }

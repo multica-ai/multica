@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
@@ -55,9 +55,10 @@ export function AppShellCard({
     () => (outerTitleBar ? { leadingInset: null } : null),
     [outerTitleBar],
   );
-  const content = (
-    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
-  );
+  // Keep a single WindowTitleBarProvider wrapper across v1 <-> classic switches
+  // (including when the docked V1 Docs tree mounts/unmounts) so `{children}`
+  // never remounts and drops unsaved in-page edits.
+  const titleBarValue = v1 && docsTreeVisible ? contentTitleBar : outerTitleBar;
 
   return (
     <main
@@ -77,11 +78,9 @@ export function AppShellCard({
       ) : (
         <SpacePanel />
       )}
-      {v1 && docsTreeVisible ? (
-        <WindowTitleBarProvider value={contentTitleBar}>{content}</WindowTitleBarProvider>
-      ) : (
-        content
-      )}
+      <WindowTitleBarProvider value={titleBarValue}>
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      </WindowTitleBarProvider>
     </main>
   );
 }
@@ -90,13 +89,15 @@ function DashboardShellBody({
   children,
   extra,
   v1Enabled,
+  workspaceV1,
 }: {
   children: ReactNode;
   extra?: ReactNode;
   v1Enabled: boolean;
+  workspaceV1: boolean;
 }) {
   return (
-    <AppShellProvider v1Enabled={v1Enabled}>
+    <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
       <ShellRouteDataPrefetch>
         <GlobalShortcuts />
         <WorkspacePresencePrefetch />
@@ -134,7 +135,7 @@ function DashboardShellFrame({
   children: ReactNode;
   extra?: ReactNode;
 }) {
-  const v1Enabled = useCurrentWorkspace()?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(useCurrentWorkspace());
   return (
     <SidebarProvider
       data-app-shell=""
@@ -146,7 +147,7 @@ function DashboardShellFrame({
           : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
       )}
     >
-      <DashboardShellBody extra={extra} v1Enabled={v1Enabled}>
+      <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
         {children}
       </DashboardShellBody>
     </SidebarProvider>
