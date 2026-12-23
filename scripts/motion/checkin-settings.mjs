@@ -1,5 +1,6 @@
-// Scenario for scripts/motion/capture.mjs: the project check-in popover, where
-// picking Daily reveals a time and the instructions open on a second page.
+// Scenario for scripts/motion/capture.mjs: the project check-in card, where the
+// settings open on a second page, picking Daily there reveals a time, and the
+// instructions open on a third.
 //
 //   make up C=api,web ARGS="--ephemeral"
 //   make env-exec ARGS="-- node scripts/motion/capture.mjs scripts/motion/checkin-settings.mjs --out ../motion/checkin <project-id>"
@@ -22,6 +23,7 @@ const TRIGGER = '[data-testid="project-wakeup-trigger"]';
 const PANEL = '[data-testid="project-wakeup-panel"]';
 const HOURS_4 = '[data-testid="project-checkin-interval-14400"]';
 const DAILY = '[data-testid="project-checkin-interval-86400"]';
+const SETTINGS = `${PANEL} [data-panel-page="settings"]`;
 const ROW = `${PANEL} [data-panel-page="instructions"]`;
 const BACK = `${PANEL} button >> nth=0`;
 
@@ -29,7 +31,7 @@ async function openPanel(page) {
   await page.waitForSelector(TRIGGER, { timeout: 60000 });
   await page.waitForTimeout(800);
   await page.click(TRIGGER);
-  await page.waitForSelector(ROW, { timeout: 15000 });
+  await page.waitForSelector(SETTINGS, { timeout: 15000 });
   await page.waitForTimeout(600);
 }
 
@@ -44,10 +46,12 @@ export default async function checkinSettings({ open, api, sample, record, check
     await openPanel(page);
     const targets = { panel: PANEL, row: ROW };
     const steps = [
+      ["open settings", { panel: PANEL }, () => page.click(SETTINGS)],
       ["pick Daily", targets, () => page.click(DAILY), "row"],
       ["back to 4 hours", targets, () => page.click(HOURS_4), "row"],
       ["open instructions", { panel: PANEL }, () => page.click(ROW)],
       ["back to settings", { panel: PANEL }, () => page.click(BACK)],
+      ["back to the card", { panel: PANEL }, () => page.click(BACK)],
     ];
     for (const [label, boxes, action, follower] of steps) {
       const frames = await sample(page, `${pass.name}: ${label}`, boxes, action);
@@ -63,11 +67,15 @@ export default async function checkinSettings({ open, api, sample, record, check
   const page = await open(`/projects/${projectId}`, {});
   await openPanel(page);
   const box = await page.locator(PANEL).boundingBox();
-  await record(page, "checkin-settings", { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 150 }, async () => {
+  await record(page, "checkin-settings", { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 200 }, async () => {
+    await page.click(SETTINGS);
+    await page.waitForTimeout(900);
     await page.click(DAILY);
     await page.waitForTimeout(900);
     await page.click(ROW);
     await page.waitForTimeout(1100);
+    await page.click(BACK);
+    await page.waitForTimeout(700);
     await page.click(BACK);
     await page.waitForTimeout(700);
   });

@@ -90,6 +90,14 @@ export function activeWakeupsByDeadline(wakeups: ChatWakeup[]): ChatWakeup[] {
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
 }
 
+/** Everything still owed: failed reports first, then by deadline. */
+export function openWakeups(wakeups: ChatWakeup[]): ChatWakeup[] {
+  const failed = (w: ChatWakeup) => Number(wakeupReportState(w) === "failed");
+  return wakeups
+    .filter((w) => w.status === "active" || wakeupReportState(w))
+    .sort((a, b) => failed(b) - failed(a) || Date.parse(a.expires_at) - Date.parse(b.expires_at));
+}
+
 function useWakeupText() {
   const { t } = useT("chat");
   const locale = useLocale();
@@ -209,14 +217,14 @@ function useRetry(sessionId: string) {
   };
 }
 
-function RetryButton({ wakeup, sessionId }: { wakeup: ChatWakeup; sessionId: string }) {
+export function RetryButton({ wakeup, sessionId, className }: { wakeup: ChatWakeup; sessionId: string; className?: string }) {
   const { t } = useT("chat");
   const retry = useRetry(sessionId);
   return (
     <Button
       variant="ghost"
       size="xs"
-      className="shrink-0"
+      className={cn("shrink-0", className)}
       disabled={retry.pending}
       onClick={() => retry.run(wakeup.id)}
     >
