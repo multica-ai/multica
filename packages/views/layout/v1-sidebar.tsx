@@ -116,7 +116,11 @@ import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
-import { countV1InboxWorking, countV1NeedsMeUnread } from "../inbox/components/v1-inbox-sections";
+import {
+  countV1InboxWorking,
+  countV1NeedsMeUnread,
+} from "../inbox/components/v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { useBuiltinViewLabel, useBuiltinViewNavigation } from "../issue-views/builtin-views";
@@ -807,28 +811,49 @@ function V1WorkspaceSidebarContent({
   const prefs = useV1SidebarPrefs(wsId);
   const v1Actions = useV1SidebarActions(wsId);
 
+  const deduplicatedInboxItems = useMemo(
+    () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
+    [rawInboxItems],
+  );
+  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
+    memberWsId,
+    rawInboxItems,
+    !!memberWsId,
+  );
   const inboxWorkingCount = useMemo(() => {
     if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
     return countV1InboxWorking({
-      inboxItems: rawInboxItems ? deduplicateInboxItems(rawInboxItems) : [],
+      inboxItems: deduplicatedInboxItems,
       activeIssueIds: activeWorkingIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
+      actionRequiredIssueIds: actionRequiredInboxIssueIds,
       scope: guest ? "mine" : prefs.inboxWorkingScope,
     });
   }, [
     memberWsId,
-    rawInboxItems,
+    deduplicatedInboxItems,
     activeWorkingIssueIds,
     subscribedIssueIds,
     snoozedIssueIds,
+    actionRequiredInboxIssueIds,
     guest,
     prefs.inboxWorkingScope,
   ]);
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
-    return countV1NeedsMeUnread(deduplicateInboxItems(rawInboxItems), activeWorkingIssueIds);
-  }, [rawInboxItems, inboxUnreadRaw, activeWorkingIssueIds]);
+    return countV1NeedsMeUnread(
+      deduplicatedInboxItems,
+      activeWorkingIssueIds,
+      actionRequiredInboxIssueIds,
+    );
+  }, [
+    rawInboxItems,
+    deduplicatedInboxItems,
+    inboxUnreadRaw,
+    activeWorkingIssueIds,
+    actionRequiredInboxIssueIds,
+  ]);
 
   const headerAnchorRef = useRef<HTMLDivElement>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);

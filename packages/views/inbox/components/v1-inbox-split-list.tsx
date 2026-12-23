@@ -62,17 +62,6 @@ type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
 
-/**
- * Notification types that require explicit human input even while another
- * agent run keeps the issue inside the `Working` shelf.
- */
-const ACTION_REQUIRED_INBOX_TYPES = new Set<InboxItem["type"]>([
-  "agent_question",
-  "app_action_requested",
-  "app_action_reminder",
-  "app_connect_requested",
-]);
-
 function useOptionalIssueTabNavigate() {
   const navigation = useOptionalNavigation();
   return useCallback(
@@ -216,10 +205,6 @@ function V1CompactWorkingRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const actionRequiredLabel =
-    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
-      ? typeLabels[entry.item.type]
-      : null;
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
   const createdAt = isInbox
@@ -324,15 +309,6 @@ function V1CompactWorkingRow({
           <Skeleton className="h-3.5 w-3/4" />
         )}
       </div>
-      {actionRequiredLabel && (
-        <span
-          data-slot="v1-compact-action-required"
-          title={actionRequiredLabel}
-          className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
-        >
-          {actionRequiredLabel}
-        </span>
-      )}
       <div className="flex shrink-0 items-center gap-1">
         <div className="relative flex shrink-0 items-center justify-end tabular-nums">
           <span className="flex items-center">
@@ -389,10 +365,6 @@ function V1WorkingIssueRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const actionRequiredLabel =
-    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
-      ? typeLabels[entry.item.type]
-      : null;
   const createdAt = isInbox
     ? (entry.taskCreatedAt ?? entry.item.created_at)
     : entry.createdAt;
@@ -508,20 +480,9 @@ function V1WorkingIssueRow({
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <p className="min-w-0 truncate text-caption text-muted-foreground">
-              {identifier ?? ""}
-            </p>
-            {actionRequiredLabel && (
-              <span
-                data-slot="v1-standard-action-required"
-                title={actionRequiredLabel}
-                className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
-              >
-                {actionRequiredLabel}
-              </span>
-            )}
-          </div>
+          <p className="min-w-0 truncate text-caption text-muted-foreground">
+            {identifier ?? ""}
+          </p>
           <div className="flex shrink-0 items-center gap-1.5">
             <IssueAgentActivityIndicator
               issueId={entry.issueId}

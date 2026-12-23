@@ -937,7 +937,7 @@ describe("V1InboxSplitList", () => {
     expect(screen.queryByText("Show all workspace")).toBeNull();
   });
 
-  it("preserves action-required prompt, inline archive & touch row menu without selecting, and top-level issue_identifier tooltip in compact mode", () => {
+  it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {
     const onSelect = vi.fn();
     const onSelectIssue = vi.fn();
     const onAction = vi.fn();
@@ -1037,13 +1037,14 @@ describe("V1InboxSplitList", () => {
     expect(questionAvatar?.getAttribute("data-actor-type")).toBe("agent");
     expect(questionAvatar?.getAttribute("data-actor-id")).toBe("agent-1");
 
-    // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
+    // 1. Working rows never display contradictory "Waiting for your ..." pills (those items belong in Needs me).
     expect(
       questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
-    ).toHaveTextContent("Waiting for your answer");
+    ).toBeNull();
     expect(
       commentRow.querySelector('[data-slot="v1-compact-action-required"]'),
     ).toBeNull();
+    expect(screen.queryByText("Waiting for your answer")).toBeNull();
 
     // 3. Hover title uses top-level `item.issue_identifier` ("MUL-11947 · Full title").
     expect(questionRow.getAttribute("title")).toBe("MUL-11947 · Agent needs confirmation");
