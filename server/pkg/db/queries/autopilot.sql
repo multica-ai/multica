@@ -983,6 +983,13 @@ SELECT count(*)::bigint FROM updated_runs;
 -- finalizes its still-reserved quota slot. CAS-guarded on non-terminal
 -- autopilot_run.status and absence of any active task for the run so
 -- concurrent reconciler replicas settle each run at most once.
+--
+-- The reconciler calls this outside a transaction, so nothing else holds the
+-- task while its id is copied into autopilot_run.task_id. FOR KEY SHARE takes
+-- the lock that column's dropped foreign key took (MUL-11577): the statement
+-- waits for a concurrent delete of the task and then settles nothing
+-- (pgx.ErrNoRows). It locks the task before the run, as
+-- SettleAutopilotRunsByTasks does.
 WITH task_outcome AS MATERIALIZED (
     SELECT t.id AS task_id,
            t.status AS task_status,
@@ -995,6 +1002,7 @@ WITH task_outcome AS MATERIALIZED (
     FROM agent_task_queue t
     WHERE t.id = @task_id
       AND t.status IN ('completed', 'failed', 'cancelled')
+    FOR KEY SHARE
 ), locked_run AS MATERIALIZED (
     SELECT ar.id,
            o.task_id,

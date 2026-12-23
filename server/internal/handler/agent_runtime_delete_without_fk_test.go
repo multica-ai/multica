@@ -23,8 +23,8 @@ import (
 // The relationships an agent, runtime, run or legacy lark installation delete
 // used to leave to foreign keys (MUL-11575): 7 into agent, 3 into
 // agent_runtime, 5 into lark_installation, and the 6 into agent_task_queue
-// shared with the issue delete tests (taskForeignRefs). Migrations 984-998 and
-// 1010-1017 dropped them (MUL-11577). These tests check that they are gone
+// shared with the issue delete tests (taskForeignRefs). Migrations 993-1007 and
+// 1019-1026 dropped them (MUL-11577). These tests check that they are gone
 // from the shared database, so no cascade can do the work the delete paths
 // must do themselves.
 var (
@@ -562,6 +562,16 @@ func taskChildWriters(e *fkFreeEnv) []ownerChildWriter {
 			run := autopilotRun(t)
 			return func(ctx context.Context, q *db.Queries) error {
 				_, err := q.UpdateAutopilotRunRunning(ctx, db.UpdateAutopilotRunRunningParams{ID: run, TaskID: parseUUID(task)})
+				return err
+			}
+		}},
+		{name: "autopilot run settle", ref: runRef, setup: func(t *testing.T, task string) func(context.Context, *db.Queries) error {
+			// The run lost its link to the task, as when the server stopped
+			// between creating the task and UpdateAutopilotRunRunning.
+			run := autopilotRun(t)
+			e.fx.Exec(t, `UPDATE agent_task_queue SET autopilot_run_id = $2, status = 'completed', completed_at = now() WHERE id = $1`, task, run)
+			return func(ctx context.Context, q *db.Queries) error {
+				_, err := q.SettleAutopilotRunFromTask(ctx, db.SettleAutopilotRunFromTaskParams{RunID: run, TaskID: parseUUID(task)})
 				return err
 			}
 		}},
