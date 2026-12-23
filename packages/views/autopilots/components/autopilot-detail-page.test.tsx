@@ -39,6 +39,7 @@ vi.mock("@multica/core/autopilots/queries", () => ({
   autopilotRunOptions: () => ({ queryKey: ["run"], queryFn: async () => null }),
 }));
 vi.mock("@multica/core/autopilots/mutations", () => ({
+  useWriteAutopilotMetadata: () => ({ mutateAsync: vi.fn() }),
   useUpdateAutopilot: () => ({ mutate: update }),
   useDeleteAutopilot: () => ({ mutateAsync: vi.fn() }),
   useCreateAutopilotTrigger: () => ({ mutateAsync: vi.fn() }),

@@ -185,6 +185,12 @@ Multica periodically checks whether recent runs keep failing: when the past 7 da
 
 Pausing manually stops schedules, webhooks, and **Run now**. Deletion is actually archiving: future triggers stop, and run and delivery history is kept.
 
+## Group and filter with metadata [#metadata]
+
+Add key-value metadata such as `team` = `payments` in the **Metadata** section of an autopilot's page. Anyone who can edit the autopilot can change it. Once an autopilot has metadata, you can pick its values in the list's filter menu and group the list by a key in the display menu.
+
+Selecting several values of one key matches any of them; different keys must all match. Metadata only describes an autopilot: it doesn't change how it runs and isn't copied to the issues it creates. Everyone who can see the autopilot can read it, so don't store secrets in it.
+
 ## Permissions
 
 - Members with the `owner`, `admin`, or `member` role can create autopilots.

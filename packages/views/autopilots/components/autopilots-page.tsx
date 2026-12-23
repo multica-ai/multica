@@ -19,6 +19,7 @@ import {
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { groupByMetadata } from "@multica/core/metadata";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot } from "@multica/core/types";
@@ -26,6 +27,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { WorkspaceWakeups } from "./workspace-wakeups";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useMetadataGrouping } from "../../common/metadata-filter";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
 import {
   CollectionCreateButton,
@@ -221,6 +223,7 @@ export function AutopilotsPage() {
 function AutopilotList() {
   const { t } = useT("autopilots");
   const { t: tLayout } = useT("layout");
+  const { t: tCommon } = useT("common");
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
@@ -254,6 +257,8 @@ function AutopilotList() {
   const toggleColumn = useAutopilotsViewStore((s) => s.toggleColumn);
   const toggleFilter = useAutopilotsViewStore((s) => s.toggleFilter);
   const clearFilters = useAutopilotsViewStore((s) => s.clearFilters);
+  const groupBy = useAutopilotsViewStore((s) => s.groupBy);
+  const setGroupBy = useAutopilotsViewStore((s) => s.setGroupBy);
 
   const scopeLabels: Record<AutopilotScope, string> = {
     all: tLayout(($) => $.panels.autopilots.all),
@@ -314,6 +319,21 @@ function AutopilotList() {
     });
     return filtered;
   }, [scopeRows, filters, sortField, sortDirection]);
+
+  const metadatas = useMemo(() => scopeRows.map((a) => a.metadata), [scopeRows]);
+  const grouping = useMetadataGrouping(metadatas, groupBy, setGroupBy);
+  const groups = useMemo(
+    () =>
+      grouping?.value
+        ? groupByMetadata(rows, grouping.value, (a) => a.metadata).map((group) => ({
+            key: group.token,
+            label: group.label ?? tCommon(($) => $.metadata.no_value),
+            count: group.rows.length,
+            rows: group.rows,
+          }))
+        : undefined,
+    [rows, grouping?.value, tCommon],
+  );
 
   const columns = useMemo<CollectionColumn<Autopilot>[]>(
     () => [
@@ -438,6 +458,7 @@ function AutopilotList() {
               hiddenColumns={hiddenColumns}
               onToggleColumn={(key) => toggleColumn(key as AutopilotColumnKey)}
               sort={sort}
+              grouping={grouping}
             />
             <CollectionCreateButton
               label={t(($) => $.page.new_autopilot)}
@@ -474,6 +495,8 @@ function AutopilotList() {
           columns={columns}
           hiddenColumns={hiddenColumns}
           rows={rows}
+          groups={groups}
+          collapsibleGroups
           loading={isLoading}
           getRowId={(a) => a.id}
           getRowHref={(a) => wsPaths.autopilotDetail(a.id)}

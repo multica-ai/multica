@@ -148,5 +148,17 @@
   "date_input": {
     "placeholder": "Prueba fri, in 2 weeks, dec 25...",
     "invalid": "Introduce una fecha como fri, in 2 weeks o dec 25."
+  },
+  "metadata": {
+    "title": "Metadatos",
+    "empty": "Sin metadatos",
+    "add": "Añadir metadatos",
+    "key": "Clave",
+    "value": "Valor",
+    "remove": "Quitar {{key}}",
+    "key_hint": "Empieza con una letra o un guion bajo y sigue con letras, números, puntos, guiones o guiones bajos (64 caracteres como máximo).",
+    "save_failed": "No se pudieron guardar los metadatos",
+    "no_value": "Sin valor",
+    "no_grouping": "Ninguna"
   }
 }

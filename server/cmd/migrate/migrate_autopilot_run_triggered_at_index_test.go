@@ -14,12 +14,12 @@ func TestAutopilotLatestRunIndex(t *testing.T) {
 	// Keep the existing history index. The newest trigger deliberately has
 	// the oldest creation time, and the last autopilot has never run.
 	for _, stmt := range []string{
-		`CREATE TABLE autopilot (id int PRIMARY KEY, workspace_id uuid, status text, created_at timestamptz)`,
+		`CREATE TABLE autopilot (id int PRIMARY KEY, workspace_id uuid, status text, created_at timestamptz, metadata jsonb)`,
 		`CREATE TABLE autopilot_trigger (autopilot_id int, enabled boolean, kind text, next_run_at timestamptz)`,
 		`CREATE TABLE autopilot_run (autopilot_id int, status text, triggered_at timestamptz, created_at timestamptz)`,
 		`CREATE INDEX idx_autopilot_run_autopilot ON autopilot_run (autopilot_id, created_at DESC)`,
 		`INSERT INTO autopilot
-		 SELECT i, md5('workspace')::uuid, 'active', now() - i * interval '1 day'
+		 SELECT i, md5('workspace')::uuid, 'active', now() - i * interval '1 day', '{}'::jsonb
 		 FROM generate_series(1, 21) i`,
 		`INSERT INTO autopilot_run
 		 SELECT a, CASE WHEN i = 1 THEN 'failed' ELSE 'completed' END,
@@ -35,7 +35,7 @@ func TestAutopilotLatestRunIndex(t *testing.T) {
 
 	query := readNamedQuery(t, "autopilot.sql", "ListAutopilots :many")
 	// Keep the production subqueries and replace only the sqlc directives.
-	generic := strings.NewReplacer("sqlc.embed(a)", "a.id", "sqlc.narg('status')", "$2").Replace(query)
+	generic := strings.NewReplacer("sqlc.embed(a)", "a.id", "sqlc.narg('status')", "$2", "sqlc.narg('metadata_filter')", "NULL").Replace(query)
 	bound := strings.NewReplacer("$1", "md5('workspace')::uuid", "$2", "NULL").Replace(generic)
 	checkResults := func() {
 		t.Helper()

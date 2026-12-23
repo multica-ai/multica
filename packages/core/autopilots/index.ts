@@ -11,6 +11,7 @@ export {
 export {
   useCreateAutopilot,
   useUpdateAutopilot,
+  useWriteAutopilotMetadata,
   useDeleteAutopilot,
   useTriggerAutopilot,
   useCreateAutopilotTrigger,

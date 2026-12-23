@@ -185,6 +185,12 @@ Multica vérifie périodiquement si les exécutions récentes échouent de faço
 
 La mise en pause manuelle arrête les planifications, les webhooks et **Exécuter maintenant**. La suppression est en réalité un archivage : les déclenchements futurs s'arrêtent, et l'historique des exécutions et des livraisons est conservé.
 
+## Regrouper et filtrer avec les métadonnées [#metadata]
+
+Ajoutez des paires clé-valeur, par exemple `team` = `payments`, dans la section **Métadonnées** de la page d'une automatisation. Toute personne pouvant modifier l'automatisation peut les changer. Vous pouvez ensuite choisir des valeurs dans le menu de filtre de la liste et la regrouper par clé dans le menu d'affichage.
+
+Plusieurs valeurs d'une même clé correspondent à l'une ou l'autre ; des clés différentes doivent toutes correspondre. Les métadonnées décrivent seulement l'automatisation : elles ne changent pas son exécution et ne sont pas copiées dans les tâches créées. Toute personne pouvant voir l'automatisation peut les lire : n'y stockez aucun secret.
+
 ## Permissions
 
 - Les rôles `owner`, `admin` et `member` peuvent créer des automatisations.
