@@ -53,12 +53,53 @@ override it with --task when needed.`,
 	RunE: runAttachmentUpload,
 }
 
+var attachmentDeleteCmd = &cobra.Command{
+	Use:   "delete <attachment-id>",
+	Short: "Permanently delete an attachment by its full UUID",
+	Long: "Permanently delete an attachment as its uploader or a workspace admin or owner.\n" +
+		"Find issue attachment IDs with multica issue get <id> --output json.\n" +
+		"Links to the deleted attachment will stop working. Pass --yes to confirm.",
+	Args: exactArgs(1),
+	RunE: runAttachmentDelete,
+}
+
 func init() {
+	attachmentCmd.AddCommand(attachmentDeleteCmd)
+	attachmentDeleteCmd.Flags().Bool("yes", false, "Confirm permanent deletion")
+	attachmentDeleteCmd.Flags().String("output", "text", "Output format: text or json")
 	attachmentCmd.AddCommand(attachmentDownloadCmd)
 	attachmentCmd.AddCommand(attachmentUploadCmd)
 
 	attachmentDownloadCmd.Flags().StringP("output-dir", "o", ".", "Directory to save the downloaded file")
 	attachmentUploadCmd.Flags().String("task", "", "Chat task id to attach to (defaults to MULTICA_TASK_ID)")
+}
+
+func runAttachmentDelete(cmd *cobra.Command, args []string) error {
+	id := args[0]
+	if !uuidRegexp.MatchString(id) {
+		return fmt.Errorf("expected a full attachment UUID")
+	}
+	if yes, _ := cmd.Flags().GetBool("yes"); !yes {
+		return fmt.Errorf("pass --yes to permanently delete attachment %s", id)
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output != "text" && output != "json" {
+		return fmt.Errorf("--output must be text or json")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	if err := client.DeleteJSON(ctx, "/api/attachments/"+id); err != nil {
+		return fmt.Errorf("delete attachment: %w", err)
+	}
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, map[string]any{"id": id, "deleted": true})
+	}
+	fmt.Fprintf(os.Stdout, "Attachment %s deleted.\n", id)
+	return nil
 }
 
 func runAttachmentUpload(cmd *cobra.Command, args []string) error {

@@ -416,3 +416,57 @@ func TestRunAttachmentDownloadChecksCompleteness(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentDelete(t *testing.T) {
+	deleteCmd, _, err := rootCmd.Find([]string{"attachment", "delete"})
+	if err != nil || deleteCmd.Name() != "delete" || deleteCmd.Flags().Lookup("yes") == nil || deleteCmd.Flags().Lookup("output") == nil {
+		t.Fatalf("missing attachment delete command or flags: %v", err)
+	}
+	const id = "12345678-1234-4321-8765-123456789abc"
+	for _, tc := range []struct {
+		name, arg string
+		yes       bool
+		status    int
+		wantErr   string
+	}{
+		{"unconfirmed", id, false, 0, "--yes"},
+		{"short ID", "12345678", true, 0, "UUID"},
+		{"forbidden", id, true, http.StatusForbidden, "not authorized"},
+		{"success", id, true, http.StatusNoContent, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == 0 || r.Method != http.MethodDelete || r.URL.Path != "/api/attachments/"+id || r.Header.Get("X-Workspace-ID") != "ws-1" {
+					t.Errorf("unexpected request: %s %s workspace %q", r.Method, r.URL.Path, r.Header.Get("X-Workspace-ID"))
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusForbidden {
+					_, _ = io.WriteString(w, `{"error":"not authorized"}`)
+				}
+			}))
+			defer srv.Close()
+			setCLITestServerEnv(t, srv.URL)
+			cmd := &cobra.Command{Use: "delete"}
+			cmd.Flags().Bool("yes", tc.yes, "")
+			cmd.Flags().String("output", "json", "")
+			out, err := captureStdout(t, func() error {
+				return deleteCmd.RunE(cmd, []string{tc.arg})
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || out != "" {
+					t.Fatalf("output = %q, error = %v, want %q", out, err, tc.wantErr)
+				}
+				return
+			}
+			var result struct {
+				ID      string
+				Deleted bool
+			}
+			if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.ID != id || !result.Deleted {
+				t.Fatalf("output = %q, error = %v", out, err)
+			}
+		})
+	}
+}
