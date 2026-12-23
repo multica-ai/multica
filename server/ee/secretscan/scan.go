@@ -142,7 +142,10 @@ func findInWrite(write handler.CommentWrite) []redact.Match {
 			ms = append(ms, redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)...)
 		}
 	default:
-		ms = redact.FindBounded(write.Content, maxScanBytes)
+		// The web editor stores a plain-text underscore as \_, so a token such
+		// as ghp_... typed into a comment is saved as ghp\_.... Match the
+		// Markdown-unescaped view too, as the redact rewrite below does.
+		ms = redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)
 	}
 	return ms
 }

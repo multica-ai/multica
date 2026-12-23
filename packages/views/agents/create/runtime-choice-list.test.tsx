@@ -154,6 +154,10 @@ describe("RuntimeChoiceList", () => {
       "aria-expanded",
       "true",
     );
+    const selectedButton = screen.getByRole("button", { name: "Claude" });
+    expect(selectedButton).toHaveAttribute("aria-pressed", "true");
+    expect(selectedButton.className).toContain("bg-brand/5");
+    expect(selectedButton.className).not.toContain("inset_2px_0_0");
     expect(screen.getByText(/Tasks run on Bohan's machine/)).toBeInTheDocument();
   });
 

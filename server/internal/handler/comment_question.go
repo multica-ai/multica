@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -65,6 +66,7 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 // /api/comments/{commentId}/question-answer.
 type AnswerCommentQuestionRequest struct {
 	Answers []agentquestion.Answer `json:"answers"`
+	Note    string                 `json:"note,omitempty"`
 }
 
 // AnswerCommentQuestionResponse returns both sides of the exchange so the
@@ -165,13 +167,19 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid answer: "+err.Error())
 		return
 	}
-	content := agentquestion.RenderAnswer(payload, answers)
+	note, err := agentquestion.NormalizeNote(sanitizeNullBytes(req.Note))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid note: "+err.Error())
+		return
+	}
+	content := agentquestion.RenderAnswer(payload, answers, note)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
 	}
 	answerJSON, err := json.Marshal(agentquestion.AnswerPayload{
 		QuestionCommentID: uuidToString(question.ID),
 		Answers:           answers,
+		Note:              note,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode answer")
@@ -535,8 +543,11 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // withdrawQuestionAnswer takes back an answer whose agent could not be
 // started. Nobody has been told about the answer yet. Deleting it goes
 // through the comment delete transaction, which reopens the question in the
-// same commit and leaves its inbox reminders as they are: the answer never
-// retired them, so one that is archived was archived by its recipient. Inside that transaction, with the answer row locked, it checks
+// same commit and leaves the inbox reminders delivered before the answer as
+// they are: the answer never retired them, so one that is archived was
+// archived by its recipient. Reminders written while the answer held the
+// question closed come back in that commit and are announced after it, for the
+// first time. Inside that transaction, with the answer row locked, it checks
 // once more whether a run has taken the answer meanwhile (a completion replay
 // of the asking run can): then the answer stands and errAnswerTaken is
 // returned. A run cannot take the answer after that check, because linking a
@@ -562,11 +573,18 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		_, err = h.deleteCommentWith(ctx, answer.ID, issue.WorkspaceID, commentDeleteOptions{
-			guards:                 []commentDeleteGuard{taken},
-			leaveQuestionReminders: true,
+		var deleted commentDeletion
+		deleted, err = h.deleteCommentWith(ctx, answer.ID, issue.WorkspaceID, commentDeleteOptions{
+			guards:            []commentDeleteGuard{taken},
+			unannouncedAnswer: true,
 		})
-		if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		if err == nil {
+			for _, item := range deleted.UndeliveredReminders {
+				inbox.Announce(h.Bus, item, &issue.Status)
+			}
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if errors.Is(err, errAnswerTaken) {
@@ -618,7 +636,9 @@ func (h *Handler) questionCommentResponse(r *http.Request, c db.Comment) Comment
 	cid := uuidToString(c.ID)
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
-	return commentToResponse(c, reactions[cid], attachments[cid])
+	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
+	return resp
 }
 
 // writeQuestionAlreadyAnswered answers 409 with the question as it stands, so

@@ -8,13 +8,22 @@ import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/mot
 import { cn } from "@multica/ui/lib/utils";
 import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle, type PanelWidth } from "./panel-resize-handle";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
+import {
+  CHAT_LIST_WIDTH_CLASS,
+  DOCS_TREE_WIDTH_CLASS,
+  LIST_COLUMN_WIDTH_CLASS,
+  NAV_COLUMN_MOTION_CLASS,
+  NAV_PEEK_CLASS,
+  PANEL_SURFACE_CLASS,
+} from "./rail-styles";
 
 const PEEK_EXIT_DURATION = 0.11;
 
 const WIDTH_CLASS: Record<PanelWidth, string> = {
   nav: "w-(--sidebar-width)",
   list: LIST_COLUMN_WIDTH_CLASS,
+  docs: DOCS_TREE_WIDTH_CLASS,
+  chat: CHAT_LIST_WIDTH_CLASS,
 };
 
 /**
@@ -28,12 +37,19 @@ const WIDTH_CLASS: Record<PanelWidth, string> = {
 export function ListColumn({
   collapsed = false,
   width = "nav",
+  onToggle: onToggleProp,
   className,
   innerClassName,
   children,
 }: {
   collapsed?: boolean;
   width?: PanelWidth;
+  /**
+   * Click action on the resize divider. Omit for the shell's default
+   * `toggleNav`; pass `null` to keep drag-resizing without collapsing a
+   * parent sidebar on click.
+   */
+  onToggle?: (() => void) | null;
   className?: string;
   innerClassName?: string;
   children: React.ReactNode;
@@ -42,7 +58,10 @@ export function ListColumn({
   const sidebar = useSidebarSafe();
   const shell = useAppShell();
   const reduceMotion = useReducedMotion();
-  const onToggle = shell?.toggleNav ?? sidebar?.toggleSidebar;
+  const onToggle =
+    onToggleProp === undefined
+      ? (shell?.toggleNav ?? sidebar?.toggleSidebar)
+      : (onToggleProp ?? undefined);
   // Hovering this space's rail item while collapsed floats the column itself
   // over the page. Only the inner box moves, so the column keeps its width
   // (no collapse motion) and the list keeps its state.
@@ -111,7 +130,7 @@ export function ListColumn({
           {children}
         </motion.div>
       </aside>
-      {!collapsed && sidebar && !sidebar.isCompact && onToggle && (
+      {!collapsed && sidebar && !sidebar.isCompact && (onToggle || onToggleProp === null) && (
         <div className="relative w-0 shrink-0">
           <PanelResizeHandle panelRef={ref} onToggle={onToggle} width={width} />
         </div>

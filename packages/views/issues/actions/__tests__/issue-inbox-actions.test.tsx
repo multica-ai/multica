@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { renderWithI18n } from "../../../test/i18n";
+import { AppShellProvider } from "../../../layout/app-shell-context";
 import { NavigationProvider, type NavigationAdapter } from "../../../navigation";
 import { takeInboxUndo } from "../../../inbox/components/inbox-undo-toast";
 import { InboxArchivedBar } from "../../../inbox/components/inbox-bar";
@@ -117,12 +118,16 @@ function setup({
   rows = ROWS,
   issueId = "issue-1",
   snoozed = [],
+  tasks = [],
+  v1Enabled = false,
   theirs = false,
   children = [],
 }: {
   rows?: InboxItem[];
   issueId?: string;
   snoozed?: SnoozedInboxIssue[];
+  tasks?: AgentTask[];
+  v1Enabled?: boolean;
   /** The viewer follows the issue, and someone else owns it. */
   theirs?: boolean;
   children?: Partial<Issue>[];
@@ -142,7 +147,7 @@ function setup({
     listInbox: async () => rows,
     listSnoozedInbox: async () => snoozed,
     getInboxUnreadSummary: async () => [],
-    getAgentTaskSnapshot: async () => [],
+    getAgentTaskSnapshot: async () => tasks,
     listChildIssues: async () => ({ issues: children }),
     getBaseUrl: () => "",
   } as unknown as ApiClient);
@@ -151,7 +156,7 @@ function setup({
   });
   qc.setQueryData(inboxListOptions("ws").queryKey, rows);
   qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
-  qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, []);
+  qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, tasks);
   if (theirs) {
     qc.setQueryData(issueDetailOptions("ws", issueId).queryKey, {
       id: issueId,
@@ -164,13 +169,16 @@ function setup({
     ]);
     qc.setQueryData(childIssuesOptions("ws", issueId).queryKey, children as Issue[]);
   }
-  const page = (id: string | null) => (
-    <QueryClientProvider client={qc}>
-      <NavigationProvider value={nav}>
-        {id ? <HeaderHarness issueId={id} /> : <span>Next issue</span>}
-      </NavigationProvider>
-    </QueryClientProvider>
-  );
+  const page = (id: string | null) => {
+    const content = id ? <HeaderHarness issueId={id} /> : <span>Next issue</span>;
+    return (
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>
+          {v1Enabled ? <AppShellProvider v1Enabled>{content}</AppShellProvider> : content}
+        </NavigationProvider>
+      </QueryClientProvider>
+    );
+  };
   const { rerender } = renderWithI18n(page(issueId));
   /** The route reaching another issue, which the same header then shows. */
   const arrive = (id: string) => rerender(page(id));
@@ -193,6 +201,7 @@ function pendingArchive() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.isGuest = false;
   state.archiveInbox.mockImplementation(async (id: string) => item({ id, archived: true }));
   useInboxSelectionStore.setState({
     heldRows: {},
@@ -942,6 +951,98 @@ describe("IssueInboxBar once an action is undone", () => {
         prevStatus: "in_progress",
       }),
     );
+  });
+
+  it("skips active Working rows when archiving a Needs me issue under Multica 1.0", async () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("clears selection instead of jumping into Working when archiving the last Needs me issue under Multica 1.0", async () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+  });
+
+  it("advances to the next Needs me row after agent-triggered auto-archive under Multica 1.0", () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    // User replies on issue-1 and triggers an agent: backend auto-archives n-1 and queues a task on issue-1.
+    act(() => {
+      noteInboxAutoArchive({ issue_id: "issue-1", reason: "actor_acted", trigger: "agent_triggered" });
+      nav.qc.setQueryData(inboxListOptions("ws").queryKey, v1Rows.slice(1));
+      nav.qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, [
+        { id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask,
+        { id: "task-2", issue_id: "issue-1", agent_id: "agent-2", status: "queued" } as AgentTask,
+      ]);
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("advances in active-task order across actionable notifications when filtering agent=running under Multica 1.0", async () => {
+    // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
+    const v1Rows = [
+      item({ id: "n-a", issue_id: "issue-a", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-b", issue_id: "issue-b", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-c", issue_id: "issue-c", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    useInboxFilterStore.getState().setAgent("ws", "running");
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-b",
+      v1Enabled: true,
+      tasks: [
+        { id: "task-b", issue_id: "issue-b", agent_id: "agent-1", status: "running", started_at: "2026-11-12T10:30:00Z" } as AgentTask,
+        { id: "task-d", issue_id: "issue-sub-only", agent_id: "agent-4", status: "running", started_at: "2026-11-12T10:25:00Z" } as AgentTask,
+        { id: "task-a", issue_id: "issue-a", agent_id: "agent-2", status: "running", started_at: "2026-11-12T10:20:00Z" } as AgentTask,
+        { id: "task-c", issue_id: "issue-c", agent_id: "agent-3", status: "running", started_at: "2026-11-12T10:10:00Z" } as AgentTask,
+      ],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-b"));
+    // Must land on A (next on-screen actionable row), never skipping A to C or landing on subscribed-only D.
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
   });
 });
 

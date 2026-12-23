@@ -144,6 +144,7 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 	}
 	grouped := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, grouped[uuidToString(comment.ID)])
+	h.decorateCommentReplyAction(r, uuidToString(comment.WorkspaceID), &resp)
 	resp.IssueRevision = c.issueRevision
 	squadLeaderReply := squadLeaderReplyTaskID.Valid && squadLeaderReplyTaskID == comment.SourceTaskID
 	if len(receipt.TriggerOutcomes) == 0 {

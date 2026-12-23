@@ -15,8 +15,7 @@ export const projectKeys = {
   // the owner's overview too.
   privateOverview: (wsId: string) => [...projectKeys.all(wsId), "private-overview"] as const,
   // Under detail so the issue mutations that invalidate projectKeys.all also
-  // refresh the trend and breakdown.
-  progress: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "progress"] as const,
+  // refresh the activity feed.
   activity: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "activity"] as const,
 };
 
@@ -65,15 +64,8 @@ export function projectCheckinOptions(wsId: string, id: string, sessionId: strin
   });
 }
 
-export function projectProgressOptions(wsId: string, id: string) {
-  return queryOptions({
-    queryKey: projectKeys.progress(wsId, id),
-    queryFn: () => api.getProjectProgress(id),
-  });
-}
-
 // Newest first, a page at a time. Under detail, so issue changes refresh it
-// with the progress.
+// with the project detail counters.
 export function projectActivityOptions(wsId: string, id: string, pageSize = 30) {
   return infiniteQueryOptions({
     queryKey: [...projectKeys.activity(wsId, id), pageSize],

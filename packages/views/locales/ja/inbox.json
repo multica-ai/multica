@@ -60,7 +60,21 @@
     "actions_aria": "通知の操作",
     "load_more": "さらに読み込む",
     "loading_more": "読み込み中…",
-    "retry": "再試行"
+    "retry": "再試行",
+    "needs_me_title": "要対応",
+    "working_title": "実行中",
+    "needs_me_caught_up": "対応待ちの項目はありません",
+    "needs_me_caught_up_hint": "エージェントが完了するとここに戻ります",
+    "working_display_settings": "表示設定",
+    "working_settings_title": "実行中ビュー",
+    "working_compact_label": "コンパクト表示",
+    "working_compact_hint": "1行表示でより多くのタスクを一覧",
+    "working_workspace_label": "ワークスペース全体を表示",
+    "working_workspace_hint": "未購読のチーム実行中タスクも含める",
+    "working_scope_all_badge": "すべて",
+    "working_workspace_others": "ワークスペースのその他",
+    "working_collapse_aria": "セクションを折りたたむ",
+    "working_expand_aria": "セクションを展開"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",

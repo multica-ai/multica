@@ -62,7 +62,21 @@
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
-    "retry": "Retry"
+    "retry": "Retry",
+    "needs_me_title": "Needs me",
+    "working_title": "Working",
+    "needs_me_caught_up": "Nothing waiting on you",
+    "needs_me_caught_up_hint": "Issues return here when agents finish",
+    "working_display_settings": "Display settings",
+    "working_settings_title": "Working view",
+    "working_compact_label": "Compact view",
+    "working_compact_hint": "Single-line rows to fit more tasks",
+    "working_workspace_label": "Show all workspace",
+    "working_workspace_hint": "Include unsubscribed active team issues",
+    "working_scope_all_badge": "All",
+    "working_workspace_others": "Workspace others",
+    "working_collapse_aria": "Collapse section",
+    "working_expand_aria": "Expand section"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",

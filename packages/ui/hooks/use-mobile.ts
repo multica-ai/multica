@@ -127,6 +127,6 @@ export function useIsMobile() {
   return useIsBelow(MOBILE_BREAKPOINT)
 }
 
-export function useIsCompact() {
-  return useIsBelow(COMPACT_BREAKPOINT)
+export function useIsCompact(breakpoint: number = COMPACT_BREAKPOINT) {
+  return useIsBelow(breakpoint)
 }

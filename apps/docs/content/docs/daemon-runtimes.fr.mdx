@@ -142,7 +142,11 @@ Une fois une limite atteinte, les nouvelles exécutions restent en file d'attent
 
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
-Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé. Vous pouvez consulter ce quota restant depuis la barre d'état inférieure dans les fenêtres Web de bureau larges et l'application Desktop (**Quota** — vos runtimes en ligne par défaut, et les runtimes hors ligne ou partagés dans **Autres**), la liste des runtimes ou la page de détail d'un runtime. Sur le Web mobile tactile (téléphones, pliables, tablettes), la barre d'état inférieure est masquée ; consultez le quota restant depuis **Équipe → Runtimes** ou la page de détail d'un runtime. Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
+Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé.
+
+Sur le Web et dans l’application de bureau, cliquez sur **Quota des environnements** en bas de la barre de navigation de gauche. Si deux onglets apparaissent, **Mes en ligne** regroupe vos runtimes en ligne et **Autres** vos runtimes hors ligne et les runtimes partagés. La liste des runtimes et leur fiche indiquent aussi le quota, y compris sur le Web mobile.
+
+Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
 
 ## Configuration MCP locale [#local-mcp]
 
@@ -192,6 +196,23 @@ Les deux commandes s'exécutent dans un dossier de connexion conservé à côté
 
 La connexion s'applique à partir de l'exécution suivante de l'agent, qui la récupère dans le dossier de connexion avant de démarrer ; l'exécution en cours ne la prend pas en compte. Pour utiliser votre propre fichier de connexion, définissez `CURSOR_MCP_AUTH_SOURCE` dans les variables d'environnement de l'agent avec le chemin absolu d'un `mcp-auth.json` ou du répertoire de projet Cursor qui le contient ; il est prioritaire sur le fichier par agent. Deux exécutions d'un même agent qui rafraîchissent le même jeton au même moment peuvent encore se déconnecter l'une l'autre ; reconnectez-vous si cela arrive.
 
+### Connexions MCP de Codex [#codex-mcp-login]
+
+L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du runtime :
+
+- **Trousseau du système** (macOS, et Linux avec un trousseau) : les exécutions utilisent la même connexion que votre propre Codex si le serveur y a le même nom et la même URL. Une seule connexion suffit pour tous les agents Codex de cet ordinateur.
+- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion ; sous Windows, votre propre Codex continue de chiffrer ses connexions.
+
+Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
+
+Si un serveur de la configuration de l'agent demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime, par exemple :
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`. Sous Windows, `mcp_oauth_credentials_store = "keyring"` dans votre configuration Codex empêche les exécutions de partager une connexion ; supprimez ce réglage ou choisissez `"auto"`.
+
 ## Nettoyage et conservation [#cleanup]
 
 Le daemon fait un premier nettoyage environ 30 secondes après son démarrage, puis toutes les 2 heures. Les répertoires utilisés par une exécution en cours ne sont jamais nettoyés. `multica daemon disk-usage` affiche l'occupation par espace de travail ou par exécution. Les durées ci-dessous sont les valeurs par défaut ; les variables `MULTICA_GC_*` correspondantes figurent dans [Variables d'environnement](/environment-variables#gc).
@@ -232,7 +253,7 @@ Les nouveaux noms de répertoire de cache utilisent jusqu'à 16 caractères ASCI
 
 Un cache n'est supprimé que si les trois conditions sont réunies : aucun espace de travail ni projet ne référence plus le dépôt, aucun worktree ne subsiste, et aucune exécution n'en a fait de checkout depuis 30 jours. Il est recloné au besoin. Les nouveaux caches utilisent par défaut un clone partiel `--filter=blob:none` (`MULTICA_REPO_PARTIAL_CLONE`, avec repli automatique sur un clone complet si non pris en charge), et les mises à jour exécutent `git fetch --prune origin` pour supprimer les références de branches distantes effacées. Après avoir supprimé les branches d'agent périmées, le daemon exécute `git reflog expire --expire=7.days --all` et `git gc --prune=7.days` (configurable via `MULTICA_GC_REPO_PRUNE_AGE`) par dépôt dès que ce dépôt n'a plus de worktree actif ni d'environnement local, avec préemption automatique si une opération de premier plan arrive.
 
-Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
+Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. En mode `worktree` d'un répertoire local, cette étape s'arrête après 60 secondes et l'exécution démarre sans les chemins restants. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
 
 ### Processus lancés par une exécution [#run-processes]
 
@@ -253,6 +274,7 @@ Sous Linux et macOS, le daemon reconnaît les processus d'une exécution à leur
 | Historiques de session Hermes | `hermes-sessions/` dans le répertoire de configuration Multica (par défaut `~/.multica` ; `~/.multica/profiles/<name>` pour un profil nommé) | Supprimés après 14 jours sans usage |
 | Mémoire Hermes (une par agent) | `hermes-state/` dans le même répertoire | Supprimée après 90 jours sans usage |
 | Connexions MCP de Cursor (une par agent) | `cursor-mcp-auth/` dans le même répertoire | Conservées |
+| Connexions MCP de Codex (une par agent) | `.codex-mcp-auth/` à la racine des espaces de travail | Conservées |
 | Répertoire temporaire privé de chaque exécution (`TMPDIR`) | `multica-task-*` dans le répertoire temporaire du système | Supprimé à la fin de l'exécution ; si le daemon a été tué, un nettoyage ultérieur s'en charge |
 
 Les exécutions Hermes liées à une tâche ou à un chat utilisent le répertoire persistant de leur conversation comme `HERMES_HOME` isolé, avec un fichier `state.db` ordinaire et ses journaux SQLite à l’intérieur. Cette disposition fonctionne aussi bien avec l’ACP exécuté dans le processus qu’avec l’ACP passant par la Gateway. Les historiques existants sont réutilisés et les historiques locaux sont migrés avant l’exécution suivante.
@@ -288,7 +310,7 @@ Seul le propriétaire peut le rendre **public**. Les administrateurs de l'espace
 Sur la page d'une machine, chaque ligne de sa liste **Runtimes** affiche sa visibilité actuelle. Le propriétaire peut basculer entre **Privé**, **Public** et **Membres spécifiques** directement depuis le contrôle de visibilité de la ligne, ou depuis la page de détail du runtime. Pour le partager seulement avec certaines personnes, choisissez **Membres spécifiques…** dans la liste (ou **Membres** sur la page de détail), sélectionnez un ou plusieurs membres de l'espace de travail, puis cliquez sur **Enregistrer**. Ces membres peuvent sélectionner le runtime et y créer des agents. Seul le propriétaire peut modifier la liste, et y figurer ne donne pas le droit de renommer, supprimer ou administrer le runtime.
 
 <Callout type="info">
-**Multica Cloud** : le partage avec des **Membres spécifiques** nécessite le forfait Business. Sans Business, les listes existantes continuent de fonctionner et vous pouvez retirer des membres ou rendre le runtime **Privé** ou **Public**, mais vous ne pouvez pas ajouter de membres. Voir [Forfaits et facturation](/billing#business-features).
+**Multica Cloud** : le partage avec des **Membres spécifiques** nécessite le forfait Business ou Scale. Sans l'un de ces forfaits, les listes existantes continuent de fonctionner et vous pouvez retirer des membres ou rendre le runtime **Privé** ou **Public**, mais vous ne pouvez pas ajouter de membres. Voir [Forfaits et facturation](/billing#business-features).
 </Callout>
 
 Depuis la page **Runtimes** elle-même, ouvrez le menu **⋯** d'une ligne de machine (ou faites un clic droit sur la ligne) pour choisir **Ouvrir dans un nouvel onglet** ou accéder directement à la page de paramètres de n'importe quel runtime de cette machine sous **Paramètres du runtime**, sans passer par la page de la machine (les runtimes personnalisés en attente qui n'ont pas encore de page de paramètres sont omis ; une ligne Qoder Cloud Agents connectée propose uniquement **Ouvrir dans un nouvel onglet**).
@@ -438,6 +460,8 @@ Sur la page Qoder Cloud Agents, les administrateurs peuvent modifier la connexio
 ### Fonctionnement des exécutions
 
 Au-delà de la limite de simultanéité, les exécutions attendent dans la file. Une relance sur le même ticket reprend la session Qoder précédente de l'agent si elle est inactive. Un agent peut définir un dépôt par défaut, utilisé quand le projet du ticket n'en a pas. L'agent est invité à pousser une branche nommée d'après l'identifiant du ticket et à préfixer le titre de la pull request avec cet identifiant, afin que la pull request soit liée au ticket.
+
+La suppression d'un ticket ou d'un chat archive les sessions Qoder créées par ses exécutions ; le serveur effectue ce nettoyage de façon asynchrone et réessaie les échecs temporaires.
 
 Cette première version prend en charge l'exécution des tickets, le chat, le suivi de progression, l'annulation et la reprise à partir d'un journal d'exécution persistant. Les fichiers et images joints aux tickets et aux messages de chat sont transmis à la session, PDF et documents Office compris, jusqu'à 5 Mo par fichier ; les fichiers plus volumineux ne le sont pas, et l'agent est informé de leur existence. Les répertoires locaux et la création d'agents Qoder Cloud Agents distants depuis Multica ne sont pas pris en charge. La page Runtimes sépare les runtimes distants des ordinateurs connectés. Dans le chat, les fichiers que l’agent livre avec DeliverArtifacts, jusqu’à 10 Mo chacun, sont joints à sa réponse.
 

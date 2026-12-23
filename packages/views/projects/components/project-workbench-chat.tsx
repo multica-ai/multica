@@ -3,17 +3,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
+import { Minimize2, MoreHorizontal, Sparkles } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { chatKeys } from "@multica/core/chat/queries";
+import { useCompactProjectChat, useRunProjectCheckin } from "@multica/core/projects/mutations";
+import { ApiError } from "@multica/core/api";
+import { toast } from "sonner";
 import type { ChatQueuedTask, Project } from "@multica/core/types";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatConversationBody } from "../../chat/components/chat-conversation-body";
@@ -24,6 +31,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
+import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
@@ -237,6 +245,48 @@ export function ProjectWorkbenchChat({
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
 
   const contextItems = useChatContextItems(wsId, visible && present);
+  const runProjectCheckin = useRunProjectCheckin(project.id, sessionId);
+  const compactProjectChat = useCompactProjectChat(project.id, sessionId);
+  const canCompact = !isArchived && Boolean(sessionId) && conversation.canSend;
+  const compactBusy =
+    compactProjectChat.isPending ||
+    conversation.isRunning ||
+    conversation.canStopInFlightSend;
+  const handleCompactChat = async () => {
+    if (compactBusy) return;
+    try {
+      const res = await compactProjectChat.mutateAsync();
+      if (res.already_compact) {
+        toast.message(t(($) => $.workbench.compact_context_already));
+      } else {
+        toast.success(t(($) => $.workbench.compact_context_done));
+      }
+    } catch (err) {
+      const code =
+        err instanceof ApiError && typeof err.body === "object" && err.body !== null
+          ? (err.body as { code?: unknown }).code
+          : undefined;
+      if (code === "chat_busy") {
+        toast.error(t(($) => $.workbench.compact_context_busy));
+      } else {
+        toast.error(t(($) => $.workbench.compact_context_failed));
+      }
+    }
+  };
+  const canRetryCheckin =
+    !isArchived &&
+    project.status !== "completed" &&
+    project.status !== "cancelled" &&
+    Boolean(sessionId);
+  const handleRetryCheckin = canRetryCheckin
+    ? async () => {
+        try {
+          await runProjectCheckin.mutateAsync();
+        } catch {
+          toast.error(t(($) => $.wakeup.failed));
+        }
+      }
+    : undefined;
 
   return (
     <section
@@ -278,7 +328,7 @@ export function ProjectWorkbenchChat({
             disabled={swappingLead || isArchived}
             variant="swap"
           />
-          {menu && (
+          {(menu || canCompact) && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -291,7 +341,29 @@ export function ProjectWorkbenchChat({
                   </button>
                 }
               />
-              <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+              <DropdownMenuContent align="end">
+                {canCompact && (
+                  <>
+                    <DropdownMenuItem
+                      data-testid="project-chat-compact-action"
+                      disabled={compactBusy}
+                      aria-busy={compactProjectChat.isPending}
+                      onClick={() => void handleCompactChat()}
+                    >
+                      {compactProjectChat.isPending ? (
+                        <Spinner className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Minimize2 className="h-3.5 w-3.5" />
+                      )}
+                      {compactProjectChat.isPending
+                        ? t(($) => $.workbench.compact_context_running)
+                        : t(($) => $.workbench.compact_context_action)}
+                    </DropdownMenuItem>
+                    {menu && <DropdownMenuSeparator />}
+                  </>
+                )}
+                {menu}
+              </DropdownMenuContent>
             </DropdownMenu>
           )}
           {onToggleRightPanel && (
@@ -299,16 +371,17 @@ export function ProjectWorkbenchChat({
               <TooltipTrigger
                 render={
                   <Button
-                    variant={rightPanelOpen ? "secondary" : "ghost"}
+                    variant="ghost"
                     size="icon-sm"
                     ref={toggleRef}
                     data-testid="project-workbench-toggle-right-btn"
                     aria-label={t(($) => $.detail.sidebar_tooltip)}
                     aria-pressed={rightPanelOpen}
-                    className={rightPanelOpen ? "" : "text-muted-foreground"}
+                    data-sidebar-open={rightPanelOpen ? "true" : "false"}
+                    className={rightPanelOpen ? "text-foreground" : "text-muted-foreground"}
                     onClick={onToggleRightPanel}
                   >
-                    <PanelRight />
+                    <SidebarToggleIcon side="right" open={rightPanelOpen} />
                   </Button>
                 }
               />
@@ -324,6 +397,14 @@ export function ProjectWorkbenchChat({
       <ChatConversationBody
         conversation={conversation}
         hideWakeupCards
+        freshContextMode="project"
+        onRetryProjectCheckin={handleRetryCheckin}
+        beforeQueueSlot={
+          <ProjectRunningAgentsPill
+            projectId={project.id}
+            visible={visible && present}
+          />
+        }
         listHeader={
           <ProjectConversationHeader
             project={project}

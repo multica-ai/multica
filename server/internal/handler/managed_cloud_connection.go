@@ -434,6 +434,9 @@ func (h *Handler) saveManagedCloudConnection(provider string, w http.ResponseWri
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO cloud_agent_connection(workspace_id,provider,owner_id,token_id,config_encrypted) VALUES($1,$6,$2,$3,$4) ON CONFLICT(workspace_id,provider) DO UPDATE SET owner_id=excluded.owner_id,token_id=excluded.token_id,config_encrypted=excluded.config_encrypted,enabled=($5 OR cloud_agent_connection.enabled),journal_encrypted='',revision=cloud_agent_connection.revision+1,status=CASE WHEN $5 OR cloud_agent_connection.enabled THEN 'starting' ELSE cloud_agent_connection.status END,last_error='',updated_at=now()`, ws, parseUUID(user), pat.ID, encrypted, resume, provider)
 	}
+	if err == nil && provider == qoderProviderID {
+		err = q.ResumeQoderSessionCleanup(r.Context(), ws)
+	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		writeError(w, 500, fmt.Sprintf("cannot save %s configuration", name))
 		return
@@ -570,6 +573,9 @@ func (h *Handler) runManagedCloudSupervisor(ctx context.Context, conn *pgxpool.C
 			}
 		}
 		h.cleanupInactiveManagedCloud(ctx, provider)
+		if provider == qoderProviderID {
+			h.drainQoderSessionCleanup(ctx)
+		}
 		for ws, rev := range desired {
 			if retryLater[ws] || time.Now().Before(retryAt[ws]) {
 				continue

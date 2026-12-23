@@ -18,6 +18,24 @@ import type { ContentEditorRef } from "../../editor/content-editor";
 type CapturedSelection = NonNullable<ReturnType<typeof captureCommentSelection>>;
 type SourceAnchor = { id: string; range: Range; root: HTMLElement };
 
+function sameRange(a: Range, b: Range): boolean {
+  return a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset;
+}
+
+function nodeTouchesTrackedSource(node: Node, trackedIds: ReadonlySet<string>): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node instanceof HTMLElement && node.dataset.commentContent && trackedIds.has(node.dataset.commentContent)) {
+    return true;
+  }
+  for (const el of node.querySelectorAll<HTMLElement>("[data-comment-content]")) {
+    if (el.dataset.commentContent && trackedIds.has(el.dataset.commentContent)) return true;
+  }
+  return false;
+}
+
 export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, onRevealCollapsed, editable = false, markerZIndex }: {
   issueId?: string;
   draftKey: CommentDraftKey;
@@ -219,7 +237,14 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
         const range = root && annotationRange(root, a, editable);
         return root && range ? [{ id: a.id, range, root }] : [];
       });
-      setAnchors((current) => !current.length && !next.length ? current : next);
+      setAnchors((current) => {
+        if (!current.length && !next.length) return current;
+        if (current.length === next.length && current.every((item, i) =>
+          item.id === next[i]!.id && item.root === next[i]!.root && sameRange(item.range, next[i]!.range))) {
+          return current;
+        }
+        return next;
+      });
       // Restore an in-progress note that survived Virtuoso scroll-out or tab
       // switch without stealing focus or scrolling the page.
       if (!editingRef.current && !selectionRef.current) {
@@ -243,15 +268,17 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
       // Keep the note editor attached to its saved quote, never a detached Range.
       setSelection((current) => {
         if (!current) return current;
+        const reuseIfSame = (root: HTMLElement, range: Range) =>
+          current.root === root && sameRange(current.range, range) ? current : { ...current, root, range };
         const saved = annotationsRef.current.find((a) => a.sourceCommentId === current.sourceCommentId &&
           a.start === current.start && a.quote === current.quote);
         const anchor = saved && next.find((a) => a.id === saved.id);
-        if (anchor) return { ...current, root: anchor.root, range: anchor.range };
+        if (anchor) return reuseIfSame(anchor.root, anchor.range);
         const pending = editingRef.current;
         if (!saved && pending?.sourceCommentId === current.sourceCommentId) {
           const root = findAnnotationSource(card, pending.sourceCommentId);
           const range = root && annotationRange(root, pending, editable);
-          return root && range ? { ...current, root, range } : current;
+          return root && range ? reuseIfSame(root, range) : current;
         }
         if (saved) return editingRef.current?.id === saved.id ? current : null;
         return current.root.isConnected && current.range.startContainer.isConnected ? current : null;
@@ -260,12 +287,22 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     };
     update();
     const observer = new MutationObserver((records) => {
-      // Reply typing must not re-index a long source comment.
+      // Ignore unrelated sibling messages/comments arriving in the feed (e.g. a
+      // new agent answer landing while the reader is quoting an earlier turn)
+      // so we neither re-index nor churn the open quotation popup.
+      const trackedIds = new Set<string>();
+      for (const a of annotationsRef.current) trackedIds.add(a.sourceCommentId);
+      if (editingRef.current) trackedIds.add(editingRef.current.sourceCommentId);
+      if (selectionRef.current) trackedIds.add(selectionRef.current.sourceCommentId);
+      const pending = useCommentDraftStore.getState().getPendingAnnotation(draftKey);
+      if (pending) trackedIds.add(pending.annotation.sourceCommentId);
+      if (trackedIds.size === 0) return;
       if (records.some((record) => {
         const target = record.target instanceof Element ? record.target : record.target.parentElement;
-        return target?.closest("[data-comment-content]") ||
-          [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element &&
-            (node.matches("[data-comment-content]") || node.querySelector("[data-comment-content]")));
+        const source = target?.closest<HTMLElement>("[data-comment-content]");
+        if (source?.dataset.commentContent && trackedIds.has(source.dataset.commentContent)) return true;
+        return [...record.addedNodes, ...record.removedNodes].some((node) =>
+          nodeTouchesTrackedSource(node, trackedIds));
       })) update();
     });
     observer.observe(card, { childList: true, subtree: true, characterData: true });
@@ -414,6 +451,7 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     cardRef: setCardRef,
     editAnnotation,
     addSelection,
+    isQuoting: Boolean(selection || editing),
     activeSourceCommentId: editing?.sourceCommentId ?? pendingSourceCommentId,
     composer: editing ? { pending: editing, render: renderComposer } : undefined,
     captureProps: {

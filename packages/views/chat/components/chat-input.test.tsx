@@ -1,8 +1,9 @@
 import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
+import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import enCommon from "../../locales/en/common.json";
@@ -1366,6 +1367,56 @@ describe("ChatInput project context", () => {
     expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
     fireEvent.change(editor, { target: { value: "next one queues again" } });
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+  });
+
+  describe("alternate send preview", () => {
+    const running = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
+
+    afterEach(() => {
+      configureShortcutPlatform(null);
+      act(() => useShortcutStore.getState().resetShortcut("send"));
+    });
+
+    it("previews Queue only while Option and Command are held, and clears on blur", () => {
+      configureShortcutPlatform("macos");
+      renderInput(running);
+      const editor = screen.getByTestId("editor");
+      fireEvent.change(editor, { target: { value: "follow-up" } });
+      const send = screen.getByRole("button", { name: "Steer" });
+      fireEvent.keyDown(editor, { key: "Alt", altKey: true });
+      expect(send).toHaveTextContent("Steer");
+      fireEvent.keyDown(editor, { key: "Meta", altKey: true, metaKey: true });
+      expect(send).toHaveTextContent("Queue");
+      expect(send).toHaveAccessibleName("Queue message");
+      fireEvent.keyUp(editor, { key: "Alt", metaKey: true });
+      expect(send).toHaveTextContent("Steer");
+      fireEvent.keyDown(editor, { key: "Alt", altKey: true, metaKey: true });
+      expect(send).toHaveTextContent("Queue");
+      fireEvent.blur(window);
+      expect(send).toHaveAccessibleName("Steer");
+    });
+
+    it("clicks the previewed action without changing the default", async () => {
+      configureShortcutPlatform("windows");
+      useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+      const onSend = vi.fn();
+      renderInput({ ...running, onSend });
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up" } });
+      fireEvent.keyDown(window, { key: "Alt", ctrlKey: true, altKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+      await waitFor(() => expect(onSend.mock.calls[0]?.[4]).toEqual({ queue: false, preserveOrder: false }));
+      expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+    });
+
+    it("follows plain Enter bindings and never overrides a forced queue", () => {
+      useShortcutStore.getState().setShortcut("send", createShortcutChord("Enter"));
+      const { rerender } = renderInput(running);
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up" } });
+      fireEvent.keyDown(window, { key: "Alt", altKey: true });
+      expect(screen.getByRole("button", { name: "Queue message" })).toHaveTextContent("Queue");
+      rerender(element({ ...running, canSteerWhileRunning: false }));
+      expect(screen.getByRole("button", { name: "Queue message" })).toHaveTextContent("Queue");
+    });
   });
 
   it("sends the opposite mode via onAlternateSubmit without mutating the preference", async () => {

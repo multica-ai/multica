@@ -106,7 +106,7 @@ function SelectContent({
           {...props}
         >
           <SelectScrollUpButton />
-          <SelectPrimitive.List className="relative p-1.5">
+          <SelectPrimitive.List className="relative isolate p-1.5">
             <MenuHighlight />
             {children}
           </SelectPrimitive.List>

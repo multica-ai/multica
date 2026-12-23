@@ -4,6 +4,7 @@ export {
   type RichContentDensity,
   type RichContentPhase,
 } from "./rich-content";
+export { RichLinkContext, type ResolveRichLink } from "./link-context";
 export {
   isRichFenceLanguage,
   resolveRichFenceMode,

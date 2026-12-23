@@ -528,6 +528,7 @@ export function RuntimesPage({
           <CollectionList
             embedded
             pageShortcuts
+            collapsibleGroups
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}

@@ -66,7 +66,21 @@
     "actions_aria": "Действия с уведомлением",
     "load_more": "Загрузить ещё",
     "loading_more": "Загрузка…",
-    "retry": "Повторить"
+    "retry": "Повторить",
+    "needs_me_title": "Требует внимания",
+    "working_title": "В работе",
+    "needs_me_caught_up": "Нет задач, ожидающих вас",
+    "needs_me_caught_up_hint": "Задачи вернутся сюда, когда агенты завершат работу",
+    "working_display_settings": "Настройки отображения",
+    "working_settings_title": "Вид в работе",
+    "working_compact_label": "Компактный вид",
+    "working_compact_hint": "Одна строка на задачу для большего обзора",
+    "working_workspace_label": "Показать всё пространство",
+    "working_workspace_hint": "Включить активные задачи команды без подписки",
+    "working_scope_all_badge": "Все",
+    "working_workspace_others": "Остальные в пространстве",
+    "working_collapse_aria": "Свернуть раздел",
+    "working_expand_aria": "Развернуть раздел"
   },
   "detail": {
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",

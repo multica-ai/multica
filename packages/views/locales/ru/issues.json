@@ -343,6 +343,7 @@
     "card_properties_section": "Свойства карточки",
     "columns_section": "Столбцы",
     "columns_locked_by_filter": "Сбросьте фильтр статусов, чтобы показывать или скрывать столбцы.",
+    "statuses_locked_by_filter": "Сбросьте фильтр статусов, чтобы показывать или скрывать статусы.",
     "columns_shown": "Показано: {{count}}",
     "ascending_title": "По возрастанию",
     "descending_title": "По убыванию",
@@ -904,6 +905,8 @@
       "multiple_hint": "Можно выбрать несколько.",
       "other": "Другое",
       "other_placeholder": "Напишите свой ответ",
+      "note_label": "Дополнительная заметка",
+      "note_placeholder": "Добавьте дополнительные заметки или требования (необязательно)...",
       "recommended": "Рекомендуется",
       "continues": "{{name}} продолжит после вашего ответа",
       "previous": "Назад",
@@ -1101,6 +1104,22 @@
       "minimap_folded_few": "{{count}} внутренние передачи (свёрнуто)",
       "minimap_folded_many": "{{count}} внутренних передач (свёрнуто)",
       "minimap_folded_other": "{{count}} внутренних передач (свёрнуто)"
+    },
+    "reply_actions": {
+      "group_label": "Рекомендуемые действия",
+      "set_status": "Отметить как {{status}}",
+      "already_status": "Уже {{status}}",
+      "status_unavailable": "Этот статус недоступен в текущем рабочем процессе.",
+      "mark_duplicate": "Отметить дубликатом · {{identifier}}",
+      "already_duplicate": "Дубликат {{identifier}}",
+      "assign_to": "Назначить на {{name}}",
+      "already_assigned": "Назначено на {{name}}",
+      "unassign": "Снять исполнителя",
+      "already_unassigned": "Без исполнителя",
+      "set_priority": "Приоритет: {{priority}}",
+      "already_priority": "Приоритет: {{priority}}",
+      "resolve_thread": "Закрыть ветку",
+      "already_resolved": "Ветка закрыта"
     }
   },
   "reply": {
@@ -2595,6 +2614,7 @@
     "picker_hint": "Выберите задачу, которая должна завершиться раньше этой.",
     "restricted": "Ограниченные зависимости: {{count}}",
     "ended": "Ожидаемые задачи завершены",
+    "marker_label": "Ждёт других задач",
     "marker_title": "Заблокировано задачами: {{count}}",
     "marker_title_one": "Заблокировано задачами: {{count}}",
     "marker_title_few": "Заблокировано задачами: {{count}}",

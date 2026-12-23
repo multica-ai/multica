@@ -48,6 +48,7 @@ function deferred() {
 
 function mountPicker() {
   const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
   onTestFinished(() => client.clear());
   client.setQueryData(issueKeys.detail("ws-1", source.id), source);
   function Host() {

@@ -420,7 +420,7 @@ export function RuntimePicker({
               type="button"
               data-picker-item
               onClick={() => setMachineId(machine.id)}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">

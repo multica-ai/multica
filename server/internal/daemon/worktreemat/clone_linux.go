@@ -3,6 +3,7 @@
 package worktreemat
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -15,7 +16,8 @@ import (
 // that support extent sharing (e.g. Btrfs, XFS). If the first reflink fails
 // with EXDEV/EOPNOTSUPP/EINVAL, any partial destination is removed and
 // (false, nil) is returned so the caller can fall back to a bounded copy.
-func tryCloneTree(src, dst string) (bool, error) {
+// Cancelling ctx stops the walk and removes the partial destination.
+func tryCloneTree(ctx context.Context, src, dst string) (bool, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return false, err
@@ -37,6 +39,9 @@ func tryCloneTree(src, dst string) (bool, error) {
 	walkErr := filepath.WalkDir(src, func(srcPath string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		rel, relErr := filepath.Rel(src, srcPath)
 		if relErr != nil {

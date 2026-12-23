@@ -54,6 +54,19 @@ func TestParseMentions(t *testing.T) {
 			want:    []Mention{{Type: "agent", ID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}},
 		},
 		{
+			name:    "one UUID in several spellings",
+			content: "[@A](mention://member/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://member/abcdef01-AAAA-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://agent/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa)",
+			want: []Mention{
+				{Type: "member", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+				{Type: "agent", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+			},
+		},
+		{
+			name:    "an ID that is not a UUID is left as written",
+			content: "[@A](mention://member/DEADBEEF) look",
+			want:    []Mention{{Type: "member", ID: "DEADBEEF"}},
+		},
+		{
 			name:    "no mentions",
 			content: "just a plain comment",
 			want:    nil,

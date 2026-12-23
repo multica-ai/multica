@@ -330,6 +330,7 @@
     "card_properties_section": "Card properties",
     "columns_section": "Columns",
     "columns_locked_by_filter": "Clear the status filter to show or hide columns.",
+    "statuses_locked_by_filter": "Clear the status filter to show or hide statuses.",
     "columns_shown": "{{count}} shown",
     "ascending_title": "Ascending",
     "descending_title": "Descending",
@@ -851,6 +852,8 @@
       "multiple_hint": "Choose one or more.",
       "other": "Other",
       "other_placeholder": "Write your answer",
+      "note_label": "Additional note",
+      "note_placeholder": "Add extra notes or constraints (optional)...",
       "recommended": "Recommended",
       "continues": "{{name}} continues once you answer",
       "previous": "Back",
@@ -1022,6 +1025,22 @@
       "hide_all": "Fold process",
       "minimap_folded_one": "{{count}} internal handoff (folded)",
       "minimap_folded_other": "{{count}} internal handoffs (folded)"
+    },
+    "reply_actions": {
+      "group_label": "Suggested actions",
+      "set_status": "Mark as {{status}}",
+      "already_status": "Already {{status}}",
+      "status_unavailable": "This status is not available in the current workflow.",
+      "mark_duplicate": "Mark duplicate · {{identifier}}",
+      "already_duplicate": "Duplicate of {{identifier}}",
+      "assign_to": "Assign to {{name}}",
+      "already_assigned": "Assigned to {{name}}",
+      "unassign": "Unassign",
+      "already_unassigned": "Unassigned",
+      "set_priority": "Set priority: {{priority}}",
+      "already_priority": "Priority is {{priority}}",
+      "resolve_thread": "Resolve thread",
+      "already_resolved": "Thread resolved"
     }
   },
   "reply": {
@@ -2379,6 +2398,7 @@
     "ended": "Waiting tasks ended",
     "count_one": "Waiting for {{count}} task",
     "count_other": "Waiting for {{count}} tasks",
+    "marker_label": "Waiting on issues",
     "marker_title": "Blocked by {{count}} tasks",
     "marker_title_one": "Blocked by {{count}} task",
     "marker_title_other": "Blocked by {{count}} tasks",

@@ -323,6 +323,7 @@
     "card_properties_section": "卡片属性",
     "columns_section": "列",
     "columns_locked_by_filter": "清除状态筛选后才能显示或隐藏列。",
+    "statuses_locked_by_filter": "清除状态筛选后才能显示或隐藏状态。",
     "columns_shown": "显示 {{count}} 列",
     "ascending_title": "升序",
     "descending_title": "降序",
@@ -824,6 +825,8 @@
       "multiple_hint": "可多选。",
       "other": "其他",
       "other_placeholder": "写下你的回答",
+      "note_label": "补充说明",
+      "note_placeholder": "补充未覆盖的要求或备注（可选）...",
       "recommended": "推荐",
       "continues": "回答后 {{name}} 会接着做",
       "previous": "上一题",
@@ -982,6 +985,22 @@
       "show_remaining_other": "展开剩余过程 ({{count}})",
       "hide_all": "折叠过程",
       "minimap_folded_other": "{{count}} 条内部交接（已折叠）"
+    },
+    "reply_actions": {
+      "group_label": "建议操作",
+      "set_status": "标记为 {{status}}",
+      "already_status": "已是 {{status}}",
+      "status_unavailable": "当前工作流不支持该状态。",
+      "mark_duplicate": "标为重复 · {{identifier}}",
+      "already_duplicate": "已标为 {{identifier}} 的重复项",
+      "assign_to": "指派给 {{name}}",
+      "already_assigned": "已指派给 {{name}}",
+      "unassign": "取消指派",
+      "already_unassigned": "已取消指派",
+      "set_priority": "设优先级为 {{priority}}",
+      "already_priority": "已是 {{priority}} 优先级",
+      "resolve_thread": "解决此讨论",
+      "already_resolved": "已解决此讨论"
     }
   },
   "reply": {
@@ -2274,6 +2293,7 @@
     "picker_hint": "选择一个必须先结束的任务。",
     "restricted": "{{count}} 个无权查看的前置任务",
     "ended": "等待的任务已结束",
+    "marker_label": "等待前置",
     "marker_title": "被 {{count}} 个任务阻塞",
     "marker_title_other": "被 {{count}} 个任务阻塞",
     "marker_ended": "已结束 {{finished}}/{{total}}",

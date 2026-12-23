@@ -326,9 +326,15 @@ function PopoverRuntimeCard({
 export function RuntimeQuotaStatus({
   wsId,
   tooltipDelay,
+  variant = "rail",
 }: {
   wsId: string;
   tooltipDelay?: number;
+  /**
+   * - `rail`: monochrome icon button in the legacy AppRail.
+   * - `v1-inline`: quiet monochrome icon button beside Settings in V1Sidebar.
+   */
+  variant?: "rail" | "v1-inline";
 }) {
   const { t } = useT("runtimes");
   const timeAgo = useTimeAgo();
@@ -396,11 +402,15 @@ export function RuntimeQuotaStatus({
         if (!isOpen) setSelectedTab(null);
       }}
     >
-      <TooltipHint label={triggerLabel} side="right" delay={tooltipDelay}>
+      <TooltipHint label={triggerLabel} side={variant === "v1-inline" ? "top" : "right"} delay={tooltipDelay}>
         <PopoverTrigger
           data-slot="runtime-quota-trigger"
           aria-label={triggerLabel}
-          className={RAIL_ICON_BUTTON_CLASS}
+          className={
+            variant === "v1-inline"
+              ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground [&_svg]:size-[15px]"
+              : RAIL_ICON_BUTTON_CLASS
+          }
         >
           <Gauge aria-hidden="true" />
         </PopoverTrigger>

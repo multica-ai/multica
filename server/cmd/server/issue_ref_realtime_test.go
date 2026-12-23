@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -403,6 +404,95 @@ func TestRegisterListeners_ShareOutboundIssueAcrossReaders(t *testing.T) {
 		got := jsonString(jsonObject(jsonObject(p["issue"])["duplicate_of"])["id"])
 		if (got == ppSecretIssue) != (user == ppMember || user == ppShared) {
 			t.Errorf("unexpected original for %s: %s", user, got)
+		}
+	}
+}
+
+func TestRegisterListeners_CommentReplyActionsPrivateDuplicatePerReader(t *testing.T) {
+	rawText := "Ready."
+	mixedActions := []replyaction.Action{
+		{Type: replyaction.TypeMarkDuplicate, DuplicateOfIssueID: ppSecretIssue, DuplicateOfIdentifier: "SECRET-1"},
+		{Type: replyaction.TypeSetPriority, Priority: "high"},
+	}
+	mixedJSON, _ := json.Marshal(mixedActions)
+	mixedComment := handler.CommentResponse{
+		ID:               "00000000-0000-0000-0000-00000000c101",
+		IssueID:          ppPublicIssue,
+		AuthorType:       "agent",
+		AuthorID:         "00000000-0000-0000-0000-00000000a999",
+		Content:          replyaction.RenderFallback(rawText, mixedActions),
+		Type:             "comment",
+		ReplyActions:     mixedJSON,
+		ReplyActionsText: &rawText,
+	}
+
+	for _, eventType := range []string{protocol.EventCommentCreated, protocol.EventCommentUpdated, protocol.EventCommentResolved} {
+		t.Run("mixed_"+eventType, func(t *testing.T) {
+			fb := publishPrivateAudience(events.Event{
+				Type: eventType,
+				Payload: map[string]any{
+					"comment": mixedComment,
+				},
+			})
+			frames := framesByMember(t, fb)
+			if len(frames) != 4 {
+				t.Fatalf("delivered to %d members, want 4", len(frames))
+			}
+			for _, userID := range []string{ppMember, ppShared} {
+				comment := jsonObject(frames[userID]["comment"])
+				if !strings.Contains(string(comment["reply_actions"]), ppSecretIssue) || !strings.Contains(jsonString(comment["content"]), "SECRET-1") {
+					t.Errorf("%s (authorized) missing private duplicate ref: %s", userID, frames[userID]["comment"])
+				}
+			}
+			for _, userID := range []string{ppOther, ppPlain} {
+				comment := jsonObject(frames[userID]["comment"])
+				raw := string(frames[userID]["comment"])
+				if strings.Contains(raw, ppSecretIssue) || strings.Contains(raw, "SECRET-1") {
+					t.Errorf("%s (unauthorized) leaked private duplicate ref: %s", userID, raw)
+				}
+				if !strings.Contains(string(comment["reply_actions"]), `"set_priority"`) {
+					t.Errorf("%s should keep non-private set_priority action: %s", userID, raw)
+				}
+				if !strings.Contains(jsonString(comment["content"]), "Set priority to High") {
+					t.Errorf("%s content should keep non-private fallback line: %s", userID, jsonString(comment["content"]))
+				}
+			}
+		})
+	}
+
+	// Duplicate-only comment strips reply_actions, reply_actions_text, and
+	// restores pure prose in content for unauthorized readers.
+	onlyText := "Dup only."
+	onlyActions := []replyaction.Action{
+		{Type: replyaction.TypeMarkDuplicate, DuplicateOfIssueID: ppSecretIssue, DuplicateOfIdentifier: "SECRET-1"},
+	}
+	onlyJSON, _ := json.Marshal(onlyActions)
+	fb := publishPrivateAudience(events.Event{
+		Type: protocol.EventCommentCreated,
+		Payload: map[string]any{
+			"comment": handler.CommentResponse{
+				ID:               "00000000-0000-0000-0000-00000000c102",
+				IssueID:          ppPublicIssue,
+				AuthorType:       "agent",
+				AuthorID:         "00000000-0000-0000-0000-00000000a999",
+				Content:          replyaction.RenderFallback(onlyText, onlyActions),
+				Type:             "comment",
+				ReplyActions:     onlyJSON,
+				ReplyActionsText: &onlyText,
+			},
+		},
+	})
+	frames := framesByMember(t, fb)
+	for _, userID := range []string{ppOther, ppPlain} {
+		comment := jsonObject(frames[userID]["comment"])
+		if _, exists := comment["reply_actions"]; exists {
+			t.Errorf("%s should not receive empty reply_actions: %s", userID, frames[userID]["comment"])
+		}
+		if _, exists := comment["reply_actions_text"]; exists {
+			t.Errorf("%s should not receive reply_actions_text: %s", userID, frames[userID]["comment"])
+		}
+		if got := jsonString(comment["content"]); got != onlyText {
+			t.Errorf("%s content = %q, want %q", userID, got, onlyText)
 		}
 	}
 }

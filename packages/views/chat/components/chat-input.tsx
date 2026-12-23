@@ -38,7 +38,7 @@ import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
 import { hasActiveSkillRef } from "@multica/core/markdown";
-import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
+import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
@@ -66,6 +66,25 @@ const logger = createLogger("chat.ui");
 const EMPTY_UPLOADS: DraftUpload[] = [];
 /** Editor identity for the chat composer — see the editorKey note below. */
 const CHAT_COMPOSER_EDITOR_KEY = "chat-composer";
+
+function useAlternateSendHeld(shortcut: ShortcutChord | null) {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!shortcut) return;
+    const update = (event: KeyboardEvent) => setHeld(shortcutModifiersMatchEvent(shortcut, event));
+    const reset = () => setHeld(false);
+    window.addEventListener("keydown", update, true);
+    window.addEventListener("keyup", update, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", update, true);
+      window.removeEventListener("keyup", update, true);
+      window.removeEventListener("blur", reset);
+      reset();
+    };
+  }, [shortcut]);
+  return held && !!shortcut;
+}
 
 function attachmentReferenceUrls(attachment: Attachment): string[] {
   const withUploadFields = attachment as Attachment & {
@@ -1124,7 +1143,11 @@ export function ChatInput({
   // `canSteerWhileRunning === true` for this turn.
   const canChooseRunMode = sendsWhileRunning && canSteerWhileRunning === true && !hasSkillRef;
   const primaryQueues = sendsWhileRunning && (!canChooseRunMode || queueByDefault);
-  const modeLabel = primaryQueues ? t(($) => $.input.queue) : t(($) => $.input.steer);
+  // Only the button previews the alternate action. The editor already routes
+  // each shortcut to its own handler, independently of the preview.
+  const alternateHeld = useAlternateSendHeld(canChooseRunMode && !hidden ? altSendShortcut : null);
+  const buttonQueues = alternateHeld ? !primaryQueues : primaryQueues;
+  const modeLabel = buttonQueues ? t(($) => $.input.queue) : t(($) => $.input.steer);
   const steerLabel = tIssues(($) => $.comment.recipient_steer);
   const afterRunLabel = tIssues(($) => $.comment.recipient_after_run);
   const alternateLabel = canChooseRunMode ? (primaryQueues ? steerLabel : afterRunLabel) : null;
@@ -1493,12 +1516,12 @@ export function ChatInput({
                 className="inline-flex"
               >
                 <SubmitButton
-                  onClick={submit}
+                  onClick={alternateHeld ? submitAlternate : submit}
                   disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
                   loading={submitting}
                   busy={gate.uploading}
                   sendLabel={sendsWhileRunning ? modeLabel : undefined}
-                  sendIcon={primaryQueues ? <ListEnd /> : undefined}
+                  sendIcon={buttonQueues ? <ListEnd /> : undefined}
                   // Queue-capable runs reuse this one action slot: an empty composer
                   // offers Stop, while live content swaps it to Send. Older
                   // servers cannot accept follow-ups, so they remain stop-only. An
@@ -1534,12 +1557,12 @@ export function ChatInput({
                     }
                     return (
                       <span className="flex max-w-64 flex-col gap-0.5">
-                        <span className="flex items-center justify-between gap-3">
+                        <span className={cn("flex items-center justify-between gap-3", alternateHeld && "opacity-70")}>
                           <span>{label}</span>
                           {sendShortcut && <ShortcutKeycaps shortcut={sendShortcut} decorative />}
                         </span>
                         {alternateLabel && (
-                          <span className="flex items-center justify-between gap-3 opacity-70">
+                          <span className={cn("flex items-center justify-between gap-3", !alternateHeld && "opacity-70")}>
                             <span>{alternateLabel}</span>
                             {altSendShortcut && <ShortcutKeycaps shortcut={altSendShortcut} decorative />}
                           </span>
@@ -1552,7 +1575,7 @@ export function ChatInput({
                   })()}
                   ariaLabel={gate.uploading
                     ? tEditor(($) => $.upload.in_progress)
-                    : primaryQueues
+                    : buttonQueues
                       ? t(($) => $.input.queue_send_tooltip)
                       : sendsWhileRunning ? modeLabel : t(($) => $.input.send_tooltip)}
                   stopTooltip={t(($) => $.input.stop_tooltip)}

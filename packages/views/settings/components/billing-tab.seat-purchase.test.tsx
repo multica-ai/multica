@@ -6,13 +6,20 @@ import {
 import { BillingTab } from "./billing-tab";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
 import { renderWithI18n } from "../../test/i18n";
 
+const flushSeatDebounce = () => act(() => vi.advanceTimersByTimeAsync(900));
+
 describe("BillingTab (seat purchases)", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     resetBillingTabTestState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("quotes and confirms an additive seat purchase", async () => {
@@ -49,6 +56,7 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
 
     await waitFor(() =>
       expect(mocks.previewSeats).toHaveBeenCalledWith({ additionalSeats: 1 }),
@@ -68,6 +76,7 @@ describe("BillingTab (seat purchases)", () => {
     const input = screen.getByRole("spinbutton", { name: "Additional seats" });
     await user.clear(input);
     await user.type(input, "2");
+    await flushSeatDebounce();
     await waitFor(() =>
       expect(mocks.previewSeats).toHaveBeenLastCalledWith({
         additionalSeats: 2,
@@ -124,6 +133,7 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
 
     await waitFor(() => expect(mocks.refetchSummary).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -135,10 +145,10 @@ describe("BillingTab (seat purchases)", () => {
       setSeatCapacity({ purchased: 4, version: 10 });
       resolveSummaryRefresh({ data: mocks.summary });
     });
+    await flushSeatDebounce();
 
     await waitFor(
       () => expect(mocks.previewSeats).toHaveBeenCalledTimes(2),
-      { timeout: 3_000 },
     );
     expect(await screen.findByText("$2.50")).toBeInTheDocument();
     expect(
@@ -164,12 +174,11 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
 
     expect(
       await screen.findByText(
         "The seat count in Stripe does not match the billing record. Contact support before retrying this purchase.",
-        {},
-        { timeout: 3_000 },
       ),
     ).toBeInTheDocument();
     expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
@@ -196,12 +205,11 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
 
     expect(
       await screen.findByText(
         "The estimate is temporarily unavailable. Retry in a moment.",
-        {},
-        { timeout: 3_000 },
       ),
     ).toBeInTheDocument();
     expect(
@@ -233,12 +241,12 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
+    await flushSeatDebounce();
 
     expect(
       await screen.findByText(
         "The seat count in Stripe does not match the billing record. Contact support before retrying this purchase.",
-        {},
-        { timeout: 3_000 },
       ),
     ).toBeInTheDocument();
     expect(mocks.previewSeats).toHaveBeenCalledTimes(2);
@@ -272,12 +280,14 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await screen.findByRole("button", { name: "Add 1 seat" });
     await user.click(screen.getByRole("button", { name: "Add 1 seat" }));
 
     expect(await screen.findByText(copy)).toBeInTheDocument();
     expect(mocks.refetchSummary).toHaveBeenCalled();
     if (code === "seat_quote_changed") {
+      await flushSeatDebounce();
       await waitFor(() => expect(mocks.previewSeats).toHaveBeenCalledTimes(2));
     } else {
       expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
@@ -316,6 +326,7 @@ describe("BillingTab (seat purchases)", () => {
 
     const { rerender } = renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await user.click(await screen.findByRole("button", { name: "Add 1 seat" }));
 
     // The plan change that wins the race lands while the purchase is pending:
@@ -323,9 +334,8 @@ describe("BillingTab (seat purchases)", () => {
     setSeatCapacity({ version: 10 });
     mocks.summary = { ...mocks.summary };
     rerender(<BillingTab />);
-    await waitFor(() => expect(mocks.previewSeats).toHaveBeenCalledTimes(2), {
-      timeout: 3_000,
-    });
+    await flushSeatDebounce();
+    await waitFor(() => expect(mocks.previewSeats).toHaveBeenCalledTimes(2));
 
     rejectPurchase(
       new ApiError("conflict", 409, "Conflict", {
@@ -347,8 +357,9 @@ describe("BillingTab (seat purchases)", () => {
     // Editing the seat count asks for a fresh quote.
     await user.clear(screen.getByLabelText("Additional seats"));
     await user.type(screen.getByLabelText("Additional seats"), "2");
+    await flushSeatDebounce();
     expect(
-      await screen.findByRole("button", { name: "Add 2 seats" }, { timeout: 3_000 }),
+      await screen.findByRole("button", { name: "Add 2 seats" }),
     ).toBeInTheDocument();
   });
 
@@ -363,6 +374,7 @@ describe("BillingTab (seat purchases)", () => {
 
     const { rerender } = renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await screen.findByRole("button", { name: "Add 1 seat" });
 
     mocks.purchasePending = true;
@@ -390,6 +402,7 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await screen.findByRole("button", { name: "Add 1 seat" });
     await user.click(screen.getByRole("button", { name: "Add 1 seat" }));
     expect(
@@ -401,6 +414,7 @@ describe("BillingTab (seat purchases)", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await user.click(
       await screen.findByRole("button", { name: "Add 1 seat" }),
     );
@@ -426,6 +440,7 @@ describe("BillingTab (seat purchases)", () => {
 
     renderWithI18n(<BillingTab />);
     await user.click(screen.getByRole("button", { name: "Add seats" }));
+    await flushSeatDebounce();
     await user.click(
       await screen.findByRole("button", { name: "Add 1 seat" }),
     );

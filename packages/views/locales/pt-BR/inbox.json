@@ -62,7 +62,21 @@
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "needs_me_title": "Precisa de mim",
+    "working_title": "Em andamento",
+    "needs_me_caught_up": "Nada aguardando você",
+    "needs_me_caught_up_hint": "As tarefas voltam para cá quando os agentes terminarem",
+    "working_display_settings": "Configurações de exibição",
+    "working_settings_title": "Visualização em andamento",
+    "working_compact_label": "Visualização compacta",
+    "working_compact_hint": "Linhas únicas para mostrar mais tarefas",
+    "working_workspace_label": "Mostrar todo o espaço",
+    "working_workspace_hint": "Incluir tarefas ativas da equipe não seguidas",
+    "working_scope_all_badge": "Todos",
+    "working_workspace_others": "Outros do espaço",
+    "working_collapse_aria": "Recolher seção",
+    "working_expand_aria": "Expandir seção"
   },
   "detail": {
     "select_prompt": "Selecione uma notificação para ver os detalhes",

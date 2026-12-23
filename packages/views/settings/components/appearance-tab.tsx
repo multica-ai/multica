@@ -152,6 +152,7 @@ export function AppearanceTab() {
     <SettingsTab
       title={t(($) => $.page.tabs.appearance)}
       scope="device"
+      showScopeBadge
       actions={
         <Button
           variant="ghost"
@@ -950,9 +951,6 @@ function ContentTextSection() {
       anchor="content-text"
     >
       <SettingsCard>
-        <div className="rich-text-editor bg-page-canvas px-4 py-3.5 text-body" data-appearance-content-sample="">
-          <p>{t(($) => $.appearance.content_text.sample)}</p>
-        </div>
         <SettingsRow label={t(($) => $.appearance.latin_font.title)} anchor="content-latin-font" size="select">
           <LatinFontSelect value={contentFont} follow onChange={(next) => set({ contentFont: next as UiFont })} />
         </SettingsRow>

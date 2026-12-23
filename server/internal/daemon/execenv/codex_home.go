@@ -99,6 +99,9 @@ type CodexHomeOptions struct {
 	// tasks so user-global Codex tools never leak into issue creation while
 	// normal execution runs keep inheriting them (MUL-11485).
 	SkipUserMCP bool
+	// McpAuthHome is the agent's Codex home for MCP logins (CodexMcpAuthHome).
+	// Empty keeps the logins task-local.
+	McpAuthHome string
 }
 
 // prepareCodexHome is a thin wrapper around prepareCodexHomeWithOpts kept for
@@ -346,6 +349,11 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 	// codex_memory.go for the full rationale and escape hatch.
 	if err := ensureCodexMemoryConfig(filepath.Join(codexHome, "config.toml"), logger); err != nil {
 		logger.Warn("execenv: codex-home ensure memory config failed", "error", err)
+	}
+
+	// Quick-create tasks run without MCP servers.
+	if !opts.SkipUserMCP {
+		prepareCodexMcpAuth(codexHome, sharedHome, opts.McpAuthHome, logger)
 	}
 
 	// Apply trust to the final task config after all managed edits.
@@ -712,7 +720,7 @@ func linkCodexSessionsToStore(dst, storeDir, sharedSessions, resumeID string, lo
 				"session_id", resumeID, "error", err)
 		}
 	}
-	if err := ensureCodexSessionsLink(dst, storeDir); err != nil {
+	if err := ensureCodexDirLink(dst, storeDir); err != nil {
 		return err
 	}
 	// Stamp the store as just-used. Mounting it (MkdirAll, rollout lookup, link)
@@ -774,28 +782,42 @@ func resetCodexSessionState(codexHome string, logger *slog.Logger) {
 	}
 }
 
-// ensureCodexSessionsLink points codex-home/sessions (dst) at the per-issue
-// session store (src) via a directory link, creating the store if needed.
-// Idempotent: a link already pointing at src is left as-is; anything else at dst
-// (a real dir, a stale link, a legacy shared-sessions symlink) is replaced. The
-// link crosses volumes without privilege (symlink on Unix, junction on Windows),
-// so the store can live on the shared Codex volume while the task home lives
-// under WorkspacesRoot (see linkCodexSessionsToStore).
-func ensureCodexSessionsLink(dst, src string) error {
+// ensureCodexDirLink points a directory of a task's Codex home (dst) at a shared
+// one (src) via a directory link, creating src if needed. Idempotent: a link
+// already pointing at src is left as-is; anything else at dst (a real dir, a
+// stale link, a legacy shared-sessions symlink) is replaced. The link crosses
+// volumes without privilege (symlink on Unix, junction on Windows), so src can
+// live on the shared Codex volume while the task home lives under
+// WorkspacesRoot (see linkCodexSessionsToStore and prepareCodexMcpAuth).
+func ensureCodexDirLink(dst, src string) error {
 	if err := os.MkdirAll(src, 0o755); err != nil {
-		return fmt.Errorf("create codex session store %s: %w", src, err)
+		return fmt.Errorf("create shared codex dir %s: %w", src, err)
 	}
-	if fi, err := os.Lstat(dst); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			if target, rlErr := os.Readlink(dst); rlErr == nil && sameCodexPath(target, src) {
-				return nil
-			}
-		}
+	if sameCodexDir(dst, src) {
+		return nil
+	}
+	if _, err := os.Lstat(dst); err == nil {
 		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("remove stale sessions path %s: %w", dst, err)
+			return fmt.Errorf("remove stale codex path %s: %w", dst, err)
 		}
 	}
-	return createDirLink(src, dst)
+	// Another daemon can have created the same link in the meantime.
+	if err := createDirLink(src, dst); err != nil && !sameCodexDir(dst, src) {
+		return err
+	}
+	return nil
+}
+
+// sameCodexDir reports whether both paths lead to the same directory. It follows
+// links rather than reading them, because a Windows junction is a link without
+// the ModeSymlink bit.
+func sameCodexDir(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
 }
 
 // codexRolloutGlobs returns the glob patterns that match a session's rollout

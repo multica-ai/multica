@@ -60,7 +60,21 @@
     "actions_aria": "通知操作",
     "load_more": "載入更多",
     "loading_more": "載入中...",
-    "retry": "重試"
+    "retry": "重試",
+    "needs_me_title": "待我處理",
+    "working_title": "執行中",
+    "needs_me_caught_up": "目前沒有待你處理的事項",
+    "needs_me_caught_up_hint": "智能體完成後會自動回到這裡",
+    "working_display_settings": "顯示設定",
+    "working_settings_title": "執行中檢視",
+    "working_compact_label": "精簡檢視",
+    "working_compact_hint": "單行顯示，一屏查看更多任務",
+    "working_workspace_label": "顯示整個工作區",
+    "working_workspace_hint": "包含未訂閱的團隊執行中任務",
+    "working_scope_all_badge": "全部",
+    "working_workspace_others": "工作區其他",
+    "working_collapse_aria": "收合分區",
+    "working_expand_aria": "展開分區"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",

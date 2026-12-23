@@ -24,6 +24,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
@@ -447,6 +448,94 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
   });
 
+  it("names the parent from its list row without storing that row as the parent's detail", async () => {
+    // A list row has no description. Under the parent's detail key it would be
+    // read as a hydrated issue by the parent's page and hover card.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      description: null,
+    };
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [parentRow], total: 1 });
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-1" });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Parent issue/ })).length).toBeGreaterThan(0);
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "parent-1"])).toBeUndefined();
+    expect(mockApiObj.getIssue).not.toHaveBeenCalledWith("parent-1", expect.anything());
+  });
+
+  it("refreshes a parent it already holds in detail when the caches are invalidated", async () => {
+    // The parent's page was open earlier, so its detail entry exists, and its
+    // title changed while the socket was down. Reconnecting invalidates every
+    // issue query; the parent link must follow, not keep the cached title.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Old parent title",
+      description: null,
+    };
+    // staleTime matches the app's client: cached entries are only refetched
+    // once they are invalidated, never just because a component mounted.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    queryClient.setQueryData(["issues", "ws-1", "detail", "parent-1"], {
+      ...parentRow,
+      description: "Parent description",
+    });
+    let parentTitle = "Old parent title";
+    mockApiObj.listIssues.mockImplementation(() =>
+      Promise.resolve({ issues: [{ ...parentRow, title: parentTitle }], total: 1 }),
+    );
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(
+        issueId === "parent-1"
+          ? { ...parentRow, title: parentTitle, description: "Parent description" }
+          : { ...mockIssue, parent_issue_id: "parent-1" },
+      ),
+    );
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
+
+    parentTitle = "New parent title";
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+    });
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*New parent title/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
+  });
+
   it("opts the description editor into the unmount flush", async () => {
     // Closing the issue modal must save the description the user last saw —
     // ContentEditor drops pending debounced updates on unmount by default
@@ -663,11 +752,28 @@ describe("IssueDetail (shared)", () => {
     );
   }
 
-  it("keeps the peek's host controls while the issue is loading", () => {
+  it("keeps the peek's host controls and fallback open-full-page link while the issue is loading", () => {
     mockApiObj.getIssue.mockReturnValue(new Promise(() => {}));
     renderPeek();
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
+  });
+
+  it("keeps the peek's host controls and fallback open-full-page link when the issue read fails", async () => {
+    mockApiObj.getIssue.mockRejectedValue(new ApiError("Server error", 500, "Internal Server Error"));
+    renderPeek("issue-1");
+    await waitFor(() => {
+      expect(screen.getByText("Could not load issue.")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
   });
 
   it("keeps the peek's host controls when the issue cannot be loaded", async () => {
@@ -708,8 +814,25 @@ describe("IssueDetail (shared)", () => {
     // The host's controls replace the sidebar toggle.
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
-    // The header leaf names the issue by identifier only — the title is right below.
-    expect(screen.getByRole("link", { name: mockIssue.identifier })).toBeInTheDocument();
+    // The header leaf opens the full issue page via the compact identifier hover link
+    // (accessible name includes both identifier and action, no duplicate fallback button once loaded,
+    // and trailing arrow stays visible in narrow panes).
+    const openLinks = screen.getAllByRole("link", { name: /Open full page/i });
+    expect(openLinks).toHaveLength(1);
+    const openFullPageLink = screen.getByRole("link", {
+      name: `${mockIssue.identifier}: Open full page`,
+    });
+    expect(openFullPageLink).toHaveAttribute("href", `/test/issues/${mockIssue.identifier}`);
+    expect(openFullPageLink).toHaveTextContent(mockIssue.identifier);
+    expect(openFullPageLink).not.toHaveTextContent("Implement authentication");
+    const arrowIcon = openFullPageLink.querySelector("svg");
+    expect(arrowIcon).not.toBeNull();
+    expect(arrowIcon?.getAttribute("class") ?? "").not.toContain("@max-[28rem]/issue-header:hidden");
+
+    fireEvent.focus(openFullPageLink);
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot=tooltip-content]")).toHaveTextContent("Open full page");
+    });
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {

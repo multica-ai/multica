@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -30,10 +31,19 @@ func exportQuestionBody(parentID string) map[string]any {
 	}
 }
 
+func answerQuestionWithNote(t *testing.T, commentID string, answers []map[string]any, note string) *testutil.Response {
+	t.Helper()
+	body := map[string]any{"answers": answers}
+	if note != "" {
+		body["note"] = note
+	}
+	req := newRequest(http.MethodPost, "/api/comments/"+commentID+"/question-answer", body)
+	return testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", commentID))
+}
+
 func answerQuestion(t *testing.T, commentID string, answers []map[string]any) *testutil.Response {
 	t.Helper()
-	req := newRequest(http.MethodPost, "/api/comments/"+commentID+"/question-answer", map[string]any{"answers": answers})
-	return testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", commentID))
+	return answerQuestionWithNote(t, commentID, answers, "")
 }
 
 // The whole exchange: an agent run asks under its trigger comment, a member
@@ -688,5 +698,40 @@ func TestAgentQuestionDismissAfterAnswerDeleteKeepsReminderArchived(t *testing.T
 	testHandler.announceReopenedQuestions(del, deleted, "member", testUserID)
 	if n := openReminders(); n != 0 {
 		t.Fatalf("a closed question's reminder must stay archived, %d open", n)
+	}
+}
+
+func TestAgentQuestionAnswerWithSupplementalNote(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	// Over-limit note is rejected without closing the question.
+	answerQuestionWithNote(
+		t,
+		question.ID,
+		[]map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}},
+		strings.Repeat("x", agentquestion.MaxNoteRunes+1),
+	).Want(http.StatusBadRequest)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestionWithNote(
+		t,
+		question.ID,
+		[]map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}},
+		"  Keep legacy projects untouched.\nSkip mobile for now.  ",
+	).Want(http.StatusCreated).JSON(&answered)
+
+	var payload agentquestion.AnswerPayload
+	if err := json.Unmarshal(answered.Answer.QuestionAnswer, &payload); err != nil {
+		t.Fatalf("decode answer payload: %v", err)
+	}
+	if payload.Note != "Keep legacy projects untouched.\nSkip mobile for now." {
+		t.Fatalf("stored note mismatch: %q", payload.Note)
+	}
+	wantSuffix := "\n\nAdditional note:\nKeep legacy projects untouched.\nSkip mobile for now."
+	if !strings.HasSuffix(answered.Answer.Content, wantSuffix) {
+		t.Fatalf("rendered answer content missing note suffix %q:\n%s", wantSuffix, answered.Answer.Content)
 	}
 }

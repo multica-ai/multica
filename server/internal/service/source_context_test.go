@@ -1057,6 +1057,15 @@ func TestBuildSourceContextRejectsCyclesAndEveryLimitWithoutTruncation(t *testin
 	}
 
 	attachmentCommentID := insertComment("attachment limits", nil)
+	// Only files the description references count towards the limits.
+	referenceAttachments := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+			UPDATE issue SET description = (SELECT string_agg(url, E'\n') FROM attachment WHERE issue_id = $1) WHERE id = $1
+		`, sourceIssueID); err != nil {
+			t.Fatalf("reference attachments: %v", err)
+		}
+	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO attachment (workspace_id, issue_id, uploader_type, uploader_id, filename, url, content_type, size_bytes)
 		SELECT $1, $2, 'member', $3, format('count-%s.txt', lpad(g::text, 3, '0')), format('local://count-%s', lpad(g::text, 3, '0')), 'text/plain', 1
@@ -1064,6 +1073,7 @@ func TestBuildSourceContextRejectsCyclesAndEveryLimitWithoutTruncation(t *testin
 	`, workspaceID, sourceIssueID, userID, SourceContextMaxAttachments+1); err != nil {
 		t.Fatalf("insert count attachments: %v", err)
 	}
+	referenceAttachments()
 	tooManyAttachments, err := BuildSourceContext(ctx, q, workspaceUUID, util.MustParseUUID(attachmentCommentID))
 	if !errors.Is(err, ErrSourceContextTooLarge) || tooManyAttachments.Limits.AttachmentCount != SourceContextMaxAttachments+1 {
 		t.Fatalf("attachment count = limits %+v err %v", tooManyAttachments.Limits, err)
@@ -1077,6 +1087,7 @@ func TestBuildSourceContextRejectsCyclesAndEveryLimitWithoutTruncation(t *testin
 	`, workspaceID, sourceIssueID, userID, SourceContextMaxAttachmentBytes+1); err != nil {
 		t.Fatalf("insert oversized attachment: %v", err)
 	}
+	referenceAttachments()
 	tooManyBytes, err := BuildSourceContext(ctx, q, workspaceUUID, util.MustParseUUID(attachmentCommentID))
 	if !errors.Is(err, ErrSourceContextTooLarge) || tooManyBytes.Limits.AttachmentBytes != SourceContextMaxAttachmentBytes+1 {
 		t.Fatalf("attachment bytes = limits %+v err %v", tooManyBytes.Limits, err)

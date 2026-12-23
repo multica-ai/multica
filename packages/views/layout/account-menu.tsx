@@ -4,10 +4,12 @@ import { useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
+  ChevronsUpDown,
   Download,
   History,
   Keyboard,
   Globe,
+  LayoutTemplate,
   LogOut,
   Monitor,
   Moon,
@@ -20,6 +22,7 @@ import { useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -40,6 +43,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { useLogout } from "../auth";
 import { docsLocalePrefix } from "../common/docs-locale";
@@ -48,6 +52,7 @@ import { useT } from "../i18n";
 import { AppLink } from "../navigation";
 import { isDesktopShell } from "../platform/local-directory";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
+import { useAppShell } from "./app-shell-context";
 import { DISCORD_URL, DiscordIcon } from "./discord";
 import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
 import { LanguageScene } from "./language-scene";
@@ -83,7 +88,13 @@ function ExternalItem({ href, icon, label }: { href: string; icon: React.ReactNo
 }
 
 /** The signed-in user's menu at the foot of the rail. */
-export function AccountMenu() {
+export function AccountMenu({
+  variant = "icon",
+  className,
+}: {
+  variant?: "icon" | "row" | "dock";
+  className?: string;
+} = {}) {
   const { t, i18n } = useT("layout");
   const user = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
@@ -98,6 +109,12 @@ export function AccountMenu() {
   const themeLabel = useThemeLabel();
   const language = useLanguageSwitch();
   const reducedMotion = useReducedMotion();
+  const shell = useAppShell();
+  const sidebar = useSidebarSafe();
+  const togglePreferClassic = useV1LayoutOverrideStore((s) => s.togglePreferClassic);
+  const userId = user?.id ?? null;
+  const canToggleLayout = Boolean(shell?.workspaceV1 && userId);
+  const v1Enabled = shell?.v1Enabled ?? false;
   const [languageOpen, setLanguageOpen] = useState(false);
   const [destination, setDestination] = useState<SupportedLocale | null>(null);
   const languageTrigger = useRef<HTMLDivElement>(null);
@@ -130,17 +147,50 @@ export function AccountMenu() {
         }
       }}
     >
-      <TooltipHint label={t(($) => $.account.trigger)} side="right">
+      {variant === "row" ? (
         <DropdownMenuTrigger
           aria-label={t(($) => $.account.trigger)}
-          className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full")}
+          className={cn(
+            "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+            className,
+          )}
         >
-          {avatar("md")}
+          <ActorAvatar
+            name={name}
+            initials={(name || "U").charAt(0).toUpperCase()}
+            avatarUrl={resolvePublicFileUrl(user?.avatar_url)}
+            size="sm"
+          />
+          <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
+            {name}
+          </span>
+          <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
         </DropdownMenuTrigger>
-      </TooltipHint>
+      ) : variant === "dock" ? (
+        <TooltipHint label={name || t(($) => $.account.trigger)} side="top">
+          <DropdownMenuTrigger
+            aria-label={t(($) => $.account.trigger)}
+            className={cn(
+              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              className,
+            )}
+          >
+            {avatar("md")}
+          </DropdownMenuTrigger>
+        </TooltipHint>
+      ) : (
+        <TooltipHint label={t(($) => $.account.trigger)} side="right">
+          <DropdownMenuTrigger
+            aria-label={t(($) => $.account.trigger)}
+            className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full", className)}
+          >
+            {avatar("md")}
+          </DropdownMenuTrigger>
+        </TooltipHint>
+      )}
       <DropdownMenuContent
-        side="right"
-        align="end"
+        side={variant === "icon" ? "right" : "top"}
+        align={variant === "icon" ? "end" : "start"}
         sideOffset={8}
         className={cn("w-64", arriving && "account-language-arrival")}
       >
@@ -244,6 +294,21 @@ export function AccountMenu() {
             <Keyboard />
             <span>{t(($) => $.account.shortcuts)}</span>
           </DropdownMenuItem>
+          {canToggleLayout && userId ? (
+            <DropdownMenuItem
+              onClick={() => {
+                sidebar?.setOpenMobile(false);
+                togglePreferClassic(userId);
+              }}
+            >
+              <LayoutTemplate />
+              <span>
+                {v1Enabled
+                  ? t(($) => $.account.switch_to_classic_layout)
+                  : t(($) => $.account.switch_to_new_layout)}
+              </span>
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup className="relative">

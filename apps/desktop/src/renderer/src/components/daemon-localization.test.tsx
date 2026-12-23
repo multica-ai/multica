@@ -57,10 +57,11 @@ describe("Desktop daemon localization with real zh-Hans resources", () => {
     renderInSimplifiedChinese(<DaemonSettingsTab />);
 
     expect(
-      await screen.findByText(
-        "打开桌面端时自动启动守护进程。",
-      ),
+      await screen.findByText("启动应用时自动运行"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("打开桌面端时自动启动守护进程。"),
+    ).not.toBeInTheDocument();
     const command = await screen.findByText("multica daemon stop");
     expect(command.closest("p")).toHaveTextContent(/multica daemon stop。$/);
   });
