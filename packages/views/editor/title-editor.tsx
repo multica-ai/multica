@@ -197,6 +197,16 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       onReadyRef.current?.();
     }, [editor]);
 
+    // Hosts save on blur, and a reload leaves the page without one.
+    useEffect(() => {
+      if (!editor) return;
+      const onPageHide = () => {
+        if (editor.isFocused) editor.view.dom.blur();
+      };
+      window.addEventListener("pagehide", onPageHide);
+      return () => window.removeEventListener("pagehide", onPageHide);
+    }, [editor]);
+
     // Auto-focus after mount — delay to wait for Dialog open animation
     useEffect(() => {
       if (autoFocus && editor) {
