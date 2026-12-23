@@ -219,6 +219,15 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
+	// McpLoginNotice optionally renders the transcript notice for an MCP server
+	// whose tools are missing from the run because it needs an OAuth login.
+	// Returning "" posts nothing. Backends whose CLI does not report a missing
+	// login (all but Codex) never call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block. A relaunch within the run may ask for the same server again;
+	// the same text is posted once.
+	McpLoginNotice func(server string) string
 	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
 	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
 	// changes between turns (e.g. edited persona, skills, or workspace context),

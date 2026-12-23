@@ -2057,3 +2057,13 @@ WHERE workspace_id = $1
   AND is_project_main = FALSE
 ORDER BY created_at ASC
 LIMIT 1;
+
+-- name: ListChatTaskInputOwnersByTaskIDs :many
+-- Resolves the input-owner task ID (chat_input_task_id, defaulting to id)
+-- for a batch of chat task IDs so failed auto-retry assistant messages can
+-- link back to their originating user / wakeup / project_checkin input row
+-- without changing chat_message.task_id (which identifies the attempt's
+-- execution transcript).
+SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
+FROM agent_task_queue
+WHERE id = ANY(sqlc.arg(task_ids)::uuid[]);

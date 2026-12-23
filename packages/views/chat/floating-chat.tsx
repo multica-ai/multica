@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useChatStore } from "@multica/core/chat";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useIsTouchWeb, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
@@ -37,7 +38,9 @@ export function FloatingChat() {
   const setOpen = useChatStore((s) => s.setOpen);
   const { pathname } = useNavigation();
   const wsPaths = useWorkspacePaths();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const workspace = useCurrentWorkspace();
+  const guest = useIsGuest(workspace?.id);
+  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
   // `useMobileBreakpoint()` stays `undefined` during SSR/hydration so a
   // portrait phone never trips `surfaceSuppressed` and clears persisted
   // `isOpen` before the viewport width resolves.
@@ -53,7 +56,9 @@ export function FloatingChat() {
     if (surfaceSuppressed && isOpen) setOpen(false);
   }, [surfaceSuppressed, isOpen, setOpen]);
 
-  if (!enabled || guest || surfaceSuppressed) return null;
+  // Multica 1.0 removes the floating quick-chat launcher: the single sidebar
+  // already switches to any agent conversation in one click.
+  if (v1Enabled || !enabled || guest || surfaceSuppressed) return null;
   // Suppress on the Chat tab — it renders the same conversation full-page.
   if (isFloatingChatRouteSuppressed(pathname, wsPaths.chat())) return null;
 

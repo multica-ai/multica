@@ -83,6 +83,16 @@ describe("McpTab", () => {
     mockDelete.mockResolvedValue({});
   });
 
+  it("renders row skeletons instead of a spinner while loading", () => {
+    data.isLoading = true;
+    render(<McpTab />, { wrapper: Wrapper });
+
+    const skeleton = screen.getByRole("status", { name: enSettings.mcp.servers_title });
+    expect(skeleton).toHaveAttribute("aria-busy", "true");
+    expect(skeleton.querySelectorAll("li")).toHaveLength(2);
+    expect(skeleton.querySelector(".animate-spin")).toBeNull();
+  });
+
   it("shows each transport as visible text beside its labeled icon", async () => {
     const user = userEvent.setup();
     data.servers[1] = server({ id: "srv-2", name: "local-tool", transport: "stdio", enabled: false });

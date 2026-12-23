@@ -19,7 +19,7 @@ Browser cookies are not meant to be copied into scripts or the CLI; use a person
 
 A personal access token (PAT) starts with `mul_` and represents your account. It can access every workspace and API you have access to, so guard it like a password.
 
-When creating a token under **Settings → API tokens**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after you dismiss it, Multica keeps only:
+When creating a token under **Settings → Developer access → API tokens**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after you dismiss it, Multica keeps only:
 
 - the token's hash;
 - the first few characters, for identification;
@@ -27,7 +27,7 @@ When creating a token under **Settings → API tokens**, you provide a name and 
 
 The full value cannot be recovered. If you lose it, revoke the old token and create a new one.
 
-Static `mul_` tokens scoped exclusively to [Multica MCP](/multica-mcp) (`mcp:read` or `mcp:read` + `mcp:write`, bound to one workspace) are created and revoked under **Settings → Multica MCP** rather than **Settings → API tokens**, and cannot access regular REST, daemon, or WebSocket endpoints.
+Static `mul_` tokens scoped exclusively to [Multica MCP](/multica-mcp) (`mcp:read` or `mcp:read` + `mcp:write`, bound to one workspace) are created and revoked under **Settings → Developer access → External clients (MCP)** rather than **Settings → Developer access → API tokens**, and cannot access regular REST, daemon, or WebSocket endpoints.
 
 <Callout type="warning">
 Don't put a PAT in repositories, issues, comments, screenshots, or logs, and don't pass it directly in shell commands that get saved.
@@ -104,11 +104,11 @@ Wait for `Retry-After` before sending the next request; the CLI shows the wait a
 
 `multica auth logout` only deletes the PAT saved in the current CLI profile; logging out on the web only deletes the current browser's cookies. Neither revokes the personal access token on the server.
 
-If a token may have leaked, revoke it immediately under **Settings → API tokens**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
+If a token may have leaked, revoke it immediately under **Settings → Developer access → API tokens**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
 
 ## Multica MCP OAuth 2.1 tokens
 
-External MCP clients connected via [Multica MCP](/multica-mcp) OAuth 2.1 receive a 1-hour `moa_` access token and a 30-day rotating `mor_` refresh token (replaying a rotated or revoked refresh token revokes the entire grant family). `moa_` tokens work only on MCP endpoints and are rejected on regular REST and daemon routes. Disconnect a client anytime under **Settings → Multica MCP → Connections** to revoke its grant and tokens immediately.
+External MCP clients connected via [Multica MCP](/multica-mcp) OAuth 2.1 receive a 1-hour `moa_` access token and a 30-day rotating `mor_` refresh token (replaying a rotated or revoked refresh token revokes the entire grant family). `moa_` tokens work only on MCP endpoints and are rejected on regular REST and daemon routes. Disconnect a client anytime under **Settings → Developer access → External clients (MCP)** to revoke its grant and tokens immediately.
 
 ## Temporary tokens for agent runs
 

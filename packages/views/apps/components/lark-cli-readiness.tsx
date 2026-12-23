@@ -3,11 +3,10 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import {
   AlertTriangle,
-  Check,
   ChevronRight,
-  Copy,
   Download,
   Loader2,
   RefreshCw,
@@ -406,7 +405,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
                           });
                         }}
                       >
-                        {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+                        <CopyCheckIcon copied={copied} className="size-3" />
                         {copied
                           ? t(($) => $.connected_apps.lark_cli.copied)
                           : t(($) => $.connected_apps.lark_cli.manual_command)}
@@ -512,7 +511,7 @@ export function AgentLarkFailureNotice({
             });
           }}
         >
-          {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+          <CopyCheckIcon copied={copied} className="size-3" />
           {copied
             ? t(($) => $.connected_apps.lark_cli.copied)
             : t(($) => $.connected_apps.lark_cli.manual_command)}
@@ -650,7 +649,7 @@ export function MachineLarkCLIRow({
                 });
               }}
             >
-              {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+              <CopyCheckIcon copied={copied} className="size-3" />
               {copied
                 ? t(($) => $.connected_apps.lark_cli.copied)
                 : t(($) => $.connected_apps.lark_cli.manual_command)}

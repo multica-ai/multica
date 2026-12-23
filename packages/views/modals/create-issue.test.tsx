@@ -63,10 +63,10 @@ const mockClearDraft = vi.hoisted(() => vi.fn());
 const mockEndBatchContinuation = vi.hoisted(() => vi.fn());
 const mockSetLastAssignee = vi.hoisted(() => vi.fn());
 const mockSetKeepOpen = vi.hoisted(() => vi.fn());
-const mockToastCustom = vi.hoisted(() => vi.fn());
 const mockToastDismiss = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
+const mockToastWarning = vi.hoisted(() => vi.fn());
 // Uploads flow through the module-level coordinator, which calls
 // `api.uploadFile(file, ctx, signal)` (MUL-5181 L2). Tests drive uploads by
 // mocking that call; it resolves a plain server Attachment row.
@@ -678,10 +678,10 @@ vi.mock("@multica/ui/lib/utils", () => ({
 
 vi.mock("sonner", () => ({
   toast: {
-    custom: mockToastCustom,
     dismiss: mockToastDismiss,
     error: mockToastError,
     success: mockToastSuccess,
+    warning: mockToastWarning,
   },
 }));
 
@@ -898,21 +898,23 @@ describe("CreateIssueModal", () => {
     expect(mockSetLastAssignee).toHaveBeenCalledWith(undefined, undefined);
     expect(mockClearDraft).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
-    expect(mockToastCustom).toHaveBeenCalledTimes(1);
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
 
-    const renderToast = mockToastCustom.mock.calls[0]?.[0];
-    expect(typeof renderToast).toBe("function");
-
-    render(renderToast("toast-1"));
-
-    expect(screen.getByText("Issue created")).toBeInTheDocument();
+    const [toastTitle, toastOpts] = mockToastSuccess.mock.calls[0] as [
+      string,
+      {
+        description?: ReactElement;
+        action?: { label: string; onClick: () => void };
+      },
+    ];
+    expect(toastTitle).toBe("Issue created");
+    render(<I18nWrapper>{toastOpts.description}</I18nWrapper>);
     expect(screen.getByText(/TES-123/)).toBeInTheDocument();
     expect(screen.getByText(/Ship create issue regression coverage/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "View issue" }));
-
+    expect(toastOpts.action?.label).toBe("View issue");
+    toastOpts.action?.onClick();
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/TES-123");
-    expect(mockToastDismiss).toHaveBeenCalledWith("toast-1");
   });
 
   // MUL-10485: every title input event (IME composition updates included)
@@ -1732,21 +1734,24 @@ describe("CreateIssueModal", () => {
     await user.type(screen.getByPlaceholderText("Issue title"), "Login bug");
     await user.click(screen.getByRole("button", { name: "Create issue" }));
 
-    await waitFor(() => expect(mockToastCustom).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
     expect(mockToastError).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
-    const renderToast = mockToastCustom.mock.calls[0]?.[0];
-    expect(typeof renderToast).toBe("function");
-    render(renderToast("toast-dup"));
+    const [dupTitle, dupOpts] = mockToastWarning.mock.calls[0] as [
+      string,
+      {
+        description?: string;
+        action?: { label: string; onClick: () => void };
+      },
+    ];
+    expect(dupTitle).toBe("Duplicate issue");
+    expect(dupOpts.description).toContain("MUL-7");
+    expect(dupOpts.description).toContain("Login bug");
+    expect(dupOpts.action?.label).toBe("View existing issue");
 
-    expect(screen.getByText("Duplicate issue")).toBeInTheDocument();
-    expect(screen.getByText(/MUL-7/)).toBeInTheDocument();
-    expect(screen.getByText(/Login bug/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "View existing issue" }));
+    dupOpts.action?.onClick();
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/MUL-7");
-    expect(mockToastDismiss).toHaveBeenCalledWith("toast-dup");
   });
 
   // Schema drift safety: server returns a 409 with a body that doesn't match
@@ -1767,7 +1772,7 @@ describe("CreateIssueModal", () => {
 
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(mockToastError).toHaveBeenCalledWith("Backend says title is taken");
-    expect(mockToastCustom).not.toHaveBeenCalled();
+    expect(mockToastWarning).not.toHaveBeenCalled();
   });
 
   // Non-409 errors with a real message: surface the backend reason rather
@@ -2540,12 +2545,19 @@ describe("CreateIssueModal", () => {
         ),
       );
 
-      // Render the custom toast produced by onSubmit and click "Move to Todo & start".
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      expect(renderToast).toBeTypeOf("function");
-      const toastView = render(<I18nWrapper>{renderToast!("toast-1")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created (paused in Backlog)")).toBeInTheDocument();
-      await user.click(toastView.getByRole("button", { name: "Move to Todo & start" }));
+      // Verify the unified warning toast offers "Move to Todo & start" as primary action.
+      await waitFor(() => expect(mockToastWarning).toHaveBeenCalled());
+      const [parkedTitle, parkedOpts] = mockToastWarning.mock.lastCall as [
+        string,
+        {
+          action?: { label: string; onClick: () => void };
+          cancel?: { label: string; onClick: () => void };
+        },
+      ];
+      expect(parkedTitle).toBe("Issue created (paused in Backlog)");
+      expect(parkedOpts.action?.label).toBe("Move to Todo & start");
+      expect(parkedOpts.cancel?.label).toBe("View issue");
+      parkedOpts.action?.onClick();
 
       expect(openSpy).toHaveBeenCalledWith("issue-workflow-handoff", {
         issueId: "issue-parked-1",
@@ -2580,11 +2592,13 @@ describe("CreateIssueModal", () => {
       await user.type(screen.getByPlaceholderText("Issue title"), "Suppressed after concurrent toggle");
       await user.click(screen.getByRole("button", { name: "Create & park" }));
 
-      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      const toastView = render(<I18nWrapper>{renderToast!("toast-suppressed")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created (not started)")).toBeInTheDocument();
-      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
+      await waitFor(() => expect(mockToastWarning).toHaveBeenCalled());
+      const [suppressedTitle, suppressedOpts] = mockToastWarning.mock.lastCall as [
+        string,
+        { action?: { label: string } },
+      ];
+      expect(suppressedTitle).toBe("Issue created (not started)");
+      expect(suppressedOpts.action?.label).toBe("View issue");
     });
 
     it("trusts server run_outcome over a stale local parked cache in the post-create toast", async () => {
@@ -2611,11 +2625,13 @@ describe("CreateIssueModal", () => {
       await user.type(screen.getByPlaceholderText("Issue title"), "Already started");
       await user.click(screen.getByRole("button", { name: "Create & park" }));
 
-      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      const toastView = render(<I18nWrapper>{renderToast!("toast-2")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created")).toBeInTheDocument();
-      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+      const [startedTitle, startedOpts] = mockToastSuccess.mock.lastCall as [
+        string,
+        { action?: { label: string } },
+      ];
+      expect(startedTitle).toBe("Issue created");
+      expect(startedOpts.action?.label).toBe("View issue");
     });
   });
 

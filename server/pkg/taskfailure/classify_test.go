@@ -143,6 +143,8 @@ func TestClassifyRules(t *testing.T) {
 		{"model not found phrase", "the model was not found in this account", ReasonAgentModelNotFoundOrUnavailable},
 		{"unknown model", "unknown model 'foo-1.0'", ReasonAgentModelNotFoundOrUnavailable},
 		{"selected model", "the selected model is no longer supported", ReasonAgentModelNotFoundOrUnavailable},
+		{"agy invalid model selection", `invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings; agy stderr: error: invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings`, ReasonAgentModelNotFoundOrUnavailable},
+		{"unsupported model", "unsupported model: foo-bar", ReasonAgentModelNotFoundOrUnavailable},
 		{"http 404", "HTTP 404: model endpoint not registered", ReasonAgentModelNotFoundOrUnavailable},
 		{"404 page not found", "404 page not found", ReasonAgentModelNotFoundOrUnavailable},
 
@@ -989,5 +991,24 @@ func TestClaudeSubscriptionLimits(t *testing.T) {
 		if got := NormalizeDaemonReason(want.String(), raw); got != want {
 			t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want unchanged", want, raw, got)
 		}
+	}
+}
+
+func TestNormalizeDaemonReasonUpgradesInvalidModelSelection(t *testing.T) {
+	t.Parallel()
+
+	raw := `invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings; agy stderr: error: invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings`
+	for _, reason := range []string{
+		string(ReasonAgentUnknown),
+		string(ReasonAgentProcessFailure),
+		"agent_error",
+	} {
+		if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentModelNotFoundOrUnavailable {
+			t.Errorf("NormalizeDaemonReason(%q, raw) = %q, want %q", reason, got, ReasonAgentModelNotFoundOrUnavailable)
+		}
+	}
+	// Specific non-catchall reasons stay intact.
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderAuthOrAccess), raw); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(auth, raw) = %q, want auth unchanged", got)
 	}
 }

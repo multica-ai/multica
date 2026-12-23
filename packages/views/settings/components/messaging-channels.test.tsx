@@ -727,7 +727,9 @@ describe("workspace overview", () => {
       "/acme/agents/agent-1?view=channels",
     );
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
-    expect(screen.getByText("Who can connect")).toBeInTheDocument();
+    expect(screen.queryByText("Who can connect")).toBeNull();
+    expect(screen.getAllByText("Agent owner or workspace admin")).toHaveLength(4);
+    expect(screen.getAllByText("Workspace admins only")).toHaveLength(3);
     expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7);
     for (const channel of ["lark", "slack", "dingtalk", "wecom", "telegram", "weixin", "sharecrm"]) {
       expect(

@@ -156,7 +156,6 @@
     "empty_issues_hint": "新增一個，或把既有任務移進來。",
     "empty_issues_new_button": "新建任務",
     "empty_issues_add_existing": "加入既有任務",
-    "no_issues_yet": "目前還沒有任務",
     "toast_link_copied": "已複製連結",
     "toast_title_link_copied": "已複製帶標題的連結",
     "toast_title_link_copy_failed": "複製連結失敗",
@@ -165,31 +164,10 @@
     "archive_action": "歸檔專案",
     "restore_action": "還原專案",
     "progress_panel": {
-      "summary_other": "{{count}} 個任務中已完成 {{completed}} 個",
-      "legend_completed": "已完成",
-      "legend_started": "進行中",
-      "legend_unstarted": "未開始",
-      "cancelled_note_other": "另有 {{count}} 個已取消，不計入進度",
-      "empty_hint": "任務加進來之後開始計算進度和趨勢。",
-      "chart_label": "每週進度",
-      "chart_today": "今天",
-      "forecast_no_due": "按近期的完成速度，預計 {{date}} 完成",
-      "forecast_ahead_other": "按近期的完成速度，預計 {{date}} 完成，比截止日期早 {{count}} 天",
-      "forecast_behind_other": "按近期的完成速度，預計 {{date}} 完成，比截止日期晚 {{count}} 天",
-      "forecast_on_due": "按近期的完成速度，預計 {{date}} 完成，正好趕上截止日期",
-      "forecast_none": "近期完成的任務太少，暫時無法預測完成日期。",
-      "by_assignee": "按負責人",
-      "agent_tag": "AI 代理",
-      "unassigned": "未指派",
-      "axis_assignee": "負責人",
-      "axis_label": "標籤",
-      "by_label": "按標籤",
-      "no_labels": "還沒有任務。",
-      "unlabeled": "無標籤"
+      "summary_other": "{{count}} 個任務中已完成 {{completed}} 個"
     },
     "tab_activity": "活動",
     "agent_context_badge": "智慧體上下文",
-    "section_breakdown": "分佈",
     "section_activity": "動態",
     "activity": {
       "empty": "這個專案的任務還沒有動態。",
@@ -426,11 +404,12 @@
     "adopt_private_note": "這段對話僅對你自己可見。",
     "adopt_confirm": "開啟對話",
     "more_properties": "更多屬性",
-    "view_breakdown": "檢視拆解",
-    "hide_breakdown": "收起拆解",
     "expand_project": "放大",
     "expand_project_tooltip": "放大至完整任務檢視",
     "restore_split": "還原雙欄",
-    "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視"
+    "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視",
+    "running_agents_pill_other": "{{count}} 個任務執行中",
+    "running_agents_title": "目前專案執行中",
+    "running_agents_agents_other": "{{count}} 個 AI 代理"
   }
 }

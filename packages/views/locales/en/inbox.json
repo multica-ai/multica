@@ -62,7 +62,11 @@
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
-    "retry": "Retry"
+    "retry": "Retry",
+    "needs_me_title": "Needs me",
+    "working_title": "Working",
+    "needs_me_caught_up": "Nothing waiting on you",
+    "needs_me_caught_up_hint": "Issues return here when agents finish"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",

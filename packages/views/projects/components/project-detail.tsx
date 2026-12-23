@@ -3,7 +3,9 @@
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { Activity, Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, MessageSquare, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
@@ -23,7 +25,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
-import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
@@ -203,15 +204,6 @@ export function ProjectDetailSkeleton({
                     <Skeleton className="h-4 w-24" />
                   </div>
                 ))}
-              </div>
-            </div>
-            <div>
-              <div className="mb-2 flex items-center px-2 py-1">
-                <Skeleton className="h-3.5 w-16" />
-              </div>
-              <div className="space-y-2 pl-2">
-                <Skeleton className="h-6 w-28" />
-                <Skeleton className="h-2 w-full rounded-full" />
               </div>
             </div>
             <div>
@@ -427,24 +419,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     [project, handleUpdateField, offerArchive],
   );
 
-  // A breakdown row opens the Issues tab showing just that slice.
-  const showFilteredIssues = useCallback(
-    (filter: BreakdownFilter) => {
-      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId }));
-      store.getState().clearFilters();
-      if (filter.kind === "assignee") {
-        store.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
-      } else if (filter.kind === "unassigned") {
-        store.setState({ includeNoAssignee: true });
-      } else {
-        store.setState({ labelFilters: [filter.id] });
-      }
-      setMobileSidebarOpen(false);
-      handleTabChange("issues");
-    },
-    [projectId, handleTabChange],
-  );
-
   const handleDelete = useCallback(() => {
     if (!project || deleteProject.isPending) return;
     deleteProject.mutate(project.id, {
@@ -499,8 +473,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       />
       <ProjectInsights
         project={project}
-        readOnly={guest}
-        onFilter={showFilteredIssues}
         onShowActivity={() => {
           setMobileSidebarOpen(false);
           handleTabChange("activity");
@@ -571,14 +543,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           createPin.mutate({ item_type: "project", item_id: projectId });
         }
       }}>
-        {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+        <PinToggleIcon pinned={isPinned} className="size-3.5" />
         {isPinned ? t(($) => $.detail.unpin_tooltip) : t(($) => $.detail.pin_tooltip)}
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={setSubscription.isPending}
         onClick={handleToggleSubscription}
       >
-        {isSubscribed ? <BellOff className="h-3.5 w-3.5" /> : <BellRing className="h-3.5 w-3.5" />}
+        <BellToggleIcon active={isSubscribed} className="size-3.5" />
         {isSubscribed ? t(($) => $.detail.unsubscribe_action) : t(($) => $.detail.subscribe_action)}
       </DropdownMenuItem>
       {showWorkbench && (
@@ -662,13 +634,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <TooltipTrigger
           render={
             <Button
-              variant={sidebarOpen ? "secondary" : "ghost"}
+              variant="ghost"
               size="icon-sm"
-              className={sidebarOpen ? "" : "text-muted-foreground"}
+              className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
               aria-label={t(($) => $.detail.sidebar_tooltip)}
+              aria-expanded={sidebarOpen}
+              data-sidebar-open={sidebarOpen ? "true" : "false"}
               onClick={handleToggleSidebar}
             >
-              <PanelRight />
+              <SidebarToggleIcon side="right" open={sidebarOpen} />
             </Button>
           }
         />

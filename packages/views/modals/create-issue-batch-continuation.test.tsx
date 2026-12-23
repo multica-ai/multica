@@ -396,7 +396,7 @@ vi.mock("@multica/ui/lib/utils", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { custom: vi.fn(), dismiss: vi.fn(), error: vi.fn() },
+  toast: { custom: vi.fn(), dismiss: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock("./issue-picker-modal", () => ({

@@ -24,9 +24,6 @@ const MAX_SUMMARY_AVATARS = 3;
 /** Matches CommentCard's responsive horizontal padding (`COMMENT_CARD_PX`). */
 const FOLD_BAR_PX = "px-3 @[48rem]:px-[var(--comment-card-padding-x,1rem)]";
 
-/** Default bar heights (px) used only before live DOM measurement is available. */
-const DEFAULT_FOLD_BAR_HEIGHT = 55;
-const DEFAULT_COLLAPSE_BAR_HEIGHT = 33;
 const DEFAULT_MAX_CURTAIN_HEIGHT = 840;
 const MIN_CURTAIN_HEIGHT = 320;
 
@@ -41,21 +38,28 @@ function resolveMaxCurtainHeight(scrollParent: HTMLElement | null | undefined): 
   return DEFAULT_MAX_CURTAIN_HEIGHT;
 }
 
+function readLiveOpacity(el: HTMLElement | null, fallback: number): number {
+  if (!el) return fallback;
+  const parsed = Number.parseFloat(getComputedStyle(el).opacity);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 /**
  * Unified, interruptible in-thread handoff disclosure group.
  *
- * Replaces dual-key mount/unmount + WAAPI height animation on empty containers:
- * - Keeps a single stable React subtree across fold/unfold so parent re-renders
- *   never cancel or restart an in-flight transition.
- * - Keeps replies mounted and `inert` while collapsing so content folds smoothly
- *   instead of vanishing into an empty white gap on frame 0.
- * - Matches `HandoffFoldBar` (~55px) and `HandoffCollapseBar` (~33px) heights
- *   by starting/ending the body curtain at `foldBarH - collapseBarH` so total
- *   group height moves strictly monotonically with zero vertical jerk.
- * - Bounds transitioning height to the visible scroll container height (releasing
- *   to `height: auto; overflow: visible` at rest) and lets callers eagerly mount
- *   newly revealed rows on user expand (`forceVisible`) to avoid 320px
- *   placeholder flashes in virtualized threads.
+ * - Keeps a single persistent outer container across fold/unfold so parent
+ *   re-renders never cancel or restart an in-flight transition.
+ * - Crossfades `HandoffFoldBar` and `HandoffCollapseBar + replies` inside the
+ *   same height-animated container during both `"expanding"` and `"collapsing"`,
+ *   so the folded pill dissolves cleanly into/out of place while the container
+ *   resizes — zero post-collapse pop, zero blank gap below the collapse bar,
+ *   and zero height mismatch because the live target layer is measured directly.
+ * - Keeps exiting layers `inert` + `pointer-events-none` while the incoming
+ *   bar remains immediately clickable to reverse mid-flight.
+ * - Bounds transitioning height to the visible scroll container height
+ *   (releasing to `height: auto; overflow: visible` at rest) and lets callers
+ *   eagerly mount newly revealed rows on user expand (`forceVisible`) to avoid
+ *   320px placeholder flashes in virtualized threads.
  * - Lands in a single frame under reduced motion and never animates on initial
  *   mount or Virtuoso scroll remount.
  */
@@ -78,18 +82,20 @@ export function HandoffFoldGroup({
   const [phase, setPhase] = useState<HandoffFoldPhase>(() =>
     expanded ? "expanded" : "folded",
   );
-  const foldBarRef = useRef<HTMLDivElement>(null);
-  const collapseBarRef = useRef<HTMLDivElement>(null);
-  const bodyOuterRef = useRef<HTMLDivElement>(null);
-  const bodyInnerRef = useRef<HTMLDivElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const foldLayerRef = useRef<HTMLDivElement>(null);
+  const expandedLayerRef = useRef<HTMLDivElement>(null);
 
-  const foldBarHeightRef = useRef(DEFAULT_FOLD_BAR_HEIGHT);
   const scrollParentRef = useRef(scrollParent);
   scrollParentRef.current = scrollParent;
   const userToggledRef = useRef(false);
   const prevExpandedRef = useRef(expanded);
-  // Snapshot captured before switching to `"collapsing"` or interrupting mid-flight.
-  const startGeometryRef = useRef<{ height: number; opacity: number } | null>(null);
+  // Snapshot captured before entering `"expanding"` / `"collapsing"` or interrupting mid-flight.
+  const startGeometryRef = useRef<{
+    height: number;
+    foldOpacity: number;
+    expandedOpacity: number;
+  } | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearSettleTimer = useCallback(() => {
@@ -99,13 +105,22 @@ export function HandoffFoldGroup({
     }
   }, []);
 
-  const clearBodyInlineStyle = useCallback(() => {
-    const el = bodyOuterRef.current;
-    if (!el) return;
-    el.style.transition = "";
-    el.style.height = "";
-    el.style.opacity = "";
-    el.style.overflow = "";
+  const clearInlineStyles = useCallback(() => {
+    const group = groupRef.current;
+    if (group) {
+      group.style.transition = "";
+      group.style.height = "";
+    }
+    const fold = foldLayerRef.current;
+    if (fold) {
+      fold.style.transition = "";
+      fold.style.opacity = "";
+    }
+    const expandedEl = expandedLayerRef.current;
+    if (expandedEl) {
+      expandedEl.style.transition = "";
+      expandedEl.style.opacity = "";
+    }
   }, []);
 
   useEffect(() => clearSettleTimer, [clearSettleTimer]);
@@ -120,130 +135,108 @@ export function HandoffFoldGroup({
 
     if (reducedMotion) {
       startGeometryRef.current = null;
-      clearBodyInlineStyle();
+      clearInlineStyles();
       setPhase(expanded ? "expanded" : "folded");
       return;
     }
 
+    const groupEl = groupRef.current;
+    if (!groupEl) {
+      setPhase(expanded ? "expanded" : "folded");
+      return;
+    }
+
+    const liveH = groupEl.getBoundingClientRect().height;
+    const maxCurtain = resolveMaxCurtainHeight(scrollParentRef.current);
+
     if (expanded) {
-      // Expanding from folded OR interrupting an in-flight collapse.
-      const foldH = foldBarRef.current?.getBoundingClientRect().height;
-      if (typeof foldH === "number" && foldH > 0) {
-        foldBarHeightRef.current = foldH;
-      }
-      if (phase === "collapsing" && bodyOuterRef.current) {
-        const liveH = bodyOuterRef.current.getBoundingClientRect().height;
-        const liveOpacity = Number.parseFloat(getComputedStyle(bodyOuterRef.current).opacity);
-        startGeometryRef.current = {
-          height: liveH,
-          opacity: Number.isFinite(liveOpacity) ? liveOpacity : 0.5,
-        };
-      } else {
-        startGeometryRef.current = null;
-      }
+      const midFlight = phase === "collapsing";
+      startGeometryRef.current = {
+        height: liveH,
+        foldOpacity: midFlight ? readLiveOpacity(foldLayerRef.current, 0.5) : 1,
+        expandedOpacity: midFlight ? readLiveOpacity(expandedLayerRef.current, 0.5) : 0,
+      };
       setPhase("expanding");
     } else {
-      // Collapsing from expanded OR interrupting an in-flight expand.
-      const bodyEl = bodyOuterRef.current;
-      if (!bodyEl) {
-        setPhase("folded");
-        return;
-      }
-      const liveH = bodyEl.getBoundingClientRect().height;
-      const liveOpacity = Number.parseFloat(getComputedStyle(bodyEl).opacity);
       if (liveH < 1) {
-        clearBodyInlineStyle();
+        clearInlineStyles();
         setPhase("folded");
         return;
       }
-      const maxCurtain = resolveMaxCurtainHeight(scrollParentRef.current);
+      const midFlight = phase === "expanding";
       startGeometryRef.current = {
         height: Math.min(liveH, maxCurtain),
-        opacity: Number.isFinite(liveOpacity) ? liveOpacity : 1,
+        foldOpacity: midFlight ? readLiveOpacity(foldLayerRef.current, 0.5) : 0,
+        expandedOpacity: midFlight ? readLiveOpacity(expandedLayerRef.current, 0.5) : 1,
       };
       setPhase("collapsing");
     }
-  }, [expanded, reducedMotion, phase, clearSettleTimer, clearBodyInlineStyle]);
+  }, [expanded, reducedMotion, phase, clearSettleTimer, clearInlineStyles]);
 
-  // Step 2: Drive the CSS height + opacity transition once the target phase DOM mounts.
+  // Step 2: Drive the container height + dual-layer crossfade once both layers mount.
   useLayoutEffect(() => {
-    if (phase === "expanded") {
-      clearBodyInlineStyle();
+    if (phase === "expanded" || phase === "folded") {
+      clearInlineStyles();
       return;
     }
-    if (phase !== "expanding" && phase !== "collapsing") return;
-    const outer = bodyOuterRef.current;
-    const inner = bodyInnerRef.current;
-    if (!outer || !inner) {
+
+    const group = groupRef.current;
+    const foldLayer = foldLayerRef.current;
+    const expandedLayer = expandedLayerRef.current;
+    if (!group || !foldLayer || !expandedLayer) {
+      clearInlineStyles();
       setPhase(phase === "expanding" ? "expanded" : "folded");
       return;
     }
 
-    const collapseBarH =
-      collapseBarRef.current?.getBoundingClientRect().height || DEFAULT_COLLAPSE_BAR_HEIGHT;
-    const restOverlapH = Math.max(0, foldBarHeightRef.current - collapseBarH);
+    const isExpanding = phase === "expanding";
     const maxCurtain = resolveMaxCurtainHeight(scrollParentRef.current);
+    const snapshot = startGeometryRef.current;
+    startGeometryRef.current = null;
 
-    if (phase === "expanding") {
-      const fullBodyH = inner.getBoundingClientRect().height || inner.scrollHeight;
-      const targetH = Math.min(fullBodyH, maxCurtain);
-      const startH = startGeometryRef.current?.height ?? Math.min(restOverlapH, targetH);
-      const startOpacity = startGeometryRef.current?.opacity ?? 0;
-      startGeometryRef.current = null;
+    const foldH = foldLayer.getBoundingClientRect().height || foldLayer.scrollHeight;
+    const expandedH = expandedLayer.getBoundingClientRect().height || expandedLayer.scrollHeight;
 
-      if (targetH < 1 || Math.abs(targetH - startH) < 1) {
-        clearBodyInlineStyle();
-        setPhase("expanded");
-        return;
-      }
+    const startH = snapshot?.height && snapshot.height > 0
+      ? snapshot.height
+      : isExpanding
+        ? foldH
+        : Math.min(expandedH, maxCurtain);
+    const targetH = isExpanding ? Math.min(expandedH, maxCurtain) : foldH;
+    const startFoldOpacity = snapshot?.foldOpacity ?? (isExpanding ? 1 : 0);
+    const startExpandedOpacity = snapshot?.expandedOpacity ?? (isExpanding ? 0 : 1);
 
-      outer.style.transition = "none";
-      outer.style.overflow = "hidden";
-      outer.style.height = `${startH}px`;
-      outer.style.opacity = String(startOpacity);
-      // Commit start frame synchronously before paint, then target end height.
-      void outer.offsetHeight;
-      outer.style.transition = "";
-      outer.style.height = `${targetH}px`;
-      outer.style.opacity = "1";
-
-      clearSettleTimer();
-      settleTimerRef.current = setTimeout(() => {
-        settleTimerRef.current = null;
-        setPhase("expanded");
-      }, UI_MOTION_DURATION.standard * 1000 + 80);
-    } else {
-      const startH =
-        startGeometryRef.current?.height ??
-        Math.min(inner.getBoundingClientRect().height || inner.scrollHeight, maxCurtain);
-      const startOpacity = startGeometryRef.current?.opacity ?? 1;
-      const endH = Math.min(restOverlapH, startH);
-      startGeometryRef.current = null;
-
-      if (startH < 1 || Math.abs(startH - endH) < 1) {
-        setPhase("folded");
-        return;
-      }
-
-      outer.style.transition = "none";
-      outer.style.overflow = "hidden";
-      outer.style.height = `${startH}px`;
-      outer.style.opacity = String(startOpacity);
-      void outer.offsetHeight;
-      outer.style.transition = "";
-      outer.style.height = `${endH}px`;
-      outer.style.opacity = "0";
-
-      clearSettleTimer();
-      settleTimerRef.current = setTimeout(() => {
-        settleTimerRef.current = null;
-        // Keep the collapsed inline clip until React unmounts the body on
-        // `phase === "folded"` — clearing inline styles early would flash the
-        // body back to `height: auto` for one frame before unmount.
-        setPhase("folded");
-      }, UI_MOTION_DURATION.fast * 1000 + 80);
+    if (startH < 1 || targetH < 1 || Math.abs(targetH - startH) < 1) {
+      clearInlineStyles();
+      setPhase(isExpanding ? "expanded" : "folded");
+      return;
     }
-  }, [phase, clearSettleTimer, clearBodyInlineStyle]);
+
+    group.style.transition = "none";
+    group.style.height = `${startH}px`;
+    foldLayer.style.transition = "none";
+    foldLayer.style.opacity = String(startFoldOpacity);
+    expandedLayer.style.transition = "none";
+    expandedLayer.style.opacity = String(startExpandedOpacity);
+
+    // Commit start frame synchronously before paint, then animate to target.
+    void group.offsetHeight;
+
+    group.style.transition = "";
+    group.style.height = `${targetH}px`;
+    foldLayer.style.transition = "";
+    foldLayer.style.opacity = isExpanding ? "0" : "1";
+    expandedLayer.style.transition = "";
+    expandedLayer.style.opacity = isExpanding ? "1" : "0";
+
+    clearSettleTimer();
+    const durationMs =
+      (isExpanding ? UI_MOTION_DURATION.standard : UI_MOTION_DURATION.fast) * 1000;
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      setPhase(isExpanding ? "expanded" : "folded");
+    }, durationMs + 80);
+  }, [phase, clearSettleTimer, clearInlineStyles]);
 
   const handleTransitionEnd = useCallback(
     (event: TransitionEvent<HTMLDivElement>) => {
@@ -252,8 +245,6 @@ export function HandoffFoldGroup({
       if (phase === "expanding") {
         setPhase("expanded");
       } else if (phase === "collapsing") {
-        // Do NOT clear inline styles before React unmounts the body; otherwise
-        // the collapsing container flashes back to full auto height for 1 frame.
         setPhase("folded");
       }
     },
@@ -261,56 +252,69 @@ export function HandoffFoldGroup({
   );
 
   const handleExpandClick = useCallback(() => {
-    const measured = foldBarRef.current?.getBoundingClientRect().height;
-    if (typeof measured === "number" && measured > 0) {
-      foldBarHeightRef.current = measured;
-    }
     userToggledRef.current = true;
     onExpand();
   }, [onExpand]);
 
   const handleCollapseBarClick = useCallback(() => {
     userToggledRef.current = true;
-    // Clicking the bar while mid-collapse immediately interrupts and re-expands.
-    if (!expanded) {
-      onExpand();
-    } else {
-      onCollapse();
-    }
-  }, [expanded, onExpand, onCollapse]);
+    onCollapse();
+  }, [onCollapse]);
 
-  if (phase === "folded") {
-    return (
-      <div ref={foldBarRef} data-handoff-fold-group="" data-handoff-phase="folded">
-        <HandoffFoldBar summary={summary} onExpand={handleExpandClick} />
-      </div>
-    );
-  }
-
+  const isExpanding = phase === "expanding";
   const isCollapsing = phase === "collapsing";
-  const isAnimating = phase === "expanding" || isCollapsing;
+  const isAnimating = isExpanding || isCollapsing;
+  const showFoldLayer = phase === "folded" || isAnimating;
+  const showExpandedLayer = phase === "expanded" || isAnimating;
 
   return (
-    <div data-handoff-fold-group="" data-handoff-phase={phase}>
-      <div ref={collapseBarRef}>
-        <HandoffCollapseBar summary={summary} onCollapse={handleCollapseBarClick} />
-      </div>
-      <div
-        ref={bodyOuterRef}
-        data-handoff-fold-body=""
-        inert={isCollapsing || undefined}
-        onTransitionEnd={handleTransitionEnd}
-        className={cn(
-          isAnimating &&
-            "overflow-hidden transition-[height,opacity] ease-ui-out motion-reduce:transition-none",
-          phase === "expanding" && "duration-200",
-          isCollapsing && "duration-150",
-        )}
-      >
-        <div ref={bodyInnerRef}>
-          {children({ forceVisible: userToggledRef.current })}
+    <div
+      ref={groupRef}
+      data-handoff-fold-group=""
+      data-handoff-phase={phase}
+      onTransitionEnd={handleTransitionEnd}
+      className={cn(
+        isAnimating &&
+          "relative overflow-hidden transition-[height] ease-ui-out motion-reduce:transition-none",
+        isExpanding && "duration-200",
+        isCollapsing && "duration-150",
+      )}
+    >
+      {showFoldLayer && (
+        <div
+          key="fold"
+          ref={foldLayerRef}
+          data-handoff-fold-layer=""
+          inert={isExpanding || undefined}
+          className={cn(
+            isExpanding &&
+              "pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-100 ease-ui-out motion-reduce:transition-none",
+            isCollapsing &&
+              "transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+          )}
+        >
+          <HandoffFoldBar summary={summary} onExpand={handleExpandClick} />
         </div>
-      </div>
+      )}
+      {showExpandedLayer && (
+        <div
+          key="expanded"
+          ref={expandedLayerRef}
+          data-handoff-expanded-layer=""
+          inert={isCollapsing || undefined}
+          className={cn(
+            isExpanding &&
+              "transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
+            isCollapsing &&
+              "pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-100 ease-ui-out motion-reduce:transition-none",
+          )}
+        >
+          <HandoffCollapseBar summary={summary} onCollapse={handleCollapseBarClick} />
+          <div data-handoff-fold-body="">
+            {children({ forceVisible: userToggledRef.current })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

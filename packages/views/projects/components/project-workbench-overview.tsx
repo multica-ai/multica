@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import type { createOverviewDraft } from "@multica/core/projects";
 import { PanelDisclosure } from "../../layout/panel-nav";
@@ -18,13 +17,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { useWorkspaceId } from "@multica/core/hooks";
 import {
   PROJECT_PRIORITY_ORDER,
   PROJECT_STATUS_CONFIG,
   PROJECT_STATUS_ORDER,
 } from "@multica/core/projects/config";
-import { projectProgressOptions } from "@multica/core/projects/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type {
   Project,
@@ -35,7 +32,6 @@ import type {
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ContentEditor, type ContentEditorRef } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
-import { ObjectSection } from "../../layout/object-page";
 import { ProjectWorkflowControl } from "../../workflows/project-workflow-row";
 import { useT } from "../../i18n";
 import {
@@ -45,13 +41,7 @@ import {
 } from "./labels";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
-import { getProjectProgress } from "./project-issue-metrics";
 import { ProjectLeadPicker } from "./project-lead-picker";
-import {
-  ProjectBreakdown,
-  ProjectProgressSection,
-  type BreakdownFilter,
-} from "./project-progress-section";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
@@ -69,7 +59,6 @@ interface ProjectWorkbenchOverviewProps {
   onUpdate: (data: UpdateProjectRequest) => void;
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
-  onBreakdownFilter: (filter: BreakdownFilter) => void;
 }
 
 /**
@@ -77,7 +66,7 @@ interface ProjectWorkbenchOverviewProps {
  * - Title + flush-left inline core properties (Status, Project Lead, Due date) + More properties toggle
  * - Collapsible More properties 2-column grid (Priority, Start date, Access, Workflow)
  * - Living Markdown Overview editor with optimistic-concurrency conflict guard
- * - Bottom Resources + Progress sections (both using native ObjectSection for identical heading/chevron rhythm)
+ * - Bottom Resources section
  * - No persistent properties sidebar and no Recent activity block.
  */
 export function ProjectWorkbenchOverview({
@@ -86,11 +75,9 @@ export function ProjectWorkbenchOverview({
   onUpdate,
   onStatusChange,
   onOpenWorkflow,
-  onBreakdownFilter,
 }: ProjectWorkbenchOverviewProps) {
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
-  const wsId = useWorkspaceId();
   const draft = useStore(overview.draft);
   const { getActorName } = useActorName();
   const statusLabels = useProjectStatusLabels();
@@ -98,12 +85,8 @@ export function ProjectWorkbenchOverview({
   const formatRelativeDate = useFormatRelativeDate();
 
   const [morePropertiesOpen, setMorePropertiesOpen] = useState(false);
-  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
   const overviewEditorRef = useRef<ContentEditorRef>(null);
-
-  const { data: progressDetail } = useQuery(projectProgressOptions(wsId, project.id));
-  const progress = progressDetail?.progress ?? getProjectProgress(project);
 
   const isArchived = Boolean(project.archived_at);
 
@@ -402,63 +385,13 @@ export function ProjectWorkbenchOverview({
           </div>
         </div>
 
-        {/* Bottom Section 1: Resources (native ObjectSection) */}
+        {/* Bottom Section: Resources (native ObjectSection) */}
         <div className="border-t border-border/60 pt-5">
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
             defaultOpen={false}
           />
-        </div>
-
-        {/* Bottom Section 2: Progress + View breakdown (native ObjectSection — pixel-identical heading to Resources) */}
-        <div
-          data-testid="project-overview-progress-section"
-          className="border-t border-border/60 pt-5"
-        >
-          <ObjectSection
-            collapsible
-            defaultOpen
-            title={t(($) => $.detail.section_progress)}
-            action={
-              progress.scope > 0 ? (
-                <button
-                  type="button"
-                  data-testid="project-overview-breakdown-toggle"
-                  aria-expanded={breakdownOpen}
-                  onClick={() => setBreakdownOpen((prev) => !prev)}
-                  className="-mr-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground cursor-pointer"
-                >
-                  <span>
-                    {breakdownOpen
-                      ? t(($) => $.workbench.hide_breakdown)
-                      : t(($) => $.workbench.view_breakdown)}
-                  </span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className={cn(
-                      "!size-3 shrink-0 stroke-[2.5] transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-                      breakdownOpen && "rotate-90",
-                    )}
-                  />
-                </button>
-              ) : undefined
-            }
-          >
-            <div>
-              <ProjectProgressSection project={project} readOnly={isArchived} />
-              <PanelDisclosure open={breakdownOpen}>
-                <div className="pt-4">
-                  <div
-                    data-testid="project-overview-breakdown-panel"
-                    className="border-t border-border/50 pt-3"
-                  >
-                    <ProjectBreakdown project={project} onFilter={onBreakdownFilter} />
-                  </div>
-                </div>
-              </PanelDisclosure>
-            </div>
-          </ObjectSection>
         </div>
       </div>
     </div>

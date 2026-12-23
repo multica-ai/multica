@@ -64,6 +64,14 @@ vi.mock("@multica/core/api", () => ({
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: (agent: { runtime_id?: string | null }) => Boolean(agent.runtime_id),
   useAgentPresenceDetail: () => ({ availability: "online" as const }),
+  workspaceWorkingAgentsOptions: (wsId: string, type?: string, _mine?: string, _parent?: string, projectId?: string) => ({
+    queryKey: ["workspaces", wsId, "working-agents", "list", type ?? "all", projectId ? `project:${projectId}` : "workspace"],
+    queryFn: async () => [],
+  }),
+  agentTaskSnapshotOptions: (wsId: string) => ({
+    queryKey: ["workspaces", wsId, "agent-task-snapshot", "list"],
+    queryFn: async () => [],
+  }),
 }));
 vi.mock("@multica/core/agents/slash-skills", () => ({
   isSlashPickableSkill: () => false,

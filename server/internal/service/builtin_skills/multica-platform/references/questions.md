@@ -29,6 +29,11 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   several threads asks under the `--parent` listed for that thread.
 - Finish what doesn't depend on the answer first and summarize it in
   `--content-file`.
+- Everyone you @mention in `--content-file` gets the card in their inbox. When
+  the choice belongs to a particular person, mention them, above all in a run an
+  autopilot started, which has no person waiting for it. Without a mention the
+  card goes to the author of the comment you reply to, then whoever asked for
+  the work, then the issue's member assignee or creator.
 - The question is your reply for that thread. End the turn after it succeeds
   and, in a run that answers several threads, every other thread has its reply
   in the listed order: no second comment in that thread, no status change, no

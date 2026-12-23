@@ -33,6 +33,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { PAGE_GUTTER, PAGE_RAIL } from "../../layout/page-header";
 import { useT, useTimeAgo } from "../../i18n";
 import { FileViewer, type FileMode } from "./file-viewer";
+import { SkillMarkdownLinkProvider } from "../markdown-links";
 
 const SKILL_MD = "SKILL.md";
 
@@ -107,17 +108,19 @@ export function SkillVersionsTab({
 
   const [selectedPath, setSelectedPath] = useState(SKILL_MD);
   const [mode, setMode] = useState<FileMode>("preview");
-  const filePaths = useMemo(
-    () => [SKILL_MD, ...(detail?.files ?? []).map((f) => f.path)],
-    [detail],
-  );
+  const fileMap = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set(SKILL_MD, detail?.content ?? "");
+    for (const file of detail?.files ?? []) {
+      map.set(file.path, file.content);
+    }
+    return map;
+  }, [detail]);
+  const filePaths = useMemo(() => Array.from(fileMap.keys()), [fileMap]);
   useEffect(() => {
     if (!filePaths.includes(selectedPath)) setSelectedPath(SKILL_MD);
   }, [filePaths, selectedPath]);
-  const selectedContent =
-    selectedPath === SKILL_MD
-      ? (detail?.content ?? "")
-      : (detail?.files.find((f) => f.path === selectedPath)?.content ?? "");
+  const selectedContent = fileMap.get(selectedPath) ?? "";
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -294,14 +297,23 @@ export function SkillVersionsTab({
               <Skeleton className="h-4 w-3/4" />
             </div>
           ) : (
-            <FileViewer
-              key={`${selectedVersion}:${selectedPath}`}
-              path={selectedPath}
-              content={selectedContent}
-              mode={mode}
-              readOnly
-              onChange={() => {}}
-            />
+            <SkillMarkdownLinkProvider
+              currentPath={selectedPath}
+              fileMap={fileMap}
+              onOpen={(path) => {
+                setSelectedPath(path);
+                setMode("preview");
+              }}
+            >
+              <FileViewer
+                key={`${selectedVersion}:${selectedPath}`}
+                path={selectedPath}
+                content={selectedContent}
+                mode={mode}
+                readOnly
+                onChange={() => {}}
+              />
+            </SkillMarkdownLinkProvider>
           )}
         </div>
       </section>

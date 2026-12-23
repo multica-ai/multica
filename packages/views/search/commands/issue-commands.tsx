@@ -5,8 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlarmClock,
-  BellOff,
-  BellRing,
   CalendarClock,
   CircleDashed,
   Copy,
@@ -15,8 +13,6 @@ import {
   ListChevronsDownUp,
   ListChevronsUpDown,
   Network,
-  Pin,
-  PinOff,
   RotateCcw,
   SignalHigh,
   Square,
@@ -26,6 +22,7 @@ import {
   UserPlus,
   Zap,
 } from "@multica/ui/icons";
+import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { dispatchReasonCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -51,6 +48,22 @@ import { useLocale, useT } from "../../i18n";
 import { usePalette } from "../palette-context";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "../types";
 import { ContextHeading } from "./context-heading";
+
+function PinnedCommandIcon({ className }: { className?: string }) {
+  return <PinToggleIcon pinned className={className} />;
+}
+
+function UnpinnedCommandIcon({ className }: { className?: string }) {
+  return <PinToggleIcon pinned={false} className={className} />;
+}
+
+function SubscribedCommandIcon({ className }: { className?: string }) {
+  return <BellToggleIcon active className={className} />;
+}
+
+function MutedCommandIcon({ className }: { className?: string }) {
+  return <BellToggleIcon active={false} className={className} />;
+}
 
 const ACTIVE_TASK_STATUSES = new Set<AgentTask["status"]>([
   "queued",
@@ -286,7 +299,7 @@ export function useIssueCommandGroup(
         {
           id: "issue-subscribe",
           label: subscribed ? t(($) => $.issue.unsubscribe) : t(($) => $.issue.subscribe),
-          icon: subscribed ? BellOff : BellRing,
+          icon: subscribed ? SubscribedCommandIcon : MutedCommandIcon,
           keywords: ["subscribe", "watch", "notify", "订阅"],
           run: () => {
             if (!userId) return;
@@ -305,7 +318,7 @@ export function useIssueCommandGroup(
           label: actions.isPinned
             ? tIssues(($) => $.actions.unpin_from_sidebar)
             : tIssues(($) => $.actions.pin_to_sidebar),
-          icon: actions.isPinned ? PinOff : Pin,
+          icon: actions.isPinned ? PinnedCommandIcon : UnpinnedCommandIcon,
           keywords: ["pin", "sidebar", "固定"],
           run: actions.togglePin,
         },
