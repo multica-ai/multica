@@ -477,7 +477,7 @@ function RoutineScheduleEditor({
         disabled={updateTrigger.isPending}
         onValidityChange={setValid}
       />
-      <div className="mt-2.5 flex items-center justify-end gap-1.5">
+      <div className="mt-2 flex items-center justify-end gap-1.5">
         <Button
           type="button"
           size="xs"

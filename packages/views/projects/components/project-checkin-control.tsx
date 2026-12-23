@@ -234,7 +234,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
         </>
       )}
       {wsPaths && (
-        <div className="mt-3.5 flex items-center justify-end border-t border-surface-border/70 pt-2.5">
+        <div className="mt-3 flex items-center justify-end border-t border-surface-border/70 pt-3">
           <AppLink
             href={wsPaths.autopilots()}
             className="inline-flex items-center gap-1 whitespace-nowrap text-micro text-muted-foreground transition-colors hover:text-foreground"
