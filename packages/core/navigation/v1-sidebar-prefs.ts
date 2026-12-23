@@ -18,6 +18,7 @@ import {
   computeResetSidebarLayout,
   computeSectionCollapsed,
   computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
   computeSetSectionVisible,
@@ -124,6 +125,8 @@ export function useV1SidebarActions(
         commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
       setInboxWorkingCollapsed: (collapsed: boolean) =>
         commit((prev) => computeSetInboxWorkingCollapsed(prev, collapsed)),
+      setInboxWorkingOthersCollapsed: (collapsed: boolean) =>
+        commit((prev) => computeSetInboxWorkingOthersCollapsed(prev, collapsed)),
       setInboxWorkingCompact: (compact: boolean) =>
         commit((prev) => computeSetInboxWorkingCompact(prev, compact)),
       setInboxWorkingScope: (scope: V1InboxWorkingScope) =>

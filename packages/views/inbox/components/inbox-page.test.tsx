@@ -25,6 +25,7 @@ const listData: {
   lookup?: InboxItem[];
   tasks: AgentTask[];
   subscribed: string[];
+  v1Prefs?: Record<string, unknown>;
   tasksLoading?: boolean;
   subscribedLoading?: boolean;
 } = {
@@ -51,7 +52,12 @@ vi.mock("@tanstack/react-query", () => ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
       : options.queryKey.includes("issue-view-prefs")
-        ? { scope_type: "v1_sidebar", scope_id: null, prefs: {}, updated_at: "" }
+        ? {
+            scope_type: "v1_sidebar",
+            scope_id: null,
+            prefs: listData.v1Prefs ?? {},
+            updated_at: listData.v1Prefs ? "2026-12-23T00:00:00Z" : "",
+          }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
       : options.queryKey.includes("working-agents") ? []
@@ -1826,6 +1832,51 @@ describe("InboxPage", () => {
     expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-sub-only"));
 
     listData.subscribed = [];
+    listData.tasks = [];
+  });
+
+  it("skips folded Workspace others entries on J/K keyboard stepping in V1 Inbox", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-mine");
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingOthersCollapsed: true,
+    };
+    listData.active = [
+      item({ id: "inbox-mine", issue_id: "issue-mine", title: "My running task", read: true }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-mine",
+        issue_id: "issue-mine",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T10:00:00Z",
+        issue_title: "My running task",
+      } as AgentTask,
+      {
+        id: "task-other",
+        issue_id: "issue-other",
+        agent_id: "agent-2",
+        status: "running",
+        started_at: "2026-12-23T10:05:00Z",
+        issue_title: "Teammate running task",
+      } as AgentTask,
+    ];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-other"));
+
+    listData.v1Prefs = undefined;
     listData.tasks = [];
   });
 });

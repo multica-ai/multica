@@ -207,4 +207,38 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     expect(hookB.result.current.inboxWorkingCompact).toBe(true);
     expect(hookB.result.current.inboxWorkingScope).toBe("mine");
   });
+
+  it("persists inboxWorkingOthersCollapsed across refresh and isolates across users", async () => {
+    const qcA1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA1 = renderHook(
+      () => ({
+        prefs: useV1SidebarPrefs("ws-1"),
+        actions: useV1SidebarActions("ws-1"),
+      }),
+      { wrapper: makeWrapper(qcA1) },
+    );
+    await waitFor(() => expect(hookA1.result.current.prefs.loaded).toBe(true));
+    expect(hookA1.result.current.prefs.inboxWorkingOthersCollapsed).toBe(false);
+
+    await act(async () => {
+      hookA1.result.current.actions.setInboxWorkingOthersCollapsed(true);
+    });
+    await waitFor(() => expect(mockState.puts).toHaveLength(1));
+    expect(mockState.puts[0]?.prefs.inboxWorkingOthersCollapsed).toBe(true);
+
+    hookA1.unmount();
+    qcA1.clear();
+    const qcA2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA2 = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcA2) });
+    await waitFor(() => expect(hookA2.result.current.loaded).toBe(true));
+    expect(hookA2.result.current.inboxWorkingOthersCollapsed).toBe(true);
+    hookA2.unmount();
+    qcA2.clear();
+
+    mockState.userId = "user-b";
+    const qcB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookB = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcB) });
+    await waitFor(() => expect(hookB.result.current.loaded).toBe(true));
+    expect(hookB.result.current.inboxWorkingOthersCollapsed).toBe(false);
+  });
 });

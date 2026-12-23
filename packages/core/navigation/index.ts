@@ -14,6 +14,7 @@ export {
   computeResetSidebarLayout,
   computeSectionCollapsed,
   computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
   computeSetSectionVisible,

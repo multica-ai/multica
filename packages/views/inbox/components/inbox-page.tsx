@@ -965,9 +965,14 @@ export function InboxPage() {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
     if (v1LiveSplit) {
+      const visibleWorkingEntries = v1Prefs.inboxWorkingOthersCollapsed
+        ? v1WorkingEntries.filter(
+            (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
+          )
+        : v1WorkingEntries;
       return [
         ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
-        ...v1WorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
+        ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
       ];
     }
     const source = isArchivedView ? (usesPageList ? visibleItems : archivedItems) : listedItems;
@@ -977,6 +982,7 @@ export function InboxPage() {
     snoozed.rows,
     v1LiveSplit,
     v1WorkingEntries,
+    v1Prefs.inboxWorkingOthersCollapsed,
     isArchivedView,
     usesPageList,
     visibleItems,
