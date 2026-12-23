@@ -305,11 +305,31 @@ export function chatWakeupsOptions(sessionId: string) {
 
 /**
  * How many trailing assistant turns' task timelines to warm after prefetching
- * a session's newest message page. Keeps the visible tail from expanding
- * asynchronously when `AssistantMessage` upgrades from plain text to its
- * collapsible `TimelineView`, while capping cache entries for MUL-6396.
+ * a session's newest message page: as many as a desktop viewport usually shows,
+ * so none of them grows asynchronously when `AssistantMessage` upgrades from
+ * plain text to its collapsible `TimelineView`, while capping cache entries for
+ * MUL-6396.
  */
-const PREFETCH_TAIL_TASK_LIMIT = 2;
+const PREFETCH_TAIL_TASK_LIMIT = 4;
+
+/**
+ * The task timelines a cached chat needs to render its visible tail: the
+ * running turn's, then the newest settled replies'.
+ */
+export function chatTailTaskIds(qc: QueryClient, sessionId: string): string[] {
+  const pendingTaskId = qc.getQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId))?.task_id;
+  const newestMessages =
+    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
+      ?.pages?.[0]?.messages ?? [];
+  const settled = new Set<string>();
+  for (let i = newestMessages.length - 1; i >= 0 && settled.size < PREFETCH_TAIL_TASK_LIMIT; i--) {
+    const m = newestMessages[i];
+    if (m?.role === "assistant" && isTaskMessageTaskId(m.task_id)) settled.add(m.task_id);
+  }
+  return isTaskMessageTaskId(pendingTaskId)
+    ? [...new Set([pendingTaskId, ...settled])]
+    : [...settled];
+}
 
 /**
  * Warms a chat session's conversation queries in parallel so archiving and
@@ -329,22 +349,9 @@ export async function prefetchChatSession(
     qc.prefetchQuery(chatWakeupsOptions(sessionId)),
   ]);
 
-  const newestMessages =
-    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
-      ?.pages?.[0]?.messages ?? [];
-  const tailTaskIds: string[] = [];
-  const seen = new Set<string>();
-  for (let i = newestMessages.length - 1; i >= 0 && tailTaskIds.length < PREFETCH_TAIL_TASK_LIMIT; i--) {
-    const m = newestMessages[i];
-    if (!m || m.role !== "assistant" || !isTaskMessageTaskId(m.task_id) || seen.has(m.task_id)) {
-      continue;
-    }
-    seen.add(m.task_id);
-    tailTaskIds.push(m.task_id);
-  }
-  if (tailTaskIds.length > 0) {
-    await Promise.all(tailTaskIds.map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))));
-  }
+  await Promise.all(
+    chatTailTaskIds(qc, sessionId).map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))),
+  );
 }
 
 export function myChatWakeupsOptions(wsId: string) {

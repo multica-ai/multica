@@ -6,7 +6,9 @@ import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 import type { ChatSession } from "@multica/core/types";
 import {
+  CHAT_WARM_LIMIT,
   pickAdjacentChatSessions,
+  pickWarmChatSessions,
   useChatSessionPrefetch,
 } from "./use-chat-session-prefetch";
 
@@ -14,6 +16,15 @@ const featureState = vi.hoisted(() => ({ appRequests: false }));
 vi.mock("@multica/core/config", () => ({
   useFeatureEnabled: () => featureState.appRequests,
 }));
+
+const wsState = vi.hoisted(() => ({ listeners: new Set<() => void>() }));
+const ws = vi.hoisted(() => ({
+  onReconnect: (listener: () => void) => {
+    wsState.listeners.add(listener);
+    return () => wsState.listeners.delete(listener);
+  },
+}));
+vi.mock("@multica/core/realtime", () => ({ useOptionalWS: () => ws }));
 
 vi.mock("@multica/core/api", () => ({
   api: {
@@ -114,6 +125,40 @@ describe("pickAdjacentChatSessions", () => {
   });
 });
 
+describe("pickWarmChatSessions", () => {
+  // Fourteen chats, newest first: c0 … c13.
+  const many = Array.from({ length: 14 }, (_, i) =>
+    makeSession({ id: `c${i}`, updated_at: new Date(Date.UTC(2026, 6, 8) - i * 60_000).toISOString() }),
+  );
+
+  it("takes the open chat's neighbors first, then the rest of the top ten, without repeats", () => {
+    expect(pickWarmChatSessions(many, "c2")).toEqual([
+      "c3", "c1", "c4", "c0", "c5", "c6", "c7", "c8", "c9",
+    ]);
+  });
+
+  it("adds the neighbors of a chat below the top ten", () => {
+    const picked = pickWarmChatSessions(many, "c12");
+    expect(picked.slice(0, 2)).toEqual(["c13", "c11"]);
+    expect(picked.slice(2)).toEqual(many.slice(0, CHAT_WARM_LIMIT).map((s) => s.id));
+  });
+
+  it("follows the list: pinned first, archived never", () => {
+    const list = [
+      ...many.slice(0, 12),
+      makeSession({ id: "pin", pinned: true, updated_at: "2026-01-01T00:00:00Z" }),
+      makeSession({ id: "gone", status: "archived", updated_at: "2026-12-01T00:00:00Z" }),
+    ];
+    expect(pickWarmChatSessions(list, null)).toEqual([
+      "pin", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8",
+    ]);
+  });
+
+  it("keeps to the neighbors on a data-saver connection", () => {
+    expect(pickWarmChatSessions(many, "c2", true)).toEqual(["c3", "c1", "c4"]);
+  });
+});
+
 function setup(
   list: ChatSession[],
   activeSessionId: string | null,
@@ -149,7 +194,7 @@ describe("useChatSessionPrefetch", () => {
     featureState.appRequests = false;
   });
 
-  it("warms next, prev, and next+1 sessions sequentially on idle", async () => {
+  it("warms next, prev, and next+1 first, then the rest of the top of the list", async () => {
     const { qc } = setup(sessions, "s2");
     expect(api.listChatMessagesPage).not.toHaveBeenCalled();
 
@@ -161,16 +206,19 @@ describe("useChatSessionPrefetch", () => {
       "s3",
       "s1",
       "s4",
+      "s5",
     ]);
     expect(vi.mocked(api.getPendingChatTask).mock.calls.map(([id]) => id)).toEqual([
       "s3",
       "s1",
       "s4",
+      "s5",
     ]);
     expect(vi.mocked(api.listChatSessionWakeups).mock.calls.map(([id]) => id)).toEqual([
       "s3",
       "s1",
       "s4",
+      "s5",
     ]);
     expect(api.listAppRequests).not.toHaveBeenCalled();
     expect(qc.getQueryData(chatKeys.messagesPage("s3"))).toBeDefined();
@@ -197,6 +245,40 @@ describe("useChatSessionPrefetch", () => {
     expect(api.listChatMessagesPage).not.toHaveBeenCalled();
   });
 
+  it("leaves what is unread alone", async () => {
+    const unread = sessions.map((s) => ({ ...s, has_unread: true, unread_count: 2 }));
+    const { qc, hook } = setup(unread, "s1");
+    qc.setQueryData(chatKeys.sessions("ws-1"), unread);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    hook.rerender({ items: [...unread].reverse(), activeId: "s1", active: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(api.listChatMessagesPage).toHaveBeenCalledTimes(4);
+    expect(qc.getQueryData(chatKeys.sessions("ws-1"))).toBe(unread);
+  });
+
+  it("refreshes the warm chats after the socket reconnects", async () => {
+    const { qc } = setup(sessions.slice(0, 3), "s1");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(api.listChatMessagesPage).toHaveBeenCalledTimes(2);
+
+    // Marked stale without an event the warmer can see.
+    for (const id of ["s2", "s3"]) {
+      qc.getQueryCache().find({ queryKey: chatKeys.messagesPage(id) })!.state.isInvalidated = true;
+    }
+    await act(async () => {
+      for (const reconnected of wsState.listeners) reconnected();
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(api.listChatMessagesPage).toHaveBeenCalledTimes(4);
+  });
+
   it("does not restart when realtime replaces identical session lists", async () => {
     const { hook } = setup(sessions.slice(0, 2), "s1");
     hook.rerender({
@@ -217,22 +299,20 @@ describe("useChatSessionPrefetch", () => {
   });
 
   it("warms a pointed-at session on demand and skips already-warm caches", async () => {
-    const { hook } = setup(sessions, "s1");
+    const archived = makeSession({ id: "a1", status: "archived" });
+    const { hook } = setup([...sessions, archived], "s1");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(500);
     });
-    // s2 and s3 were warmed on idle. Hovering s5 fetches it; hovering s2 is a cache hit.
+    // Everything listed is warm. Hovering an archived row fetches it; s2 is a cache hit.
+    vi.mocked(api.listChatMessagesPage).mockClear();
     await act(async () => {
-      await hook.result.current("s5");
+      await hook.result.current("a1");
     });
     await act(async () => {
       await hook.result.current("s2");
     });
 
-    expect(vi.mocked(api.listChatMessagesPage).mock.calls.map(([id]) => id)).toEqual([
-      "s2",
-      "s3",
-      "s5",
-    ]);
+    expect(vi.mocked(api.listChatMessagesPage).mock.calls.map(([id]) => id)).toEqual(["a1"]);
   });
 });

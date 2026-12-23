@@ -242,10 +242,12 @@ describe("prefetchChatSession", () => {
     ...over,
   });
 
-  it("warms messages, pending task, wakeups, and up to two tail assistant timelines", async () => {
+  it("warms messages, pending task, wakeups, and the tail's assistant timelines", async () => {
     const t1 = "11111111-1111-4111-8111-111111111111";
     const t2 = "22222222-2222-4222-8222-222222222222";
     const t3 = "33333333-3333-4333-8333-333333333333";
+    const t4 = "44444444-4444-4444-8444-444444444444";
+    const t5 = "55555555-5555-4555-8555-555555555555";
 
     const listMessages = vi.fn(async () => ({
       messages: [
@@ -254,6 +256,8 @@ describe("prefetchChatSession", () => {
         makeMessage({ id: "m3", role: "assistant", task_id: t2 }),
         makeMessage({ id: "m4", role: "assistant", task_id: "optimistic-1" }),
         makeMessage({ id: "m5", role: "assistant", task_id: t3 }),
+        makeMessage({ id: "m6", role: "assistant", task_id: t4 }),
+        makeMessage({ id: "m7", role: "assistant", task_id: t5 }),
       ],
       limit: 50,
       has_more: false,
@@ -275,8 +279,8 @@ describe("prefetchChatSession", () => {
     expect(listMessages).toHaveBeenCalledTimes(1);
     expect(getPending).toHaveBeenCalledWith("s-1");
     expect(listWakeups).toHaveBeenCalledWith("s-1");
-    // Only the newest two valid UUID assistant task timelines are warmed.
-    expect(listTaskMessages.mock.calls.map(([id]) => id)).toEqual([t3, t2]);
+    // Only the newest four valid UUID assistant task timelines are warmed.
+    expect(listTaskMessages.mock.calls.map(([id]) => id)).toEqual([t5, t4, t3, t2]);
     expect(qc.getQueryData(chatKeys.pendingTask("s-1"))).toEqual({});
     expect(qc.getQueryData(chatKeys.wakeups("s-1"))).toEqual([]);
 
@@ -285,7 +289,7 @@ describe("prefetchChatSession", () => {
     expect(listMessages).toHaveBeenCalledTimes(1);
     expect(getPending).toHaveBeenCalledTimes(1);
     expect(listWakeups).toHaveBeenCalledTimes(1);
-    expect(listTaskMessages).toHaveBeenCalledTimes(2);
+    expect(listTaskMessages).toHaveBeenCalledTimes(4);
   });
 
   it("is a no-op for an empty session id", async () => {

@@ -1,15 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { prefetchChatSession, sortChatSessions } from "@multica/core/chat/queries";
+import { ChatSessionWarmer } from "@multica/core/chat/warm-sessions";
 import { chatAppRequestsOptions } from "@multica/core/connected-apps";
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import { useOptionalWS } from "@multica/core/realtime";
 import type { ChatSession } from "@multica/core/types";
 
 /** Sessions warmed when idle and nothing is selected yet. */
 export const CHAT_IDLE_PREFETCH_LIMIT = 2;
+
+/** Chats kept warm from the top of the list. */
+export const CHAT_WARM_LIMIT = 10;
 
 /**
  * Pick the adjacent sessions to warm around `activeSessionId` in priority order:
@@ -62,11 +67,35 @@ export function pickAdjacentChatSessions(
 }
 
 /**
- * Warms neighbouring chat sessions in the background while the Chat page is
- * active so archiving and auto-advancing (or clicking an adjacent thread) hits
- * a warm cache without flashing the skeleton or asynchronously popping in
- * bottom strips. Returns an on-demand `prefetchSession` callback for row hover
- * and focus.
+ * The chats to keep warm, most likely next first: the neighbors of the open
+ * chat, then the top of the list. Data-saver connections get the neighbors only.
+ */
+export function pickWarmChatSessions(
+  sessions: readonly ChatSession[],
+  activeSessionId: string | null,
+  saveData = false,
+): string[] {
+  const picked = new Set(pickAdjacentChatSessions(sessions, activeSessionId).map((s) => s.id));
+  if (!saveData) {
+    const history = sortChatSessions(sessions.filter((s) => s.status !== "archived"));
+    for (const session of history.slice(0, CHAT_WARM_LIMIT)) {
+      if (session.id && session.id !== activeSessionId) picked.add(session.id);
+    }
+  }
+  return [...picked];
+}
+
+function prefersReducedData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+}
+
+/**
+ * Keeps the chats a reader is most likely to open next loaded and live while a
+ * chat surface is active, so switching to one hits a warm cache without
+ * flashing the skeleton or asynchronously popping in bottom strips. Returns an
+ * on-demand `prefetchSession` callback for row hover and focus, which covers
+ * the chats outside that set.
  */
 export function useChatSessionPrefetch({
   wsId,
@@ -81,6 +110,7 @@ export function useChatSessionPrefetch({
 }) {
   const qc = useQueryClient();
   const appRequestsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
+  const onReconnect = useOptionalWS()?.onReconnect;
 
   const prefetchSession = useCallback(
     (sessionId: string) => {
@@ -99,39 +129,39 @@ export function useChatSessionPrefetch({
     [qc, wsId, appRequestsEnabled],
   );
 
-  const idleTargets = useMemo(
-    () => (isActive ? pickAdjacentChatSessions(sessions, activeSessionId) : []),
+  // Session requests follow the current workspace, so a warmer never outlives it.
+  const [warmer, setWarmer] = useState<ChatSessionWarmer | null>(null);
+  useEffect(() => {
+    if (!isActive || !wsId) return;
+    const next = new ChatSessionWarmer(qc, {
+      extraQueries: appRequestsEnabled
+        ? (sessionId) => [chatAppRequestsOptions(wsId, sessionId)]
+        : undefined,
+    });
+    setWarmer(next);
+    return () => {
+      next.destroy();
+      setWarmer(null);
+    };
+  }, [qc, wsId, isActive, appRequestsEnabled]);
+
+  // Keyed by the picked IDs, not the session objects that realtime patches
+  // replace on every chat event.
+  const warmKey = useMemo(
+    () =>
+      isActive
+        ? pickWarmChatSessions(sessions, activeSessionId, prefersReducedData()).join(",")
+        : "",
     [isActive, sessions, activeSessionId],
   );
-  // Effect identity follows the target session IDs, not the session object
-  // references that realtime patches replace on every chat event.
-  const idleKey = idleTargets.map((s) => s.id).join(",");
+  useEffect(() => {
+    warmer?.setSessions(warmKey ? warmKey.split(",") : [], activeSessionId);
+  }, [warmer, warmKey, activeSessionId]);
 
   useEffect(() => {
-    if (!isActive || !wsId || !idleKey) return;
-    let cancelled = false;
-    const run = async () => {
-      // Sequential: each session fans out across messages, pending task, and wakeups.
-      for (const session of idleTargets) {
-        if (cancelled) return;
-        await prefetchSession(session.id);
-      }
-    };
-    const timeout = activeSessionId ? 150 : 400;
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(() => void run(), { timeout });
-      return () => {
-        cancelled = true;
-        window.cancelIdleCallback(id);
-      };
-    }
-    const timer = window.setTimeout(() => void run(), activeSessionId ? 100 : 300);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by target session IDs
-  }, [idleKey, wsId, isActive, appRequestsEnabled]);
+    if (!warmer || !onReconnect) return;
+    return onReconnect(() => warmer.refreshStale());
+  }, [warmer, onReconnect]);
 
   return prefetchSession;
 }
