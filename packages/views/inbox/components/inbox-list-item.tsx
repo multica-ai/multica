@@ -196,46 +196,48 @@ export function InboxListItem({
             <InboxRowMenu item={item} view={view} />
           </div>
         </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+        {/* One flat row, so only the two texts give up width when the list is
+            narrow. The detail text starts from half the row: a waiting label
+            next to it can neither squeeze it to nothing nor push the time out
+            (MUL-12021). */}
+        <div className="mt-0.5 flex items-center gap-1.5">
+          <p className={`min-w-0 flex-1 basis-1/2 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
             <InboxDetailLabel item={item} />
           </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {/* Badge only, no hover card (MUL-5189). "An agent is on this"
-                is worth showing while triaging; the card behind it adds only
-                elapsed time, which does not change whether you open the row.
-                The row already carries the ActorAvatar hover card on the
-                left, so a second popup here was mostly noise. */}
-            {item.issue_id && (
-              <IssueAgentActivityIndicator
-                issueId={item.issue_id}
-                hoverCard={false}
-                dedupeActorId={actorType === "agent" ? item.actor_id : undefined}
+          {/* Badge only, no hover card (MUL-5189). "An agent is on this"
+              is worth showing while triaging; the card behind it adds only
+              elapsed time, which does not change whether you open the row.
+              The row already carries the ActorAvatar hover card on the
+              left, so a second popup here was mostly noise. */}
+          {item.issue_id && (
+            <IssueAgentActivityIndicator
+              issueId={item.issue_id}
+              hoverCard={false}
+              dedupeActorId={actorType === "agent" ? item.actor_id : undefined}
+            />
+          )}
+          {/* On the detail line rather than the title's, so the title keeps
+              the whole first line to itself. */}
+          {item.issue_status && (
+            // Icon-only, like every other issue row — but a colour is not a
+            // name, and this row has no space for the CustomStatusChip the
+            // board card and list row carry. `title` is that name.
+            <span
+              title={statusLabelOf(item.issue_status)}
+              className="flex shrink-0 items-center"
+            >
+              <StatusIcon
+                status={item.issue_status}
+                category={statusCategoryOf(item.issue_status)}
+                color={statusColor}
+                icon={item.issue_status ? statusIconOf(item.issue_status) : null}
+                className="h-3.5 w-3.5 shrink-0"
               />
-            )}
-            {/* On the detail line rather than the title's, so the title keeps
-                the whole first line to itself. */}
-            {item.issue_status && (
-              // Icon-only, like every other issue row — but a colour is not a
-              // name, and this row has no space for the CustomStatusChip the
-              // board card and list row carry. `title` is that name.
-              <span
-                title={statusLabelOf(item.issue_status)}
-                className="flex shrink-0 items-center"
-              >
-                <StatusIcon
-                  status={item.issue_status}
-                  category={statusCategoryOf(item.issue_status)}
-                  color={statusColor}
-                  icon={item.issue_status ? statusIconOf(item.issue_status) : null}
-                  className="h-3.5 w-3.5 shrink-0"
-                />
-              </span>
-            )}
-            <span className={`text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
-              {timeAgo(item.created_at)}
             </span>
-          </div>
+          )}
+          <span className={`shrink-0 whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+            {timeAgo(item.created_at)}
+          </span>
         </div>
       </div>
     </div>

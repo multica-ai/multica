@@ -220,26 +220,33 @@ export const IssueAgentActivityIndicator = memo(
     ) : (
       <>
         {!wakeups[0] ? (
-          <TriangleAlert className="size-3 text-destructive" aria-hidden="true" />
+          <TriangleAlert className="size-3 shrink-0 text-destructive" aria-hidden="true" />
         ) : wakeups[0].kind === "event" ? (
-          <Bell className="size-3 text-muted-foreground" aria-hidden="true" />
+          <Bell className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         ) : (
-          <Clock3 className="size-3 text-muted-foreground" aria-hidden="true" />
+          <Clock3 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         )}
-        <span className={cn("max-w-36 truncate text-micro", wakeups[0] ? "text-muted-foreground" : "text-destructive")}>
+        <span
+          title={hoverCard ? undefined : waitingLabel}
+          className={cn("max-w-36 truncate text-micro", wakeups[0] ? "text-muted-foreground" : "text-destructive")}
+        >
           {waitingLabel}
         </span>
         {wakeupCount > 1 && (
-          <span className="text-micro tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
             +{wakeupCount - 1}
           </span>
         )}
       </>
     );
 
+    // "Working" / "Queued" are short and keep their width. A waiting label is a
+    // sentence, so it truncates before it pushes its neighbours out of the row.
+    const shrinkClass = hasTasks ? "shrink-0" : "min-w-0";
+
     if (!hoverCard) {
       return (
-        <span className={cn("inline-flex shrink-0 items-center gap-1", className)}>{badge}</span>
+        <span className={cn("inline-flex items-center gap-1", shrinkClass, className)}>{badge}</span>
       );
     }
 
@@ -255,7 +262,8 @@ export const IssueAgentActivityIndicator = memo(
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                "inline-flex items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                shrinkClass,
                 className,
               )}
             />

@@ -255,3 +255,28 @@ it("shows deferred wakeup retries as queued", () => {
   render(<IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />);
   expect(screen.getByText("Queued")).toBeInTheDocument();
 });
+it("lets a waiting label truncate so it cannot push its neighbours out (MUL-12021)", () => {
+  mockState.snapshot = [];
+  mockState.summaries = [eventSummary];
+  const { container } = render(
+    <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
+  );
+  const badge = container.firstElementChild;
+  expect(badge).toHaveClass("min-w-0");
+  expect(badge).not.toHaveClass("shrink-0");
+  expect(badge?.querySelector("svg")).toHaveClass("shrink-0");
+  expect(screen.getByText("+1")).toHaveClass("shrink-0");
+  // Truncated text stays readable where there is no hover card to spell it out.
+  expect(screen.getByText("Waiting for a run to end")).toHaveAttribute(
+    "title",
+    "Waiting for a run to end",
+  );
+});
+it("keeps the width of the short Working label", () => {
+  mockState.snapshot = [makeTask()];
+  mockState.summaries = [];
+  const { container } = render(
+    <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
+  );
+  expect(container.firstElementChild).toHaveClass("shrink-0");
+});
