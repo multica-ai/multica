@@ -51,6 +51,165 @@ DO UPDATE SET
     work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
     updated_at = now();
 
+-- name: ClearAllChatSessionAgentStateSessions :exec
+UPDATE chat_session_agent_state
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE chat_session_id = sqlc.arg('chat_session_id');
+
+-- name: UpdateChatSessionRollingSummary :exec
+-- Monotonic CAS update so a slower background summary pass can never overwrite
+-- a newer cursor or clobber a manual compact pass. Intentionally leaves
+-- updated_at untouched so background refreshes do not reorder session lists.
+UPDATE chat_session
+SET rolling_summary = sqlc.arg('rolling_summary'),
+    rolling_summary_cursor_at = sqlc.arg('cursor_at'),
+    rolling_summary_cursor_id = sqlc.arg('cursor_id'),
+    rolling_summary_updated_at = now()
+WHERE id = sqlc.arg('id')
+  AND (
+    rolling_summary_cursor_at IS NULL
+    OR (rolling_summary_cursor_at, rolling_summary_cursor_id) < (sqlc.arg('cursor_at'), sqlc.arg('cursor_id'))
+  );
+
+-- name: ForceRotateChatSession :one
+-- Atomically clears the active provider session pointer and advances
+-- session_rollover_at after the caller has locked chat_session
+-- (LockChatSessionForEnqueue) and verified no active tasks exist in a
+-- subsequent statement so READ COMMITTED sees concurrent enqueues.
+-- Clamps session_rollover_at to at least the newest existing message timestamp
+-- so sub-millisecond clock skew never makes an already-rotated message look
+-- newer than the rollover cutoff.
+UPDATE chat_session cs
+SET session_id = NULL,
+    runtime_id = NULL,
+    session_rollover_at = GREATEST(
+      now(),
+      COALESCE(
+        (SELECT MAX(m.created_at) FROM chat_message m WHERE m.chat_session_id = cs.id),
+        '-infinity'::timestamptz
+      )
+    ),
+    updated_at = now()
+WHERE cs.id = sqlc.arg('id')
+RETURNING cs.*;
+
+-- name: StampChatSessionRolloverAt :exec
+-- Advances session_rollover_at after a terminal context_overflow failure so
+-- GetLastChatTaskSession cannot jump backward onto an older pre-overflow
+-- session.
+UPDATE chat_session
+SET session_rollover_at = GREATEST(COALESCE(session_rollover_at, '-infinity'::timestamptz), now())
+WHERE id = sqlc.arg('id')
+  AND agent_id = sqlc.arg('agent_id');
+
+-- name: ListSettledChatMessagesAfterCursor :many
+-- Returns settled visible conversation messages strictly after the rolling
+-- summary cursor (or from the start when cursor_at is NULL), oldest-first,
+-- excluding synthetic context-compaction divider notices.
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+  AND m.message_kind IN ('message', 'project_notice')
+  AND NOT (m.message_kind = 'project_notice' AND m.content = 'Earlier context organized')
+  AND (
+    sqlc.narg('cursor_at')::timestamptz IS NULL
+    OR (m.created_at, m.id) > (sqlc.narg('cursor_at')::timestamptz, sqlc.narg('cursor_id')::uuid)
+  )
+  AND (
+    m.role <> 'user'
+    OR EXISTS (
+      SELECT 1
+      FROM chat_task_supplement s
+      WHERE s.message_id = m.id
+        AND s.status = 'delivered'
+    )
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue pending_t
+        WHERE pending_t.chat_session_id = m.chat_session_id
+          AND (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
+          AND pending_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+    )
+  )
+ORDER BY m.created_at ASC, m.id ASC
+LIMIT sqlc.arg('row_limit');
+
+-- name: GetChatSessionSegmentStats :one
+-- Counts settled visible messages and total character volume accumulated since
+-- the last rollover cutoff, providing a provider-agnostic fallback signal when
+-- a runtime does not report token usage.
+SELECT
+  COUNT(*)::bigint AS message_count,
+  COALESCE(SUM(char_length(m.content)), 0)::bigint AS total_chars
+FROM chat_message m
+JOIN chat_session cs ON cs.id = m.chat_session_id
+WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+  AND m.message_kind = 'message'
+  AND (cs.session_rollover_at IS NULL OR m.created_at > cs.session_rollover_at)
+  AND (
+    m.role <> 'user'
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+    )
+  );
+
+-- name: GetTaskContextTokenUsage :one
+-- Aggregates reported input/cache tokens for a single completed task so the
+-- idle rollover check can detect high context pressure on token-reporting
+-- providers.
+SELECT
+  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
+  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
+FROM task_usage
+WHERE task_id = sqlc.arg('task_id');
+
+-- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
+-- Finds visible assistant updates posted by isolated scheduled Project
+-- check-ins AFTER the last completed non-isolated task on this session. When
+-- the main Lead resumes its warm provider session, these concise updates are
+-- prepended so the warm session never misses an actionable check-in brief.
+WITH last_main AS (
+  SELECT MAX(q.completed_at) AS at
+  FROM agent_task_queue q
+  WHERE q.chat_session_id = sqlc.arg('chat_session_id')
+    AND q.agent_id = sqlc.arg('agent_id')
+    AND q.status = 'completed'
+    AND NOT COALESCE((q.context->>'isolated_session')::boolean, FALSE)
+), recent_briefs AS (
+  SELECT m.id, m.content, m.created_at
+  FROM chat_message m
+  JOIN agent_task_queue t ON t.id = m.task_id
+  WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+    AND m.role = 'assistant'
+    AND m.message_kind = 'message'
+    AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
+    AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
+  ORDER BY m.created_at DESC, m.id DESC
+  LIMIT 3
+)
+SELECT id, content, created_at
+FROM recent_briefs
+ORDER BY created_at ASC, id ASC;
+
 -- name: ClearChatSessionAgentStateIfMatches :exec
 UPDATE chat_session_agent_state
 SET session_id = NULL,
@@ -486,6 +645,8 @@ WHERE t.id = sqlc.arg('task_id')
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
+  AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
+  AND (cs.session_rollover_at IS NULL OR t.created_at > cs.session_rollover_at)
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
@@ -507,6 +668,7 @@ WHERE t.id = sqlc.arg('task_id')
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
+  AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
@@ -1536,10 +1698,15 @@ WITH retired_sessions AS (
       )
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
+      AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
     ORDER BY t.session_id, t.completed_at DESC
 )
 SELECT session_id, work_dir, runtime_id FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  AND (
+    (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id')) IS NULL
+    OR completed_at > (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id'))
+  )
   AND (
     status IN ('completed', 'cancelled')
     OR (

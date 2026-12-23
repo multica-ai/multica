@@ -410,6 +410,12 @@
     "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图",
     "running_agents_pill_other": "{{count}} 个任务运行中",
     "running_agents_title": "当前项目运行中",
-    "running_agents_agents_other": "{{count}} 个智能体"
+    "running_agents_agents_other": "{{count}} 个智能体",
+    "compact_context_action": "整理上下文",
+    "compact_context_running": "正在整理上下文...",
+    "compact_context_done": "已整理早期上下文，后续回复将在全新会话中轻装继续。",
+    "compact_context_already": "当前上下文已处于整理状态。",
+    "compact_context_busy": "请等当前回复结束后再整理上下文。",
+    "compact_context_failed": "整理上下文失败，请重试。"
   }
 }

@@ -4510,7 +4510,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
 			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
@@ -4565,7 +4566,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Input ownership is the claim's fail-closed boundary. Resume-history
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
-		if !task.ForceFreshSession {
+		if !forceFresh {
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
@@ -4715,15 +4716,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
-		// starts a fresh provider session inside a Project main chat that
-		// already has prior conversation history — or inherits a retried turn
-		// with guidance already confirmed by the outgoing Lead — prepend a
-		// concise recent transcript so the incoming Lead picks up seamlessly
-		// with zero amnesia while keeping prior-Lead guidance in history.
+		// Project main chat continuity (MUL-11612, MUL-11913):
+		//  - Fresh provider session (idle rollover, manual compact, overflow
+		//    recovery, Lead swap, or isolated check-in): prepend rolling
+		//    summary + recent verbatim messages so the turn starts clean with
+		//    zero amnesia.
+		//  - Warm resumed main session: prepend any visible briefs posted by
+		//    isolated Project check-ins since the Lead's last main turn.
 		var handoff string
-		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
-			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) {
+			if resp.PriorSessionID == "" || len(otherAgentDelivered) > 0 {
+				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs, messageIDs)
+			} else if !service.IsIsolatedProjectCheckinTask(*task) {
+				handoff = h.buildProjectIsolatedCheckinPrefix(r.Context(), cs.ID, task.AgentID)
+			}
 			if handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
