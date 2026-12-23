@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { shortcutMatchesEvent, useShortcut } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -69,6 +69,7 @@ type Draft = {
   excerpt?: string;
   broadcast?: boolean;
   lead?: string;
+  mentionedLead?: { id: string; name: string };
   supplement?: string;
   request?: string;
   visibility?: string;
@@ -83,6 +84,20 @@ const live = new Set([
   "deferred",
 ]);
 const meta = "flex items-center gap-1.5 text-caption text-muted-foreground";
+
+// Match the complete, literal display name (including spaces). Han text may
+// touch either edge, but emails and longer handles must not invoke the lead.
+function mentionsLead(text: string, name: string) {
+  const tag = "@" + name;
+  for (let i = text.indexOf(tag); i !== -1; i = text.indexOf(tag, i + 1)) {
+    if (
+      !/[\w.+-]/.test(text[i - 1] ?? "") &&
+      !/[\w-]/.test(text[i + tag.length] ?? "")
+    ) return true;
+  }
+  return false;
+}
+
 function PrivateChat({
   room,
   share,
@@ -184,7 +199,15 @@ export function ProjectChannel({
   const queryKey = ["project-channel", ws, project.id, me];
   const channel = useQuery({
     queryKey,
-    queryFn: () => api.getProjectChannel(project.id, { workspaceId: ws }),
+    queryFn: async () => {
+      try {
+        return await api.getProjectChannel(project.id, { workspaceId: ws });
+      } catch (error) {
+        // Drop cached history on revoked access, even if the next poll times out.
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return null;
+        throw error;
+      }
+    },
     enabled: visible && !room,
     refetchInterval: visible && !room ? 2500 : false,
     retry: false,
@@ -369,12 +392,11 @@ export function ProjectChannel({
     move(m.root, "end");
     requestAnimationFrame(() => box.current?.focus());
   }
-  const stale = d.lead && d.lead !== channel.data?.lead;
+  const recipient = d.lead ?? d.mentionedLead?.id;
+  const stale = recipient && recipient !== channel.data?.lead;
   const audience = d.visibility && d.visibility !== channel.data?.visibility;
-  const mention =
-    lead && d.body.split(/[\s,，。!?！？]/u).includes("@" + lead.name);
   async function send() {
-    if (!d.body.trim() || action.isPending || stale || audience) return;
+    if (!d.body.trim() || action.isPending || stale || audience || (recipient && !canCall)) return;
     const request = d.request ?? crypto.randomUUID();
     save((prev) => ({ ...prev, [thread]: { ...d, request } }));
     try {
@@ -385,7 +407,7 @@ export function ProjectChannel({
         reply: d.quote?.id,
         excerpt: d.excerpt,
         broadcast: !!thread && d.broadcast,
-        lead: d.lead ?? (mention ? lead?.id : undefined),
+        lead: recipient,
         supplement: d.supplement,
         visibility: channel.data?.visibility,
       });
@@ -741,7 +763,7 @@ export function ProjectChannel({
           room={room}
           share={publish}
         />
-      ) : channel.isError || !channel.data?.visibility ? (
+      ) : !channel.data?.visibility ? (
         <div className="m-auto text-label text-muted-foreground">
           {channel.isLoading ? (
             label("loading")
@@ -900,13 +922,17 @@ export function ProjectChannel({
                 </Button>
               )}
               <div className="flex items-start gap-1.5 px-1 py-1">
-                {d.lead && (
+                {(d.lead || stale) && (
                   <Button
                     variant="secondary"
                     size="xs"
                     className="text-brand"
                     onClick={() =>
-                      edit({ lead: undefined, supplement: undefined })
+                      edit({
+                        lead: undefined,
+                        supplement: undefined,
+                        mentionedLead: stale ? undefined : d.mentionedLead,
+                      })
                     }
                   >
                     {stale
@@ -923,12 +949,21 @@ export function ProjectChannel({
                   rows={1}
                   value={d.body}
                   ref={box}
-                  onChange={(e) => edit({ body: e.target.value })}
+                  onChange={(e) => {
+                    const body = e.target.value;
+                    // Keep the original addressee while editing a stale draft.
+                    const tag = d.mentionedLead && mentionsLead(body, d.mentionedLead.name)
+                      ? d.mentionedLead
+                      : lead && mentionsLead(body, lead.name)
+                        ? { id: lead.id, name: lead.name }
+                        : undefined;
+                    edit({ body, mentionedLead: tag });
+                  }}
                   onKeyDown={(e) => {
                     if (e.defaultPrevented || isImeComposing(e)) return;
                     if (!shortcutMatchesEvent(sendShortcut, e.nativeEvent)) return;
                     e.preventDefault();
-                    if (!e.repeat && (!(d.lead || mention) || canCall)) void send();
+                    if (!e.repeat) void send();
                   }}
                   className="max-h-36 min-h-9 resize-none border-0 bg-transparent p-0 text-body shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
@@ -984,7 +1019,7 @@ export function ProjectChannel({
                     !d.body.trim() ||
                     !!stale ||
                     !!audience ||
-                    !!((d.lead || mention) && !canCall)
+                    !!(recipient && !canCall)
                   }
                   onClick={() => void send()}
                 >
