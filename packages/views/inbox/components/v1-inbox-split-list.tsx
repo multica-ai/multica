@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
+import { Bell, Check, ChevronRight, Clock3, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
@@ -41,6 +41,7 @@ import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
+import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
@@ -169,6 +170,48 @@ function V1WorkingSettingsPopover({
   );
 }
 
+function V1WorkingWaitLabel({
+  wsId,
+  wakeup,
+  maxWidthClass,
+}: {
+  wsId: string;
+  wakeup: NonNullable<V1InboxWorkingEntry["waitingWakeup"]>;
+  maxWidthClass: string;
+}) {
+  const { t: tIssues } = useT("issues");
+  const wakeupText = useWakeupText(wsId);
+  // The row already renders the target agent's avatar, so for scheduled `at`
+  // waits use the short timestamp (`trigger(w, true)`) instead of repeating the
+  // agent name.
+  const label =
+    wakeup.waiting_source === "blockers_done"
+      ? tIssues(($) => $.wakeups.wait.blockers_done)
+      : wakeup.waiting_source === "child_done" && !wakeup.condition
+        ? tIssues(($) => $.wakeups.wait.children_all)
+        : wakeup.kind === "at" && !wakeup.condition
+          ? wakeupText.trigger(wakeup, true)
+          : wakeupText.waiting(wakeup);
+  const Icon = wakeup.kind === "event" ? Bell : Clock3;
+
+  return (
+    <span
+      data-slot="v1-working-waiting-label"
+      title={label}
+      className={cn(
+        "inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground",
+        maxWidthClass,
+      )}
+    >
+      <Icon
+        aria-hidden="true"
+        className="size-3 shrink-0 text-faint-foreground"
+      />
+      <span className="truncate">{label}</span>
+    </span>
+  );
+}
+
 function V1CompactWorkingRow({
   wsId,
   entry,
@@ -187,6 +230,7 @@ function V1CompactWorkingRow({
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
   const openIssueInTab = useOptionalIssueTabNavigate();
+  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -207,6 +251,14 @@ function V1CompactWorkingRow({
     : (issue?.identifier ?? entry.issueIdentifier);
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
+  const isWaiting = status === "waiting";
+  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
+  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
+  const issueStatus =
+    issue?.status ??
+    entry.issueStatus ??
+    (isInbox ? entry.item.issue_status : null);
+  const statusColor = issueStatus ? colorOf(issueStatus) : null;
   const createdAt = isInbox
     ? (entry.taskCreatedAt ?? entry.item.created_at)
     : entry.createdAt;
@@ -239,6 +291,7 @@ function V1CompactWorkingRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="compact"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
@@ -279,8 +332,22 @@ function V1CompactWorkingRow({
           actorId={actorId}
           size="xs"
           profileLink={false}
-          className={cn("size-[18px]", isQueued && "opacity-50")}
+          className={cn("size-[18px]", (isQueued || isWaiting) && "opacity-60")}
         />
+      ) : isWaiting && issueStatus ? (
+        <span className="flex size-[18px] shrink-0 items-center justify-center opacity-75">
+          <StatusIcon
+            status={issueStatus}
+            category={categoryOf(issueStatus)}
+            color={statusColor}
+            icon={iconOf(issueStatus)}
+            className="size-3.5"
+          />
+        </span>
+      ) : waitingWakeup ? (
+        <span className="flex size-[18px] shrink-0 items-center justify-center text-muted-foreground">
+          <WaitingIcon aria-hidden="true" className="size-3.5" />
+        </span>
       ) : (
         <Skeleton className="size-[18px] shrink-0 rounded-full" />
       )}
@@ -298,7 +365,7 @@ function V1CompactWorkingRow({
               "min-w-0 flex-1 truncate text-label transition-colors",
               isSelected || showUnread
                 ? "font-medium text-foreground"
-                : isQueued
+                : isQueued || isWaiting
                   ? "text-muted-foreground"
                   : "text-foreground",
             )}
@@ -312,7 +379,13 @@ function V1CompactWorkingRow({
       <div className="flex shrink-0 items-center gap-1">
         <div className="relative flex shrink-0 items-center justify-end tabular-nums">
           <span className="flex items-center">
-            {isQueued ? (
+            {waitingWakeup ? (
+              <V1WorkingWaitLabel
+                wsId={wsId}
+                wakeup={waitingWakeup}
+                maxWidthClass="max-w-28"
+              />
+            ) : isQueued ? (
               <span className="text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
               </span>
@@ -347,9 +420,14 @@ function V1WorkingIssueRow({
   const navigation = useOptionalNavigation();
   const openIssueInTab = useOptionalIssueTabNavigate();
   const isInbox = entry.kind === "inbox";
-  // `/api/agent-task-snapshot` already hydrates `issue_title` and
-  // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
-  // only fall back to `issueDetailOptions` if an older server omits them.
+  const status = entry.status ?? "running";
+  const isWaiting = status === "waiting";
+  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
+  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
+  // `/api/agent-task-snapshot` and `/api/issue-waiting-summaries` already
+  // hydrate `issue_title` and `issue_identifier`, avoiding N+1 issue fetches
+  // when many issues are working; only fall back to `issueDetailOptions` if
+  // an older server omits them.
   const needsIssueFallback =
     !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
@@ -379,7 +457,10 @@ function V1WorkingIssueRow({
     : null;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
-  const issueStatus = issue?.status ?? (isInbox ? (entry.issueStatus ?? entry.item.issue_status) : null);
+  const issueStatus =
+    issue?.status ??
+    entry.issueStatus ??
+    (isInbox ? entry.item.issue_status : null);
   const statusColor = issueStatus ? colorOf(issueStatus) : null;
   const actorType = entry.agentId
     ? "agent"
@@ -397,6 +478,7 @@ function V1WorkingIssueRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="standard"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
@@ -436,6 +518,7 @@ function V1WorkingIssueRow({
           actorId={actorId}
           size="lg"
           enableHoverCard
+          className={cn(isWaiting && "opacity-60")}
         />
       ) : (
         <span className="flex size-7 shrink-0 items-center justify-center">
@@ -445,7 +528,12 @@ function V1WorkingIssueRow({
               category={categoryOf(issueStatus)}
               color={statusColor}
               icon={iconOf(issueStatus)}
-              className="size-4"
+              className={cn("size-4", isWaiting && "opacity-75")}
+            />
+          ) : waitingWakeup ? (
+            <WaitingIcon
+              aria-hidden="true"
+              className="size-4 text-muted-foreground"
             />
           ) : (
             <Skeleton className="size-4 rounded-full" />
@@ -466,7 +554,9 @@ function V1WorkingIssueRow({
               <span
                 className={cn(
                   "truncate text-body transition-colors",
-                  showUnread ? "font-medium text-foreground" : "text-muted-foreground",
+                  isSelected || showUnread
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground",
                 )}
               >
                 {title}
@@ -480,15 +570,23 @@ function V1WorkingIssueRow({
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-caption text-muted-foreground">
+          <p className="shrink-0 text-caption text-muted-foreground">
             {identifier ?? ""}
           </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <IssueAgentActivityIndicator
-              issueId={entry.issueId}
-              hoverCard={false}
-              dedupeActorId={entry.agentId ?? null}
-            />
+          <div className="flex min-w-0 items-center justify-end gap-1.5">
+            {waitingWakeup ? (
+              <V1WorkingWaitLabel
+                wsId={wsId}
+                wakeup={waitingWakeup}
+                maxWidthClass="max-w-36"
+              />
+            ) : (
+              <IssueAgentActivityIndicator
+                issueId={entry.issueId}
+                hoverCard={false}
+                dedupeActorId={entry.agentId ?? null}
+              />
+            )}
             {issueStatus && (
               <span
                 title={statusLabelOf(issueStatus)}
@@ -504,7 +602,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="text-caption text-muted-foreground">
+              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
                 {timeAgo(createdAt)}
               </span>
             )}

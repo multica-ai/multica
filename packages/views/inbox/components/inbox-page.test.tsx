@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
-import type { AgentTask, AppRequest, InboxItem } from "@multica/core/types";
+import type { AgentTask, AppRequest, InboxItem, IssueWaitingSummaryRow } from "@multica/core/types";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { AppShellProvider } from "../../layout/app-shell-context";
 import { CollapsedNavTrigger } from "../../layout/page-header";
@@ -27,15 +27,18 @@ const listData: {
   lookup?: InboxItem[];
   tasks: AgentTask[];
   subscribed: string[];
+  waiting: IssueWaitingSummaryRow[];
   pendingAppRequests: AppRequest[];
   v1Prefs?: Record<string, unknown>;
   tasksLoading?: boolean;
   subscribedLoading?: boolean;
+  waitingLoading?: boolean;
 } = {
   active: [],
   archived: [],
   tasks: [],
   subscribed: [],
+  waiting: [],
   pendingAppRequests: [],
 };
 
@@ -64,12 +67,14 @@ vi.mock("@tanstack/react-query", () => ({
           }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
+      : options.queryKey.includes("issue-waiting-summaries") ? listData.waiting
       : options.queryKey.includes("connected-apps") ? listData.pendingAppRequests
       : options.queryKey.includes("working-agents") ? []
       : options.queryKey.includes("snoozed") ? NO_SNOOZED : listData.active,
     isLoading:
       (options.queryKey.includes("agent-task-snapshot") && !!listData.tasksLoading) ||
-      (options.queryKey.includes("issue-subscribed") && !!listData.subscribedLoading),
+      (options.queryKey.includes("issue-subscribed") && !!listData.subscribedLoading) ||
+      (options.queryKey.includes("issue-waiting-summaries") && !!listData.waitingLoading),
     isError: false,
     refetch: vi.fn(),
     ...(options.queryKey.includes("lookup") ? lookupState : {}),
@@ -96,6 +101,10 @@ vi.mock("@multica/core/hooks", () => ({
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => false,
   useCurrentMember: () => ({ role: "member" }),
+}));
+
+vi.mock("../../common/use-viewing-timezone", () => ({
+  useViewingTimezone: () => "UTC",
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -363,9 +372,11 @@ function reset() {
   listData.lookup = undefined;
   listData.tasks = [];
   listData.subscribed = [];
+  listData.waiting = [];
   listData.pendingAppRequests = [];
   listData.tasksLoading = false;
   listData.subscribedLoading = false;
+  listData.waitingLoading = false;
   lookupState.isLoading = false;
   lookupState.isError = false;
   lookupState.refetch.mockClear();
@@ -1654,9 +1665,11 @@ describe("InboxPage", () => {
     // Task completes and drops from the snapshot before any new inbox notification lands.
     listData.tasks = [];
     listData.subscribed = [];
+    listData.waiting = [];
     listData.pendingAppRequests = [];
     listData.tasksLoading = false;
     listData.subscribedLoading = false;
+    listData.waitingLoading = false;
     rerender(
       <SidebarProvider>
         <AppShellProvider v1Enabled>
@@ -1678,9 +1691,11 @@ describe("InboxPage", () => {
     listData.subscribed = [];
     listData.tasks = [];
   listData.subscribed = [];
+  listData.waiting = [];
   listData.pendingAppRequests = [];
   listData.tasksLoading = false;
   listData.subscribedLoading = false;
+  listData.waitingLoading = false;
     listData.tasksLoading = true;
     listData.subscribedLoading = false;
     searchParams = new URLSearchParams("issue=issue-queued");
@@ -2316,6 +2331,180 @@ describe("InboxPage", () => {
       listData.tasks = [];
       listData.pendingAppRequests = [];
     }
+  });
+
+  it("surfaces subscribed continuation-waiting issues in the V1 Working shelf, holds deep links while waiting summaries hydrate, and keeps waiting mentions in Needs me", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.subscribed = ["issue-pr-wait", "issue-mention-wait"];
+    listData.waitingLoading = true;
+    searchParams = new URLSearchParams("issue=issue-pr-wait");
+
+    const { container, rerender } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    // Do not redirect while waiting summaries are still loading.
+    expect(replace).not.toHaveBeenCalled();
+
+    listData.waitingLoading = false;
+    listData.active = [
+      item({
+        id: "inbox-mention-wait",
+        issue_id: "issue-mention-wait",
+        type: "mentioned",
+        actor_type: "member",
+        title: "Mention while waiting",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      }),
+    ];
+    listData.waiting = [
+      {
+        id: "w-pr",
+        issue_id: "issue-pr-wait",
+        waiting_source: "self",
+        agent_id: "agent-1",
+        agent_name: "Xeon",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:00:00Z",
+        waiting_until: null,
+        issue_title: "PR waiting for CI",
+        issue_identifier: "DEV-42",
+        issue_status: "in_review",
+      },
+      {
+        id: "w-mention",
+        issue_id: "issue-mention-wait",
+        waiting_source: "self",
+        agent_id: "agent-1",
+        agent_name: "Xeon",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:01:00Z",
+        waiting_until: null,
+        issue_title: "Mention while waiting",
+        issue_identifier: "DEV-43",
+        issue_status: "in_review",
+      },
+    ];
+
+    rerender(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    // Deep-linked waiting issue resolves in Inbox (no redirect) and renders inside Working.
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("working-row-issue-pr-wait").getAttribute("data-working-state")).toBe(
+      "waiting",
+    );
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-pr-wait");
+
+    // Waiting issue with a live mention stays in Needs me and does not duplicate into Working.
+    expect(screen.queryByTestId("working-row-issue-mention-wait")).toBeNull();
+    const needsMe = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+    expect(within(needsMe).getByText("inbox-mention-wait")).toBeTruthy();
+  });
+
+  it("keeps the Needs me unread badge consistent across inbox, snoozed, and archived tabs for waiting issues", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({
+        id: "inbox-wait-status",
+        issue_id: "issue-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:00:00Z",
+      }),
+    ];
+    listData.waiting = [
+      {
+        id: "w-pr-tab",
+        issue_id: "issue-pr-wait",
+        waiting_source: "self",
+        agent_id: "agent-1",
+        agent_name: "Xeon",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:00:00Z",
+        waiting_until: null,
+        issue_title: "PR waiting for CI",
+        issue_identifier: "DEV-42",
+        issue_status: "in_review",
+      },
+    ];
+
+    const view = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    // An unread status_changed on a waiting issue belongs in Working, so Needs me unread stays 0 across all 3 tabs.
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    fireEvent.click(view.container.querySelector('[data-inbox-tab="snoozed"]') as HTMLElement);
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    fireEvent.click(view.container.querySelector('[data-inbox-tab="archived"]') as HTMLElement);
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    view.unmount();
   });
 
   it("keeps reading a workspace teammate's Working task after it finishes and leaves Working, until the user navigates away", () => {

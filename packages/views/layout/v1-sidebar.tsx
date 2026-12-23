@@ -114,10 +114,14 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
-  countV1InboxWorking,
+  collectV1WaitingHeldIssueIds,
+  combineV1NeedsMeHeldIssueIds,
+  combineV1WorkingIssueIds,
+  countV1InboxWorkingBreakdown,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
 import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
+import { useV1WaitingIssues } from "../inbox/components/use-v1-waiting-issues";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { useBuiltinViewLabel, useBuiltinViewNavigation } from "../issue-views/builtin-views";
@@ -760,6 +764,7 @@ function useV1InboxSidebarCounts({
   inboxWorkingScope: V1WorkspaceSidebarPrefs["inboxWorkingScope"];
   enableSnoozeWake?: boolean;
 }) {
+  const { t } = useT("layout");
   const memberWsId = !guest && wsId ? wsId : undefined;
   const inboxUnreadRaw = useInboxUnreadCount(wsId || undefined);
   useInboxSnoozeWake(enableSnoozeWake ? wsId || undefined : undefined);
@@ -803,42 +808,90 @@ function useV1InboxSidebarCounts({
     rawInboxItems,
     !!memberWsId,
   );
-  const inboxWorkingCount = useMemo(() => {
-    if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
-    return countV1InboxWorking({
+  const { waitingIssueIds: waitingInboxIssueIds } = useV1WaitingIssues(
+    memberWsId,
+    !!memberWsId,
+  );
+  const inFlightInboxIssueIds = useMemo(
+    () => combineV1WorkingIssueIds(activeWorkingIssueIds, waitingInboxIssueIds),
+    [activeWorkingIssueIds, waitingInboxIssueIds],
+  );
+  const heldInNeedsMeInboxIssueIds = useMemo(
+    () =>
+      combineV1NeedsMeHeldIssueIds(
+        actionRequiredInboxIssueIds,
+        rawInboxItems
+          ? collectV1WaitingHeldIssueIds(
+              rawInboxItems,
+              activeWorkingIssueIds,
+              waitingInboxIssueIds,
+            )
+          : undefined,
+      ),
+    [
+      actionRequiredInboxIssueIds,
+      rawInboxItems,
+      activeWorkingIssueIds,
+      waitingInboxIssueIds,
+    ],
+  );
+  const inboxWorkingBreakdown = useMemo(() => {
+    if (
+      !memberWsId ||
+      (activeWorkingIssueIds.size === 0 && waitingInboxIssueIds.size === 0)
+    ) {
+      return { total: 0, running: 0, waiting: 0 };
+    }
+    return countV1InboxWorkingBreakdown({
       inboxItems: deduplicatedInboxItems,
       activeIssueIds: activeWorkingIssueIds,
+      waitingIssueIds: waitingInboxIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
-      actionRequiredIssueIds: actionRequiredInboxIssueIds,
+      actionRequiredIssueIds: heldInNeedsMeInboxIssueIds,
       scope: guest ? "mine" : inboxWorkingScope,
     });
   }, [
     memberWsId,
     deduplicatedInboxItems,
     activeWorkingIssueIds,
+    waitingInboxIssueIds,
     subscribedIssueIds,
     snoozedIssueIds,
-    actionRequiredInboxIssueIds,
+    heldInNeedsMeInboxIssueIds,
     guest,
     inboxWorkingScope,
   ]);
+  const inboxWorkingCount = inboxWorkingBreakdown.total;
+  const inboxWorkingTooltip = useMemo(() => {
+    const { running, waiting } = inboxWorkingBreakdown;
+    if (running > 0 && waiting > 0) {
+      return t(($) => $.panels.team.running_and_waiting_tasks, {
+        running,
+        waiting,
+      });
+    }
+    if (waiting > 0) {
+      return t(($) => $.panels.team.waiting_tasks, { count: waiting });
+    }
+    return t(($) => $.panels.team.running_tasks, { count: running });
+  }, [inboxWorkingBreakdown, t]);
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
     return countV1NeedsMeUnread(
       deduplicatedInboxItems,
-      activeWorkingIssueIds,
-      actionRequiredInboxIssueIds,
+      inFlightInboxIssueIds,
+      heldInNeedsMeInboxIssueIds,
     );
   }, [
     rawInboxItems,
     deduplicatedInboxItems,
     inboxUnreadRaw,
-    activeWorkingIssueIds,
-    actionRequiredInboxIssueIds,
+    inFlightInboxIssueIds,
+    heldInNeedsMeInboxIssueIds,
   ]);
 
-  return { inboxUnread, inboxWorkingCount };
+  return { inboxUnread, inboxWorkingCount, inboxWorkingTooltip };
 }
 
 function V1WorkspaceSidebarContent({
@@ -860,7 +913,7 @@ function V1WorkspaceSidebarContent({
 
   const prefs = useV1SidebarPrefs(wsId);
   const v1Actions = useV1SidebarActions(wsId);
-  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+  const { inboxUnread, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
     inboxWorkingScope: prefs.inboxWorkingScope,
@@ -1676,7 +1729,7 @@ function V1WorkspaceSidebarContent({
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
               {!guest && inboxWorkingCount > 0 ? (
                 <TooltipHint
-                  label={t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount })}
+                  label={inboxWorkingTooltip}
                   side="right"
                 >
                   <span
@@ -1941,7 +1994,7 @@ function V1CollapsedRailContent({
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
   const activeWorkspaceView = useActiveIssueViewStore((s) => s.active[workspaceViewKey] ?? null);
 
-  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+  const { inboxUnread, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
     inboxWorkingScope: prefs.inboxWorkingScope,
@@ -1954,10 +2007,10 @@ function V1CollapsedRailContent({
       );
     }
     if (!guest && inboxWorkingCount > 0) {
-      parts.push(t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount }));
+      parts.push(inboxWorkingTooltip);
     }
     return parts.join(" · ");
-  }, [t, tInbox, inboxUnread, guest, inboxWorkingCount]);
+  }, [t, tInbox, inboxUnread, guest, inboxWorkingCount, inboxWorkingTooltip]);
   const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
   const { data: squads = EMPTY_SQUADS } = useQuery({
     ...squadListOptions(wsId),

@@ -119,6 +119,9 @@ import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "
 import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WorkingEntries,
+  collectV1WaitingHeldIssueIds,
+  combineV1NeedsMeHeldIssueIds,
+  combineV1WorkingIssueIds,
   countV1NeedsMeUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
@@ -126,6 +129,7 @@ import {
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
 import { useV1ActionRequiredIssueIds } from "./use-v1-action-required-issue-ids";
+import { useV1WaitingIssues } from "./use-v1-waiting-issues";
 import {
   V1InboxSplitList,
   useV1WorkspaceOthersDisclosure,
@@ -404,12 +408,41 @@ export function InboxPage() {
     activeRows,
     v1Enabled,
   );
+  const {
+    waitingByIssueId: v1WaitingByIssueId,
+    waitingIssueIds: v1WaitingIssueIds,
+    isLoading: v1WaitingLoading,
+  } = useV1WaitingIssues(wsId, v1Enabled);
+  const effectiveV1WaitingByIssueId =
+    effectiveFilters.agent === "running" ? undefined : v1WaitingByIssueId;
+  const effectiveV1WaitingIssueIds =
+    effectiveFilters.agent === "running" ? undefined : v1WaitingIssueIds;
+  const v1InFlightIssueIds = useMemo(
+    () => combineV1WorkingIssueIds(activeIssueIds, effectiveV1WaitingIssueIds),
+    [activeIssueIds, effectiveV1WaitingIssueIds],
+  );
+  const v1HeldInNeedsMeIssueIds = useMemo(
+    () =>
+      combineV1NeedsMeHeldIssueIds(
+        v1ActionRequiredIssueIds,
+        collectV1WaitingHeldIssueIds(
+          activeRows,
+          activeIssueIds,
+          effectiveV1WaitingIssueIds,
+        ),
+      ),
+    [v1ActionRequiredIssueIds, activeRows, activeIssueIds, effectiveV1WaitingIssueIds],
+  );
   const v1LiveSplit = useMemo(
     () =>
       v1Enabled && tab === "inbox"
-        ? partitionV1InboxItems(visibleItems, activeIssueIds, v1ActionRequiredIssueIds)
+        ? partitionV1InboxItems(
+            visibleItems,
+            v1InFlightIssueIds,
+            v1HeldInNeedsMeIssueIds,
+          )
         : null,
-    [v1Enabled, tab, visibleItems, activeIssueIds, v1ActionRequiredIssueIds],
+    [v1Enabled, tab, visibleItems, v1InFlightIssueIds, v1HeldInNeedsMeIssueIds],
   );
   const v1NeedsMeIssueIds = useMemo(() => {
     if (!v1LiveSplit) return undefined;
@@ -428,6 +461,7 @@ export function InboxPage() {
         ? buildV1WorkingEntries({
             workingInboxItems: v1LiveSplit.working,
             activityByIssueId,
+            waitingByIssueId: effectiveV1WaitingByIssueId,
             subscribedIssueIds,
             snoozedIssueIds,
             excludedIssueIds: v1NeedsMeIssueIds,
@@ -438,6 +472,7 @@ export function InboxPage() {
     [
       v1LiveSplit,
       activityByIssueId,
+      effectiveV1WaitingByIssueId,
       subscribedIssueIds,
       snoozedIssueIds,
       v1NeedsMeIssueIds,
@@ -508,7 +543,10 @@ export function InboxPage() {
     !isGuest &&
     tab === "inbox" &&
     includeSubscribedWorking &&
-    (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+    (v1Prefs.loading ||
+      subscribedQuery.isLoading ||
+      agentTaskSnapshotQuery.isLoading ||
+      v1WaitingLoading);
 
   // Decouple reading an opened non-notification Working issue from the live
   // `Working` list: hold only when entering a live non-notification Working
@@ -674,9 +712,29 @@ export function InboxPage() {
   const v1NeedsMeUnread = useMemo(
     () =>
       v1Enabled && inboxQuery.data !== undefined
-        ? countV1NeedsMeUnread(items, activeIssueIds, v1ActionRequiredIssueIds)
+        ? countV1NeedsMeUnread(
+            items,
+            combineV1WorkingIssueIds(activeIssueIds, v1WaitingIssueIds),
+            combineV1NeedsMeHeldIssueIds(
+              v1ActionRequiredIssueIds,
+              collectV1WaitingHeldIssueIds(
+                activeRows,
+                activeIssueIds,
+                v1WaitingIssueIds,
+              ),
+            ),
+          )
         : unreadCount,
-    [v1Enabled, inboxQuery.data, items, activeIssueIds, v1ActionRequiredIssueIds, unreadCount],
+    [
+      v1Enabled,
+      inboxQuery.data,
+      items,
+      activeRows,
+      activeIssueIds,
+      v1WaitingIssueIds,
+      v1ActionRequiredIssueIds,
+      unreadCount,
+    ],
   );
 
   const markReadMutation = useMarkInboxRead();
@@ -895,7 +953,7 @@ export function InboxPage() {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
       ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1ActionRequiredIssueIds)
-      : nextV1InboxRow(list, key, activeIssueIds, leaving, v1ActionRequiredIssueIds);
+      : nextV1InboxRow(list, key, v1InFlightIssueIds, leaving, v1HeldInNeedsMeIssueIds);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
