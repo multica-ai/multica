@@ -323,6 +323,7 @@
     "card_properties_section": "カードのプロパティ",
     "columns_section": "列",
     "columns_locked_by_filter": "列を表示・非表示にするには、ステータスの絞り込みを解除してください。",
+    "statuses_locked_by_filter": "ステータスを表示・非表示にするには、ステータスの絞り込みを解除してください。",
     "columns_shown": "{{count}} 列を表示",
     "ascending_title": "昇順",
     "descending_title": "降順",

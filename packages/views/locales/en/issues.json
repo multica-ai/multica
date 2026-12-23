@@ -330,6 +330,7 @@
     "card_properties_section": "Card properties",
     "columns_section": "Columns",
     "columns_locked_by_filter": "Clear the status filter to show or hide columns.",
+    "statuses_locked_by_filter": "Clear the status filter to show or hide statuses.",
     "columns_shown": "{{count}} shown",
     "ascending_title": "Ascending",
     "descending_title": "Descending",

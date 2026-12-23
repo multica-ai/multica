@@ -1387,6 +1387,19 @@ describe("IssueDisplayControls list grouping", () => {
     expect(screen.queryByRole("option", { name: "Manual" })).not.toBeInTheDocument();
   });
 
+  it("shows status-specific lock copy when a status filter is active in ungrouped list", async () => {
+    const user = userEvent.setup();
+    renderListDisplay((s) => {
+      s.getState().setListGrouping("none");
+      s.getState().toggleStatusFilter("todo");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    expect(
+      await screen.findByText("Clear the status filter to show or hide statuses."),
+    ).toBeInTheDocument();
+  });
+
   it("hides Card properties when hideCardProperties is set (compact Project Chat workbench)", async () => {
     const user = userEvent.setup();
     setApiInstance({

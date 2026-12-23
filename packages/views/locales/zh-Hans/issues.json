@@ -323,6 +323,7 @@
     "card_properties_section": "卡片属性",
     "columns_section": "列",
     "columns_locked_by_filter": "清除状态筛选后才能显示或隐藏列。",
+    "statuses_locked_by_filter": "清除状态筛选后才能显示或隐藏状态。",
     "columns_shown": "显示 {{count}} 列",
     "ascending_title": "升序",
     "descending_title": "降序",

@@ -500,11 +500,12 @@ export function useIssueSurfaceController({
   );
   const statusFilterUnresolved = statusDependency.unresolved;
 
-  // Display preferences hide individual columns; status filters independently
-  // select exact keys. Selecting a key explicitly restores its hidden column.
-  const serverStatuses = useMemo<IssueStatus[]>(
-    () => {
-      const visible = workflowColumns(
+  // Display preferences hide individual columns and workflows scope which
+  // statuses belong to the surface; explicit positive status filters override
+  // both. Grouped and ungrouped List share this pre-collapse visible set.
+  const uncollapsedVisibleStatuses = useMemo<IssueStatus[]>(
+    () =>
+      workflowColumns(
         visibleStatusKeys(
           columnStatus.statuses,
           columnStatus.hiddenStatuses,
@@ -512,19 +513,22 @@ export function useIssueSurfaceController({
           columnStatus.negated,
         ),
         projectWorkflow,
-      );
-      return effectiveViewMode === "list"
-        ? orderStatusesForList(visible, catalog.categoryOf).filter(
+      ),
+    [catalog, columnStatus, projectWorkflow],
+  );
+
+  const serverStatuses = useMemo<IssueStatus[]>(
+    () =>
+      effectiveViewMode === "list"
+        ? orderStatusesForList(uncollapsedVisibleStatuses, catalog.categoryOf).filter(
             (status) => !listCollapsedStatuses.includes(status),
           )
-        : visible;
-    },
+        : uncollapsedVisibleStatuses,
     [
+      catalog.categoryOf,
       effectiveViewMode,
       listCollapsedStatuses,
-      catalog,
-      columnStatus,
-      projectWorkflow,
+      uncollapsedVisibleStatuses,
     ],
   );
 
@@ -848,34 +852,25 @@ export function useIssueSurfaceController({
     },
     [usesServerFacets],
   );
-  // Ungrouped List preserves the surface's visible status set (defaulting to
-  // hiding cancelled) unless an explicit positive status filter overrides it.
-  const excludedHiddenStatuses = useMemo<IssueStatus[]>(() => {
-    if (!usesFlatList) return EMPTY_LIST;
-    if (columnStatus.statuses.length > 0 && !columnStatus.negated) {
-      return EMPTY_LIST;
-    }
-    return columnStatus.hiddenStatuses.length > 0
-      ? [...columnStatus.hiddenStatuses]
-      : EMPTY_LIST;
-  }, [columnStatus, usesFlatList]);
+  // Ungrouped List shares the exact pre-collapse visible status set (workflow
+  // scoping, hidden statuses, and explicit positive/negated status filters)
+  // applied server-side before pagination so toggling grouping never changes
+  // which issues belong to the list.
+  const flatVisibleStatuses = usesFlatList ? uncollapsedVisibleStatuses : EMPTY_LIST;
   const derivedFlatListQuerySpec = useMemo<IssueTableQuerySpec>(() => {
-    if (excludedHiddenStatuses.length === 0) return tableQuerySpec;
-    const existingStatuses = tableQuerySpec.filters.statuses ?? [];
-    const mergedStatuses = [...new Set([...existingStatuses, ...excludedHiddenStatuses])];
+    if (!usesFlatList || flatVisibleStatuses.length === 0) return tableQuerySpec;
     const existingNegate = tableQuerySpec.filters.negate ?? [];
-    const mergedNegate: IssueTableNegatableFilter[] = existingNegate.includes("statuses")
-      ? existingNegate
-      : [...existingNegate, "statuses"];
+    const otherNegate = existingNegate.filter((field) => field !== "statuses");
+    const { negate: _negate, ...restFilters } = tableQuerySpec.filters;
     return {
       ...tableQuerySpec,
       filters: {
-        ...tableQuerySpec.filters,
-        statuses: mergedStatuses,
-        negate: mergedNegate,
+        ...restFilters,
+        statuses: flatVisibleStatuses,
+        ...(otherNegate.length > 0 ? { negate: otherNegate } : {}),
       },
     };
-  }, [excludedHiddenStatuses, tableQuerySpec]);
+  }, [flatVisibleStatuses, tableQuerySpec, usesFlatList]);
   const flatListQuerySpec = useStableByContent(derivedFlatListQuerySpec);
 
   const serverStatusBranches = useIssueStatusBranches({
@@ -892,7 +887,7 @@ export function useIssueSurfaceController({
   const flatListBranches = useIssueFlatList({
     wsId,
     query: flatListQuerySpec,
-    excludedStatuses: excludedHiddenStatuses,
+    allowedStatuses: flatVisibleStatuses,
     enabled: usesFlatList && !statusFilterUnresolved && !membershipUnresolved,
   });
   const serverGroupSpec = useMemo<IssueTableGroupsRequest["group"]>(() => {
@@ -975,7 +970,7 @@ export function useIssueSurfaceController({
         showSubIssues,
         dateParams,
         debouncedActiveSearch,
-        excludedHiddenStatuses,
+        flatVisibleStatuses,
       ]),
     [
       advancedTableFilter,
@@ -989,7 +984,7 @@ export function useIssueSurfaceController({
       dueDateFilters,
       effectiveActorKind,
       effectivePropertyFilters,
-      excludedHiddenStatuses,
+      flatVisibleStatuses,
       includeNoAssignee,
       labelFilters,
       negatedFilters,

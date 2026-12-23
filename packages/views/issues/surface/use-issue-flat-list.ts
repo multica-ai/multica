@@ -52,17 +52,19 @@ export interface IssueFlatListBranches {
 export function useIssueFlatList({
   wsId,
   query,
-  excludedStatuses,
+  allowedStatuses,
   enabled,
 }: {
   wsId: string;
   query: IssueTableQuerySpec;
-  /** Statuses hidden by Display preferences (dropped immediately on live
-   *  optimistic status patches before the head refetch settles). */
-  excludedStatuses: readonly IssueStatus[];
+  /** Uncollapsed visible status set shared with grouped List. Empty means every
+   *  status is hidden/filtered out, so no rows request is sent. Also drops live
+   *  optimistic status patches outside this set before the head refetch settles. */
+  allowedStatuses: readonly IssueStatus[];
   enabled: boolean;
 }): IssueFlatListBranches {
   const queryClient = useQueryClient();
+  const fetchEnabled = enabled && allowedStatuses.length > 0;
   const identity = useMemo(
     () => hashKey([wsId, query, FLAT_GROUP.kind]),
     [query, wsId],
@@ -93,7 +95,7 @@ export function useIssueFlatList({
     placeholderScopeRef.current = scopeIdentity;
   }
 
-  const pageTargets = enabled ? activeCursors : EMPTY_CURSORS;
+  const pageTargets = fetchEnabled ? activeCursors : EMPTY_CURSORS;
   const headPlaceholder = headPlaceholderRef.current;
   const pageQueries = useMemo(
     () =>
@@ -111,9 +113,9 @@ export function useIssueFlatList({
         ...(cursor === null && headPlaceholder
           ? { placeholderData: headPlaceholder }
           : {}),
-        enabled,
+        enabled: fetchEnabled,
       })),
-    [enabled, headPlaceholder, pageTargets, query, wsId],
+    [fetchEnabled, headPlaceholder, pageTargets, query, wsId],
   );
 
   const pageResults = useQueries({ queries: pageQueries }) as Array<
@@ -123,7 +125,7 @@ export function useIssueFlatList({
   const headResult = pageResults[0];
   useEffect(() => {
     if (
-      !enabled ||
+      !fetchEnabled ||
       !headResult?.data ||
       headResult.isPlaceholderData ||
       headResult.isError
@@ -131,14 +133,29 @@ export function useIssueFlatList({
       return;
     }
     headPlaceholderRef.current = headResult.data;
-  }, [enabled, headResult]);
+  }, [fetchEnabled, headResult]);
 
-  const excludedSet = useMemo(
-    () => (excludedStatuses.length > 0 ? new Set<string>(excludedStatuses) : null),
-    [excludedStatuses],
+  const allowedSet = useMemo(
+    () => new Set<string>(allowedStatuses),
+    [allowedStatuses],
   );
 
   const derived = useMemo(() => {
+    if (!fetchEnabled) {
+      return {
+        rows: [] as Issue[],
+        total: 0,
+        isTotalKnown: enabled,
+        nextCursor: null,
+        isLoading: false,
+        isFetching: false,
+        isError: false,
+        headUpdatedAt: 0,
+        headFetching: false,
+        headPending: false,
+      };
+    }
+
     const headFetching =
       Boolean(headResult?.isFetching) && activeCursors.length > 1;
     const headUpdatedAt = headResult?.dataUpdatedAt ?? 0;
@@ -162,7 +179,7 @@ export function useIssueFlatList({
       const page = result.data;
       if (page) {
         for (const row of page.rows) {
-          if (excludedSet?.has(row.issue.status)) {
+          if (!allowedSet.has(row.issue.status)) {
             droppedOptimistic += 1;
             continue;
           }
@@ -194,7 +211,7 @@ export function useIssueFlatList({
       headFetching: Boolean(headResult?.isFetching),
       headPending,
     };
-  }, [activeCursors.length, excludedSet, headResult, pageResults, pageTargets]);
+  }, [activeCursors.length, allowedSet, enabled, fetchEnabled, headResult, pageResults, pageTargets]);
 
   const headRevisionRef = useRef<{ identity: string; updatedAt: number }>({
     identity,

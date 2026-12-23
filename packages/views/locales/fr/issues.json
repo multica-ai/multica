@@ -330,6 +330,7 @@
     "card_properties_section": "Propriétés des cartes",
     "columns_section": "Colonnes",
     "columns_locked_by_filter": "Retirez le filtre d’état pour afficher ou masquer des colonnes.",
+    "statuses_locked_by_filter": "Retirez le filtre d’état pour afficher ou masquer des états.",
     "columns_shown": "{{count}} affichées",
     "ascending_title": "Croissant",
     "descending_title": "Décroissant",

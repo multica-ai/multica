@@ -2481,7 +2481,9 @@ export function IssueDisplayControls({
                   </div>
                   {statusFilters.length > 0 && (
                     <p className="mt-1.5 text-caption text-faint-foreground">
-                      {t(($) => $.display.columns_locked_by_filter)}
+                      {viewMode === "list" && listGrouping === "none"
+                        ? t(($) => $.display.statuses_locked_by_filter)
+                        : t(($) => $.display.columns_locked_by_filter)}
                     </p>
                   )}
                 </div>

@@ -323,6 +323,7 @@
     "card_properties_section": "卡片屬性",
     "columns_section": "欄",
     "columns_locked_by_filter": "清除狀態篩選後才能顯示或隱藏欄。",
+    "statuses_locked_by_filter": "清除狀態篩選後才能顯示或隱藏狀態。",
     "columns_shown": "顯示 {{count}} 欄",
     "ascending_title": "升序",
     "descending_title": "降序",
