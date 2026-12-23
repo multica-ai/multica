@@ -9,6 +9,8 @@ import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
+import { useCurrentMember, canAssignAgentToIssue } from "@multica/core/permissions";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { useAuthStore } from "@multica/core/auth";
 import { parseWorkspaceAutomationSettings, useUpdateAutopilot } from "@multica/core/autopilots";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
@@ -30,7 +32,8 @@ import { AutopilotRowActions } from "./autopilot-list-actions";
 import { actorFilterValue, countActiveFilterDimensions, matchesAutopilotFilters } from "./autopilot-list-toolbar";
 import type { AutopilotTemplate } from "./autopilot-templates";
 import { AutopilotsIntro } from "./autopilots-intro";
-import { quietHoursException, useScheduleSummary } from "./routine-summary";
+import { quietHoursException, useScheduleReadback, useScheduleSummary } from "./routine-summary";
+import { getDefaultScheduleConfig } from "./schedule-editor/model";
 import { useRunAutopilotNow } from "./use-run-autopilot-now";
 
 type Routine =
@@ -339,18 +342,28 @@ function CheckinRoutine({
   const paths = useWorkspacePaths();
   const { push } = useNavigation();
   const time = useAutomationTime();
+  const readback = useScheduleReadback();
   const userId = useAuthStore((s) => s.user?.id);
   const update = useUpdateProject();
-  const start = useRunProjectCheckin(project.id, project.chat_session_id ?? "");
+  const wsId = useWorkspaceId();
+  const { role } = useCurrentMember(wsId);
+  const { data: agents } = useQuery(agentListOptions(wsId));
+  const lead = agents?.find((a) => a.id === project.lead_agent_id);
+  const canManage = lead && !lead.archived_at && canAssignAgentToIssue(lead, { userId: userId ?? null, role }).allowed;
+  const canRun = project.channel_checkin || (!!userId && project.chat_session_owner_id === userId);
+  const start = useRunProjectCheckin(project.id, project.channel_checkin ? project.id : project.chat_session_id ?? "");
   const enabled = Boolean(project.checkin_enabled);
   const seconds = intervalOf(project);
   const interval = tProjects(($) => $.wakeup.intervals[seconds]);
-  const blocked =
-    project.chat_session_owner_id && project.chat_session_owner_id !== userId
-      ? t(($) => $.automation.routines.checkin_owner_only)
-      : !project.lead_agent_id
-        ? t(($) => $.automation.routines.checkin_needs_lead)
-        : undefined;
+  const daily = seconds === 86400 ? project.checkin_daily_time : null;
+  const cadence = daily
+    ? readback({ ...getDefaultScheduleConfig(daily.timezone), time: { kind: "at", time: daily.time } })
+    : seconds === 86400
+      ? interval
+      : tProjects(($) => $.wakeup.every, { interval });
+  const blocked = !project.lead_agent_id
+    ? t(($) => $.automation.routines.checkin_needs_lead)
+    : !canManage ? t(($) => $.automation.routines.checkin_lead_unavailable) : undefined;
   const run = () =>
     void start.mutateAsync().then(
       () => toast.success(t(($) => $.automation.routines.checkin_started)),
@@ -368,7 +381,7 @@ function CheckinRoutine({
       }
       href={paths.projectDetail(project.id)}
       meta={[
-        seconds === 86400 ? interval : tProjects(($) => $.wakeup.every, { interval }),
+        cadence,
         enabled && project.checkin_last_outcome === "skipped_offline" && (
           <span className="text-warning">{tProjects(($) => $.wakeup.outcomes.skipped_offline)}</span>
         ),
@@ -377,7 +390,7 @@ function CheckinRoutine({
       actor={project.lead_agent_id ? { type: "agent", id: project.lead_agent_id } : null}
       time={enabled ? time(project.checkin_next_at) || tProjects(($) => $.wakeup.scheduled) : t(($) => $.status.paused)}
       actions={
-        !blocked && (
+        !blocked && canRun && (
           <>
             {enabled && (
               <RunButton label={tProjects(($) => $.wakeup.run_now)} pending={start.isPending} onClick={run} />
@@ -403,7 +416,7 @@ function CheckinRoutine({
           pending={update.isPending}
           onChange={(checked) =>
             void update
-              .mutateAsync({ id: project.id, checkin_enabled: checked, checkin_interval_seconds: seconds })
+              .mutateAsync({ id: project.id, expected_lead_agent_id: project.lead_agent_id, checkin_enabled: checked, checkin_interval_seconds: seconds })
               .catch(() => toast.error(tProjects(($) => $.wakeup.update_failed)))
           }
         />

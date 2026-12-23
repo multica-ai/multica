@@ -18,7 +18,7 @@
     "cancel": "후속 확인 취소",
     "adjust": "시간 변경",
     "project": "프로젝트 점검",
-    "description": "차단된 작업, 검토 대기 및 정체된 작업을 확인하고 조치가 필요할 때만 보고합니다.",
+    "description": "프로젝트의 작업을 살펴보고 알릴 내용이 있으면 보고합니다.",
     "run_now": "지금 점검",
     "running": "점검 중…",
     "quiet_hours": "일시 중지 시간",
@@ -39,6 +39,15 @@
     "unavailable": "점검할 수 없음",
     "status_failed": "점검 상태를 새로 고칠 수 없습니다.",
     "frequency": "점검 주기",
+    "instructions": {
+      "title": "점검 지침",
+      "default": "기본값",
+      "custom": "사용자 지정",
+      "unsaved": "저장 안 됨",
+      "note": "작업을 만들거나 개요를 수정하기 전에는 지금처럼 먼저 물어봅니다.",
+      "restore": "기본값으로 복원",
+      "save": "저장"
+    },
     "intervals": {
       "1800": "30분",
       "3600": "1시간",

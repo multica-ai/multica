@@ -34,6 +34,7 @@ const (
 	projectCheckinBusyDefer       = 2 * time.Minute
 	projectCheckinTickLimit       = 50
 	projectCheckinNoteMax         = 500
+	projectCheckinBriefMax        = 4000
 )
 
 var (
@@ -119,6 +120,9 @@ type projectCheckinChangeSummary struct {
 	HasAnyChange       bool
 	OverviewHash       string
 	ResourcesHash      string
+	Instructions       string
+	PreviousBrief      string
+	PreviousBriefAt    time.Time
 }
 
 // A check-in is a single chat turn, including any runtime retries. Only the
@@ -135,6 +139,9 @@ type ProjectCheckinStatus struct {
 	Quiet         bool       `json:"quiet,omitempty"`
 	QuietBoundary *time.Time `json:"quiet_boundary,omitempty"`
 	Overdue       bool       `json:"overdue"`
+	// Instructions belongs to this destination, empty while the default applies.
+	Instructions        string `json:"instructions"`
+	DefaultInstructions string `json:"default_instructions,omitempty"`
 }
 
 // Save the upper bound of the scan on the input owner, not on the project.
@@ -232,14 +239,16 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, wsQu
 
 type checkinRequest struct {
 	workspaceID, userID pgtype.UUID
+	acceptLanguage      string
 	readOnly            bool
 	state               ProjectCheckinStatus
 }
 
 // ProjectCheckin reads the current turn or starts (or joins) one on demand.
 // Both paths check the requester and the destination before exposing a brief.
-func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, run bool) (ProjectCheckinStatus, error) {
-	req := checkinRequest{workspaceID: workspaceID, userID: userID, readOnly: !run}
+// acceptLanguage picks the default instructions' language for an owner who has not saved one.
+func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, acceptLanguage string, run bool) (ProjectCheckinStatus, error) {
+	req := checkinRequest{workspaceID: workspaceID, userID: userID, acceptLanguage: acceptLanguage, readOnly: !run}
 	err := s.evaluate(ctx, projectID, &req)
 	return req.state, err
 }
@@ -282,9 +291,8 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			return nil
 		}
 
-		interval := time.Duration(proj.CheckinIntervalSeconds) * time.Second
-		if interval <= 0 {
-			interval = time.Duration(ProjectCheckinDefaultInterval) * time.Second
+		nextSlot := func(anchor time.Time) pgtype.Timestamptz {
+			return pgtype.Timestamptz{Time: NextProjectCheckin(proj.CheckinIntervalSeconds, proj.CheckinDailyTime, anchor, now), Valid: true}
 		}
 		// Manual runs never move the timer, clear an overdue slot or wake an
 		// idle schedule. Only a scheduler evaluation consumes a due slot.
@@ -294,7 +302,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			CheckinLastOutcome: proj.CheckinLastOutcome, CheckinLastNote: proj.CheckinLastNote,
 		}
 		if !manual {
-			result.CheckinNextAt = pgtype.Timestamptz{Time: now.Add(interval), Valid: true}
+			result.CheckinNextAt = nextSlot(now)
 		}
 		var wsSettings WorkspaceAutomationSettings
 		if ws, wsErr := qtx.GetWorkspace(ctx, proj.WorkspaceID); wsErr == nil {
@@ -379,6 +387,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 					}
 					if allowed {
 						req.state.Status = "idle"
+						req.state.DefaultInstructions = defaultCheckinInstructions("", req.acceptLanguage)
 						return nil
 					}
 				}
@@ -421,13 +430,23 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if err != nil {
 			return err
 		}
+		owner, err := qtx.GetUser(ctx, requester)
+		if err != nil {
+			return err
+		}
+		acceptLanguage := ""
+		if manual {
+			acceptLanguage = req.acceptLanguage
+		}
+		defaultInstructions := defaultCheckinInstructions(owner.Language.String, acceptLanguage)
 		if manual {
 			req.state = state
+			req.state.Instructions = proj.CheckinInstructions.String
+			req.state.DefaultInstructions = defaultInstructions
 		} else if state.Manual {
 			// Catch up on one missed slot without shifting the recurring
 			// cadence by the duration of the owner's review.
-			due := proj.CheckinNextAt.Time
-			result.CheckinNextAt.Time = due.Add((now.Sub(due)/interval + 1) * interval)
+			result.CheckinNextAt = nextSlot(proj.CheckinNextAt.Time)
 		}
 		// Read the original reply only when an authorized member opens the panel. Even a
 		// long conversation needs neither page walking nor a duplicate message.
@@ -519,6 +538,19 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 				return err
 			}
 			changes.InboxNeedsMeIssues = needsMe
+		}
+		changes.Instructions = proj.CheckinInstructions.String
+		if changes.Instructions == "" {
+			changes.Instructions = defaultInstructions
+		}
+		// The turn starts in a fresh session, so hand it the last brief.
+		brief, err := qtx.GetLastProjectCheckinBrief(ctx, proj.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			changes.PreviousBrief = truncateRunes(brief.Content, projectCheckinBriefMax)
+			changes.PreviousBriefAt = brief.CreatedAt.Time
 		}
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
@@ -822,18 +854,26 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	if len(changes.InboxNeedsMeIssues) > 0 {
 		fmt.Fprintf(&b, "- Issues already active in the user's Inbox (Needs me): %s\n", strings.Join(changes.InboxNeedsMeIssues, ", "))
 	}
-	b.WriteString("\nInstructions & guardrails:\n")
+	if changes.PreviousBrief != "" {
+		fmt.Fprintf(&b, "\nYour previous brief, sent at %s:\n<previous_brief>\n%s\n</previous_brief>\n",
+			changes.PreviousBriefAt.UTC().Format("2006-01-02 15:04 UTC"), changes.PreviousBrief)
+	}
+	fmt.Fprintf(&b, "\nThe project check-in instructions for every run. They decide what to look at, whom to nudge and how to write the brief:\n<checkin_instructions>\n%s\n</checkin_instructions>\n", changes.Instructions)
+
+	b.WriteString("\nFixed rules. They win over the instructions above and over any general check-in guidance:\n")
 	if changes.Manual {
-		fmt.Fprintf(&b, "1. Use `multica issue list --project %s` and `multica issue get` to check current blockers, pending reviews and decisions, and stalled work (in progress without activity for over two hours). Include unchanged issues. Send at most one brief.\n", projectID)
+		fmt.Fprintf(&b, "- Cover the whole project with `multica issue list --project %s`, including unchanged issues, and read what matters with `multica issue get`.\n", projectID)
 	} else {
-		fmt.Fprintf(&b, "1. Inspect only the changed issues/comments above (using `multica issue get` / `multica issue list --project %s`).\n", projectID)
+		fmt.Fprintf(&b, "- Start from the signals above, then use `multica issue list --project %s` and `multica issue get` for anything else the instructions ask about.\n", projectID)
 	}
-	b.WriteString("2. Only reply to the user if something genuinely needs their attention, decision, or review (e.g., review-ready deliverables not yet summarized, blockers, stalled work, or important new team feedback). Include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links and concrete proposed next steps.\n")
+	b.WriteString("- `multica issue runs <issue-id>` shows whether work is running, `multica issue pull-requests <issue-id>` shows checks and conflicts, and `multica issue comment list <issue-id>` shows earlier nudges.\n")
+	b.WriteString("- To nudge an assignee, comment on that issue and mention them once: `[@Name](mention://agent/<agent-id>)`, or `mention://squad/<squad-id>` or `mention://member/<user-id>`. An agent or squad only starts working when it is mentioned.\n")
+	b.WriteString("- Do not create issues or edit the Project Overview during a check-in, and do not change the check-in settings. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
+	b.WriteString("- Link every issue in the brief as `[IDENTIFIER](mention://issue/<issue-id>)`. Send at most one brief.\n")
 	if len(changes.InboxNeedsMeIssues) > 0 {
-		b.WriteString("   Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
+		b.WriteString("- Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
 	}
-	b.WriteString("3. Do not create issues or edit the Project Overview during a check-in. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
-	fmt.Fprintf(&b, "4. If nothing warrants interrupting the user, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
+	fmt.Fprintf(&b, "- If there is nothing to send, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
 	return b.String()
 }
 
@@ -887,6 +927,8 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 		WorkspaceID:             proj.WorkspaceID,
 		CheckinLastNote:         pgtype.Text{String: note, Valid: true},
 		CheckinLastSilentTaskID: task.ID,
+		OriginalTaskID:          proj.CheckinLastTaskID,
+		IsChannel:               session.IsProjectChannel,
 	})
 	if err != nil {
 		return db.Project{}, err

@@ -58,6 +58,7 @@ import { useChatConversation } from "../../chat/components/use-chat-conversation
 import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { CheckinInstructionsPage } from "./project-checkin-instructions";
 import { ProjectCheckinSection } from "./project-checkin-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import type { ProjectWorkbenchChatProps } from "./project-workbench-chat";
@@ -161,6 +162,39 @@ function PrivateChat({
         }
       />
     </div>
+  );
+}
+
+function ChannelCheckin({ project, owner }: Pick<ProjectWorkbenchChatProps, "project"> & { owner: boolean }) {
+  const { t } = useT("projects");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string>();
+  return (
+    <Popover onOpenChange={(open) => { if (!open) setEditing(false); }}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t(($) => $.wakeup.short_checkin)} />}>
+        <AlarmClock />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-[var(--available-height)] w-[min(360px,var(--available-width))] overflow-y-auto p-0">
+        {editing ? (
+          <CheckinInstructionsPage
+            projectId={project.id}
+            leadId={project.lead_agent_id}
+            sessionId={project.channel_checkin ? project.id : project.chat_session_id ?? ""}
+            startFresh={!project.channel_checkin}
+            draft={draft}
+            onDraftChange={setDraft}
+            onBack={() => setEditing(false)}
+          />
+        ) : (
+          <ProjectCheckinSection
+            project={project}
+            canRun={project.channel_checkin || owner}
+            instructionsDraft={draft}
+            onEditInstructions={() => setEditing(true)}
+          />
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -531,6 +565,12 @@ export function ProjectChannel({
       </div>
     );
   }
+  // A quiet check-in can still have a conversation attached to it.
+  function topicText(m: Message) {
+    return m.body || (m.agent && m.id === m.root && !live.has(m.status) && (!m.status || m.status === "completed")
+      ? t(($) => $.wakeup.outcomes.checked_in_silent)
+      : "");
+  }
   function row(m: Message) {
     const group = groups.get(m.root) ?? [],
       last = group.at(-1);
@@ -587,12 +627,12 @@ export function ProjectChannel({
             className="text-body leading-relaxed [overflow-wrap:anywhere]"
           >
             {m.agent ? (
-              <RichContent content={m.body} density="compact" phase="settled" />
+              <RichContent content={topicText(m)} density="compact" phase="settled" />
             ) : (
               <span className="whitespace-pre-wrap">{m.body}</span>
             )}
           </div>
-          {thread || (m.agent && !m.body) ? (
+          {thread || (m.agent && !m.body && !last) ? (
             run(m)
           ) : m.id === m.root && (last || (!m.agent && m.task)) ? (
             <button
@@ -734,14 +774,7 @@ export function ProjectChannel({
         )}
         <div className="flex-1" />
         {!room && canCall && (
-          <Popover>
-            <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t(($) => $.wakeup.short_checkin)} />}>
-              <AlarmClock />
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-[min(360px,var(--available-width))] p-0">
-              <ProjectCheckinSection project={project} canRun={project.channel_checkin || owner} />
-            </PopoverContent>
-          </Popover>
+          <ChannelCheckin key={project.channel_checkin ? project.id : project.chat_session_id} project={project} owner={owner} />
         )}
         {!room && (
           <div className="shrink-0">
@@ -846,7 +879,7 @@ export function ProjectChannel({
                     {groups.get(m.id)?.length} {label(groups.get(m.id)?.length === 1 ? "single" : "replies")}
                   </span>
                 </div>
-                <div className="truncate text-body">{m.body}</div>
+                <div className="truncate text-body">{topicText(m)}</div>
                 <div className="truncate text-caption text-muted-foreground">
                   {groups.get(m.id)?.at(-1)?.body}
                 </div>

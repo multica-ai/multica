@@ -1113,9 +1113,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
-			WorkspaceID:   session.WorkspaceID,
-			ChatSessionID: session.ID,
+		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityParams{
+			WorkspaceID: session.WorkspaceID, ProjectID: session.ProjectID, SessionID: session.ID,
 		}); touchErr == nil {
 			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
 				"project_id": uuidToString(resumed.ID),
@@ -2735,14 +2734,14 @@ func normalizeMessageKind(kind string) string {
 
 // The activity update locks the project. Resume under that same lock so the
 // scheduler never sees an unadjusted due time or stale quiet hours.
-func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityParams) (db.Project, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Project{}, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
-	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	p, err := q.TouchProjectCheckinActivity(ctx, params)
 	if err != nil {
 		return db.Project{}, err
 	}
@@ -2752,7 +2751,7 @@ func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjec
 		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
 			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 		}
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, false, wsQuiet))
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet))
 		if err != nil {
 			return db.Project{}, err
 		}

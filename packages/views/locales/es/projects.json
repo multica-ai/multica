@@ -19,7 +19,7 @@
     "cancel": "Cancelar seguimiento",
     "adjust": "Ajustar horario",
     "project": "Revisión del proyecto",
-    "description": "Revisa bloqueos, decisiones pendientes y tareas estancadas. Solo avisa si tienes que intervenir.",
+    "description": "Revisa el proyecto y te envía un informe cuando hay algo que contar.",
     "run_now": "Revisar ahora",
     "running": "Revisando…",
     "quiet_hours": "Horas de descanso",
@@ -40,6 +40,15 @@
     "unavailable": "Revisión no disponible",
     "status_failed": "No se pudo actualizar el estado de la revisión.",
     "frequency": "Frecuencia de revisión",
+    "instructions": {
+      "title": "Instrucciones de la revisión",
+      "default": "Predeterminadas",
+      "custom": "Personalizadas",
+      "unsaved": "Sin guardar",
+      "note": "Te seguirá preguntando antes de crear tareas o editar el resumen.",
+      "restore": "Restablecer",
+      "save": "Guardar"
+    },
     "intervals": {
       "1800": "30 min",
       "3600": "1 h",

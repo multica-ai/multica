@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // A channel is a project projection, never a grant on a private Chat.
@@ -86,6 +87,7 @@ const channelFeed = channelPosts + `, feed AS (
  FROM posts p LEFT JOIN "user" u ON u.id=p.author_id
  LEFT JOIN agent a ON a.id=p.lead_id AND a.workspace_id=p.workspace_id
  WHERE NOT p.proactive OR p.body<>'' OR p.task_status <> 'completed'
+    OR (p.id=p.root_id AND EXISTS (SELECT 1 FROM posts child WHERE child.root_id=p.id AND child.id<>p.id))
  UNION ALL
  SELECT m.id,p.root_id,p.id,p.lead_id,coalesce(a.name,''),true,m.content,'',false,m.created_at,NULL::uuid,'',NULL::uuid,'',false,ARRAY[]::text[]
  FROM posts p JOIN chat_message m ON m.chat_session_id=p.session_id AND m.task_id=p.task_id
@@ -198,6 +200,13 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 	if err = h.writeProjectPost(ctx, project, m, in, agent); err != nil {
 		writeError(w, 409, "project or discussion changed; check the recipient and retry")
 		return
+	}
+	// The channel already records human activity. Only take a project
+	// write lock when an idle schedule actually needs to be resumed.
+	if project.ChannelCheckinUserID.Valid && project.CheckinPausedReason.String == "idle_paused" {
+		if _, e := h.touchProjectCheckin(ctx, db.TouchProjectCheckinActivityParams{WorkspaceID: m.WorkspaceID, ProjectID: id}); e == nil {
+			h.publish(protocol.EventProjectUpdated, ws, "member", user, map[string]any{"project_id": uuidToString(id)})
+		}
 	}
 	w.WriteHeader(204)
 }

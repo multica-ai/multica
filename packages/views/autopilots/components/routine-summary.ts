@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { clockInTimeZone } from "./automation-time";
 import { cronFields, parseCron } from "./schedule-editor/cron-mapping";
 import { describeScheduleCompact } from "./schedule-editor/describe";
+import type { ScheduleConfig } from "./schedule-editor/model";
 
 /**
  * The quiet hours a routine set for itself, when they change anything: null
@@ -22,10 +23,23 @@ export function quietHoursException(
   return repeats ? null : override;
 }
 
+/** A schedule in words, naming its timezone only when the viewer uses another. */
+export function useScheduleReadback() {
+  const { t } = useT("autopilots");
+  const viewerTimezone = useViewingTimezone();
+  return (config: ScheduleConfig, more = 0) => {
+    const readback = describeScheduleCompact(t, config) ?? cronFields(config);
+    return [more ? `${readback} +${more}` : readback, config.timezone !== viewerTimezone && config.timezone]
+      .filter(Boolean)
+      .join(" · ");
+  };
+}
+
 /** When a routine runs, and whether quiet hours moved its next run. */
 export function useScheduleSummary() {
   const { t } = useT("autopilots");
   const viewerTimezone = useViewingTimezone();
+  const readback = useScheduleReadback();
   return (autopilot: Autopilot, workspaceDefault: CheckinQuietHours | null) => {
     const schedules = autopilot.schedules ?? [];
     const first = schedules[0];
@@ -35,13 +49,7 @@ export function useScheduleSummary() {
       return { schedule: known ? t(($) => $.trigger_kind.schedule) : null, deferral: null };
     }
     const config = parseCron(first.cron_expression, first.timezone);
-    const readback = describeScheduleCompact(t, config) ?? cronFields(config);
-    const schedule = [
-      schedules.length > 1 ? `${readback} +${schedules.length - 1}` : readback,
-      config.timezone !== viewerTimezone && config.timezone,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    const schedule = readback(config, schedules.length - 1);
 
     // The server already moved the run; it did so when the run now starts as
     // the window ends rather than at the time the schedule names.

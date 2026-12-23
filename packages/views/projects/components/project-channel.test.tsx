@@ -60,6 +60,22 @@ async function setup(lead = "a") {
 }
 
 describe("project channel", () => {
+  it("keeps replies to a silent check-in reachable from the channel", async () => {
+    const { read, refresh } = await setup();
+    const root = {
+      id: "topic", root: "topic", reply: null, author: "a", name: "Atlas", agent: true,
+      body: "", excerpt: "", broadcast: false, request: null, executor: "Atlas", can_supplement: false,
+      at: "2026-12-23T01:00:00Z", task: "checkin", status: "completed", steps: [], following: null, seen: null,
+    };
+    read.mockResolvedValue({ ...feed, messages: [
+      root,
+      { ...root, id: "follow", reply: root.id, author: "peer", name: "Lee", agent: false, body: "Any blockers?", task: null, status: "" },
+    ] });
+    await refresh();
+    fireEvent.click(await screen.findByRole("button", { name: /1 reply/i }));
+    expect(await screen.findByText("Any blockers?")).toBeVisible();
+  });
+
   it("keeps the human draft when assigning the first lead without sending it", async () => {
     const { input, send, read, refresh, post, assign } = await setup("");
     fireEvent.change(input, { target: { value: "Bring the latest numbers" } });

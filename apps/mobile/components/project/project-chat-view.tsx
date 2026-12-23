@@ -53,6 +53,7 @@ import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 import {
   isProjectUserQueuedTask,
   projectChatDraftKey,
+  projectChatRecipientId,
 } from "@/lib/project-chat";
 import { useAgentPresence } from "@/lib/use-agent-presence";
 import { Text } from "@/components/ui/text";
@@ -113,21 +114,22 @@ export function ProjectChatView({ project, sessionId }: Props) {
     [members, userId],
   );
 
-  const leadAgent: Agent | null = useMemo(
-    () => agents.find((a) => a.id === project.lead_agent_id) ?? null,
-    [agents, project.lead_agent_id],
+  const recipientId = projectChatRecipientId(project);
+  const recipient: Agent | null = useMemo(
+    () => agents.find((a) => a.id === recipientId) ?? null,
+    [agents, recipientId],
   );
 
   const isArchived = Boolean(project.archived_at);
-  const isAgentArchived = Boolean(leadAgent?.archived_at);
+  const isAgentArchived = Boolean(recipient?.archived_at);
   const accessRevoked =
-    leadAgent !== null &&
-    !canAssignAgentToIssue(leadAgent, {
+    recipient !== null &&
+    !canAssignAgentToIssue(recipient, {
       userId: userId ?? null,
       role: memberRole,
     }).allowed;
-  const runtimeBound = leadAgent !== null && isAgentRuntimeBound(leadAgent);
-  const presenceDetail = useAgentPresence(wsId, leadAgent?.id);
+  const runtimeBound = recipient !== null && isAgentRuntimeBound(recipient);
+  const presenceDetail = useAgentPresence(wsId, recipient?.id);
   const presenceAvailability =
     presenceDetail === "loading" ? undefined : presenceDetail.availability;
   const sending = Boolean(pendingTask?.task_id);
@@ -164,7 +166,7 @@ export function ProjectChatView({ project, sessionId }: Props) {
       attachmentIds: string[] = [],
       options: { clearDraft?: boolean; queue?: boolean } = {},
     ) => {
-      if (!leadAgent || isArchived || isAgentArchived) return;
+      if (!recipient || isArchived || isAgentArchived) return;
       if (accessRevoked) {
         Alert.alert(
           tChat("alerts.no_permission_title"),
@@ -238,7 +240,7 @@ export function ProjectChatView({ project, sessionId }: Props) {
       }
     },
     [
-      leadAgent,
+      recipient,
       isArchived,
       isAgentArchived,
       accessRevoked,
@@ -267,10 +269,10 @@ export function ProjectChatView({ project, sessionId }: Props) {
   }, [pendingTask, sessionId, qc]);
 
   const disabled =
-    isArchived || !leadAgent || isAgentArchived || accessRevoked || !runtimeBound;
+    isArchived || !recipient || isAgentArchived || accessRevoked || !runtimeBound;
   const disabledReason = isArchived
     ? tProjects("chat.archived_readonly")
-    : !leadAgent || isAgentArchived
+    : !recipient || isAgentArchived
       ? tChat("composer.no_agent")
       : accessRevoked
         ? tChat("composer.revoked")
@@ -286,18 +288,18 @@ export function ProjectChatView({ project, sessionId }: Props) {
   const emptyState = (
     <View className="flex-1 items-center justify-center px-6 py-8 gap-5">
       <View className="items-center gap-2">
-        {leadAgent ? (
-          <ActorAvatar type="agent" id={leadAgent.id} size={44} showPresence />
+        {recipient ? (
+          <ActorAvatar type="agent" id={recipient.id} size={44} showPresence />
         ) : null}
         <Text className="text-base font-semibold text-foreground text-center">
           {project.title}
         </Text>
         <Text className="text-sm text-muted-foreground text-center">
-          {leadAgent
-            ? tProjects("chat.origin_with_lead", { name: leadAgent.name })
+          {recipient
+            ? tProjects("chat.origin_with_lead", { name: recipient.name })
             : tProjects("chat.private_note")}
         </Text>
-        {leadAgent ? (
+        {recipient ? (
           <Text className="text-xs text-muted-foreground text-center">
             {tProjects("chat.private_note")}
           </Text>
@@ -333,7 +335,7 @@ export function ProjectChatView({ project, sessionId }: Props) {
         messages={visibleMessages}
         loading={messagesLoading}
         hasSessions
-        agent={leadAgent}
+        agent={recipient}
         onPickPrompt={(text) => setDraft(draftKey, text)}
         onQuickAction={(action) =>
           handleSend(action.prompt, [], { clearDraft: false })
@@ -347,11 +349,11 @@ export function ProjectChatView({ project, sessionId }: Props) {
       />
       {!isArchived && runtimeBound ? (
         <OfflineBanner
-          agentName={leadAgent?.name}
+          agentName={recipient?.name}
           availability={presenceAvailability}
         />
-      ) : !isArchived && leadAgent ? (
-        <RuntimeRequiredBanner agentName={leadAgent.name} />
+      ) : !isArchived && recipient ? (
+        <RuntimeRequiredBanner agentName={recipient.name} />
       ) : null}
       <ChatComposer
         value={draft}

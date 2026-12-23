@@ -1,6 +1,8 @@
 package agentquestion
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,6 +115,27 @@ func TestNormalizeAnswers(t *testing.T) {
 	}
 }
 
+// A question that is missing, or that chooses nothing, was left unanswered.
+func TestNormalizeAnswersLeavesOutUnanswered(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	for name, answers := range map[string][]Answer{
+		"missing": {{QuestionID: "fields", OptionIDs: []string{"items"}}},
+		"empty":   {{QuestionID: "scope", Other: "  "}, {QuestionID: "fields", OptionIDs: []string{"items"}}},
+	} {
+		got, err := NormalizeAnswers(p, answers)
+		if err != nil {
+			t.Fatalf("%s: NormalizeAnswers: %v", name, err)
+		}
+		if len(got) != 1 || got[0].QuestionID != "fields" {
+			t.Errorf("%s: want only the answered question, got %+v", name, got)
+		}
+	}
+	// Clients parse the stored list, so it must encode as [], not null.
+	if got, err := NormalizeAnswers(p, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("no answers: got %#v, %v", got, err)
+	}
+}
+
 func TestNormalizeAnswersRejects(t *testing.T) {
 	no := false
 	strict := scopeQuestion()
@@ -122,7 +145,6 @@ func TestNormalizeAnswersRejects(t *testing.T) {
 		p       Payload
 		answers []Answer
 	}{
-		"missing question": {p, []Answer{{QuestionID: "scope", OptionIDs: []string{"all"}}}},
 		"unknown question": {p, []Answer{
 			{QuestionID: "scope", OptionIDs: []string{"all"}},
 			{QuestionID: "fields", OptionIDs: []string{"items"}},
@@ -130,10 +152,6 @@ func TestNormalizeAnswersRejects(t *testing.T) {
 		}},
 		"unknown option": {p, []Answer{
 			{QuestionID: "scope", OptionIDs: []string{"nope"}},
-			{QuestionID: "fields", OptionIDs: []string{"items"}},
-		}},
-		"empty answer": {p, []Answer{
-			{QuestionID: "scope"},
 			{QuestionID: "fields", OptionIDs: []string{"items"}},
 		}},
 		"two answers to single": {p, []Answer{
@@ -194,6 +212,22 @@ func TestRenderAnswerNamesChoices(t *testing.T) {
 	if strings.Contains(got, "Additional note:") {
 		t.Errorf("empty note must not render an Additional note section:\n%s", got)
 	}
+	if strings.Contains(got, "Not answered") {
+		t.Errorf("a complete answer must not mention unanswered questions:\n%s", got)
+	}
+}
+
+func TestRenderAnswerNamesUnansweredQuestions(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	got := RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"filtered"}}}, "Keep it small.")
+	want := "Answered the question:" +
+		"\n\nWhich orders should the export include?\n- Current filter (`filtered`)" +
+		"\n\nWhich extra columns?\n- Not answered" +
+		"\n\n" + unansweredGuidance +
+		"\n\nAdditional note:\nKeep it small."
+	if got != want {
+		t.Fatalf("rendered answer:\n%s\nwant:\n%s", got, want)
+	}
 }
 
 func TestNormalizeAndRenderNote(t *testing.T) {
@@ -233,6 +267,33 @@ func TestRenderAnswerNeutralizesMentions(t *testing.T) {
 	}
 	if strings.HasPrefix(strings.TrimSpace(got), "/note") {
 		t.Fatal("answer body must never read as a /note")
+	}
+}
+
+// The answer quotes an unanswered question's title, so a secret in it must be
+// found and redacted there too.
+func TestRewriteAnswerCommentCoversUnansweredTitles(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	p.Questions[1].Title = "Use TOKEN123?"
+	answers := []Answer{{QuestionID: "scope", OptionIDs: []string{"filtered"}}}
+	qRaw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aRaw, err := json.Marshal(AnswerPayload{QuestionCommentID: "q1", Answers: answers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	VisitAnswerRenderedTexts(qRaw, aRaw, func(s string) { seen = append(seen, s) })
+	if !slices.Contains(seen, "Use TOKEN123?") {
+		t.Fatalf("unanswered title not visited: %q", seen)
+	}
+	content, _, changed, ok := RewriteAnswerComment(RenderAnswer(p, answers, ""), qRaw, aRaw, func(text string, _ int) string {
+		return strings.ReplaceAll(text, "TOKEN123", "REDACTED")
+	}, 0)
+	if !changed || !ok || strings.Contains(content, "TOKEN123") || !strings.Contains(content, "Use REDACTED?") {
+		t.Fatalf("unanswered title not redacted (changed=%v ok=%v):\n%s", changed, ok, content)
 	}
 }
 

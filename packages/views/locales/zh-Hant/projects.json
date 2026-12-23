@@ -18,7 +18,7 @@
     "cancel": "取消追蹤",
     "adjust": "調整時間",
     "project": "專案巡檢",
-    "description": "檢查受阻、待審和停滯的任務，只在需要你介入時回報。",
+    "description": "查看專案任務，有值得說的就給你發簡報。",
     "run_now": "立即巡檢",
     "running": "巡檢中",
     "quiet_hours": "略過時段",
@@ -39,6 +39,15 @@
     "unavailable": "暫時無法巡檢",
     "status_failed": "無法重新整理巡檢狀態",
     "frequency": "巡檢頻率",
+    "instructions": {
+      "title": "巡檢指令",
+      "default": "預設",
+      "custom": "自訂",
+      "unsaved": "未儲存",
+      "note": "建立任務和修改專案概覽仍會先問你。",
+      "restore": "恢復預設",
+      "save": "儲存"
+    },
     "intervals": {
       "1800": "30 分鐘",
       "3600": "1 小時",

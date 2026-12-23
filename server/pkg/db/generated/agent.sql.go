@@ -1201,7 +1201,7 @@ WHERE t.chat_session_id = $1
     t.autopilot_run_id IS NOT NULL
     OR EXISTS (
       SELECT 1 FROM chat_message m
-      WHERE m.task_id = t.id
+      WHERE m.task_id = COALESCE(t.chat_input_task_id, t.id)
         AND m.role = 'user'
         AND m.message_kind = 'project_checkin'
     )

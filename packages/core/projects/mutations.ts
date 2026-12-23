@@ -51,6 +51,32 @@ export function useRunProjectCheckin(id: string, sessionId: string) {
   });
 }
 
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string, leadId: Project["lead_agent_id"]) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions, expected_lead_agent_id: leadId }),
+    // Only the destination-specific status carries the instructions.
+    onSuccess: async (project, instructions) => {
+      if (project?.channel_checkin && sessionId !== id) {
+        qc.setQueryData(projectKeys.detail(wsId, id), project);
+        void qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+        return;
+      }
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
 export function useCompactProjectChat(id: string, sessionId: string) {
   const qc = useQueryClient();
   return useMutation({

@@ -80,7 +80,7 @@ func TestProjectChannelCheckinTopic(t *testing.T) {
 			f := newChannelFixture(t, "")
 			dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", handlerTestRuntimeID(t))
 			svc := service.ProjectCheckinService{Tasks: f.h.TaskService, FeatureFlags: f.h.FeatureFlags}
-			state, err := svc.ProjectCheckin(t.Context(), parseUUID(testWorkspaceID), parseUUID(f.p.ID), parseUUID(f.peer), true)
+			state, err := svc.ProjectCheckin(t.Context(), parseUUID(testWorkspaceID), parseUUID(f.p.ID), parseUUID(f.peer), "en", true)
 			if err != nil || state.Status != "running" {
 				t.Fatalf("run: %+v %v", state, err)
 			}

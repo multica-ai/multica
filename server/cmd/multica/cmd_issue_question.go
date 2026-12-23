@@ -33,7 +33,8 @@ var issueQuestionAskCmd = &cobra.Command{
 	Short: "Post a question card people answer with a click",
 	Long: "Post a question card on an issue. People answer it by choosing options, or by writing their own answer, " +
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
-		"naming each question and the chosen option ids.\n\n" +
+		"naming each question and the chosen option ids. They may leave questions unanswered: go with your recommended option " +
+		"or your own judgment on those and say what you chose, but an unanswered question is not approval.\n\n" +
 		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +

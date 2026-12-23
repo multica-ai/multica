@@ -654,7 +654,7 @@
       "deferred": "reportée à {{time}} (heures calmes)",
       "deferred_override": "reportée à {{time}} (heures calmes propres)",
       "checkin_started": "Bilan lancé",
-      "checkin_owner_only": "Seule la personne qui a créé le chat du projet peut gérer ce bilan",
+      "checkin_lead_unavailable": "Vous ne pouvez pas utiliser l’agent responsable de ce projet",
       "checkin_needs_lead": "Désignez d’abord un agent responsable du projet",
       "read_only": "Vous ne pouvez pas modifier cette routine",
       "load_error": "Impossible de charger les routines",

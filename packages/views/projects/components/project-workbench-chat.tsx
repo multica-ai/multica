@@ -322,7 +322,7 @@ function LegacyProjectChat({
             {project.title}
           </span>
           <ProjectWakeupControl
-            key={sessionId}
+            key={project.channel_checkin ? project.id : sessionId}
             anchor={headerRef}
             project={project}
             sessionId={sessionId}
