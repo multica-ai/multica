@@ -96,6 +96,10 @@ function isMissingContext(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+function isInaccessible(error: unknown): boolean {
+  return isMissingContext(error) || (error instanceof ApiError && error.status === 403);
+}
+
 export function useChatContextItems(wsId: string, loadRecent: boolean): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
   const currentRoute = parseCurrentContextRoute(pathname, searchParams);
@@ -120,7 +124,9 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
     ...docDetailOptions(wsId, currentRoute?.type === "doc" ? currentRoute.id : ""),
     enabled: false,
   });
-  const currentDoc = currentRoute?.type === "doc" && doc.isSuccess ? doc.data : undefined;
+  // A refresh that fails in passing keeps the cached document, as DocPage does:
+  // dropping it here would silently detach it from the message being written.
+  const currentDoc = currentRoute?.type === "doc" && !isInaccessible(doc.error) ? doc.data : undefined;
 
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({

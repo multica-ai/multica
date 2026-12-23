@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@multica/core/api/errors";
 import { docDetailOptions } from "@multica/core/docs";
 import { parseCurrentContextRoute, useChatContextItems } from "./use-chat-context-items";
 
@@ -33,7 +34,15 @@ describe("document page context", () => {
 
     const loadDoc = (title: string, visibility: "workspace" | "private") =>
       client.setQueryData<unknown>(queryKey, { id: "doc-1", title, visibility });
-    return { ...view, client, loadDoc };
+    const failRefresh = (error: Error) =>
+      act(async () => {
+        await client
+          .fetchQuery<unknown>({ queryKey, queryFn: () => Promise.reject(error), retry: false })
+          .catch(() => undefined);
+        // Observers hear about the result on the next macrotask.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    return { ...view, loadDoc, client, failRefresh };
   }
 
   it("observes the open document without fetching it and clears it on navigation", async () => {
@@ -48,6 +57,30 @@ describe("document page context", () => {
 
     route.pathname = "/ws/docs/doc-2";
     rerender();
+    expect(result.current).toEqual([]);
+  });
+
+  it.each([
+    ["a network error", new TypeError("Failed to fetch")],
+    ["429", new ApiError("rate limited", 429, "Too Many Requests")],
+    ["503", new ApiError("unavailable", 503, "Service Unavailable")],
+  ])("keeps the open document when a refresh fails with %s", async (_name, error) => {
+    const { result, loadDoc, failRefresh } = renderDocContext();
+    loadDoc("Release notes", "workspace");
+    await waitFor(() => expect(result.current).toHaveLength(1));
+
+    await failRefresh(error);
+    expect(result.current).toEqual([
+      { id: "doc-1", label: "Release notes", type: "doc", group: "current" },
+    ]);
+  });
+
+  it.each([403, 404])("drops the open document when a refresh answers %s", async (status) => {
+    const { result, loadDoc, failRefresh } = renderDocContext();
+    loadDoc("Release notes", "workspace");
+    await waitFor(() => expect(result.current).toHaveLength(1));
+
+    await failRefresh(new ApiError("gone", status, ""));
     expect(result.current).toEqual([]);
   });
 
