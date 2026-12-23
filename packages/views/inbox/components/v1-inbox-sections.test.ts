@@ -1215,7 +1215,6 @@ describe("v1-inbox-sections", () => {
         subscribedIssueIds,
         snoozedIssueIds,
         heldIssueIds: heldInNeedsMe,
-        scope,
       }),
       sidebarCount: countV1InboxWorking({
         inboxItems: rawItems,
@@ -1230,20 +1229,13 @@ describe("v1-inbox-sections", () => {
     // Mine scope: the user's own waits, latest first.
     const mine = lists("mine");
     expect(mine.working.map((e) => [e.issueId, e.status])).toEqual([["iss-running", "running"]]);
-    expect(mine.waiting.map((e) => [e.issue_id, e.scope])).toEqual([
-      ["iss-pr-wait", "mine"],
-      ["iss-wait-inbox", "mine"],
-    ]);
+    expect(mine.waiting.map((e) => e.issue_id)).toEqual(["iss-pr-wait", "iss-wait-inbox"]);
     expect(mine.sidebarCount).toBe(1);
 
-    // Workspace scope: the rest of the team's waits come after, though newer.
+    // Workspace scope adds the rest of the team's runs, never their waits.
     const workspace = lists("workspace");
     expect(workspace.working.map((e) => e.issueId)).toEqual(["iss-running", "iss-other-running"]);
-    expect(workspace.waiting.map((e) => [e.issue_id, e.scope])).toEqual([
-      ["iss-pr-wait", "mine"],
-      ["iss-wait-inbox", "mine"],
-      ["iss-other-wait", "workspace"],
-    ]);
+    expect(workspace.waiting).toEqual(mine.waiting);
     expect(workspace.sidebarCount).toBe(2);
 
     // No issue is in two lists.

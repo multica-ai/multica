@@ -39,7 +39,6 @@ function wait(overrides: Partial<V1InboxWaitingEntry> & { issue_id: string }): V
     issue_title: `Title ${overrides.issue_id}`,
     issue_identifier: `DEV-${overrides.issue_id}`,
     issue_status: "in_progress",
-    scope: "mine",
     item: null,
     ...overrides,
   };
@@ -138,13 +137,6 @@ describe("WaitingInboxList", () => {
     expect(onSelect).toHaveBeenCalledWith("2");
   });
 
-  it("sets the rest of the workspace's issues apart under their own heading", () => {
-    renderList([wait({ issue_id: "1" }), wait({ issue_id: "2", scope: "workspace" })]);
-    const others = screen.getByRole("heading", { name: "Workspace others · 1" }).parentElement!;
-    expect(within(others).getAllByRole("button")).toHaveLength(1);
-    expect(within(others).getByText("Title 2")).toBeInTheDocument();
-  });
-
   it("opens a modified or middle click in a new tab without changing the open issue", () => {
     const { onSelect, openInNewTab } = renderList([wait({ issue_id: "1" })]);
     fireEvent.click(row("1"), { metaKey: true });
@@ -153,9 +145,8 @@ describe("WaitingInboxList", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("moves between the rows, across the heading, with the arrow keys", () => {
-    const entries = [wait({ issue_id: "1" }), wait({ issue_id: "2", scope: "workspace" })];
-    const { onSelect } = renderList(entries, "1");
+  it("moves between the rows with the arrow keys", () => {
+    const { onSelect } = renderList([wait({ issue_id: "1" }), wait({ issue_id: "2" })], "1");
     fireEvent.keyDown(row("1"), { key: "ArrowDown" });
     expect(onSelect.mock.calls).toEqual([["2"]]);
     // Already at the top, and a modified arrow belongs to the browser.

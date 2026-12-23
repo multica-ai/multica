@@ -2448,6 +2448,7 @@ describe("InboxPage", () => {
     afterEach(() => {
       listData.waitingFailed = false;
       permission.guest = false;
+      listData.v1Prefs = undefined;
       listData.tasks = [];
       listData.waiting = [];
       listData.subscribed = [];
@@ -2641,6 +2642,81 @@ describe("InboxPage", () => {
       expect(tab("waiting")).toHaveTextContent("1");
       expect(tab("inbox")).toHaveAttribute("aria-selected", "true");
       expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-run");
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("leaves out teammates' waits, also while Working shows the whole workspace", () => {
+      listData.v1Prefs = { inboxWorkingScope: "workspace", inboxWorkingOthersCollapsed: false };
+      listData.tasks = [running("iss-other-run")];
+      listData.waiting = [waitOn("iss-other")];
+      const view = render(page());
+      expect(screen.getByTestId("working-row-iss-other-run")).toBeInTheDocument();
+      expect(tab("waiting")).not.toHaveTextContent("1");
+      act(openTab);
+      expect(waitingRows()).toEqual([]);
+
+      listData.subscribed = ["iss-ci"];
+      listData.waiting = [waitOn("iss-other"), waitOn("iss-ci")];
+      view.rerender(page());
+      expect(waitingRows()).toEqual([expect.stringContaining("Waiting iss-ci")]);
+      expect(tab("waiting")).toHaveTextContent("1");
+    });
+
+    describe("a teammate's task open from Working", () => {
+      const readTeammatesTask = () => {
+        listData.v1Prefs = { inboxWorkingScope: "workspace", inboxWorkingOthersCollapsed: false };
+        listData.tasks = [running("iss-other")];
+        const view = render(page());
+        fireEvent.click(screen.getByTestId("working-row-iss-other"));
+        expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=iss-other");
+        replace.mockClear();
+        listData.tasks = [];
+        listData.waiting = [waitOn("iss-other")];
+        return view;
+      };
+
+      it("stays open on its tab when it starts waiting", () => {
+        const view = readTeammatesTask();
+        view.rerender(page());
+        expect(screen.queryByTestId("working-row-iss-other")).not.toBeInTheDocument();
+        expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-other");
+        expect(tab("inbox")).toHaveAttribute("aria-selected", "true");
+        expect(tab("waiting")).not.toHaveTextContent("1");
+        expect(replace).not.toHaveBeenCalled();
+      });
+
+      it("closes when it is deleted before the waits refresh", () => {
+        const view = readTeammatesTask();
+        view.rerender(page());
+        act(() => useInboxSelectionStore.getState().forgetRows("workspace-1", ["iss-other"]));
+        expect(screen.queryByTestId("issue-detail")).not.toBeInTheDocument();
+        expect(replace.mock.calls).toEqual([["/acme/inbox"]]);
+      });
+
+      it("opens on its issue page when the reader comes back to it", () => {
+        readTeammatesTask().unmount();
+        searchParams = new URLSearchParams("issue=iss-other");
+        render(page());
+        expect(replace.mock.calls).toEqual([["/acme/issues/iss-other"]]);
+      });
+    });
+
+    it.each([DESKTOP, PHONE])("sends a link to a teammate's waiting issue to its issue page (%ipx)", (width) => {
+      layout.width = width;
+      listData.v1Prefs = { inboxWorkingScope: "workspace" };
+      listData.waiting = [waitOn("iss-other")];
+      searchParams = new URLSearchParams("issue=iss-other");
+      render(page());
+      expect(replace.mock.calls).toEqual([["/acme/issues/iss-other"]]);
+    });
+
+    it("keeps a teammate's waiting issue open from a link that names this tab", () => {
+      listData.v1Prefs = { inboxWorkingScope: "workspace" };
+      listData.waiting = [waitOn("iss-other")];
+      searchParams = new URLSearchParams("view=waiting&issue=iss-other");
+      render(page());
+      expect(waitingRows()).toEqual([]);
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-other");
       expect(replace).not.toHaveBeenCalled();
     });
 

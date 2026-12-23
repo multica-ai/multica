@@ -452,7 +452,6 @@ export function InboxPage() {
         subscribedIssueIds,
         snoozedIssueIds,
         heldIssueIds: v1HeldInNeedsMeIssueIds,
-        scope: v1WorkingScope,
       }),
     [
       v1WaitingByIssueId,
@@ -461,7 +460,6 @@ export function InboxPage() {
       subscribedIssueIds,
       snoozedIssueIds,
       v1HeldInNeedsMeIssueIds,
-      v1WorkingScope,
     ],
   );
   const v1NeedsMeIssueIds = useMemo(() => {
@@ -689,10 +687,27 @@ export function InboxPage() {
     }
     if (loading || selectionTabPending || arrivedKeyRef.current === selectedKey) return;
     arrivedKeyRef.current = selectedKey;
-    if (!selectedIsWaiting) return;
-    setTabState("waiting");
-    replace(inboxTabHref(wsPaths, "waiting", selectedKey));
-  }, [tab, selectedKey, loading, selectionTabPending, selectedIsWaiting, replace, wsPaths]);
+    if (selectedIsWaiting) {
+      setTabState("waiting");
+      replace(inboxTabHref(wsPaths, "waiting", selectedKey));
+    } else if (!selected && !selectedIsV1WorkingIssue && v1WaitingIssueIds.has(selectedKey)) {
+      // A teammate's: no tab lists it, but it exists. Having read it here before
+      // must not make the fallback below take it for a deleted issue.
+      useInboxSelectionStore.getState().rememberResolvedKey(wsId, "");
+    }
+  }, [
+    tab,
+    selectedKey,
+    loading,
+    selectionTabPending,
+    selectedIsWaiting,
+    selected,
+    selectedIsV1WorkingIssue,
+    v1WaitingIssueIds,
+    replace,
+    wsPaths,
+    wsId,
+  ]);
 
   // Applying a filter can remove the open row from the list. Clear that local
   // selection instead of treating it as a broken deep link and redirecting to
