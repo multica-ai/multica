@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { AppRequest } from "@multica/core/types";
+import type { AppRequest, IssueWaitingSummaryRow } from "@multica/core/types";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "../locales";
 import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
@@ -29,11 +29,13 @@ const navState = vi.hoisted(() => ({
     id: string;
     issue_id: string | null;
     type?: string;
+    actor_type?: "member" | "agent" | "system" | null;
     read: boolean;
     archived: boolean;
     created_at?: string;
   }>,
   pendingAppRequests: [] as Array<Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide">>,
+  waitingSummaries: [] as IssueWaitingSummaryRow[],
   activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
   subscribedIssueIds: [] as string[],
   quotaTone: "none" as "none" | "healthy" | "warning",
@@ -198,6 +200,14 @@ vi.mock("@multica/core/issues/subscribed", () => ({
     queryKey: ["issue-subscribed"],
     queryFn: async () => navState.subscribedIssueIds,
     initialData: navState.subscribedIssueIds,
+  }),
+}));
+
+vi.mock("@multica/core/issues/wakeups", () => ({
+  workspaceWaitingSummariesOptions: (wsId: string) => ({
+    queryKey: ["issue-waiting-summaries", wsId],
+    queryFn: async () => navState.waitingSummaries,
+    initialData: navState.waitingSummaries,
   }),
 }));
 
@@ -608,6 +618,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 0;
     navState.inboxItems = [];
     navState.pendingAppRequests = [];
+    navState.waitingSummaries = [];
     navState.activeTasks = [];
     navState.subscribedIssueIds = [];
     navState.quotaTone = "none";
@@ -1431,5 +1442,83 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     } finally {
       configStore.setState({ featureFlags: prevFlags });
     }
+  });
+
+  it("includes subscribed continuation-waiting issues in the V1 Inbox working badge while keeping waiting mentions in Needs me", async () => {
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-run", status: "running" }];
+    navState.subscribedIssueIds = ["iss-run", "iss-pr-wait", "iss-mention-wait"];
+    navState.inboxUnread = 1;
+    navState.inboxItems = [
+      {
+        id: "n-mention",
+        issue_id: "iss-mention-wait",
+        type: "mentioned",
+        actor_type: "member",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    navState.waitingSummaries = [
+      {
+        id: "w-pr",
+        issue_id: "iss-pr-wait",
+        waiting_source: "self",
+        agent_id: "ag-1",
+        agent_name: "Lambda",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:06:00Z",
+        waiting_until: null,
+      },
+      {
+        id: "w-mention",
+        issue_id: "iss-mention-wait",
+        waiting_source: "self",
+        agent_id: "ag-1",
+        agent_name: "Lambda",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:07:00Z",
+        waiting_until: null,
+      },
+    ];
+
+    renderV1Sidebar();
+    await screen.findByText("JSquad");
+    // Working badge counts iss-run (running) + iss-pr-wait (waiting) = 2; iss-mention-wait stays in Needs me (unread = 1).
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("2"),
+    );
+    const inboxLink = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+    expect(inboxLink?.textContent).toContain("1");
   });
 });
