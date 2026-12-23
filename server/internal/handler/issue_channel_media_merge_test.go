@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -111,7 +112,7 @@ func TestUpdateIssueMergesChannelMediaAppendedAfterEditorBase(t *testing.T) {
 		t.Fatalf("decode created issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, created.ID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, created.ID)
 	})
 
 	attachmentID := uuid.New().String()
@@ -190,7 +191,7 @@ func TestBatchUpdateIssuePreservesMarkedChannelMedia(t *testing.T) {
 		t.Fatalf("decode created issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, created.ID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, created.ID)
 	})
 
 	attachmentID := uuid.New().String()
@@ -246,7 +247,7 @@ func TestDescriptionUpdateLockSerializesLaterChannelMediaAppend(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	workspaceID := pgtype.UUID{Bytes: uuid.MustParse(testWorkspaceID), Valid: true}
 

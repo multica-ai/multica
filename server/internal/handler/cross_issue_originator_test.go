@@ -77,7 +77,7 @@ func seedChainIssue(t *testing.T, title, creatorAgentID string) string {
 		"number":       nextWorkspaceIssueNumber(t),
 	})
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	return issueID
 }
 
@@ -161,9 +161,9 @@ func agentCreatesSubIssue(t *testing.T, agentID, taskID, parentIssueID, targetAg
 			ID string `json:"id"`
 		}
 		resp.JSON(&created)
-		dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, created.ID)
+		dbfx.Cleanup(t, testutil.DeleteIssueByID, created.ID)
 		dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, created.ID)
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
 	}
 	return resp
 }

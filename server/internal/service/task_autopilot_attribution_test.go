@@ -43,7 +43,7 @@ func TestEnqueueTaskForIssueAutopilotPreservesTriggerOwnerAfterRunCloses(t *test
 			if err != nil {
 				t.Fatalf("enqueue handoff: %v", err)
 			}
-			fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE id = $1`, task.ID)
+			fx.Cleanup(t, testutil.DeleteTaskByID, task.ID)
 			stored, err := fx.q.GetAgentTask(ctx, task.ID)
 			if err != nil {
 				t.Fatal(err)

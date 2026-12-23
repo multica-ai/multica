@@ -51,8 +51,8 @@ DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch)
 
 // Deletes one bounded batch of tasks together with everything that hangs off
 // them, every arm keyed by task_id against an existing index, then the task rows
-// by primary key. The legacy FK cascades stay a safety net only: this statement
-// is what actually removes the rows, so teardown keeps working when they go.
+// by primary key. No foreign key cascades from the task (MUL-11577): this
+// statement is what removes the rows.
 func (q *Queries) DeleteTaskBatch(ctx context.Context, taskIds []pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteTaskBatch, taskIds)
 	return err
@@ -64,8 +64,8 @@ DELETE FROM task_token WHERE agent_id = $1
 
 // The third explicit task_token path. workspace_id (in DeleteWorkspaceLeafData)
 // and task_id (in DeleteTaskBatch) do not cover a token whose own workspace_id
-// points at a neighbour while its agent lives here, and teardown must not fall
-// back on the agent_id cascade for it. Uses idx_task_token_agent_id
+// points at a neighbour while its agent lives here, and no agent_id cascade
+// removes it (MUL-11577). Uses idx_task_token_agent_id
 // (migration 275); one agent key per call for the same planner reason as
 // ListTaskIDsByAgentBatch.
 func (q *Queries) DeleteTaskTokensByAgent(ctx context.Context, agentID pgtype.UUID) error {
@@ -736,9 +736,9 @@ WHERE channel_media_pending_object.workspace_id = $1
 // One of three explicit task_token paths. This is the workspace-keyed one;
 // DeleteTaskBatch covers task_id and DeleteTaskTokensByAgent covers agent_id, so
 // a token whose workspace_id points at a neighbour while its task or agent lives
-// here is still removed by this teardown rather than by the FK cascade. The
-// former single statement combined all three with OR, which cost a full scan of
-// task_token (MUL-5999); split, each path is an index scan.
+// here is still removed by this teardown. The former single statement combined
+// all three with OR, which cost a full scan of task_token (MUL-5999); split,
+// each path is an index scan.
 // = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
 // With IN, a generic plan that expects a large session set hashes it and reads
 // every workspace's rows instead (MUL-11712).
@@ -977,11 +977,12 @@ SET parent_task_id = NULL
 WHERE parent_task_id = ANY($1::uuid[])
 `
 
-// Break inbound references to a task batch before deleting it, in the
-// application layer rather than through the FKs' ON DELETE SET NULL. Both
-// referencing columns are indexed (idx_agent_task_queue_parent from migration
-// 055, idx_autopilot_run_task_id from migration 277) so this stays a per-batch
-// index scan instead of the per-row full scan the FK action would do.
+// Break inbound references to a task batch before deleting it: what the
+// dropped parent_task_id and autopilot_run.task_id foreign keys did with ON
+// DELETE SET NULL (MUL-11577). A retry outside the batch and a run keep their
+// history without the task. Both referencing columns are indexed
+// (idx_agent_task_queue_parent from migration 055, idx_autopilot_run_task_id
+// from migration 277) so this stays a per-batch index scan.
 //
 // Kept separate from DeleteTaskBatch: a task can be both a member of the batch
 // and the parent of another member, and updating plus deleting the same row
@@ -1531,7 +1532,7 @@ SELECT 1 FROM agent WHERE agent.workspace_id = $1 FOR UPDATE
 // This fence is defence in depth, not the only guarantee: deleteWorkspaceTasks
 // re-verifies every owner after sweeping it and fails closed if tasks keep
 // appearing, so teardown does not silently leak rows even if the fence is ever
-// weakened (for example by removing the legacy FKs this one leans on).
+// weakened (for example by a task writer that skips lock_task_owner_rows).
 func (q *Queries) LockWorkspaceTaskOwnerAgents(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockWorkspaceTaskOwnerAgents, workspaceID)
 	return err
@@ -1555,38 +1556,14 @@ func (q *Queries) LockWorkspaceTaskOwnerRuntimes(ctx context.Context, workspaceI
 	return err
 }
 
-const prepareWorkspaceDeletionLinks = `-- name: PrepareWorkspaceDeletionLinks :exec
-UPDATE issue
-SET parent_issue_id = NULL
-WHERE issue.workspace_id = $1
-  AND parent_issue_id IS NOT NULL
-`
-
-// Break self-references and the task/run cycle explicitly before deleting
-// either side. This keeps their ordering in the application-owned graph
-// instead of relying on ON DELETE SET NULL actions.
-//
-// The task half of this step now lives in DetachTaskBatchReferences, which runs
-// once per bounded batch instead of once for a whole workspace's task set.
-//
-// Two self-references need no step here, because their foreign keys are gone
-// and teardown deletes the replies along with everything else of the
-// workspace: webhook_delivery.replayed_from_delivery_id (migration 906,
-// DeleteWorkspaceLeafData) and comment.parent_id (migration 974,
-// DeleteWorkspaceComments).
-func (q *Queries) PrepareWorkspaceDeletionLinks(ctx context.Context, workspaceID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, prepareWorkspaceDeletionLinks, workspaceID)
-	return err
-}
-
 const setWorkspaceTeardownMode = `-- name: SetWorkspaceTeardownMode :exec
 
 SELECT set_config('multica.workspace_teardown', 'on', true)
 `
 
 // Workspace deletion is application-owned. These statements form a fixed,
-// bottom-up deletion plan; the legacy foreign keys remain only as a
-// compatibility safety net during the expand phase.
+// bottom-up deletion plan, and the database has no foreign key to fall back on
+// (MUL-11569): a table this plan misses keeps its rows.
 // The setting is transaction-local. Migration 242 makes only the three DELETE
 // dirty triggers skip their per-row work while this flag is on.
 func (q *Queries) SetWorkspaceTeardownMode(ctx context.Context) error {

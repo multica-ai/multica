@@ -43,7 +43,7 @@ func newManualCheckin(t *testing.T) manualCheckinFixture {
 		checkin_last_checked_at=now(),checkin_next_at=NULL,checkin_last_overview_hash=md5(coalesce(description,'')),checkin_last_resources_hash='' WHERE id=$1`, p, agent, sid)
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id=$1`, sid)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id=$1`, sid)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id=$1`), sid)
 	})
 	flags := projectWorkbenchFlags(ws)
 	svc := &ProjectCheckinService{Tasks: &TaskService{Queries: db.New(pool), TxStarter: pool, Bus: events.New(), FeatureFlags: flags}, FeatureFlags: flags}
@@ -246,7 +246,7 @@ func TestProjectCheckinManual_BusyOfflineAndFailure(t *testing.T) {
 		if _, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true); !errors.Is(err, ErrCheckinBusy) {
 			t.Fatalf("status %s: %v", status, err)
 		}
-		f.fx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, id)
+		f.fx.Exec(t, testutil.DeleteTaskByID, id)
 	}
 	f.fx.Exec(t, `UPDATE project SET description='pending' WHERE id=$1`, f.project)
 	f.fx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, f.runtime)

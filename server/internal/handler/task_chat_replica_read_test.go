@@ -188,7 +188,7 @@ func TestAgentHistoryRedactsReplicaRunWhoseIssueIsGone(t *testing.T) {
 	if _, err := replica.Exec(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("fix replica snapshot: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, f.secretIssue); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteIssueByID, f.secretIssue); err != nil {
 		t.Fatalf("delete issue on primary: %v", err)
 	}
 

@@ -163,7 +163,7 @@ func newSynthesizedSquadWorkerFixture(t *testing.T) (squadCommentTriggerFixture,
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 	var runtimeID string
@@ -283,7 +283,7 @@ func TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToGuestSquadLeade
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 	// Member-assigned issue: the assigned-squad fallback cannot fire, so only
@@ -342,7 +342,7 @@ func TestCreateComment_PlainCommentStillWakesSquadLeader(t *testing.T) {
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -516,7 +516,7 @@ func newGuestSquadFixture(t *testing.T) guestSquadFixture {
 	guestLeaderID := createHandlerTestAgent(t, "Guest Squad Leader", nil)
 	guestSquadID := dbfx.Squad(t, "Guest squad", guestLeaderID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	return guestSquadFixture{issueID: issueID, guestSquadID: guestSquadID, guestLeaderID: guestLeaderID, workerID: assigned.OtherID}
 }
 

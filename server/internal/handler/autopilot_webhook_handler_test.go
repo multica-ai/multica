@@ -56,7 +56,7 @@ func createWebhookTestAutopilot(t *testing.T, agentID, status, mode string) stri
 		t.Fatalf("create autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, apID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, apID)
 	})
 	return apID
 }
@@ -777,7 +777,7 @@ func TestWebhookHandler_ActiveSkippedRunReturnsLegacyContract(t *testing.T) {
 		t.Fatalf("create offline runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, offlineRuntimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, offlineRuntimeID)
 	})
 
 	agentID := createWebhookTestAgent(t, "WebhookSkipped Agent")
