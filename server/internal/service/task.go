@@ -434,6 +434,17 @@ type runtimeMCPOverlayData struct {
 	ConnectedApps json.RawMessage
 }
 
+// A retry retains the audience of its chat, regardless of who requested it.
+func (s *TaskService) retryRuntimeOverlay(ctx context.Context, parent db.AgentTaskQueue, agent db.Agent) (runtimeMCPOverlayData, error) {
+	if parent.ChatSessionID.Valid && s.Composio != nil {
+		session, err := s.Queries.GetChatSession(ctx, parent.ChatSessionID)
+		if err != nil || session.IsProjectChannel {
+			return runtimeMCPOverlayData{}, err
+		}
+	}
+	return s.buildRuntimeMCPOverlay(ctx, parent.OriginatorUserID, agent)
+}
+
 // buildRuntimeMCPOverlay computes the optional per-task Composio MCP overlay.
 // Enqueue paths call this BEFORE inserting the queued row so the daemon cannot
 // claim a task during the network round-trip to Composio and miss the overlay.
@@ -1263,6 +1274,9 @@ func (s *TaskService) taskAnalyticsContext(ctx context.Context, task db.AgentTas
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil {
 			tc.WorkspaceID = util.UUIDToString(cs.WorkspaceID)
 			tc.UserID = util.UUIDToString(cs.CreatorID)
+			if cs.IsProjectChannel {
+				tc.UserID = util.UUIDToString(task.InitiatorUserID)
+			}
 		}
 	}
 	if task.AutopilotRunID.Valid {
@@ -2263,6 +2277,18 @@ func (s *TaskService) PrepareChatTaskEnqueue(
 }
 
 func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Queries, agent db.Agent, initiatorUserID pgtype.UUID) (PreparedChatTaskEnqueue, error) {
+	prepared, err := s.prepareChatAttribution(ctx, qtx, agent, initiatorUserID)
+	if err != nil {
+		return PreparedChatTaskEnqueue{}, err
+	}
+	prepared.runtimeOverlay, err = s.buildRuntimeMCPOverlayWithQueries(ctx, qtx, initiatorUserID, agent)
+	if err != nil {
+		return PreparedChatTaskEnqueue{}, err
+	}
+	return prepared, nil
+}
+
+func (s *TaskService) prepareChatAttribution(ctx context.Context, qtx *db.Queries, agent db.Agent, initiatorUserID pgtype.UUID) (PreparedChatTaskEnqueue, error) {
 	if agent.ArchivedAt.Valid {
 		return PreparedChatTaskEnqueue{}, ErrChatTaskAgentArchived
 	}
@@ -2284,14 +2310,9 @@ func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Querie
 		return PreparedChatTaskEnqueue{}, err
 	}
 	attrSource, _, attrEvidenceKind, _ := attributionCreateParams(attr)
-	runtimeOverlay, err := s.buildRuntimeMCPOverlayWithQueries(ctx, qtx, initiatorUserID, agent)
-	if err != nil {
-		return PreparedChatTaskEnqueue{}, err
-	}
 	return PreparedChatTaskEnqueue{
 		accountableUser: attr.AccountableUserID,
 		attrSource:      attrSource, attrEvidenceKind: attrEvidenceKind,
-		runtimeOverlay: runtimeOverlay,
 	}, nil
 }
 
@@ -2843,8 +2864,7 @@ func (s *TaskService) sendDirectChatMessage(
 			if projErr != nil {
 				return fmt.Errorf("reload project for chat send: %w", projErr)
 			}
-			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
-				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
+			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID {
 				return ErrProjectLeadInactive
 			}
 		}
@@ -3519,7 +3539,8 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			return nil, errors.New("queue action must be edit or remove")
 		}
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
-			if _, err := qtx.LockChatSessionForTask(ctx, taskID); err != nil {
+			session, err := qtx.LockChatSessionForTask(ctx, taskID)
+			if err != nil {
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
@@ -3535,9 +3556,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
 			}
-			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
-			if err != nil {
-				return err
+			if !session.IsProjectChannel {
+				cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
+				if err != nil {
+					return err
+				}
 			}
 			return SettleAutopilotRunsForTerminalTasks(ctx, qtx, task)
 		})
@@ -3640,7 +3663,8 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		deletedURLs []string
 	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if _, err := qtx.LockChatSessionForDelete(ctx, sessionID); err != nil {
+		session, err := qtx.LockChatSessionForDelete(ctx, sessionID)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -3649,13 +3673,15 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		if _, err := qtx.GetAgentForClaimUpdate(ctx, agentID); err != nil {
 			return fmt.Errorf("lock chat agent: %w", err)
 		}
-		var err error
 		tasks, err = qtx.CancelQueuedAgentTasksForSession(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("cancel queued chat tasks: %w", err)
 		}
 		if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
 			return err
+		}
+		if session.IsProjectChannel {
+			return nil
 		}
 		for _, task := range tasks {
 			cancelled, err := s.settleQueuedChatInput(ctx, qtx, task, "remove")
@@ -3868,8 +3894,17 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		// Same protocol as every other terminal path: this transaction marks the
 		// task row and then writes chat_message rows, whose FK takes a KEY SHARE
 		// lock on the session — two rows again, so it takes the session first.
-		if err := lockChatSessionForTaskWrite(ctx, qtx, task.ID); err != nil {
-			return err
+		session, err := qtx.LockChatSessionForTask(ctx, task.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock chat session for cancellation: %w", err)
+		}
+		// The shared post resolves its status through the original input.
+		// Keep that link and let the status replace a synthetic "Stopped." reply.
+		if session.IsProjectChannel {
+			return nil
 		}
 		if exists, err := qtx.HasChatTaskAssistantOutcome(ctx, task.ID); err != nil {
 			return err
@@ -4074,7 +4109,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		// into. Locking the session BEFORE the task claim also fixes the global
 		// lock order (chat_session -> agent_task_queue) that keeps this from
 		// deadlocking against the deleters' task cleanup.
-		_, err := qtx.LockChatSessionForTask(ctx, taskID)
+		session, err := qtx.LockChatSessionForTask(ctx, taskID)
 		sessionGone := errors.Is(err, pgx.ErrNoRows)
 		if err != nil && !sessionGone {
 			return fmt.Errorf("lock chat session for deferred finalize: %w", err)
@@ -4107,6 +4142,11 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		chatSupplements, err = s.requeueChatTaskSupplements(ctx, qtx, claimed, pgtype.UUID{}, false)
 		if err != nil {
 			return err
+		}
+		// An in-flight supplement can defer settlement even for a shared
+		// turn. Resolve its delivery above, but never restore the public input.
+		if session.IsProjectChannel {
+			return nil
 		}
 		// A client requiring a synchronous Stop outcome may already have
 		// finalized the transcript while injection was still in flight.
@@ -6031,7 +6071,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				slog.Warn("fail task auto-retry: load agent for overlay failed",
 					"task_id", util.UUIDToString(taskID),
 					"agent_id", util.UUIDToString(parent.AgentID), "error", aerr)
-			} else if overlay, oerr := s.buildRuntimeMCPOverlay(ctx, parent.OriginatorUserID, agent); oerr != nil {
+			} else if overlay, oerr := s.retryRuntimeOverlay(ctx, parent, agent); oerr != nil {
 				// The overlay was built but cannot be sealed in this process.
 				// Retrying without it would run the agent without the apps
 				// its originator connected, so skip the automatic retry; the
@@ -6727,7 +6767,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			"error", agentErr,
 		)
 	} else {
-		overlay, err := s.buildRuntimeMCPOverlay(ctx, parent.OriginatorUserID, agent)
+		overlay, err := s.retryRuntimeOverlay(ctx, parent, agent)
 		if err != nil {
 			// Same rule as FailTask: no retry that would run without the
 			// originator's apps.
@@ -9003,8 +9043,8 @@ type TaskScope struct {
 	IssueCreatorType string
 	IssueCreatorID   string
 	IssueRequesterID string
-	// ChatSessionOwnerID is the chat session creator when the workspace was
-	// resolved through the task's chat session, and "" otherwise.
+	// ChatSessionOwnerID is the transcript recipient: the requester for
+	// shared project runs, the creator for private chats, empty otherwise.
 	ChatSessionOwnerID string
 	// DocPrivate is true when the task belongs to a private (or deleted) doc,
 	// restricting transcript delivery and access strictly to DocOwnerID.
@@ -9050,9 +9090,13 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.ChatSessionID.Valid {
 		cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
 		if err == nil {
+			owner := cs.CreatorID
+			if cs.IsProjectChannel {
+				owner = task.InitiatorUserID
+			}
 			return TaskScope{
 				WorkspaceID:        util.UUIDToString(cs.WorkspaceID),
-				ChatSessionOwnerID: util.UUIDToString(cs.CreatorID),
+				ChatSessionOwnerID: util.UUIDToString(owner),
 			}, nil
 		}
 		note(err)
@@ -9142,7 +9186,7 @@ func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQu
 			session, sessionErr := s.Queries.GetChatSession(ctx, task.ChatSessionID)
 			origin, originErr := s.Queries.GetTaskChannelOrigin(ctx, task.ID)
 			if sessionErr == nil && originErr == nil && !origin.ChannelIngested &&
-				session.Status == "active" && !session.IsAgentIntro && util.UUIDToString(session.WorkspaceID) == workspaceID {
+				session.Status == "active" && !session.IsAgentIntro && !session.IsProjectChannel && util.UUIDToString(session.WorkspaceID) == workspaceID {
 				title := strings.TrimSpace(session.Title)
 				if title == "" {
 					title = "Chat reply"

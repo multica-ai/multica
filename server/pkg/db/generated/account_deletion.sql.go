@@ -347,10 +347,7 @@ func (q *Queries) DeletePersonalAccessTokensByUser(ctx context.Context, userID p
 }
 
 const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :exec
-WITH personal_notes AS (DELETE FROM notebook_entry WHERE kind='personal' AND subject_id=$1),
-personal_preferences AS (DELETE FROM notebook_preference WHERE kind='personal' AND subject_id=$1),
-personal_consents AS (DELETE FROM action_consent WHERE requester=$1),
-pins AS (
+WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
 unread AS (
@@ -468,12 +465,12 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_agent_main, squad_id, is_squad_main FROM chat_session
-WHERE creator_id = $1
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, is_agent_main FROM chat_session
+WHERE creator_id = $1 AND NOT is_project_channel
 ORDER BY created_at ASC, id ASC
 `
 
-// Every chat the account started, in every workspace and state.
+// Shared project queues belong to their project, even if the first caller leaves.
 func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID pgtype.UUID) ([]ChatSession, error) {
 	rows, err := q.db.Query(ctx, listAccountDeletionChatSessions, creatorID)
 	if err != nil {
@@ -507,9 +504,8 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.RollingSummaryCursorID,
 			&i.RollingSummaryUpdatedAt,
 			&i.SessionRolloverAt,
+			&i.IsProjectChannel,
 			&i.IsAgentMain,
-			&i.SquadID,
-			&i.IsSquadMain,
 		); err != nil {
 			return nil, err
 		}

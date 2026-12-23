@@ -377,9 +377,9 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionSchema,
-  NotebookSchema,
   EMPTY_CHAT_SESSION,
   ChatSessionListSchema,
+  ProjectChannelSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -5087,23 +5087,9 @@ export class ApiClient {
     });
   }
 
-  async notebook(workspace: WorkspaceScope, kind: string, subject: string, change?: Record<string, unknown>) {
-    const raw: unknown = await this.fetch(`/api/notebooks/${kind}/${encodeURIComponent(subject)}`, {
-      method: change ? "POST" : "GET",
-      headers: workspaceHeader(workspace),
-      body: change && JSON.stringify(change),
-    });
-    const book = parseWithFallback<ReturnType<typeof NotebookSchema.parse> | null>(
-      raw, NotebookSchema, null, { endpoint: "/api/notebooks/:kind/:subject" },
-    );
-    if (!book) throw new Error("Invalid notebook response");
-    return book;
-  }
-
   async createChatSession(
     data: {
       agent_id: string;
-      squad_id?: string;
       agent_chat?: "main" | "side";
       title?: string;
       project_id?: string | null;
@@ -5630,6 +5616,21 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
+  }
+
+  async getProjectChannel(id: string, workspace: WorkspaceScope) {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/channel`, { headers: workspaceHeader(workspace) });
+    return parseWithFallback<typeof ProjectChannelSchema._output>(raw, ProjectChannelSchema, { messages: [], can_call: false, lead: null, visibility: "" }, { endpoint: "GET /api/projects/:id/channel" });
+  }
+
+  async postProjectChannel(id: string, data: {
+    request?: string; root?: string; reply?: string; lead?: string; body?: string;
+    excerpt?: string; broadcast?: boolean; follow?: boolean; read?: boolean;
+    supplement?: string; stop?: string; visibility?: string;
+  }, workspace: WorkspaceScope): Promise<void> {
+    await this.fetch(`/api/projects/${id}/channel`, {
+      method: "POST", headers: workspaceHeader(workspace), body: JSON.stringify(data),
+    });
   }
 
   async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {

@@ -134,6 +134,11 @@ export function useCreateAgentSubmit(options: {
       // to the originating modal with the draft preserved and the new agent
       // selected instead of stranding the user on the generic agent done page.
       const returnOrigin = navigation.searchParams?.get("from");
+      if (returnOrigin === "project-channel") {
+        recordRecentLeadAgentId(wsId, agent.id);
+        navigation.replace(sanitizeReturnPath(navigation.searchParams?.get("return_to")) ?? paths.projects());
+        return;
+      }
       if (returnOrigin === CREATE_PROJECT_RETURN_ORIGIN) {
         const returnDest =
           sanitizeReturnPath(navigation.searchParams?.get("return_to")) ??

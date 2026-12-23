@@ -587,7 +587,7 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 		}
 		return textResult("could not resolve the account for this app", true)
 	}
-	if refusal := s.refuseCall(ctx, rn, app, &call, policy, args); refusal != nil {
+	if refusal := s.refuseCall(ctx, rn, app, &call, policy); refusal != nil {
 		return refusal
 	}
 	// Last: it counts the call, which runs as soon as this returns nil.
@@ -617,7 +617,7 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 // call: a blocking rule, the run losing access and the account's rate limit.
 // Composio calls then check the workspace's monthly app call allowance.
 // It records and returns the refusal, or nil when the call may run.
-func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call *toolCall, policy string, args any) map[string]any {
+func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call *toolCall, policy string) map[string]any {
 	if policy == PolicyBlock {
 		call.outcome = "blocked"
 		first := s.firstBlock(ctx, *call)
@@ -636,14 +636,6 @@ func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call
 	// contain a batch. Check again immediately before allowing execution.
 	if !s.mayRun(ctx, rn.task, rn.agent) {
 		return textResult("this run is no longer allowed to use this agent", true)
-	}
-	if s.AuthorizeAction != nil && call.class != ClassRead {
-		payload, err := json.Marshal([]any{call.acct.connectionID, call.acct.scope, args})
-		if err != nil || !s.AuthorizeAction(ctx, rn.workspaceID, rn.task, rn.triggeredBy, call.class, call.toolkit+" / "+call.tool, payload) {
-			call.outcome = "blocked"
-			s.recordCall(ctx, *call)
-			return textResult("Approval required. Ask the requester to allow the action once under Autonomy, then retry unchanged. Do not bypass.", true)
-		}
 	}
 	if s.overLimit(ctx, rn.workspaceID, call.toolkit, call.acct) {
 		call.outcome = "rate_limited"

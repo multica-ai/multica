@@ -1674,9 +1674,6 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 				larkProxyNotConnectedMessage)
 			return
 		}
-		if call.class == ClassRead && c != ClassRead {
-			call.class = c
-		}
 		if p != PolicyAllow {
 			policy = p
 			class = c
@@ -1684,10 +1681,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if len(classes) > 1 {
-		call.class = strings.Join(classes, ",")
-	}
-	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy, []any{rawMethod, rawTarget, rawPath, body}); refusal != nil {
+	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy); refusal != nil {
 		status := http.StatusForbidden
 		code := "policy_blocked"
 		msg := fmt.Sprintf("blocked by Multica policy: %s calls (%s) are not allowed on Feishu / Lark. Do not work around this.", class, toolSlug)

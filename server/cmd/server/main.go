@@ -884,8 +884,6 @@ func main() {
 	// instead of a slot in the runtime sweep tick.
 	go runSourceContextSweeper(sweepCtx, taskSvc)
 	go inboxTrimmer.Run(sweepCtx)
-	go h.RunNotebookMaintenance(sweepCtx)
-	go h.RunDeviceRouting(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
 	go runTaskTranscriptWatchRefresher(sweepCtx, hub, h, handler.TaskTranscriptWatchRefreshInterval)

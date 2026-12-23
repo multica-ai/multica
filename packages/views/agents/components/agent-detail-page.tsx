@@ -1,6 +1,5 @@
 "use client";
 
-import { NotebookButton } from "../../common/notebook";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import {
@@ -512,8 +511,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           <MessageSquare />
         </IconButton>
       )}
-      <NotebookButton kind="agent" subject={agent.id} />
-        <IconButton
+      <IconButton
         label={t(($) => $.detail.settings)}
         tooltipSide="bottom"
         className="text-muted-foreground"

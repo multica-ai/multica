@@ -30,7 +30,6 @@ import {
 } from "./use-chat-conversation";
 import {
   agentEntryKey,
-  squadEntryKey,
   resolveV1SidebarAgents,
   useV1SidebarActions,
   useV1SidebarPrefs,
@@ -137,7 +136,6 @@ export function hasInFlightPendingTask(
  * it on close) and composed with `useChatSessionMessages` by `useChatController`.
  */
 export function useChatWorkspaceController(opts?: {
-  squadId?: string;
   sideAgentId?: string | null;
   isActive?: boolean;
 }) {
@@ -232,7 +230,7 @@ export function useChatWorkspaceController(opts?: {
   const sideAgentId = opts?.sideAgentId;
   // An explicit side chat has its own draft. The normal new-chat picker
   // continues to share one draft across recipients.
-  const draftKey = !activeSessionId && sideAgentId ? `agent-side:${opts?.squadId ?? sideAgentId}` : undefined;
+  const draftKey = !activeSessionId && sideAgentId ? `agent-side:${sideAgentId}` : undefined;
   const sessionPromiseRef = useRef<{ wsId: string; draftKey?: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(async (): Promise<string | null> => {
     if (
@@ -253,7 +251,7 @@ export function useChatWorkspaceController(opts?: {
         workspaceId: wsId,
         agent_id: activeAgent.id,
         project_id: activeProjectId,
-        ...(sideAgentId && !activeProjectId ? { agent_chat: "side" as const, squad_id: opts?.squadId } : {}),
+        ...(sideAgentId && !activeProjectId ? { agent_chat: "side" as const } : {}),
       })
       .then((session) => session.id);
     sessionPromiseRef.current = { wsId, draftKey, promise };
@@ -269,7 +267,6 @@ export function useChatWorkspaceController(opts?: {
     activeProjectId,
     createSession,
     sideAgentId,
-    opts?.squadId,
     draftKey,
     sessions,
     sessionsLoaded,
@@ -312,7 +309,7 @@ export function useChatWorkspaceController(opts?: {
             userId: user?.id,
             prefs: v1SidebarPrefs,
           });
-          const key = opts?.squadId ? squadEntryKey(opts.squadId) : agentEntryKey(agentId);
+          const key = agentEntryKey(agentId);
           if (!visible.some((entry) => entry.key === key)) {
             v1SidebarActions.addAgent(
               key,
@@ -338,7 +335,6 @@ export function useChatWorkspaceController(opts?: {
       qc,
       sessions,
       sideAgentId,
-      opts?.squadId,
       setActiveSession,
       user?.id,
       v1Enabled,
@@ -588,7 +584,6 @@ export function useChatWorkspaceController(opts?: {
  * owner) used by full-page `ChatPage`.
  */
 export function useChatController(opts?: {
-  squadId?: string;
   sideAgentId?: string | null;
   isActive?: boolean;
 }) {

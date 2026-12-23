@@ -2653,19 +2653,6 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
   });
 
-  it("scopes notes to a workspace and refuses a malformed write acknowledgement", async () => {
-    const client = new ApiClient("https://api.example.test");
-    const workspace = { workspaceId: "ws-source" };
-    const response = stubOk({ editable: true, automatic: true, notes: [] });
-    await client.notebook(workspace, "personal", "me");
-    const headers = response.mock.calls[0]?.[1]?.headers as Record<string, string>;
-    expect(headers["X-Workspace-ID"]).toBe(workspace.workspaceId);
-    expect(headers["X-Workspace-Slug"]).toBe("");
-    stubOk({ notes: "invalid" });
-    await expect(client.notebook(workspace, "personal", "me", { action: "save", body: "short" }))
-      .rejects.toThrow("Invalid notebook response");
-  });
-
   // A chat send that started in one workspace must land there even if the
   // user switches workspaces while the request is in flight.
   it("binds chat session creation and sends to the given workspace id", async () => {

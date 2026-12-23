@@ -28,6 +28,8 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 		"title": "Review", "lead_agent_id": lead,
 	}), testUserID)).Want(http.StatusCreated).JSON(&project)
 	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+	// Simulate a check-in configured before project channels.
+	dbfx.Exec(t, "UPDATE project SET channel_checkin_user_id=NULL WHERE id=$1", project.ID)
 	check := func(handler *Handler, method, userID string, code int) service.ProjectCheckinStatus {
 		t.Helper()
 		path := "/api/projects/" + project.ID + "/checkin"
@@ -44,7 +46,10 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		check(off, method, testUserID, http.StatusForbidden)
-		check(h, method, other, http.StatusForbidden)
+	}
+	check(h, http.MethodPost, other, http.StatusForbidden)
+	if got := check(h, http.MethodGet, other, http.StatusOK); got.Status != "idle" {
+		t.Fatalf("unexpected legacy status for teammate: %+v", got)
 	}
 	if got := check(h, http.MethodGet, testUserID, http.StatusOK); got.Status != "idle" {
 		t.Fatalf("unexpected initial state %+v", got)
@@ -107,6 +112,8 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 				"title": "Check-in", "lead_agent_id": lead,
 			}), testUserID)).Want(http.StatusCreated).JSON(&p)
 			cleanupCreatedProject(t, p.ID, p.ChatSessionID)
+			// Simulate a check-in configured before project channels.
+			dbfx.Exec(t, "UPDATE project SET channel_checkin_user_id=NULL WHERE id=$1", p.ID)
 			sid := *p.ChatSessionID
 			svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
 			if !manual {

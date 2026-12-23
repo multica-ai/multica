@@ -345,7 +345,7 @@ func (h *Handler) requireDaemonTaskMessageTarget(w http.ResponseWriter, r *http.
 		scope.WorkspaceID = uuidToString(row.IssueWorkspaceID)
 	case row.ChatSessionID.Valid && row.ChatSessionWorkspaceID.Valid:
 		scope.WorkspaceID = uuidToString(row.ChatSessionWorkspaceID)
-		scope.ChatSessionOwnerID = uuidToString(row.ChatSessionCreatorID)
+		scope.ChatSessionOwnerID = uuidToString(row.ChatSessionOwnerID)
 	default:
 		task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
 		if err != nil {
@@ -3578,7 +3578,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// comment input. Comment tasks replace this with the ids actually embedded
 	// in the capability-aware response built below.
 	deliveredCommentIDs = []pgtype.UUID{}
-	composioMCPEnabled := h.composioMCPAppsEnabled(r.Context())
+	// Resolve the audience before opening overlays or issuing app credentials.
+	var cs db.ChatSession
+	if task.ChatSessionID.Valid {
+		var chatErr error
+		cs, chatErr = h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
+		if chatErr != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+				h.rejectClaimSourceLoad(r.Context(), task, chatErr, "chat session", uuidToString(task.ChatSessionID))
+		}
+	}
+	composioMCPEnabled := !cs.IsProjectChannel && h.composioMCPAppsEnabled(r.Context())
 	if !isQuickCreateClaim && composioMCPEnabled {
 		resp.ConnectedApps = parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
 	}
@@ -3801,9 +3811,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
 	}
 	if !isQuickCreateClaim {
-		if !task.ChatSessionID.Valid {
-			resp.Agent.Instructions += h.roleContext(r.Context(), agent.WorkspaceID, task, pgtype.UUID{})
-		}
 		if useSkillRefs {
 			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
 			if err != nil {
@@ -4059,7 +4066,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		resp.Agent.Instructions += h.noteContext(r.Context(), book{agent.WorkspaceID, "project", issue.ProjectID})
 		resp.ProjectWorkflow = projectWorkflow
 
 		// Load every planned input as one chronological, de-duplicated set.
@@ -4441,33 +4447,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 
 	// Chat task: populate workspace/session info from the chat_session table.
 	if task.ChatSessionID.Valid {
-		cs, chatErr := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-		if chatErr != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
-				h.rejectClaimSourceLoad(r.Context(), task, chatErr, "chat session", uuidToString(task.ChatSessionID))
-		}
 		resp.WorkspaceID = uuidToString(cs.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
 		resp.ChatSessionID = uuidToString(cs.ID)
 		resp.ThreadName = cs.Title
-		if cs.SquadID.Valid {
-			sq, e := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{WorkspaceID: cs.WorkspaceID, ID: cs.SquadID})
-			if e != nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, e, uuidToString(cs.SquadID))
-			}
-			if sq.ArchivedAt.Valid || sq.LeaderID != task.AgentID || resp.Agent == nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{outcome: "squad_unavailable", status: 409, message: "squad changed"}
-			}
-			roster, e := buildSquadRoster(r.Context(), h.Queries, sq)
-			if e != nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, e, uuidToString(cs.SquadID))
-			}
-			resp.SquadID = uuidToString(sq.ID)
-			resp.SquadName = sq.Name
-			resp.Agent.Instructions += "\n\nYou lead " + sq.Name + " in a private squad conversation. Reply here. Delegate authorized work via issues assigned to squad " + resp.SquadID + " using multica issue create --assignee-id " + resp.SquadID + ". Use the roster for handoffs and independent review. Never copy private chat or personal notes into shared work.\n" + sq.Instructions + "\n" + roster
-		}
 		// Legacy compatibility: agent creation no longer creates intro chats,
 		// but historical is_agent_intro sessions can still be resumed. Such a
 		// session carries no user message on its opening turn, so flag it for
@@ -4527,13 +4512,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		resp.Agent.Instructions += h.roleContext(r.Context(), cs.WorkspaceID, task, cs.SquadID)
-		resp.Agent.Instructions += h.noteContext(r.Context(), book{cs.WorkspaceID, "project", chatProjectID})
-		if !chatProjectID.Valid && resp.ChatChannelType == "" {
-			resp.Agent.Instructions += h.privateContinuity(r.Context(), cs, task)
-		}
-		resp.IsProjectMainChat = cs.IsProjectMain
-		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		resp.IsProjectMainChat = cs.IsProjectMain || cs.IsProjectChannel
+		forceFresh := cs.IsProjectChannel || task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
@@ -4543,8 +4523,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			// A shared work directory is a best-effort hint. The daemon
-			// checks reachability locally, even when the provider session cannot resume.
 			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
@@ -4764,6 +4742,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, currentTurnMessages)
+		if cs.IsProjectChannel {
+			// A quoted skill name is discussion context, not a user invocation.
+			resp.ChatSkillMessage = new(string)
+			prompt, err := h.projectDiscussionPrompt(r.Context(), chatProjectID, cs, *task, resp.ChatMessage)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, err, "project discussion", uuidToString(cs.ID))
+			}
+			resp.ChatMessage = prompt
+		}
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
 			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
@@ -4891,7 +4879,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 			projectCtx.applyTo(&resp)
-			resp.Agent.Instructions += h.noteContext(r.Context(), book{ap.WorkspaceID, "project", ap.ProjectID})
 		}
 	}
 
@@ -7841,8 +7828,8 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false
 	}
-	// A chat task's transcript belongs to the chat session's creator alone;
-	// to anyone else it does not exist either.
+	// Only the private chat owner or the individual project requester may
+	// read the raw transcript.
 	if task.ChatSessionID.Valid && !h.requestIsUser(r, parseUUIDOrInvalid(scope.ChatSessionOwnerID)) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false

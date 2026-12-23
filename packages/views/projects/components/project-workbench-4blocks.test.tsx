@@ -166,7 +166,7 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it("Block 2: legacy adoption popover discloses privacy, uses inline dropdown without a secondary page, and confirms", () => {
+  it("Block 2: legacy adoption popover discloses shared discussion, uses inline dropdown without a secondary page, and confirms", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const agents = [makeAgent(1), makeAgent(2)];
     qc.setQueryData(agentListOptions("ws-1").queryKey, agents);
@@ -192,7 +192,7 @@ describe("Project Workbench 4-block redesign", () => {
     fireEvent.click(screen.getByTestId("activate-project-workbench-btn"));
     expect(screen.getByTestId("adopt-project-workbench-popover")).toBeTruthy();
     expect(screen.getByText('Choose a Lead Agent for "Billing Migration"')).toBeTruthy();
-    expect(screen.getByText("This conversation is private to you.")).toBeTruthy();
+    expect(screen.getByText("Mention the lead for help. Private chats stay private.")).toBeTruthy();
 
     // No agent selected yet when 2+ agents exist and no recent pick
     expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(true);

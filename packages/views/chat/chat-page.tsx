@@ -1,7 +1,5 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { squadListOptions } from "@multica/core/workspace/queries";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -39,7 +37,6 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { AgentMainChat } from "./components/agent-main-chat";
 import { agentMainHref } from "./agent-main-href";
-import { ChatNotebook, NotebookButton } from "../common/notebook";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
@@ -60,8 +57,7 @@ export function ChatPage() {
   // Keep the previous composer and its URL synchronization unmounted
   // while resolving a first visit. Explicit session links always win.
   if (v1Enabled && main && pathname === paths.chat() && !searchParams.get("session")) {
-    const squadId = searchParams.get("squad") || undefined;
-    return <AgentMainChat key={paths.chat() + main + squadId} agentId={main} squadId={squadId} />;
+    return <AgentMainChat key={paths.chat() + main} agentId={main} />;
   }
   return <ChatPageContent v1Enabled={v1Enabled} />;
 }
@@ -85,7 +81,6 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
   const c = useChatController({
     isActive: isSurfaceActive,
     sideAgentId: urlSide,
-    squadId: urlSide ? searchParams.get("squad") || undefined : undefined,
   });
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
@@ -274,9 +269,6 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     />
   );
 
-  const { data: squads } = useQuery({ ...squadListOptions(c.wsId), enabled: v1Enabled && !!c.wsId });
-  const squadId = c.currentSession?.squad_id ?? (urlSide ? searchParams.get("squad") || undefined : undefined);
-  const squad = squads?.find((s) => s.id === squadId);
   const agent = c.activeAgent;
   const mainLabel = v1Enabled ? t(($) => $.page.main_chat) : undefined;
   const canChat = agent && !c.isAgentArchived && !c.isAgentAccessRevoked &&
@@ -287,7 +279,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       variant="ghost"
       size="sm"
       className="text-muted-foreground"
-      onClick={() => push(agentMainHref(wsPaths.chat(), agent.id, c.sessions, squadId))}
+      onClick={() => push(agentMainHref(wsPaths.chat(), agent.id, c.sessions))}
     >
       <ArrowLeft />
       {t(($) => $.page.back_main)}
@@ -298,7 +290,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       variant="ghost"
       size="sm"
       onClick={() => {
-        push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}${squadId ? `&squad=${encodeURIComponent(squadId)}` : ""}`);
+        push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}`);
         setV1HistoryOpen(false);
       }}
     >
@@ -316,7 +308,6 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
   const listBody = (
     <div className="min-h-0 flex-1 px-2 py-1">
       <ChatThreadList
-        squads={squads}
         mainLabel={mainLabel}
         sessions={c.sessions}
         agents={c.agents}
@@ -378,7 +369,6 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
         <ChatSessionHeader
-          squadName={squad?.name}
           mainLabel={mainLabel}
           leading={
             compactConversation ? (
@@ -399,10 +389,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
               <CollapsedNavTrigger />
             ) : undefined
           }
-          directAction={v1Enabled && canChat ? <>
-            {mainAction || (effectiveListCollapsed && sideAction)}
-            <NotebookButton kind={squadId ? "squad" : "agent"} subject={squadId ?? agent.id} />
-          </> : undefined}
+          directAction={mainAction || (effectiveListCollapsed && sideAction)}
           session={c.currentSession}
           agent={c.activeAgent}
           onArchive={handleArchive}
@@ -416,18 +403,11 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
         </PageHeader>
       ) : null}
 
-      <ChatNotebook.Provider value={v1Enabled && canChat ? { kind: squadId ? "squad" : "agent", subject: squadId ?? agent.id } : null}>
       <ChatConversationBody
-        conversation={squad && c.conversation.agent ? {
-          ...c.conversation,
-          agent: { ...c.conversation.agent, name: squad.name },
-        } : c.conversation}
+        conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
-        onNewChat={agent ? () => {
-          if (squadId) push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}&squad=${encodeURIComponent(squadId)}`);
-          else startNewChat(agent);
-        } : undefined}
+        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
         emptyState={
           <div
@@ -435,8 +415,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
             className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
           >
             <EmptyState
-              squadId={squadId}
-              agent={squad && c.activeAgent ? { ...c.activeAgent, name: squad.name, description: squad.description } : c.activeAgent}
+              agent={c.activeAgent}
               hasSessions={c.sessions.length > 0}
               onPickPrompt={c.sendConversationStarter}
             />
@@ -452,13 +431,12 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
             )}
           </CollapsibleSlot>
         }
-        inputProjects={squadId ? undefined : c.projects}
+        inputProjects={c.projects}
         inputProjectId={c.activeProjectId}
         inputProjectContextUnsupported={c.projectContextUnsupported}
-        onInputProjectChange={squadId ? undefined : changeProjectContext}
+        onInputProjectChange={changeProjectContext}
         inputIsProjectUpdating={c.isProjectUpdating}
       />
-      </ChatNotebook.Provider>
     </div>
   );
 
@@ -528,14 +506,14 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
           {v1Enabled && c.activeAgent ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <ActorAvatar
-                actorType={squadId ? "squad" : "agent"}
-                actorId={squadId ?? c.activeAgent.id}
+                actorType="agent"
+                actorId={c.activeAgent.id}
                 size="sm"
                 profileLink={false}
                 showStatusDot
               />
               <span className="truncate text-body font-medium text-foreground">
-                {squad?.name ?? c.activeAgent.name}
+                {c.activeAgent.name}
               </span>
             </div>
           ) : (

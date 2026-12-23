@@ -433,10 +433,9 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     expect(after.visible.map((e) => e.key)).toEqual(["agent:a-2", "agent:a-1", "agent:a-3"]);
   });
 
-  it("keeps squad messages, renames and empty drafts out of leader DM activity", () => {
+  it("picks the session with the latest real message for navigation, ignoring newer renames and empty drafts", () => {
     const sessions = [
       makeSession("a-1", "2026-06-05T00:00:00Z", { id: "sess-empty", lastMessageAt: null }),
-      { ...makeSession("a-1", "2026-06-06T00:00:00Z"), squad_id: "sq-1" },
       makeSession("a-1", "2026-06-04T00:00:00Z", {
         id: "sess-renamed-older-msg",
         lastMessageAt: "2026-06-01T00:00:00Z",

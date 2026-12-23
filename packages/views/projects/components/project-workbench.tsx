@@ -48,7 +48,6 @@ import {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
-import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import type { Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
@@ -154,7 +153,6 @@ interface ProjectWorkbenchProps {
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
   menu?: ReactNode;
-  adopted?: boolean;
   /** Mobile viewport (<768px): single-pane stack without ResizablePanelGroup so touch scrolling is never intercepted. */
   isMobile?: boolean;
   /** Explicit tab requested via URL (e.g. clicking Overview/Issues from Activity). */
@@ -272,7 +270,6 @@ export function ProjectWorkbench({
   onStatusChange,
   onOpenWorkflow,
   menu,
-  adopted = false,
   isMobile = false,
   initialRightTab,
   initialCompactRightOpen = false,
@@ -287,9 +284,14 @@ export function ProjectWorkbench({
   const [rightTab, setRightTab] = useState<WorkbenchRightTab>(
     () => initialRightTab ?? readSavedWorkbenchTab(project.id),
   );
-  const [expanded, setExpanded] = useState<boolean>(() =>
-    readSavedWorkbenchExpanded(project.id),
-  );
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    const key = issueScopeKey({ type: "project", projectId: project.id });
+    const saved = getIssueSurfaceViewStateRegistrySnapshot()[key];
+    return readSavedWorkbenchExpanded(
+      project.id,
+      !project.chat_session_id && !initialRightTab && !!saved && saved.state.viewMode !== "list",
+    );
+  });
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
   const selectedIssueId = peek?.issueId ?? null;
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
@@ -303,7 +305,6 @@ export function ProjectWorkbench({
   const backChatRef = useRef<HTMLButtonElement>(null);
   const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
   const showRight = compact ? narrowRight : rightPanelOpen;
-  const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
 
@@ -398,8 +399,7 @@ export function ProjectWorkbench({
     setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
     // When adopting a legacy project from a non-list view, clicking "Open project chat"
     // on a compact/mobile viewport should land directly on Chat rather than Issues.
-    setNarrowRight(!openChatHint);
-    setOpenChatHint(false);
+    setNarrowRight(false);
     workbenchIssueStore.setState(extractFilterSnapshot(fullState));
     if (fullState.viewMode === "list") {
       workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
@@ -409,7 +409,7 @@ export function ProjectWorkbench({
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
-  }, [frame, fullScopeKey, openChatHint, project.id, workbenchIssueStore]);
+  }, [frame, fullScopeKey, project.id, workbenchIssueStore]);
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_WORKBENCH_LAYOUT_ID,
@@ -481,24 +481,22 @@ export function ProjectWorkbench({
       if (swappingLead || agentId === project.lead_agent_id) return;
       setSwappingLead(true);
       try {
-        const updated = await api.updateProject(project.id, { lead_agent_id: agentId });
+        const updated = await api.updateProject(project.id, {
+          lead_agent_id: agentId,
+          expected_lead_agent_id: project.lead_agent_id ?? null,
+        });
         qc.setQueryData(projectKeys.detail(wsId, project.id), updated);
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
-        const targetSessionId = updated.chat_session_id ?? project.chat_session_id;
-        if (targetSessionId) {
-          void qc.invalidateQueries({ queryKey: chatKeys.pendingTask(targetSessionId) });
-          void qc.invalidateQueries({ queryKey: chatKeys.draftRestores(targetSessionId) });
-          void qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
-          void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
-        }
+        void qc.invalidateQueries({ queryKey: ["project-channel", wsId, project.id] });
         toast.success(t(($) => $.workbench.lead_switched));
       } catch (err) {
+        void qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, project.id) });
         toast.error(err instanceof Error ? err.message : t(($) => $.workbench.lead_switch_failed));
       } finally {
         setSwappingLead(false);
       }
     },
-    [project.chat_session_id, project.id, project.lead_agent_id, qc, swappingLead, t, wsId],
+    [project.id, project.lead_agent_id, qc, swappingLead, t, wsId],
   );
 
   const isArchived = Boolean(project.archived_at);
@@ -555,7 +553,7 @@ export function ProjectWorkbench({
               className="h-7 gap-1.5 px-2.5 text-caption"
             >
               <Minimize2 className="size-3.5 text-muted-foreground" />
-              <span>{openChatHint ? t(($) => $.workbench.open_adopted_chat) : t(($) => $.workbench.restore_split)}</span>
+              <span>{t(($) => $.channel.main)}</span>
             </Button>
           }
         />
@@ -798,6 +796,7 @@ export function ProjectWorkbench({
   const chatLayer = (
     <div inert={expanded || (compact && showRight)} className={cn("h-full", single && "absolute inset-0")}>
       <ProjectWorkbenchChat
+        shared
         project={project}
         sessionId={sessionId}
         onSwapLeadAgent={handleSwapLeadAgent}

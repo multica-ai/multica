@@ -556,7 +556,7 @@ function parseTimestamp(value: string | null | undefined): number {
  * messages so empty drafts and session renames never spoof chat activity.
  */
 export function getV1SessionMessageTimestamp(session: ChatSession): number {
-  if (session.status === "archived" || session.is_project_main || session.squad_id) return 0;
+  if (session.status === "archived" || session.is_project_main) return 0;
   return parseTimestamp(session.last_message?.created_at);
 }
 

@@ -654,7 +654,7 @@
       "deferred": "quiet hours move it to {{time}}",
       "deferred_override": "own quiet hours move it to {{time}}",
       "checkin_started": "Check-in started",
-      "checkin_owner_only": "Only the owner of the project chat can manage its check-in",
+      "checkin_lead_unavailable": "You can’t use this project’s lead agent",
       "checkin_needs_lead": "Give the project an agent lead first",
       "read_only": "You can’t edit this routine",
       "load_error": "Could not load routines",

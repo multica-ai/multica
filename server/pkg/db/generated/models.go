@@ -27,19 +27,6 @@ type AccountDeletion struct {
 	CompletedAt       pgtype.Timestamptz `json:"completed_at"`
 }
 
-type ActionConsent struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Kind        string             `json:"kind"`
-	SubjectID   pgtype.UUID        `json:"subject_id"`
-	Requester   pgtype.UUID        `json:"requester"`
-	Category    string             `json:"category"`
-	Operation   string             `json:"operation"`
-	Digest      string             `json:"digest"`
-	Approved    bool               `json:"approved"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-}
-
 type ActivityLog struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -714,9 +701,8 @@ type ChatSession struct {
 	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
+	IsProjectChannel        bool               `json:"is_project_channel"`
 	IsAgentMain             pgtype.Bool        `json:"is_agent_main"`
-	SquadID                 pgtype.UUID        `json:"squad_id"`
-	IsSquadMain             bool               `json:"is_squad_main"`
 }
 
 type ChatSessionAgentState struct {
@@ -1873,28 +1859,6 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
-type NotebookEntry struct {
-	ID            pgtype.UUID        `json:"id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	Kind          string             `json:"kind"`
-	SubjectID     pgtype.UUID        `json:"subject_id"`
-	Body          pgtype.Text        `json:"body"`
-	Fingerprint   string             `json:"fingerprint"`
-	SourceSession pgtype.UUID        `json:"source_session"`
-	Learned       bool               `json:"learned"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-}
-
-type NotebookPreference struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	Kind        string        `json:"kind"`
-	SubjectID   pgtype.UUID   `json:"subject_id"`
-	Automatic   bool          `json:"automatic"`
-	Autonomy    string        `json:"autonomy"`
-	Grants      []string      `json:"grants"`
-	RuntimeIds  []pgtype.UUID `json:"runtime_ids"`
-}
-
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -2070,6 +2034,33 @@ type Project struct {
 	CheckinQuietHours        []byte             `json:"checkin_quiet_hours"`
 	CheckinInstructions      pgtype.Text        `json:"checkin_instructions"`
 	CheckinDailyTime         []byte             `json:"checkin_daily_time"`
+	ChannelCheckinUserID     pgtype.UUID        `json:"channel_checkin_user_id"`
+}
+
+type ProjectChannelPost struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	ID          pgtype.UUID        `json:"id"`
+	AuthorID    pgtype.UUID        `json:"author_id"`
+	RequestID   pgtype.UUID        `json:"request_id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	ReplyID     pgtype.UUID        `json:"reply_id"`
+	Body        string             `json:"body"`
+	Excerpt     string             `json:"excerpt"`
+	Broadcast   bool               `json:"broadcast"`
+	SessionID   pgtype.UUID        `json:"session_id"`
+	LeadID      pgtype.UUID        `json:"lead_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	Proactive   bool               `json:"proactive"`
+}
+
+type ProjectChannelReader struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	Following   pgtype.Bool        `json:"following"`
+	SeenAt      pgtype.Timestamptz `json:"seen_at"`
 }
 
 type ProjectFolder struct {

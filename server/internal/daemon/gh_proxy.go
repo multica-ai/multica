@@ -32,8 +32,6 @@ type cachedGHToken struct {
 }
 
 type ghAuthRequest struct {
-	MergeDigest   string `json:"merge_digest,omitempty"`
-	Target        string `json:"target,omitempty"`
 	RepoURL       string `json:"repo_url,omitempty"`
 	OperationKind string `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
 }
@@ -224,16 +222,6 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 	}
 
-	if req.MergeDigest != "" {
-		var decision struct{ Allowed bool }
-		err := d.client.postJSON(ctx, "/api/daemon/check-merge", map[string]string{"task": task.TaskID, "digest": req.MergeDigest, "target": req.Target}, &decision)
-		if err != nil || !decision.Allowed {
-			return ghAuthResponse{Mode: "blocked", Reason: "Merge requires approval. Ask the requester to check Autonomy, then retry unchanged."}, true
-		}
-		if !checkActive() {
-			return ghAuthResponse{Mode: "blocked", Reason: "inactive task"}, false
-		}
-	}
 	// Respect explicit host compatibility mode, but never let pausing GitHub
 	// downgrade a Managed Bot workspace into unrestricted host mode.
 	if d.checkoutConfiguredGitIdentityMode(task) != "bot" {

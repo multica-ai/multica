@@ -172,9 +172,9 @@ WHERE owner_id = $1
   AND journal_encrypted = '';
 
 -- name: ListAccountDeletionChatSessions :many
--- Every chat the account started, in every workspace and state.
+-- Shared project queues belong to their project, even if the first caller leaves.
 SELECT * FROM chat_session
-WHERE creator_id = $1
+WHERE creator_id = $1 AND NOT is_project_channel
 ORDER BY created_at ASC, id ASC;
 
 -- name: DeletePersonalDataByUser :exec
@@ -183,10 +183,7 @@ ORDER BY created_at ASC, id ASC;
 -- the current memberships do not find them all, so every table is matched by
 -- user alone, each through an index that leads with the user (MUL-10631).
 -- cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
-WITH personal_notes AS (DELETE FROM notebook_entry WHERE kind='personal' AND subject_id=$1),
-personal_preferences AS (DELETE FROM notebook_preference WHERE kind='personal' AND subject_id=$1),
-personal_consents AS (DELETE FROM action_consent WHERE requester=$1),
-pins AS (
+WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
 unread AS (

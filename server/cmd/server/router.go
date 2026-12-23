@@ -1543,7 +1543,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
 						} else {
 							appsSvc.SetResumer(h)
-							appsSvc.AuthorizeAction = h.AppAutonomy
 							appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
 							h.ConnectedApps = appsSvc
 						}
@@ -1927,7 +1926,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
-		r.Post("/check-merge", h.CheckMerge)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
 		r.Post("/workspaces/{workspaceId}/github/sync-prs", h.SyncDaemonGitHubPRs)
 		r.Get("/workspaces/{workspaceId}/github/local-prs", h.ListDaemonLocalGitHubPRs)
@@ -2495,9 +2493,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.RequireWorkspaceMember(queries))
 
-			r.Use(h.CheckAutonomy)
-			r.With(handler.RequireHumanActor).Get("/api/notebooks/{kind}/{subject}", h.Notebook)
-			r.With(handler.RequireHumanActor).Post("/api/notebooks/{kind}/{subject}", h.Notebook)
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
 
@@ -2740,6 +2735,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
 					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
 					r.With(handler.RequireHumanActor).Post("/chat/compact", h.CompactProjectChat)
+					r.With(handler.RequireHumanActor).Get("/channel", h.ProjectChannel)
+					r.With(handler.RequireHumanActor).Post("/channel", h.ProjectChannel)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)

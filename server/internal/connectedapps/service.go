@@ -121,19 +121,18 @@ type Config struct {
 
 // Service is the connected-apps runtime: overlay, gateway, and confirmations.
 type Service struct {
-	AuthorizeAction func(context.Context, pgtype.UUID, db.AgentTaskQueue, pgtype.UUID, string, string, []byte) bool
-	q               *db.Queries
-	tx              TxStarter
-	composio        *composiointeg.Service
-	secret          []byte
-	gatewayURL      string
-	bus             *events.Bus
-	now             func() time.Time
-	resumer         Resumer
-	perMinute       int
-	quota           CallQuota
-	remote          *remoteSupport
-	lark            *larkSupport
+	q          *db.Queries
+	tx         TxStarter
+	composio   *composiointeg.Service
+	secret     []byte
+	gatewayURL string
+	bus        *events.Bus
+	now        func() time.Time
+	resumer    Resumer
+	perMinute  int
+	quota      CallQuota
+	remote     *remoteSupport
+	lark       *larkSupport
 }
 
 // New returns a Service, or an error when a required dependency is missing.

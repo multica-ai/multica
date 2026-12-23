@@ -187,11 +187,10 @@
     "agent_online": "온라인",
     "agent_offline": "오프라인",
     "choose_lead_agent_title": "Lead Agent 선택",
-    "lead_agent_required": "필수",
-    "lead_chat_private_note": "채팅은 본인만 볼 수 있습니다",
     "create_agent_cta": "Agent 만들기",
-    "choose_lead_agent_placeholder": "Lead Agent 선택...",
-    "lead_agent_offline_hint": "오프라인입니다. 메시지를 남길 수 있습니다."
+    "choose_lead_agent_placeholder": "나중에 설정",
+    "lead_agent_offline_hint": "오프라인입니다. 메시지를 남길 수 있습니다.",
+    "lead_agent_optional": "선택 사항"
   },
   "create_issue": {
     "sr_dialog": "새 태스크",

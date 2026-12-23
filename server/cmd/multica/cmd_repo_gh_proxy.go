@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +30,6 @@ var repoGHProxyCmd = &cobra.Command{
 }
 
 type ghProxyAuthRequest struct {
-	MergeDigest   string `json:"merge_digest,omitempty"`
-	Target        string `json:"target,omitempty"`
 	RepoURL       string `json:"repo_url,omitempty"`
 	OperationKind string `json:"operation_kind,omitempty"`
 }
@@ -83,19 +80,9 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 
 	authResp := ghProxyAuthResponse{Mode: "host"}
 	if daemonPort != "" && taskToken != "" {
-		var digest, target string
-		if info.PRSubcommand == "merge" {
-			target = info.RepoURL + " " + info.TargetPRSelector
-			if info.TargetPRSelector == "" {
-				if current, e := exec.Command("git", "rev-parse", "HEAD").Output(); e == nil {
-					target += "@" + strings.TrimSpace(string(current))
-				}
-			}
-			digest = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(args, "\x00"))))
-		}
 		resp, err := requestDaemonGHAuth(daemonPort, taskToken, ghProxyAuthRequest{
 			RepoURL:       info.RepoURL,
-			OperationKind: info.OperationKind, MergeDigest: digest, Target: target,
+			OperationKind: info.OperationKind,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[multica] gh auth error: %v\n", err)

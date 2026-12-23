@@ -1,1 +1,0 @@
-DROP INDEX CONCURRENTLY IF EXISTS notebook_source;

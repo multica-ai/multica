@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { ProjectSchema } from "@/data/schemas";
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ChatMessage,
@@ -18,9 +19,8 @@ vi.mock("@/data/api", () => ({ api: mockApi }));
 import {
   canActivateProjectChat,
   canUseProjectChat,
-  hasPendingProjectChatInput,
+  projectChatRecipientId,
   hasProjectChat,
-  isLeadSwapToUnboundBlocked,
   isPendingChatTurnVisible,
   isProjectChatOwner,
   isProjectUserQueuedTask,
@@ -272,119 +272,11 @@ describe("project-chat helpers", () => {
     ).toBe(true);
   });
 
-  it("blocks swapping to an unbound Lead Agent unless pending status is confirmed idle (including timeout/error and refetching)", async () => {
-    const activeTurn: ChatPendingTask = {
-      task_id: "task-1",
-      status: "running",
-    };
-    const queuedOnly: ChatPendingTask = {
-      queued_tasks: [
-        {
-          task_id: "task-2",
-          status: "queued",
-          created_at: "2026-12-22T00:00:00Z",
-          message_id: "msg-2",
-          content: "Follow up with attachment",
-        },
-      ],
-    };
-
-    expect(hasPendingProjectChatInput(activeTurn)).toBe(true);
-    expect(hasPendingProjectChatInput(queuedOnly)).toBe(true);
-    expect(hasPendingProjectChatInput({})).toBe(false);
-
-    // Bound target is always allowed (server reassigns queued follow-ups).
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: true,
-        pendingTask: activeTurn,
-        pendingTaskStatus: "success",
-        pendingTaskFetching: false,
-      }),
-    ).toBe(false);
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: true,
-        pendingTask: undefined,
-        pendingTaskStatus: "error",
-        pendingTaskFetching: false,
-      }),
-    ).toBe(false);
-
-    // Unbound target is blocked while running, queued, pending, errored, or refetching stale cache.
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: activeTurn,
-        pendingTaskStatus: "success",
-        pendingTaskFetching: false,
-      }),
-    ).toBe(true);
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: queuedOnly,
-        pendingTaskStatus: "success",
-        pendingTaskFetching: false,
-      }),
-    ).toBe(true);
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: undefined,
-        pendingTaskStatus: "pending",
-        pendingTaskFetching: true,
-      }),
-    ).toBe(true);
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: {},
-        pendingTaskStatus: "success",
-        pendingTaskFetching: true,
-      }),
-    ).toBe(true);
-
-    // Real QueryObserver timeout/error case: status="error", isFetched=true, data=undefined -> MUST stay blocked.
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    mockApi.getPendingChatTask
-      .mockReset()
-      .mockRejectedValueOnce(new Error("Request timed out"))
-      .mockResolvedValueOnce({});
-
-    const observer = new QueryObserver(qc, pendingChatTaskOptions("sess-err"));
-    const unsubscribe = observer.subscribe(() => {});
-    await observer.refetch();
-    const errored = observer.getCurrentResult();
-    expect(errored.status).toBe("error");
-    expect(errored.isFetched).toBe(true);
-    expect(errored.data).toBeUndefined();
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: errored.data,
-        pendingTaskStatus: errored.status,
-        pendingTaskFetching: errored.isFetching,
-      }),
-    ).toBe(true);
-
-    // After user taps Retry and server confirms idle -> swap is allowed.
-    await observer.refetch();
-    const recovered = observer.getCurrentResult();
-    expect(recovered.status).toBe("success");
-    expect(
-      isLeadSwapToUnboundBlocked({
-        targetRuntimeBound: false,
-        pendingTask: recovered.data,
-        pendingTaskStatus: recovered.status,
-        pendingTaskFetching: recovered.isFetching,
-      }),
-    ).toBe(false);
-
-    unsubscribe();
-    qc.clear();
+  it("keeps the original private recipient after the project lead changes", () => {
+    const swapped = ProjectSchema.parse(makeProject({ lead_agent_id: "B", chat_session_agent_id: "A" }));
+    expect(projectChatRecipientId(swapped)).toBe("A");
+    expect(projectChatRecipientId(makeProject())).toBe("agent-1");
+    expect(projectChatRecipientId(undefined)).toBeNull();
   });
 
   it("syncChatSessionQueries refetches staleTime:Infinity messages and pendingTask on re-entry", async () => {

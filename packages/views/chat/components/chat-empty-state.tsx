@@ -11,12 +11,10 @@ import {
 
 export function EmptyState({
   agent,
-  squadId,
   hasSessions = true,
   onPickPrompt,
 }: {
   agent: Agent | null;
-  squadId?: string;
   hasSessions?: boolean;
   onPickPrompt: (prompt: string) => void;
 }) {
@@ -36,8 +34,8 @@ export function EmptyState({
       <div className="flex max-w-md flex-col items-center gap-3 text-center">
         {agent && (
           <ActorAvatar
-            actorType={squadId ? "squad" : "agent"}
-            actorId={squadId ?? agent.id}
+            actorType="agent"
+            actorId={agent.id}
             size="2xl"
             className="ring-1 ring-inset ring-border/80 shadow-surface"
           />

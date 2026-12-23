@@ -250,7 +250,6 @@ export function useCreateChatSession() {
     }: {
       workspaceId: string;
       agent_id: string;
-      squad_id?: string;
       agent_chat?: "main" | "side";
       title?: string;
       project_id?: string | null;

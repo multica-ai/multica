@@ -85,32 +85,9 @@ export function shouldShowChatEmptyState(params: {
   return !isPendingChatTurnVisible(params.visibleMessages, params.pendingTask);
 }
 
-export function hasPendingProjectChatInput(
-  pendingTask: ChatPendingTask | null | undefined,
-): boolean {
-  return Boolean(
-    pendingTask?.task_id || (pendingTask?.queued_tasks?.length ?? 0) > 0,
-  );
-}
-
-/**
- * Swapping to a Lead Agent without a bound runtime causes the server to cancel
- * queued user follow-ups, detach attachments, and move them into web-only
- * `chat_draft_restore` rows. Allow that swap on mobile ONLY when the pending
- * task query has cleanly succeeded (not errored, not initial-loading, and not
- * refreshing stale cache) and confirmed no active or queued work.
- */
-export function isLeadSwapToUnboundBlocked(params: {
-  targetRuntimeBound: boolean;
-  pendingTask: ChatPendingTask | null | undefined;
-  pendingTaskStatus: "pending" | "error" | "success";
-  pendingTaskFetching?: boolean;
-}): boolean {
-  if (params.targetRuntimeBound) return false;
-  if (params.pendingTaskStatus !== "success" || params.pendingTaskFetching) {
-    return true;
-  }
-  return hasPendingProjectChatInput(params.pendingTask);
+// Older servers keep the room and project lead bound together.
+export function projectChatRecipientId(project: Pick<Project, "chat_session_agent_id" | "lead_agent_id"> | undefined | null) {
+  return project?.chat_session_agent_id ?? project?.lead_agent_id ?? null;
 }
 
 export function projectChatDraftKey(projectId: string): string {

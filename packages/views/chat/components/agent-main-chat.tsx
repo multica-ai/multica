@@ -9,7 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 
-export function AgentMainChat({ agentId, squadId }: { agentId: string; squadId?: string }) {
+export function AgentMainChat({ agentId }: { agentId: string }) {
   const workspaceId = useWorkspaceId();
   const slug = useRequiredWorkspaceSlug();
   const base = useWorkspacePaths().chat();
@@ -17,7 +17,7 @@ export function AgentMainChat({ agentId, squadId }: { agentId: string; squadId?:
   const { t } = useT("chat");
   const { mutate, data, isError } = useCreateChatSession();
   const { t: common } = useT("common");
-  const open = () => mutate({ workspaceId, agent_id: agentId, squad_id: squadId, agent_chat: "main" });
+  const open = () => mutate({ workspaceId, agent_id: agentId, agent_chat: "main" });
 
   useEffect(() => {
     // Wait for mount effects to settle. A Strict Mode remount unsubscribes
@@ -25,11 +25,11 @@ export function AgentMainChat({ agentId, squadId }: { agentId: string; squadId?:
     let active = true;
     queueMicrotask(() => {
       if (active && workspaceId && getCurrentSlug() === slug) {
-        mutate({ workspaceId, agent_id: agentId, squad_id: squadId, agent_chat: "main" });
+        mutate({ workspaceId, agent_id: agentId, agent_chat: "main" });
       }
     });
     return () => { active = false; };
-  }, [agentId, squadId, workspaceId, slug, mutate]);
+  }, [agentId, workspaceId, slug, mutate]);
 
   useEffect(() => {
     if (data && data.workspace_id === workspaceId && getCurrentSlug() === slug) {

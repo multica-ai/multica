@@ -151,7 +151,7 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 	if err != nil {
 		return textResult("could not resolve the account for this app", true)
 	}
-	if refusal := s.refuseCall(ctx, rn, agentApp, &call, policy, args); refusal != nil {
+	if refusal := s.refuseCall(ctx, rn, agentApp, &call, policy); refusal != nil {
 		return refusal
 	}
 	var result json.RawMessage

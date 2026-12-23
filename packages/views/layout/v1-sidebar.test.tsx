@@ -1070,8 +1070,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const opsSquadLink = screen.getByText("OpsSquad").closest("a");
     const leaderLink = screen.getByText("Lambda").closest("a");
 
-    expect(jsquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-1");
-    expect(opsSquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-2");
+    expect(jsquadLink).toHaveAttribute("href", "/acme/squads/sq-1");
+    expect(opsSquadLink).toHaveAttribute("href", "/acme/squads/sq-2");
     expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
 
     expect(leaderLink).toHaveAttribute("aria-current", "page");

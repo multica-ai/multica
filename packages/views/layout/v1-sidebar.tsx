@@ -180,8 +180,6 @@ function chatEntryKey(
 ): V1AgentEntryKey | null {
   const id = params.get("session");
   const session = id ? sessions.find((s) => s.id === id) : undefined;
-  const squadId = session?.squad_id ?? params.get("squad");
-  if (squadId) return squadEntryKey(squadId);
   const agentId = session?.agent_id ?? params.get("main") ?? params.get("side") ?? params.get("agent");
   return agentId ? agentEntryKey(agentId) : null;
 }
@@ -1130,7 +1128,7 @@ function V1WorkspaceSidebarContent({
   const renderAgentRow = (entry: V1SidebarAgentEntry) => {
     const primaryHref =
       entry.kind === "squad"
-        ? agentMainHref(p.chat(), entry.squad.leader_id, sessions, entry.squad.id)
+        ? p.squadDetail(entry.squad.id)
         : agentMainHref(p.chat(), entry.agent.id, sessions);
     const profileHref =
       entry.kind === "squad"
@@ -2145,7 +2143,7 @@ function V1CollapsedRailContent({
                 entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
               const href =
                 entry.kind === "squad"
-                  ? agentMainHref(p.chat(), entry.squad.leader_id, sessions, entry.squad.id)
+                  ? p.squadDetail(entry.squad.id)
                   : agentMainHref(p.chat(), entry.agent.id, sessions);
               return (
                 <TooltipHint key={entry.key} label={name} side="right">

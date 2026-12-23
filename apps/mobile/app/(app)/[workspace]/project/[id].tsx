@@ -48,7 +48,7 @@ import {
   projectResourcesOptions,
 } from "@/data/queries/projects";
 import { agentListOptions } from "@/data/queries/agents";
-import { pendingChatTaskOptions, syncChatSessionQueries } from "@/data/queries/chat";
+import { syncChatSessionQueries } from "@/data/queries/chat";
 import { memberListOptions } from "@/data/queries/members";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { issueKeys } from "@/data/queries/issue-keys";
@@ -59,11 +59,10 @@ import { useAuthStore } from "@/data/auth-store";
 import { useChatSessionRealtime } from "@/data/realtime/use-chat-session-realtime";
 import { useProjectRealtime } from "@/data/realtime/use-project-realtime";
 import { useWorkspaceStore } from "@/data/workspace-store";
-import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 import {
   canActivateProjectChat,
   canUseProjectChat,
-  isLeadSwapToUnboundBlocked,
+  projectChatRecipientId,
   isProjectWorkbenchEnabled,
 } from "@/lib/project-chat";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -129,7 +128,6 @@ export default function ProjectDetail() {
   // Chat <-> Details never drops live updates, and resync on screen focus
   // to recover from updates that landed while away despite staleTime: Infinity.
   useChatSessionRealtime(activeChatSessionId);
-  const pendingTaskQuery = useQuery(pendingChatTaskOptions(activeChatSessionId));
   useFocusEffect(
     useCallback(() => {
       if (!activeChatSessionId) return;
@@ -147,10 +145,8 @@ export default function ProjectDetail() {
     [agents, userId, role],
   );
 
-  const leadAgent = useMemo(
-    () => agents.find((a) => a.id === project?.lead_agent_id) ?? null,
-    [agents, project?.lead_agent_id],
-  );
+  const recipientId = projectChatRecipientId(project);
+  const recipient = agents.find((agent) => agent.id === recipientId);
 
   const canDelete = !!project && canDeleteProject(project, userId, role, agents);
   const { data: pins } = useQuery(pinListOptions(wsId, userId));
@@ -168,39 +164,6 @@ export default function ProjectDetail() {
       if (!project || updateProject.isPending) return;
       const mode = leadPickerMode;
       if (mode === "swap" && agent.id === project.lead_agent_id) return;
-      if (
-        mode === "swap" &&
-        isLeadSwapToUnboundBlocked({
-          targetRuntimeBound: isAgentRuntimeBound(agent),
-          pendingTask: pendingTaskQuery.data,
-          pendingTaskStatus: pendingTaskQuery.status,
-          pendingTaskFetching: pendingTaskQuery.isFetching,
-        })
-      ) {
-        const needsRefresh =
-          pendingTaskQuery.status !== "success" || pendingTaskQuery.isFetching;
-        if (needsRefresh) {
-          Alert.alert(
-            t("chat.swap_blocked_title"),
-            t("chat.swap_blocked_unbound_unverified"),
-            [
-              { text: t("common:actions.cancel"), style: "cancel" },
-              {
-                text: t("common:actions.retry"),
-                onPress: () => {
-                  void pendingTaskQuery.refetch();
-                },
-              },
-            ],
-          );
-        } else {
-          Alert.alert(
-            t("chat.swap_blocked_title"),
-            t("chat.swap_blocked_unbound_pending"),
-          );
-        }
-        return;
-      }
       try {
         await updateProject.mutateAsync(
           mode === "activate"
@@ -223,7 +186,6 @@ export default function ProjectDetail() {
     },
     [
       leadPickerMode,
-      pendingTaskQuery,
       project,
       t,
       updateProject,
@@ -385,38 +347,14 @@ export default function ProjectDetail() {
                 </Pressable>
               </View>
 
-              <Pressable
-                onPress={() => setLeadPickerMode("swap")}
-                disabled={isArchived || updateProject.isPending || invocableAgents.length === 0}
-                accessibilityRole="button"
-                accessibilityLabel={t("chat.swap_picker_title")}
-                className={cn(
-                  "flex-row items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-2.5 py-1 max-w-[55%]",
-                  (isArchived || updateProject.isPending) && "opacity-50",
-                )}
-              >
-                {leadAgent ? (
-                  <ActorAvatar
-                    type="agent"
-                    id={leadAgent.id}
-                    size={18}
-                    showPresence
-                  />
-                ) : null}
-                <Text
-                  className="text-xs font-medium text-foreground flex-shrink"
-                  numberOfLines={1}
-                >
-                  {leadAgent?.name ?? t("chat.lead_agent")}
-                </Text>
-                {!isArchived ? (
-                  <Ionicons
-                    name="chevron-down"
-                    size={12}
-                    color={theme.mutedForeground}
-                  />
-                ) : null}
-              </Pressable>
+              {showChatView && recipient ? (
+                <View className="flex-row items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-2.5 py-1 max-w-[55%]">
+                  <ActorAvatar type="agent" id={recipient.id} size={18} showPresence />
+                  <Text className="text-xs font-medium text-foreground flex-shrink" numberOfLines={1}>
+                    {recipient.name}
+                  </Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
 

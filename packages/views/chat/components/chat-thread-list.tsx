@@ -95,7 +95,6 @@ function toPreview(content: string): string {
  * on `status` locally.
  */
 export function ChatThreadList({
-  squads,
   mainLabel,
   sessions,
   agents,
@@ -104,7 +103,6 @@ export function ChatThreadList({
   onArchive,
   onPrefetchSession,
 }: {
-  squads?: readonly { id: string; name: string }[];
   mainLabel?: string;
   sessions: ChatSession[];
   agents: Agent[];
@@ -327,7 +325,7 @@ export function ChatThreadList({
   const renderRow = (session: ChatSession) => {
     const isCurrent = session.id === activeSessionId;
     const agent = agentById.get(session.agent_id) ?? null;
-    const agentName = squads?.find((s) => s.id === session.squad_id)?.name ?? agent?.name.trim() ?? null;
+    const agentName = agent?.name.trim() || null;
     const pendingTask = pendingTaskBySessionId.get(session.id);
     const isRunning = !!pendingTask;
     // Only "offline" (definitively long-offline) downgrades typing → waiting.
@@ -485,7 +483,7 @@ export function ChatThreadList({
         {/* Thin ring keeps photo + fallback avatars reading as the same circle
             (the fallback's faint bg otherwise looks smaller). */}
         {agent ? (
-          <ActorAvatar actorType={session.squad_id ? "squad" : "agent"} actorId={session.squad_id ?? agent.id} size="lg" enableHoverCard className="ring-1 ring-inset ring-border" />
+          <ActorAvatar actorType="agent" actorId={agent.id} size="lg" enableHoverCard className="ring-1 ring-inset ring-border" />
         ) : (
           <span className="size-8 shrink-0" />
         )}

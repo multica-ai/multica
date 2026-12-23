@@ -187,11 +187,10 @@
     "agent_online": "オンライン",
     "agent_offline": "オフライン",
     "choose_lead_agent_title": "Lead Agent を選択",
-    "lead_agent_required": "必須",
-    "lead_chat_private_note": "チャットはあなた専用です",
     "create_agent_cta": "Agent を作成",
-    "choose_lead_agent_placeholder": "Lead Agent を選択...",
-    "lead_agent_offline_hint": "オフラインです。メッセージを残せます。"
+    "choose_lead_agent_placeholder": "後で設定",
+    "lead_agent_offline_hint": "オフラインです。メッセージを残せます。",
+    "lead_agent_optional": "任意"
   },
   "create_issue": {
     "sr_dialog": "新規タスク",

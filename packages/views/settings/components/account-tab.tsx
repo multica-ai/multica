@@ -1,6 +1,5 @@
 "use client";
 
-import { NotebookButton } from "../../common/notebook";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -208,8 +207,6 @@ export function AccountTab() {
           ) : null}
         </div>
       </SettingsSection>
-
-      <NotebookButton kind="personal" subject="me" />
 
       <GitIdentitySection />
 

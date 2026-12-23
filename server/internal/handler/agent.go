@@ -2796,10 +2796,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, "the agent or runtime was removed while switching runtimes")
 				return
 			}
-			if _, err := bindingTx.Exec(r.Context(), `UPDATE notebook_preference SET runtime_ids='{}' WHERE workspace_id=$1 AND kind='agent' AND subject_id=$2`, existing.WorkspaceID, existing.ID); err != nil {
-				writeError(w, 500, "failed to clear old runtime priorities")
-				return
-			}
 			pendingMovedTo = runtime.ID
 		}
 	}
