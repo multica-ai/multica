@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -319,6 +319,106 @@ describe("LoginPage", () => {
       // while this test still owns the jsdom window.
       await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
+  });
+
+  // Desktop sends the person here with method=passkey when the sign-in they
+  // chose needs a passkey. A session this browser already has may belong to
+  // another account than that passkey, so it is not handed over unasked.
+  describe("Desktop sign-in with a passkey", () => {
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+
+    beforeEach(() => {
+      hrefSetter.mockReset();
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...originalLocation, set href(value: string) { hrefSetter(value); } },
+      });
+      searchParamsState.params = new URLSearchParams({
+        platform: "desktop",
+        desktop_nonce: "nonce-pk",
+        method: "passkey",
+      });
+      mockIssueCliToken.mockResolvedValue({ token: "handoff-jwt" });
+      authStateRef.state.sendCode.mockResolvedValue(undefined);
+    });
+
+    afterEach(async () => {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+      authStateRef.state.sendCode.mockReset();
+      authStateRef.state.verifyCode.mockReset();
+      mockIssueCliToken.mockReset();
+      // input-otp leaves short selection-sync timers behind; let them fire
+      // while this test still owns the jsdom window.
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    });
+
+    // Signs in through the form as `account`, the way a passkey or an email
+    // code ends: the store holds the new session before onSuccess runs.
+    async function signInAs(account: { id: string; email: string }) {
+      authStateRef.state.verifyCode.mockImplementation(async () => {
+        authStateRef.state.user = account;
+      });
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Email"), account.email);
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByText("Check your email");
+      await user.type(screen.getByRole("textbox", { hidden: true }), "123456");
+    }
+
+    it("shows whose session the browser has instead of handing it over", async () => {
+      authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };
+      render(<LoginPage />, { wrapper: createWrapper() });
+
+      expect(await screen.findByText("This browser is signed in as b@multica.ai.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Use a different account" })).toBeInTheDocument();
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
+      expect(hrefSetter).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Continue with this account" }));
+
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith("multica://auth/callback?token=handoff-jwt&nonce=nonce-pk");
+      });
+      expect(mockIssueCliToken).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands over the account the person signs in to after choosing a different one", async () => {
+      authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };
+      render(<LoginPage />, { wrapper: createWrapper() });
+
+      await userEvent.setup().click(await screen.findByRole("button", { name: "Use a different account" }));
+
+      // The sign-in page, with the first session still untouched.
+      expect(screen.getByLabelText("Email")).toBeInTheDocument();
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
+
+      await signInAs({ id: "u-a", email: "a@multica.ai" });
+
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith("multica://auth/callback?token=handoff-jwt&nonce=nonce-pk");
+      });
+      // Asked for once, after the new sign-in: never for the session found
+      // on arrival.
+      expect(mockIssueCliToken).toHaveBeenCalledTimes(1);
+      expect(authStateRef.state.user).toEqual({ id: "u-a", email: "a@multica.ai" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it("hands over a sign-in made here without asking, when the browser had no session", async () => {
+      const { rerender } = render(<LoginPage />, { wrapper: createWrapper() });
+
+      await signInAs({ id: "u-a", email: "a@multica.ai" });
+      await waitFor(() => expect(mockListWorkspaces).toHaveBeenCalled());
+      // The mocked store is not reactive; a real one re-renders the page here.
+      rerender(<LoginPage />);
+
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith("multica://auth/callback?token=handoff-jwt&nonce=nonce-pk");
+      });
+      expect(screen.queryByRole("button", { name: "Use a different account" })).not.toBeInTheDocument();
+    });
   });
 
   // Regression: #5009 — the "already authenticated on arrival" effect used to

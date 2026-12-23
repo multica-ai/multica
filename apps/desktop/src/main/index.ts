@@ -136,7 +136,10 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
-import { PendingDesktopAuthManager } from "./auth-deep-link";
+import {
+  PendingDesktopAuthManager,
+  parseDesktopLoginRequest,
+} from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
@@ -1018,12 +1021,13 @@ if (!gotTheLock) {
     // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
     // the main process. The callback deep link is accepted only if it returns
     // this exact nonce while the login is pending.
-    ipcMain.handle("auth:start-browser-login", () => {
+    ipcMain.handle("auth:start-browser-login", (_event, request: unknown) => {
       if (!runtimeConfigResult.ok) {
         return { ok: false, reason: "no_runtime_config" } as const;
       }
       const { url } = pendingDesktopAuth.beginLogin(
         runtimeConfigResult.config.appUrl,
+        parseDesktopLoginRequest(request),
       );
       void openExternalSafely(url);
       return { ok: true } as const;
