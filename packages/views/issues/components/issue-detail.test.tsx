@@ -27,7 +27,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
 import { useAuthStore } from "@multica/core/auth";
-import { setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
+import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
 describe("IssueDetail (shared)", () => {
@@ -958,7 +958,7 @@ describe("IssueDetail (shared)", () => {
 
   it("still links the files of a description that failed to save, when it is edited after a reload", async () => {
     const image = "![](https://api.example.com/api/attachments/file-1/download)";
-    setUnsavedIssueText("issue-1", "description", {
+    setUnsavedIssueText(issueTextKey("test", "issue-1", "description"), {
       text: `Mine ${image}`, base: "Add JWT auth to the backend", attachmentIds: ["file-1"], failed: true,
     });
     mockApiObj.updateIssue.mockRejectedValue(new Error("boom"));

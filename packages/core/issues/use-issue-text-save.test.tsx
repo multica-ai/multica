@@ -8,9 +8,11 @@ import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tans
 import { ApiError, setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
+import { WorkspaceSlugProvider } from "../paths";
+import { defaultStorage } from "../platform/storage";
 import type { Issue, UpdateIssueRequest } from "../types";
 import { issueKeys } from "./queries";
-import { getUnsavedIssueText, setUnsavedIssueText } from "./stores/unsaved-issue-text-store";
+import { getUnsavedIssueText, issueTextKey, setUnsavedIssueText } from "./stores/unsaved-issue-text-store";
 import { useIssueTextSave } from "./use-issue-text-save";
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -34,6 +36,11 @@ const ISSUE = {
   metadata: {},
   properties: {},
 } as unknown as Issue;
+
+const DESCRIPTION = issueTextKey("acme", "issue-1", "description");
+const TITLE = issueTextKey("acme", "issue-1", "title");
+/** The workspace the page shows. */
+let slug: string;
 
 const conflict = (code: string) => new ApiError("raw server text", 409, "Conflict", { code });
 
@@ -62,16 +69,19 @@ const text = (data: UpdateIssueRequest) => ({
   ...(data.description !== undefined && { description: data.description }),
 });
 
-function render(field: "title" | "description" = "description") {
-  const wrapper = ({ children }: { children: ReactNode }) => (
+const Providers = ({ children }: { children: ReactNode }) => (
+  <WorkspaceSlugProvider slug={slug}>
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
+  </WorkspaceSlugProvider>
+);
+
+function render(field: "title" | "description" = "description") {
   return renderHook(
     ({ issueId }) => {
       const { data } = useQuery<Issue>({ queryKey: issueKeys.detail("ws-1", issueId), queryFn: async () => server, staleTime: Infinity });
       return useIssueTextSave(issueId, field, data);
     },
-    { wrapper, initialProps: { issueId: "issue-1" } },
+    { wrapper: Providers, initialProps: { issueId: "issue-1" } },
   );
 }
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -84,6 +94,7 @@ const changeOnServer = async (patch: Partial<Issue>) => {
 
 beforeEach(() => {
   auth.userId = "user-1";
+  slug = "acme";
   server = ISSUE;
   window.localStorage.clear();
   resetAllRegisteredDrafts();
@@ -106,11 +117,11 @@ describe("useIssueTextSave", () => {
     expect(held[0]!.data).toMatchObject({ description: "Edited", description_base: "Saved text", attachment_ids: ["a-1"] });
     expect(held[0]!.data.description_base_revision).toBeUndefined();
     expect(result.current.status).toBe("saved");
-    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
     act(() => held[0]!.land());
     await flush();
     expect(result.current.status).toBe("saved");
-    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
   });
 
   it("sends one save at a time and ends with the latest edit", async () => {
@@ -137,7 +148,7 @@ describe("useIssueTextSave", () => {
     await flush();
     expect(result.current.status).toBe("failed");
     expect(result.current.unsaved).toMatchObject({ text: "Two", base: "Saved text", baseRevision: 4 });
-    expect(JSON.parse(window.localStorage.getItem("multica_unsaved_issue_text:issue-1:description")!).text).toBe("Two");
+    expect(JSON.parse(window.localStorage.getItem(DESCRIPTION)!).text).toBe("Two");
 
     act(() => result.current.retry());
     await waitFor(() => expect(held).toHaveLength(2));
@@ -146,7 +157,7 @@ describe("useIssueTextSave", () => {
     expect(held[1]!.data).toMatchObject({ description: "Two", description_base: "Saved text", description_base_revision: 4 });
     act(() => held[1]!.land());
     await waitFor(() => expect(result.current.status).toBe("saved"));
-    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
   });
 
   it("tries again by itself when the reader keeps typing after a failure", async () => {
@@ -185,14 +196,14 @@ describe("useIssueTextSave", () => {
     act(() => result.current.save({ text: "Written offline", base: "Saved text" }));
     await waitFor(() => expect(result.current.status).toBe("offline"));
     expect(updateIssue).not.toHaveBeenCalled();
-    expect(getUnsavedIssueText("issue-1", "description")?.text).toBe("Written offline");
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Written offline");
     act(() => result.current.save({ text: "Written offline, twice", base: "Saved text" }));
-    expect(getUnsavedIssueText("issue-1", "description")?.text).toBe("Written offline, twice");
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Written offline, twice");
 
     act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(result.current.status).toBe("saved"));
     expect(updateIssue).toHaveBeenLastCalledWith("issue-1", expect.objectContaining({ description: "Written offline, twice" }));
-    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
   });
 
   it("waits for the connection when it drops while a save is on its way", async () => {
@@ -229,7 +240,7 @@ describe("useIssueTextSave", () => {
   });
 
   it("finds the text again after a reload, and leaves sending it to the reader", async () => {
-    setUnsavedIssueText("issue-1", "description", { text: "From before", base: "Saved text", baseRevision: 4 });
+    setUnsavedIssueText(DESCRIPTION, { text: "From before", base: "Saved text", baseRevision: 4 });
     const { result } = render();
     expect(result.current).toMatchObject({ status: "failed", unsaved: { text: "From before" } });
     await flush();
@@ -237,10 +248,10 @@ describe("useIssueTextSave", () => {
   });
 
   it("forgets stored text that reached the server after all", async () => {
-    setUnsavedIssueText("issue-1", "description", { text: "Saved text\n", base: "Older" });
+    setUnsavedIssueText(DESCRIPTION, { text: "Saved text\n", base: "Older" });
     const { result } = render();
     expect(result.current.status).toBe("saved");
-    await waitFor(() => expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined());
+    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
   });
 
   it("keeps an unfinished save when the page closes, and forgets it if the save lands", async () => {
@@ -249,15 +260,15 @@ describe("useIssueTextSave", () => {
     act(() => result.current.save({ text: "One", base: "Saved text" }));
     await flush();
     act(() => { window.dispatchEvent(new Event("pagehide")); });
-    expect(getUnsavedIssueText("issue-1", "description")?.text).toBe("One");
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One");
     // Text the editor flushes on the same event.
     act(() => result.current.save({ text: "Two", base: "Saved text" }));
-    expect(getUnsavedIssueText("issue-1", "description")?.text).toBe("Two");
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Two");
     act(() => { window.dispatchEvent(new Event("pageshow")); });
     act(() => held[0]!.land());
     await waitFor(() => expect(held).toHaveLength(2));
     act(() => held[1]!.land());
-    await waitFor(() => expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined());
+    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
   });
 
   it("asks which version to keep only when a retry cannot be merged", async () => {
@@ -284,7 +295,7 @@ describe("useIssueTextSave", () => {
   });
 
   it("never sends late text over a change it knows nothing about", async () => {
-    setUnsavedIssueText("issue-1", "description", { text: "Mine", base: "Old text" });
+    setUnsavedIssueText(DESCRIPTION, { text: "Mine", base: "Old text" });
     const { result } = render();
     expect(result.current.status).toBe("failed");
     act(() => result.current.save({ text: "Mine, longer", base: "Old text" }));
@@ -306,17 +317,14 @@ describe("useIssueTextSave", () => {
 
   it("keeps a failed title even while the page still shows it as saved", async () => {
     updateIssue.mockRejectedValue(new Error("boom"));
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    );
     const { result, rerender } = renderHook(({ issue }) => useIssueTextSave("issue-1", "title", issue), {
-      wrapper,
+      wrapper: Providers,
       initialProps: { issue: ISSUE },
     });
     act(() => result.current.save({ text: "New title", base: "Title" }));
     rerender({ issue: { ...ISSUE, title: "New title" } });
     await flush();
-    expect(getUnsavedIssueText("issue-1", "title")?.text).toBe("New title");
+    expect(getUnsavedIssueText(TITLE)?.text).toBe("New title");
     rerender({ issue: ISSUE });
     expect(result.current).toMatchObject({ status: "failed", unsaved: { text: "New title" } });
   });
@@ -340,7 +348,7 @@ describe("useIssueTextSave", () => {
     held[0]!.land();
     await waitFor(() => expect(held).toHaveLength(2));
     held[1]!.fail();
-    await waitFor(() => expect(getUnsavedIssueText("issue-1", "description")?.text).toBe("Two"));
+    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Two"));
   });
 
   it("sends the last edit to its own issue when the page shows another one by then", async () => {
@@ -354,6 +362,22 @@ describe("useIssueTextSave", () => {
     act(() => held[0]!.land());
     await flush();
     expect(updateIssue.mock.calls.map(([id, data]) => [id, data.description])).toEqual([["issue-1", "One"], ["issue-1", "Two"]]);
+  });
+
+  it("files text under the workspace it was written in, however late its save fails", async () => {
+    const held = holdSaves();
+    const { result, rerender } = render();
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    act(() => result.current.save({ text: "Two", base: "Saved text" }));
+    await flush();
+    slug = "other";
+    client.setQueryData(issueKeys.detail("ws-1", "issue-2"), { ...ISSUE, id: "issue-2" });
+    rerender({ issueId: "issue-2" });
+    act(() => held[0]!.fail());
+    await flush();
+
+    expect(defaultStorage.keys!().filter((key) => key.includes("unsaved_issue_text"))).toEqual([DESCRIPTION]);
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Two");
   });
 
   it("offers the edit on its way to an issue reopened before it lands", async () => {
@@ -403,7 +427,7 @@ describe("useIssueTextSave", () => {
 
     it("stay with a restored edit for as long as its text shows them", async () => {
       const text = `Mine ${image("file-1")} ${cdnImage("file-2")}`;
-      setUnsavedIssueText("issue-1", "description", { text, base: "Saved text", baseRevision: 4, attachmentIds: ["file-1", "file-2"], failed: true });
+      setUnsavedIssueText(DESCRIPTION, { text, base: "Saved text", baseRevision: 4, attachmentIds: ["file-1", "file-2"], failed: true });
       updateIssue.mockRejectedValue(new Error("boom"));
       const { result } = render();
       // The page starts over after a reload, so it only knows new uploads.
@@ -447,6 +471,6 @@ describe("useIssueTextSave", () => {
     act(() => held[0]!.fail());
     await flush();
     expect(held).toHaveLength(1);
-    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
   });
 });

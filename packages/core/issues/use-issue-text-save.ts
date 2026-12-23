@@ -4,11 +4,13 @@ import { errorCode } from "../api";
 import { useAuthStore } from "../auth";
 import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import { useWorkspaceId } from "../hooks";
+import { useRequiredWorkspaceSlug } from "../paths";
 import type { Issue } from "../types";
 import { issueWriteMutationKey, useUpdateIssue, type UpdateIssueMutationInput } from "./mutations";
 import { issueKeys } from "./queries";
 import {
   getUnsavedIssueText,
+  issueTextKey,
   setUnsavedIssueText,
   useUnsavedIssueText,
   type IssueTextField,
@@ -17,8 +19,6 @@ import {
 
 /** The save on its way, and the latest edit made meanwhile. */
 interface SaveQueue {
-  issueId: string;
-  field: IssueTextField;
   sending: UnsavedIssueText;
   next: UnsavedIssueText | null;
 }
@@ -26,7 +26,6 @@ interface SaveQueue {
 // Outside React, so an edit queued behind a running save is still sent, or
 // kept, after its issue leaves the screen.
 const queues = new Map<string, SaveQueue>();
-const queueKey = (issueId: string, field: IssueTextField) => `${field}:${issueId}`;
 
 // Signing out clears the write a queue waits for, which then never settles.
 registerDraftCleanup({
@@ -42,8 +41,8 @@ if (typeof window !== "undefined") {
     "pagehide",
     () => {
       pageClosing = true;
-      for (const queue of queues.values()) {
-        setUnsavedIssueText(queue.issueId, queue.field, queue.next ?? queue.sending);
+      for (const [key, queue] of queues) {
+        setUnsavedIssueText(key, queue.next ?? queue.sending);
       }
     },
     { capture: true },
@@ -92,8 +91,11 @@ export interface IssueTextSave {
  */
 export function useIssueTextSave(issueId: string, field: IssueTextField, issue: Issue | null | undefined): IssueTextSave {
   const wsId = useWorkspaceId();
+  // Taken here and kept by the callbacks below, so that a save settling after
+  // the reader moved to another workspace is still filed under its own.
+  const key = issueTextKey(useRequiredWorkspaceSlug(), issueId, field);
   const { mutateAsync } = useUpdateIssue();
-  const stored = useUnsavedIssueText(issueId, field);
+  const stored = useUnsavedIssueText(key);
   // Selects every pending issue write and narrows below: the result is only
   // recomputed when a mutation changes, not when `issueId` does.
   const writes = useMutationState({
@@ -113,7 +115,6 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
 
   const issueRef = useRef(issue);
   issueRef.current = issue;
-  const key = queueKey(issueId, field);
   const [, showQueued] = useReducer((n: number) => n + 1, 0);
   // From the cache, not the prop: an editor flushes its last edit while the
   // page is already showing another issue.
@@ -125,16 +126,16 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   useEffect(() => {
     // A title shows up in `issue` before it is saved, and is still there for a
     // moment after the save failed. The cache has been rolled back by then.
-    if (landed && sameText(stored.text, serverIssue()?.[field])) setUnsavedIssueText(issueId, field, null);
-  }, [landed, stored, issueId, field, serverIssue]);
+    if (landed && sameText(stored.text, serverIssue()?.[field])) setUnsavedIssueText(key, null);
+  }, [landed, stored, key, field, serverIssue]);
   const unsaved = landed ? undefined : stored;
 
   // Calls itself for what is left once a save settles, which keeps that on this
   // issue however many others the page has shown since.
   const start = useCallback(
     function start(edit: UnsavedIssueText, { asked = false }: { asked?: boolean } = {}) {
-      const late = asked || !!getUnsavedIssueText(issueId, field) || !onlineManager.isOnline();
-      if (late || pageClosing) setUnsavedIssueText(issueId, field, { ...edit, failed: asked || edit.failed });
+      const late = asked || !!getUnsavedIssueText(key) || !onlineManager.isOnline();
+      if (late || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
 
       let revision: number | undefined;
       if (late && field === "description") {
@@ -143,12 +144,12 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         revision = edit.baseRevision ?? (untouched ? current?.description_revision : undefined);
         if (revision === undefined && !untouched) {
           // Someone else changed it and nothing tells the server from where.
-          if (asked) setUnsavedIssueText(issueId, field, { ...edit, conflict: true });
+          if (asked) setUnsavedIssueText(key, { ...edit, conflict: true });
           return;
         }
       }
 
-      const queue: SaveQueue = { issueId, field, sending: edit, next: null };
+      const queue: SaveQueue = { sending: edit, next: null };
       queues.set(key, queue);
       const author = useAuthStore.getState().user?.id;
       const settle = () => {
@@ -172,7 +173,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         (saved) => {
           if (!settle()) return;
           if (!queue.next) {
-            setUnsavedIssueText(issueId, field, null);
+            setUnsavedIssueText(key, null);
             return;
           }
           // The base is what we submitted, not what came back: if the server
@@ -195,7 +196,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
             // An autosave never opens the comparison by itself (MUL-6971).
             conflict: edit.conflict || ((asked || field === "title") && CONFLICT_CODES.has(errorCode(error) ?? "")),
           };
-          setUnsavedIssueText(issueId, field, kept);
+          setUnsavedIssueText(key, kept);
           // The connection dropped while sending: wait for it, then send.
           if (!online && !kept.conflict) start(kept);
         },
@@ -207,7 +208,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   const withBase = useCallback(
     (edit: { text: string; base: string; attachmentIds?: string[] }): UnsavedIssueText => {
       const queue = queues.get(key);
-      const earlier = getUnsavedIssueText(issueId, field) ?? queue?.next ?? queue?.sending;
+      const earlier = getUnsavedIssueText(key) ?? queue?.next ?? queue?.sending;
       if (earlier) {
         // The page only knows the files uploaded since it opened. Every stored
         // file is named after its id, whichever address a text uses for it.
@@ -225,7 +226,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         baseRevision: sameText(current?.[field], edit.base) ? current?.description_revision : undefined,
       };
     },
-    [issueId, field, key, serverIssue],
+    [field, key, serverIssue],
   );
 
   const save = useCallback<IssueTextSave["save"]>(
@@ -233,9 +234,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
       const next = withBase(edit);
       const queue = queues.get(key);
       const current = serverIssue();
-      if (!queue && current && getUnsavedIssueText(issueId, field) && sameText(edit.text, current[field])) {
+      if (!queue && current && getUnsavedIssueText(key) && sameText(edit.text, current[field])) {
         // Undone by hand after a failure: there is nothing left to save.
-        setUnsavedIssueText(issueId, field, null);
+        setUnsavedIssueText(key, null);
         return;
       }
       if (!queue && !next.conflict) {
@@ -246,29 +247,29 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         queue.next = next;
         showQueued();
       }
-      if (pageClosing || getUnsavedIssueText(issueId, field)) setUnsavedIssueText(issueId, field, next);
+      if (pageClosing || getUnsavedIssueText(key)) setUnsavedIssueText(key, next);
     },
-    [issueId, field, key, start, withBase, serverIssue],
+    [field, key, start, withBase, serverIssue],
   );
 
   const keep = useCallback<IssueTextSave["keep"]>(
-    (edit) => setUnsavedIssueText(issueId, field, withBase(edit)),
-    [issueId, field, withBase],
+    (edit) => setUnsavedIssueText(key, withBase(edit)),
+    [key, withBase],
   );
 
   const retry = useCallback(() => {
-    const edit = getUnsavedIssueText(issueId, field);
+    const edit = getUnsavedIssueText(key);
     if (edit && !queues.has(key)) start(edit, { asked: true });
-  }, [issueId, field, key, start]);
+  }, [key, start]);
 
   const discard = useCallback(() => {
     const queue = queues.get(key);
     if (queue) queue.next = null;
-    setUnsavedIssueText(issueId, field, null);
-  }, [issueId, field, key]);
+    setUnsavedIssueText(key, null);
+  }, [key]);
 
   const overwrite = useCallback(() => {
-    const edit = getUnsavedIssueText(issueId, field);
+    const edit = getUnsavedIssueText(key);
     // What the reader compared with. Anything newer is refused by the server.
     const current = issueRef.current;
     if (!edit || !current || queues.has(key)) return;
@@ -276,7 +277,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
       { ...edit, base: current[field] ?? "", baseRevision: current.description_revision },
       { asked: true },
     );
-  }, [issueId, field, key, start]);
+  }, [field, key, start]);
 
   const queue = pending ? queues.get(key) : undefined;
   const sending = (queue?.next ?? queue?.sending)?.text;

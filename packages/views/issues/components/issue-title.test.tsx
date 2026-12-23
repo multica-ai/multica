@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { issueKeys } from "@multica/core/issues/queries";
-import { setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
+import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { Issue, UpdateIssueRequest } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { signInForTest, signOutForTest } from "../../test/session";
@@ -40,11 +41,11 @@ beforeEach(() => {
   signInForTest({ workspaceId: "ws-1" });
   server = ISSUE;
   updateIssue.mockReset();
-  for (const field of ["title", "description"] as const) setUnsavedIssueText("issue-1", field, null);
+  for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("acme", "issue-1", field), null);
   setApiInstance({ updateIssue, getIssue: vi.fn(async () => server) } as unknown as ApiClient);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(issueKeys.detail("ws-1", "issue-1"), ISSUE);
-  openPage = () => { page = renderWithI18n(<QueryClientProvider client={client}><Page /></QueryClientProvider>); };
+  openPage = () => { page = renderWithI18n(<WorkspaceSlugProvider slug="acme"><QueryClientProvider client={client}><Page /></QueryClientProvider></WorkspaceSlugProvider>); };
   openPage();
 });
 afterEach(() => {

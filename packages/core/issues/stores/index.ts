@@ -45,6 +45,7 @@ export {
   type QuestionItemDraft,
 } from "./question-draft-store";
 export {
+  issueTextKey,
   useUnsavedIssueText,
   getUnsavedIssueText,
   setUnsavedIssueText,

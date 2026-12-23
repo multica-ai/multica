@@ -19,7 +19,14 @@ export interface UnsavedIssueText {
 }
 
 const STORAGE_KEY = "multica_unsaved_issue_text";
-const entryKey = (issueId: string, field: IssueTextField) => `${STORAGE_KEY}:${issueId}:${field}`;
+
+/**
+ * Names one text, in memory and in storage. It holds the workspace the edit was
+ * made in: a save can fail after that was left, and clearing a workspace must
+ * not take the text of another one.
+ */
+export const issueTextKey = (workspaceSlug: string, issueId: string, field: IssueTextField) =>
+  `${STORAGE_KEY}:${workspaceSlug}:${issueId}:${field}`;
 
 function storedKeys(): string[] {
   try {
@@ -56,21 +63,19 @@ const useUnsavedIssueTextStore = create<{ entries: Record<string, UnsavedIssueTe
 
 registerDraftCleanup({
   storageKey: STORAGE_KEY,
-  workspaceScoped: false,
-  perItem: true,
+  workspaceScoped: true,
   resetInMemory: () => useUnsavedIssueTextStore.setState({ entries: {} }),
 });
 
-export function useUnsavedIssueText(issueId: string, field: IssueTextField): UnsavedIssueText | undefined {
-  return useUnsavedIssueTextStore((s) => s.entries[entryKey(issueId, field)]);
+export function useUnsavedIssueText(key: string): UnsavedIssueText | undefined {
+  return useUnsavedIssueTextStore((s) => s.entries[key]);
 }
 
-export function getUnsavedIssueText(issueId: string, field: IssueTextField): UnsavedIssueText | undefined {
-  return useUnsavedIssueTextStore.getState().entries[entryKey(issueId, field)];
+export function getUnsavedIssueText(key: string): UnsavedIssueText | undefined {
+  return useUnsavedIssueTextStore.getState().entries[key];
 }
 
-export function setUnsavedIssueText(issueId: string, field: IssueTextField, value: UnsavedIssueText | null) {
-  const key = entryKey(issueId, field);
+export function setUnsavedIssueText(key: string, value: UnsavedIssueText | null) {
   const { [key]: current, ...others } = useUnsavedIssueTextStore.getState().entries;
   if (!value && !current) return;
   useUnsavedIssueTextStore.setState({ entries: value ? { ...others, [key]: value } : others });

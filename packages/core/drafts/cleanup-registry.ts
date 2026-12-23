@@ -21,7 +21,8 @@ import { abortAll as abortAllUploads } from "./upload-coordinator";
 export interface DraftCleanupEntry {
   /**
    * Base persist key, before any workspace-slug suffix. For workspace-scoped
-   * stores the real localStorage key is `${storageKey}:${slug}`.
+   * stores the real localStorage key is `${storageKey}:${slug}`, followed by
+   * `:${item}` in a store that gives every item a key of its own.
    */
   storageKey: string;
   /**
@@ -29,12 +30,6 @@ export interface DraftCleanupEntry {
    * with the active slug). False for globally-namespaced keys.
    */
   workspaceScoped: boolean;
-  /**
-   * True when every item has a key of its own, `${storageKey}:${item}`, so
-   * that windows writing different items never overwrite each other. All of
-   * them are removed whenever a global key would be.
-   */
-  perItem?: boolean;
   /**
    * Reset this store's in-memory state to empty. Called on logout so the
    * Zustand singleton cannot surface a previous user's draft after a
@@ -61,12 +56,12 @@ export function clearRegisteredWorkspaceDrafts(
   slug: string,
 ): void {
   for (const entry of entries.values()) {
-    if (entry.perItem) {
-      for (const key of adapter.keys?.() ?? []) {
-        if (key.startsWith(`${entry.storageKey}:`)) adapter.removeItem(key);
+    if (entry.workspaceScoped) {
+      const key = `${entry.storageKey}:${slug}`;
+      adapter.removeItem(key);
+      for (const stored of adapter.keys?.() ?? []) {
+        if (stored.startsWith(`${key}:`)) adapter.removeItem(stored);
       }
-    } else if (entry.workspaceScoped) {
-      adapter.removeItem(`${entry.storageKey}:${slug}`);
     } else {
       adapter.removeItem(entry.storageKey);
     }
@@ -88,21 +83,21 @@ export function resetAllRegisteredDrafts(): void {
 }
 
 /**
- * Persist keys of every registered draft store: `prefixes` have a `:suffix`
- * per workspace or per item, `global` keys stand alone. Used to sweep drafts for workspaces whose slugs this process
+ * Persist keys of every registered draft store, split by how they are
+ * namespaced. Used to sweep drafts for workspaces whose slugs this process
  * never learned — a cold start that is rejected at the identity probe has no
  * workspace list to enumerate.
  */
 export function registeredDraftKeys(): {
-  prefixes: string[];
+  workspaceScoped: string[];
   global: string[];
 } {
-  const prefixes: string[] = [];
+  const workspaceScoped: string[] = [];
   const global: string[] = [];
   for (const entry of entries.values()) {
-    (entry.workspaceScoped || entry.perItem ? prefixes : global).push(entry.storageKey);
+    (entry.workspaceScoped ? workspaceScoped : global).push(entry.storageKey);
   }
-  return { prefixes, global };
+  return { workspaceScoped, global };
 }
 
 /** Test-only: drop all registrations. */

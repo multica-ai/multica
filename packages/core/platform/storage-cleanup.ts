@@ -66,7 +66,7 @@ export function clearAllWorkspaceStorage(adapter: StorageAdapter): boolean {
   if (!storedKeys) return false;
 
   const drafts = registeredDraftKeys();
-  const prefixes = [...WORKSPACE_SCOPED_KEYS, ...drafts.prefixes].map(
+  const prefixes = [...WORKSPACE_SCOPED_KEYS, ...drafts.workspaceScoped].map(
     (base) => `${base}:`,
   );
   for (const key of storedKeys) {
@@ -74,7 +74,7 @@ export function clearAllWorkspaceStorage(adapter: StorageAdapter): boolean {
       adapter.removeItem(key);
     }
   }
-  // Globally-namespaced draft keys carry no suffix to match on.
+  // Globally-namespaced draft keys carry no slug to match on.
   for (const key of drafts.global) adapter.removeItem(key);
   return true;
 }
