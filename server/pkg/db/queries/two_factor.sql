@@ -12,15 +12,17 @@ INSERT INTO user_two_factor (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
 
--- name: LockUserTwoFactor :one
+-- name: LockUserTwoFactor :exec
 -- Serializes changes to what an account can pass the second step with:
 -- adding or removing a method, replacing the recovery codes, turning it off.
--- Each takes this row first, so two removals cannot each see the other's
--- method as the one that remains and two replacements cannot each leave a
--- set of recovery codes.
-SELECT * FROM user_two_factor
-WHERE user_id = $1
-FOR UPDATE;
+-- Each takes this first and holds it to the end of its transaction, so two
+-- removals cannot each see the other's method as the one that remains and
+-- two replacements cannot each leave a set of recovery codes.
+--
+-- An advisory lock, not the account's user_two_factor row: that row does not
+-- exist while two-step verification is off, and the first method being added
+-- has to queue behind a removal like any other change.
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('user_id')::uuid::text || ':two_factor', 0));
 
 -- name: DeleteUserTwoFactor :execrows
 DELETE FROM user_two_factor

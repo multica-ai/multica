@@ -67,10 +67,12 @@ import (
 // it neither counts toward that lockout nor is held back by it.
 //
 // Every transaction that changes what an account can pass the second step
-// with takes the account's user_two_factor row before anything else: adding a
-// method (takeTwoFactor), removing one (removeMethod), replacing the recovery
-// codes, and turning it off or resetting it (twofactor.Remove). They therefore
-// run one after another, each seeing what the one before it left.
+// with takes the account's lock (LockUserTwoFactor) before anything else:
+// adding a method (takeTwoFactor), removing one (removeMethod), replacing the
+// recovery codes, and turning it off, resetting it or deleting the account
+// (twofactor.Remove). They therefore run one after another, each seeing what
+// the one before it left. The lock is not a row, so it also holds while
+// two-step verification is off and the first method is being added.
 //
 // A method counts only where it works. An authenticator app set up while the
 // server had the key that seals its secret stays on the account when the key
@@ -656,28 +658,29 @@ func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []
 	return codes, nil
 }
 
-// takeTwoFactor is the first statement of a transaction that adds a method.
-// It turns two-step verification on when it was off and reports that it did.
-// When it was already on it takes the lock every change to the account's
-// methods is made under (LockUserTwoFactor), so the method cannot land on an
-// account that is being turned off at the same moment.
+// takeTwoFactor starts a transaction that adds a method: it takes the
+// account's lock, then turns two-step verification on when it was off and
+// reports that it did.
+//
+// The account may have been deleted while this waited for the lock. Deletion
+// removes everything stored here and has to be the last word, so a method
+// that would land after it is refused.
 func takeTwoFactor(ctx context.Context, qtx *db.Queries, userID pgtype.UUID) (turnedOn bool, err error) {
+	if err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
+		return false, err
+	}
+	deletedAt, err := qtx.GetUserDeletedAt(ctx, userID)
+	if err != nil && !isNotFound(err) {
+		return false, err
+	}
+	if err != nil || deletedAt.Valid {
+		return false, errTwoFactorSetupChanged
+	}
 	created, err := qtx.CreateUserTwoFactor(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	if created == 1 {
-		return true, nil
-	}
-	if _, err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
-		if isNotFound(err) {
-			// Turned off between the two statements. The factor that let this
-			// setup start belonged to what is gone, so it starts again.
-			return false, errTwoFactorSetupChanged
-		}
-		return false, err
-	}
-	return false, nil
+	return created == 1, nil
 }
 
 // firstRecoveryCodes runs after a method was stored, in the same transaction.
@@ -711,8 +714,8 @@ func firstRecoveryCodes(ctx context.Context, qtx *db.Queries, userID pgtype.UUID
 }
 
 // replaceRecoveryCodes swaps the account's whole set for codes. The caller
-// holds the account's user_two_factor row: without it two replacements that
-// overlap would each delete the old set and each leave their own.
+// holds the account's lock: without it two replacements that overlap would
+// each delete the old set and each leave their own.
 func replaceRecoveryCodes(ctx context.Context, q *db.Queries, userID pgtype.UUID, codes []string) error {
 	hashes := make([]string, 0, len(codes))
 	for _, code := range codes {
@@ -945,7 +948,11 @@ func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	if _, err := qtx.LockUserTwoFactor(r.Context(), user.ID); err != nil {
+	err = qtx.LockUserTwoFactor(r.Context(), user.ID)
+	if err == nil {
+		_, err = qtx.GetUserTwoFactor(r.Context(), user.ID)
+	}
+	if err != nil {
 		if isNotFound(err) {
 			// Turned off since the second factor was checked.
 			writeSecondFactorFailure(w, secondFactorResult{outcome: secondFactorNotEnabled})
@@ -1070,9 +1077,9 @@ type accountMethods struct {
 	passkeys []storedPasskey
 }
 
-// removeMethod runs remove with the account's methods as they stand under a
-// lock on its two-step verification row, so two removals cannot each count
-// the other's method as the one that stays.
+// removeMethod runs remove with the account's methods as they stand under
+// the account's lock, so two removals cannot each count the other's method as
+// the one that stays.
 func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, remove func(qtx *db.Queries, methods accountMethods) error) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -1081,8 +1088,12 @@ func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, remove f
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	if _, err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
+	if err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
+		return err
+	}
+	if _, err := qtx.GetUserTwoFactor(ctx, userID); err != nil {
 		if isNotFound(err) {
+			// Turned off since the second factor was checked.
 			return errTwoFactorMethodGone
 		}
 		return err

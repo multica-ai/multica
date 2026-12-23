@@ -514,29 +514,22 @@ func (q *Queries) ListUserPasskeys(ctx context.Context, arg ListUserPasskeysPara
 	return items, nil
 }
 
-const lockUserTwoFactor = `-- name: LockUserTwoFactor :one
-SELECT user_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at FROM user_two_factor
-WHERE user_id = $1
-FOR UPDATE
+const lockUserTwoFactor = `-- name: LockUserTwoFactor :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':two_factor', 0))
 `
 
 // Serializes changes to what an account can pass the second step with:
 // adding or removing a method, replacing the recovery codes, turning it off.
-// Each takes this row first, so two removals cannot each see the other's
-// method as the one that remains and two replacements cannot each leave a
-// set of recovery codes.
-func (q *Queries) LockUserTwoFactor(ctx context.Context, userID pgtype.UUID) (UserTwoFactor, error) {
-	row := q.db.QueryRow(ctx, lockUserTwoFactor, userID)
-	var i UserTwoFactor
-	err := row.Scan(
-		&i.UserID,
-		&i.EnabledAt,
-		&i.ConsecutiveFailures,
-		&i.LockedUntil,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+// Each takes this first and holds it to the end of its transaction, so two
+// removals cannot each see the other's method as the one that remains and
+// two replacements cannot each leave a set of recovery codes.
+//
+// An advisory lock, not the account's user_two_factor row: that row does not
+// exist while two-step verification is off, and the first method being added
+// has to queue behind a removal like any other change.
+func (q *Queries) LockUserTwoFactor(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockUserTwoFactor, userID)
+	return err
 }
 
 const recordSecondFactorFailure = `-- name: RecordSecondFactorFailure :exec

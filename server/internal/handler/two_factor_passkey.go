@@ -390,6 +390,12 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// Read before the ceremony is taken: storePasskey refuses a passkey whose
+	// ceremony outlived the state it was started in.
+	wasOn, ok := h.twoFactorEnabled(w, r, user.ID)
+	if !ok {
+		return
+	}
 	session, err := h.takePasskeyCeremony(r.Context(), user.ID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, req.Ceremony)
 	if err != nil {
 		slog.Warn("two-step verification: read passkey ceremony failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -414,7 +420,7 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	row, codes, err := h.storePasskey(r.Context(), user.ID, credential, name)
+	row, codes, err := h.storePasskey(r.Context(), user.ID, credential, name, wasOn)
 	switch {
 	case errors.Is(err, errPasskeyLimitReached):
 		writeErrorCode(w, http.StatusConflict, passkeyLimitReachedCode, "this account has the most passkeys it can have")
@@ -445,7 +451,14 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 // storePasskey stores a verified passkey and turns two-step verification on
 // when it was off. It returns the recovery codes of an account that was just
 // turned on, and an empty list otherwise.
-func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credential *webauthn.Credential, name string) (db.UserPasskey, []string, error) {
+//
+// wasOn is whether two-step verification was on before the request took its
+// ceremony. Turning it on or off drops the ceremonies started before, because
+// what authorized them (the emailed code while it is off, a second factor
+// while it is on) no longer fits. A ceremony taken just before such a change
+// escapes that, so the change is caught here instead: the passkey is stored
+// only if two-step verification is still as the request found it.
+func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credential *webauthn.Credential, name string, wasOn bool) (db.UserPasskey, []string, error) {
 	raw, err := json.Marshal(credential)
 	if err != nil {
 		return db.UserPasskey{}, nil, err
@@ -460,6 +473,9 @@ func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credenti
 	turnedOn, err := takeTwoFactor(ctx, qtx, userID)
 	if err != nil {
 		return db.UserPasskey{}, nil, err
+	}
+	if turnedOn == wasOn {
+		return db.UserPasskey{}, nil, errTwoFactorSetupChanged
 	}
 	rpID := h.Passkeys.Config.RPID
 	existing, err := qtx.ListUserPasskeys(ctx, db.ListUserPasskeysParams{UserID: userID, RpID: rpID})
