@@ -903,6 +903,16 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
     );
     expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
+
+    // Toggle Show count in sidebar OFF -> persists preference without hiding the Working shelf itself
+    const sidebarCountSwitch = screen.getByRole("switch", { name: /Show count in sidebar/ });
+    expect(sidebarCountSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sidebarCountSwitch);
+
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingShowInSidebar).toBe(false),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
   });
 
   it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
@@ -939,6 +949,7 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
     expect(await screen.findByText("Compact view")).toBeTruthy();
     expect(screen.queryByText("Show all workspace")).toBeNull();
+    expect(screen.queryByText("Show count in sidebar")).toBeNull();
   });
 
   it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {

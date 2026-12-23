@@ -963,6 +963,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
+  inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
   showDocs: z.boolean().optional().catch(undefined),
   showAutomation: z.boolean().optional().catch(undefined),
   hiddenSections: z

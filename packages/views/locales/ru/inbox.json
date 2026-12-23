@@ -77,6 +77,8 @@
     "working_compact_hint": "Одна строка на задачу для большего обзора",
     "working_workspace_label": "Показать всё пространство",
     "working_workspace_hint": "Включить активные задачи команды без подписки",
+    "working_sidebar_label": "Показывать счётчик в боковой панели",
+    "working_sidebar_hint": "Отображать число запущенных задач рядом со Входящими",
     "working_scope_all_badge": "Все",
     "working_workspace_others": "Остальные в пространстве",
     "working_collapse_aria": "Свернуть раздел",

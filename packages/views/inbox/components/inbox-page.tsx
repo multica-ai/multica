@@ -1325,17 +1325,28 @@ export function InboxPage() {
                   {t(($) => $.list.working_compact_label)}
                 </DropdownMenuCheckboxItem>
                 {!isGuest && (
-                  <DropdownMenuCheckboxItem
-                    data-slot="v1-inbox-menu-working-workspace"
-                    checked={v1WorkingScope === "workspace"}
-                    onCheckedChange={(checked) =>
-                      v1SidebarActions.setInboxWorkingScope(
-                        checked ? "workspace" : "mine",
-                      )
-                    }
-                  >
-                    {t(($) => $.list.working_workspace_label)}
-                  </DropdownMenuCheckboxItem>
+                  <>
+                    <DropdownMenuCheckboxItem
+                      data-slot="v1-inbox-menu-working-workspace"
+                      checked={v1WorkingScope === "workspace"}
+                      onCheckedChange={(checked) =>
+                        v1SidebarActions.setInboxWorkingScope(
+                          checked ? "workspace" : "mine",
+                        )
+                      }
+                    >
+                      {t(($) => $.list.working_workspace_label)}
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem
+                      data-slot="v1-inbox-menu-working-sidebar"
+                      checked={v1Prefs.inboxWorkingShowInSidebar}
+                      onCheckedChange={(checked) =>
+                        v1SidebarActions.setInboxWorkingShowInSidebar(Boolean(checked))
+                      }
+                    >
+                      {t(($) => $.list.working_sidebar_label)}
+                    </DropdownMenuCheckboxItem>
+                  </>
                 )}
               </DropdownMenuGroup>
             </>

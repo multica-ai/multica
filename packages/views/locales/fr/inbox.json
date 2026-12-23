@@ -73,6 +73,8 @@
     "working_compact_hint": "Lignes simples pour afficher plus de tâches",
     "working_workspace_label": "Tout l'espace de travail",
     "working_workspace_hint": "Inclure les tickets actifs non suivis de l'équipe",
+    "working_sidebar_label": "Afficher le compteur dans la barre latérale",
+    "working_sidebar_hint": "Afficher les tâches en cours à côté de la boîte de réception",
     "working_scope_all_badge": "Tous",
     "working_workspace_others": "Autres de l'espace",
     "working_collapse_aria": "Réduire la section",
