@@ -4320,6 +4320,10 @@ export const WorkspaceSubscriptionEntitlementsSchema = z
     }),
   );
 
+const BillingInstantSchema = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)));
+
 export const WorkspaceSubscriptionSummarySchema = z
   .object({
     entitlement: WorkspaceSubscriptionEntitlementsSchema,
@@ -4363,6 +4367,8 @@ export const WorkspaceSubscriptionSummarySchema = z
       // Absent on a cloud that predates plan switching: no switch is offered.
       change_plan: z.boolean().optional(),
       check_plan_change: z.boolean().optional(),
+      // Absent on a cloud that predates scheduled plan changes.
+      cancel_scheduled_plan_change: z.boolean().optional().catch(undefined),
       // Absent on a cloud that predates add-ons; a malformed value offers none.
       purchase_autopilot_runs: z.boolean().optional().catch(undefined),
       // Absent on a cloud that predates starting a trial; malformed offers none.
@@ -4389,6 +4395,17 @@ export const WorkspaceSubscriptionSummarySchema = z
         // the state that asks the user to wait rather than act.
         state: z.enum(["confirming", "unresolved"]).catch("confirming"),
         since: z.string().min(1),
+      })
+      .loose()
+      .nullable()
+      .optional()
+      .catch(null),
+    // Absent on a cloud that predates scheduled plan changes, and a malformed
+    // value reads as none: the current plan is in effect either way.
+    scheduled_plan_change: z
+      .object({
+        target_plan: z.string().min(1),
+        effective_at: BillingInstantSchema,
       })
       .loose()
       .nullable()
@@ -4461,6 +4478,8 @@ export const WorkspaceSubscriptionSummarySchema = z
         purchaseSeats: value.available_actions.purchase_seats,
         changePlan: value.available_actions.change_plan ?? false,
         checkPlanChange: value.available_actions.check_plan_change ?? false,
+        cancelScheduledPlanChange:
+          value.available_actions.cancel_scheduled_plan_change ?? false,
         purchaseAutopilotRuns:
           value.available_actions.purchase_autopilot_runs ?? false,
         startTrial: value.available_actions.start_trial ?? false,
@@ -4477,6 +4496,12 @@ export const WorkspaceSubscriptionSummarySchema = z
             targetPlan: value.plan_change.target_plan,
             state: value.plan_change.state,
             since: value.plan_change.since,
+          }
+        : null,
+      scheduledPlanChange: value.scheduled_plan_change
+        ? {
+            targetPlan: value.scheduled_plan_change.target_plan,
+            effectiveAt: value.scheduled_plan_change.effective_at,
           }
         : null,
       trial: value.trial
@@ -5062,6 +5087,9 @@ export const WorkspacePlanChangePreviewSchema = z
     next_invoice_amount: z.number().int().nonnegative(),
     invoice_now: z.boolean(),
     quoted_at: z.string().min(1),
+    // Absent when the change applies on confirmation. A malformed value fails
+    // the quote: its terms cannot be shown, so it must not be confirmed.
+    effective_at: BillingInstantSchema.nullable().optional(),
     // Absent on a cloud that predates add-ons.
     autopilot_runs_limit_after: z
       .number()
@@ -5087,6 +5115,7 @@ export const WorkspacePlanChangePreviewSchema = z
       nextInvoiceAmount: value.next_invoice_amount,
       invoiceNow: value.invoice_now,
       quotedAt: value.quoted_at,
+      effectiveAt: value.effective_at ?? null,
       autopilotRunsLimitAfter: value.autopilot_runs_limit_after ?? null,
     }),
   );
@@ -5100,6 +5129,7 @@ export const ChangeWorkspacePlanResponseSchema = z
     currency: z.string().regex(/^[a-z]{3}$/),
     proration_amount: z.number().int(),
     invoice_now: z.boolean(),
+    effective_at: BillingInstantSchema.nullable().optional(),
   })
   .loose()
   .transform(
@@ -5111,6 +5141,7 @@ export const ChangeWorkspacePlanResponseSchema = z
       currency: value.currency,
       prorationAmount: value.proration_amount,
       invoiceNow: value.invoice_now,
+      effectiveAt: value.effective_at ?? null,
     }),
   );
 
