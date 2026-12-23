@@ -420,6 +420,11 @@ var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
 	`^API error \(attempt \d+\): request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
 )
 
+// antigravityTruncationNotice is a general note agy 1.6.3 can append to the
+// result error when the reply may have been cut off. It says nothing about the
+// cause, so it is dropped before the cause is matched.
+const antigravityTruncationNotice = " (response may be truncated)"
+
 // antigravityTransientMidTurnError reports whether a turn agy ended in a
 // provider error failed for a reason worth resuming automatically.
 //
@@ -431,11 +436,13 @@ var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
 // upstream NOT_FOUND agy declines to retry (#12700). A 404 before that is far
 // more likely a wrong model or missing entitlement, which a retry cannot fix,
 // so it stays a plain failure.
+//
+// Only this retry check ignores antigravityTruncationNotice.
+// antigravityTrailingTransportError must keep seeing it: there it would let a
+// reply agy says may be cut off count as a complete answer.
 func antigravityTransientMidTurnError(providerError string, toolFinishedThisTurn bool) bool {
-	trimmed := strings.TrimSpace(providerError)
-	if strings.EqualFold(trimmed, antigravityNetworkIssueError) ||
-		strings.EqualFold(trimmed, antigravityNetworkIssueError+" (response may be truncated)") ||
-		strings.EqualFold(trimmed, antigravityStreamInterruptedError) {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(providerError), antigravityTruncationNotice)
+	if strings.EqualFold(trimmed, antigravityNetworkIssueError) || strings.EqualFold(trimmed, antigravityStreamInterruptedError) {
 		return true
 	}
 	if match := antigravityUpstreamRequestFailedRe.FindStringSubmatch(trimmed); match != nil {
