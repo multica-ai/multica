@@ -91,6 +91,12 @@ vi.mock("@multica/core/paths", () => ({
   spaceForPath: () => "work",
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useCurrentWorkspace: () => ({ id: "workspace-1", slug: "acme" }),
+  useWorkspaceSlug: () => "acme",
+  paths: {
+    workspace: (slug: string) => ({
+      issueDetail: (ref: string) => `/${slug}/issues/${ref}`,
+    }),
+  },
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     issues: () => "/acme/issues",
@@ -192,6 +198,8 @@ let searchParams = new URLSearchParams();
 
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams, replace, push }),
+  useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
+  resolveClickIntent: () => "push",
   // Real hook: reports the detail-pane swap to the shell's progress bar.
   // Nothing here renders that bar, and the page reads nothing back from it.
   useReportNavigating: () => {},
@@ -256,6 +264,8 @@ let rowActions: {
   onAction: (id: string) => void;
 } | null = null;
 vi.mock("./inbox-context-menu", () => ({
+  useInboxContextMenu: () => null,
+  useInboxRowActions: () => null,
   InboxContextMenuProvider: ({
     actions,
     children,
@@ -1700,9 +1710,45 @@ describe("InboxPage", () => {
     expect(replace).toHaveBeenCalledWith("/acme/issues/issue-unknown");
     listData.subscribed = [];
     listData.tasks = [];
-  listData.subscribed = [];
-  listData.tasksLoading = false;
-  listData.subscribedLoading = false;
     listData.tasksLoading = false;
+    listData.subscribedLoading = false;
+  });
+
+  it("exposes Working view settings in the Inbox more menu even when 0 personal issues are working", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.subscribed = [];
+    listData.tasks = [
+      {
+        id: "task-team-1",
+        issue_id: "issue-team-1",
+        agent_id: "agent-1",
+        status: "running",
+        issue_title: "Teammate running issue",
+        issue_identifier: "DEV-99",
+      },
+    ] as AgentTask[];
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    // With 0 personal working issues under default "mine" scope, Working shelf stays hidden.
+    expect(screen.queryByText("Teammate running issue")).toBeNull();
+
+    // Opening the Inbox top-right ⋯ menu exposes the fallback Working view display toggles.
+    const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
+    expect(moreTrigger).not.toBeNull();
+    fireEvent.click(moreTrigger);
+    const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
+    const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    expect(compactItem?.getAttribute("aria-checked")).toBe("true");
+    expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
+
+    listData.tasks = [];
   });
 });

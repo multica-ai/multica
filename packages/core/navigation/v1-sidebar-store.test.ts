@@ -15,6 +15,8 @@ import {
   computeReorderSections,
   computeResetSidebarLayout,
   computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingCompact,
+  computeSetInboxWorkingScope,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   isV1AgentInSidebar,
@@ -154,6 +156,13 @@ describe("v1-sidebar-store route helpers", () => {
     expect(collapsed.inboxWorkingCollapsed).toBe(true);
     const expanded = computeSetInboxWorkingCollapsed(collapsed, false);
     expect(expanded.inboxWorkingCollapsed).toBe(false);
+
+    expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingCompact).toBe(true);
+    expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingScope).toBe("mine");
+    const standard = computeSetInboxWorkingCompact(DEFAULT_V1_SIDEBAR_PREFS, false);
+    expect(standard.inboxWorkingCompact).toBe(false);
+    const workspaceScope = computeSetInboxWorkingScope(standard, "workspace");
+    expect(workspaceScope.inboxWorkingScope).toBe("workspace");
   });
 });
 
@@ -600,6 +609,8 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       projectsCollapsed: true,
       issuesCollapsed: true,
       inboxWorkingCollapsed: true,
+      inboxWorkingCompact: false,
+      inboxWorkingScope: "workspace" as const,
       showDocs: false,
       showAutomation: false,
       hiddenSections: ["pinned" as const, "issues" as const],
@@ -614,6 +625,8 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       dismissedAgents: { "agent:a-2": 42, "bad-key": 100, "agent:nan": "nope" },
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
+      inboxWorkingCompact: "no",
+      inboxWorkingScope: "everything",
       showDocs: "yes",
       hiddenSections: ["agents", "unknown", 42],
       sectionOrder: ["issues", "issues", "bogus"],
@@ -623,6 +636,8 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.dismissedAgents).toEqual({ "agent:a-2": 42 });
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
+    expect(resilient.inboxWorkingCompact).toBe(true);
+    expect(resilient.inboxWorkingScope).toBe("mine");
     expect(resilient.showDocs).toBe(true);
     expect(resilient.showAutomation).toBe(true);
     expect(resilient.hiddenSections).toEqual(["agents"]);

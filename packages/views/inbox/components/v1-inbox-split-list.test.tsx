@@ -4,8 +4,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { RESOURCES } from "../../locales";
+import { NavigationProvider } from "../../navigation";
+import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
@@ -147,8 +150,12 @@ vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="working-avatar" />,
 }));
 
+const indicatorPropsSpy = vi.hoisted(() => vi.fn());
 vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
-  IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
+  IssueAgentActivityIndicator: (props: Record<string, unknown>) => {
+    indicatorPropsSpy(props);
+    return <span data-testid="working-activity-indicator" />;
+  },
 }));
 
 vi.mock("../../issues/components/status-icon", () => ({
@@ -177,11 +184,24 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
+const navAdapter = {
+  pathname: "/acme/inbox",
+  searchParams: new URLSearchParams(),
+  hash: "",
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+  openInNewTab: vi.fn(),
+  getShareableUrl: (href: string) => href,
+};
+
 function wrap(ui: ReactNode, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
-        {ui}
+        <WorkspaceSlugProvider slug="acme">
+          <NavigationProvider value={navAdapter}>{ui}</NavigationProvider>
+        </WorkspaceSlugProvider>
       </I18nProvider>
     </QueryClientProvider>
   );
@@ -192,6 +212,7 @@ describe("V1InboxSplitList", () => {
     prefState.userId = "u-1";
     prefState.remoteByUserWs.clear();
     virtuosoScrollIntoView.mockClear();
+    indicatorPropsSpy.mockClear();
   });
 
   it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {
@@ -235,10 +256,14 @@ describe("V1InboxSplitList", () => {
 
     expect(screen.getByText("Needs review")).toBeTruthy();
     expect(screen.getByText("Working")).toBeTruthy();
-    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByText("Agent running")).toBeTruthy();
     expect(screen.getByText("Queued after auto-archive")).toBeTruthy();
+    // Default density is compact single-line (Plan A).
+    expect(
+      screen.getByText("Agent running").closest('[data-mc="inbox-item"]')?.getAttribute("data-working-density"),
+    ).toBe("compact");
 
-    fireEvent.click(screen.getByTestId("working-row-wk-1"));
+    fireEvent.click(screen.getByText("Agent running"));
     expect(onSelect).toHaveBeenCalledWith(workingItem);
 
     fireEvent.click(screen.getByText("Queued after auto-archive"));
@@ -246,7 +271,7 @@ describe("V1InboxSplitList", () => {
 
     // Manual collapse writes to u-1's personal preference doc
     fireEvent.click(screen.getByRole("button", { name: /Working/ }));
-    await waitFor(() => expect(screen.queryByTestId("working-row-wk-1")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Agent running")).toBeNull());
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
 
     // Full reload (unmount + fresh QueryClient) for u-1 restores the collapsed state
@@ -271,7 +296,7 @@ describe("V1InboxSplitList", () => {
         "false",
       ),
     );
-    expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+    expect(screen.queryByText("Agent running")).toBeNull();
     reloaded.unmount();
 
     // Switching to another account u-2 on the same workspace does NOT inherit u-1's collapse
@@ -299,7 +324,7 @@ describe("V1InboxSplitList", () => {
     expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
       "true",
     );
-    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByText("Agent running")).toBeTruthy();
   });
 
   it("auto-expands Working when entering a selected Working row, then allows manual collapse while selected", async () => {
@@ -348,12 +373,14 @@ describe("V1InboxSplitList", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.getAttribute("aria-controls")).toBeTruthy();
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
-    expect(screen.getByTestId("working-row-wk-1").getAttribute("data-selected")).toBe("true");
+    expect(
+      screen.getByText("Agent running").closest('[data-mc="inbox-item"]')?.getAttribute("data-selected"),
+    ).toBe("true");
 
     // Clicking the header while a Working row is selected must collapse the shelf and persist it.
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
-    expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+    expect(screen.queryByText("Agent running")).toBeNull();
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
 
     // Navigating to another Working row re-expands the shelf automatically.
@@ -558,8 +585,8 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
-    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
-    expect(screen.getByTestId("working-row-wk-7")).toBeTruthy();
+    expect(screen.getByText("Task 1")).toBeTruthy();
+    expect(screen.getByText("Task 7")).toBeTruthy();
 
     // Clearing >5 items in one snapshot hits the burst guard (allowExit=false).
     // Every exiting row must still unmount cleanly via useEffect safeToRemove.
@@ -578,8 +605,8 @@ describe("V1InboxSplitList", () => {
     );
 
     await waitFor(() => {
-      expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
-      expect(screen.queryByTestId("working-row-wk-7")).toBeNull();
+      expect(screen.queryByText("Task 1")).toBeNull();
+      expect(screen.queryByText("Task 7")).toBeNull();
       expect(screen.queryByText("Working")).toBeNull();
     });
   });
@@ -782,5 +809,267 @@ describe("V1InboxSplitList", () => {
 
     expect(container.querySelector('[data-slot="v1-inbox-arrival-highlight"]')).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-working-pulse"]')).toBeNull();
+  });
+
+  it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
+    const workingItem = makeItem({ id: "wk-1", issue_id: "iss-1", title: "My live inbox task" });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      { kind: "inbox", key: "iss-1", issueId: "iss-1", item: workingItem, agentId: "agent-1", status: "running" },
+      {
+        kind: "issue",
+        key: "iss-2",
+        issueId: "iss-2",
+        agentId: "agent-2",
+        issueTitle: "My subscribed task",
+        issueIdentifier: "DEV-2",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+        scope: "mine",
+      },
+      {
+        kind: "issue",
+        key: "iss-3",
+        issueId: "iss-3",
+        agentId: "agent-3",
+        issueTitle: "Teammate active task",
+        issueIdentifier: "DEV-3",
+        status: "running",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "workspace",
+      },
+    ];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    // Compact mode is on by default, and workspace-other entries render under the divider.
+    expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe("compact");
+    expect(screen.getByText("Queued")).toBeTruthy();
+    expect(container.querySelector('[data-slot="v1-inbox-working-workspace-divider"]')).toHaveTextContent(
+      "Workspace others · 1",
+    );
+
+    // Open settings popover without collapsing the Working shelf
+    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
+    expect(await screen.findByText("Working view")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe("true");
+
+    // Toggle Compact view OFF -> switches to standard 2-row mode and dedupes agent avatar on V1WorkingIssueRow
+    const compactSwitch = screen.getByRole("switch", { name: /Compact view/ });
+    expect(compactSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(compactSwitch);
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe(
+        "standard",
+      ),
+    );
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(indicatorPropsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ issueId: "iss-2", dedupeActorId: "agent-2", hoverCard: false }),
+    );
+
+    // Toggle Show all workspace ON -> persists workspace scope and displays the "All" badge
+    const workspaceSwitch = screen.getByRole("switch", { name: /Show all workspace/ });
+    expect(workspaceSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(workspaceSwitch);
+
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
+  });
+
+  it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-1",
+        issueId: "iss-1",
+        item: makeItem({ id: "wk-1", issue_id: "iss-1", title: "Shared guest issue" }),
+      },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          isGuest
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
+    expect(await screen.findByText("Compact view")).toBeTruthy();
+    expect(screen.queryByText("Show all workspace")).toBeNull();
+  });
+
+  it("preserves action-required prompt, inline archive & touch row menu without selecting, and top-level issue_identifier tooltip in compact mode", () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const onAction = vi.fn();
+
+    const questionItem = makeItem({
+      id: "wk-question",
+      issue_id: "iss-question",
+      issue_identifier: "MUL-11947",
+      type: "agent_question",
+      title: "Agent needs confirmation",
+      details: null,
+      read: false,
+    });
+    const commentItem = makeItem({
+      id: "wk-comment",
+      issue_id: "iss-comment",
+      issue_identifier: "MUL-11948",
+      type: "new_comment",
+      title: "Ordinary running inbox item",
+      details: null,
+      read: true,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-question",
+        issueId: "iss-question",
+        item: questionItem,
+        agentId: "agent-1",
+        status: "running",
+      },
+      {
+        kind: "inbox",
+        key: "iss-comment",
+        issueId: "iss-comment",
+        item: commentItem,
+        agentId: "agent-2",
+        status: "running",
+      },
+      {
+        kind: "issue",
+        key: "iss-team",
+        issueId: "iss-team",
+        agentId: "agent-3",
+        issueTitle: "Teammate active task",
+        issueIdentifier: "DEV-3",
+        status: "running",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "workspace",
+      },
+    ];
+
+    navAdapter.openInNewTab.mockClear();
+    const { container } = render(
+      wrap(
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction,
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey=""
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={onAction}
+          />
+        </InboxContextMenuProvider>,
+      ),
+    );
+
+    const questionRow = screen
+      .getByText("Agent needs confirmation")
+      .closest('[data-mc="inbox-item"]') as HTMLElement;
+    const commentRow = screen
+      .getByText("Ordinary running inbox item")
+      .closest('[data-mc="inbox-item"]') as HTMLElement;
+    const teamRow = container.querySelector(
+      '[data-mc="inbox-item"][data-working-scope="workspace"]',
+    ) as HTMLElement;
+    expect(teamRow).not.toBeNull();
+
+    // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
+    expect(
+      questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
+    ).toHaveTextContent("Waiting for your answer");
+    expect(
+      commentRow.querySelector('[data-slot="v1-compact-action-required"]'),
+    ).toBeNull();
+
+    // 3. Hover title uses top-level `item.issue_identifier` ("MUL-11947 · Full title").
+    expect(questionRow.getAttribute("title")).toBe("MUL-11947 · Agent needs confirmation");
+    expect(commentRow.getAttribute("title")).toBe("MUL-11948 · Ordinary running inbox item");
+    expect(teamRow.getAttribute("title")).toBe("DEV-5 · Queued after auto-archive");
+
+    // 2. Inline Archive button & touch `⋯` menu appear on inbox rows only and never select the row.
+    const archiveButton = questionRow.querySelector('button[aria-label="Archive"]') as HTMLElement;
+    const menuTrigger = questionRow.querySelector(
+      'button[aria-label="Notification actions"]',
+    ) as HTMLElement;
+    expect(archiveButton).not.toBeNull();
+    expect(menuTrigger).not.toBeNull();
+
+    // Pure workspace-other issue rows must not render Archive or Notification actions controls.
+    expect(teamRow.querySelector('button[aria-label="Archive"]')).toBeNull();
+    expect(teamRow.querySelector('button[aria-label="Notification actions"]')).toBeNull();
+
+    // Clicking Archive fires onAction without selecting the row.
+    fireEvent.click(archiveButton);
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("wk-question");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Opening the touch `⋯` menu does not select the row.
+    fireEvent.click(menuTrigger);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Modifier-click opens the issue in a new tab without selecting the row.
+    fireEvent.click(questionRow, { metaKey: true });
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith("/acme/issues/MUL-11947");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.click(teamRow, { metaKey: true });
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith("/acme/issues/DEV-5");
+    expect(onSelectIssue).not.toHaveBeenCalled();
   });
 });

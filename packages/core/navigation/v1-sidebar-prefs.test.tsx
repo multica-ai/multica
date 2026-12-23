@@ -166,4 +166,45 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     await waitFor(() => expect(hookB.result.current.loaded).toBe(true));
     expect(hookB.result.current.inboxWorkingCollapsed).toBe(false);
   });
+
+  it("persists inboxWorkingCompact and inboxWorkingScope across refresh and isolates across users", async () => {
+    const qcA1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA1 = renderHook(
+      () => ({
+        prefs: useV1SidebarPrefs("ws-1"),
+        actions: useV1SidebarActions("ws-1"),
+      }),
+      { wrapper: makeWrapper(qcA1) },
+    );
+    await waitFor(() => expect(hookA1.result.current.prefs.loaded).toBe(true));
+    expect(hookA1.result.current.prefs.inboxWorkingCompact).toBe(true);
+    expect(hookA1.result.current.prefs.inboxWorkingScope).toBe("mine");
+
+    await act(async () => {
+      hookA1.result.current.actions.setInboxWorkingCompact(false);
+      hookA1.result.current.actions.setInboxWorkingScope("workspace");
+    });
+    await waitFor(() => expect(mockState.puts).toHaveLength(2));
+    expect(mockState.puts[1]?.prefs.inboxWorkingCompact).toBe(false);
+    expect(mockState.puts[1]?.prefs.inboxWorkingScope).toBe("workspace");
+
+    // Full reload for User A restores both preferences
+    hookA1.unmount();
+    qcA1.clear();
+    const qcA2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA2 = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcA2) });
+    await waitFor(() => expect(hookA2.result.current.loaded).toBe(true));
+    expect(hookA2.result.current.inboxWorkingCompact).toBe(false);
+    expect(hookA2.result.current.inboxWorkingScope).toBe("workspace");
+    hookA2.unmount();
+    qcA2.clear();
+
+    // User B on the same workspace retains default compact=true and scope="mine"
+    mockState.userId = "user-b";
+    const qcB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookB = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcB) });
+    await waitFor(() => expect(hookB.result.current.loaded).toBe(true));
+    expect(hookB.result.current.inboxWorkingCompact).toBe(true);
+    expect(hookB.result.current.inboxWorkingScope).toBe("mine");
+  });
 });

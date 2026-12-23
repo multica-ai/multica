@@ -12,6 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
@@ -86,10 +87,13 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -196,6 +200,10 @@ export function InboxPage() {
   const isGuest = useIsGuest(wsId);
   const isCompact = useIsCompact();
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const v1PrefsWsId = v1Enabled ? wsId : "";
+  const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
+  const v1SidebarActions = useV1SidebarActions(v1PrefsWsId);
+  const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
   const usesPageList = isCompact || v1Enabled;
   const outerTitleBar = useWindowTitleBar();
   const detailTitleBar = useMemo(
@@ -401,6 +409,7 @@ export function InboxPage() {
             subscribedIssueIds,
             snoozedIssueIds,
             includeSubscribedActive: !isGuest && includeSubscribedWorking,
+            scope: v1WorkingScope,
           })
         : [],
     [
@@ -410,6 +419,7 @@ export function InboxPage() {
       snoozedIssueIds,
       isGuest,
       includeSubscribedWorking,
+      v1WorkingScope,
     ],
   );
   const v1WorkingIssueKeySet = useMemo(
@@ -467,7 +477,7 @@ export function InboxPage() {
     !isGuest &&
     tab === "inbox" &&
     includeSubscribedWorking &&
-    (subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+    (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -1121,6 +1131,38 @@ export function InboxPage() {
             <ListChecks className="h-4 w-4" />
             {t(($) => $.menu.archive_completed)}
           </DropdownMenuItem>
+          {v1Enabled && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>
+                  {t(($) => $.list.working_settings_title)}
+                </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  data-slot="v1-inbox-menu-working-compact"
+                  checked={v1Prefs.inboxWorkingCompact}
+                  onCheckedChange={(checked) =>
+                    v1SidebarActions.setInboxWorkingCompact(Boolean(checked))
+                  }
+                >
+                  {t(($) => $.list.working_compact_label)}
+                </DropdownMenuCheckboxItem>
+                {!isGuest && (
+                  <DropdownMenuCheckboxItem
+                    data-slot="v1-inbox-menu-working-workspace"
+                    checked={v1WorkingScope === "workspace"}
+                    onCheckedChange={(checked) =>
+                      v1SidebarActions.setInboxWorkingScope(
+                        checked ? "workspace" : "mine",
+                      )
+                    }
+                  >
+                    {t(($) => $.list.working_workspace_label)}
+                  </DropdownMenuCheckboxItem>
+                )}
+              </DropdownMenuGroup>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       )}
@@ -1138,8 +1180,8 @@ export function InboxPage() {
   );
 
   const v1MotionScopeKey = useMemo(
-    () => `${wsId}:${JSON.stringify(effectiveFilters)}`,
-    [wsId, effectiveFilters],
+    () => `${wsId}:${v1WorkingScope}:${JSON.stringify(effectiveFilters)}`,
+    [wsId, v1WorkingScope, effectiveFilters],
   );
 
   const list = isSnoozedView ? (
@@ -1193,6 +1235,7 @@ export function InboxPage() {
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
+          isGuest={isGuest}
           motionScopeKey={v1MotionScopeKey}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0

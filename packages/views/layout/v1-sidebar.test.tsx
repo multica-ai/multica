@@ -1202,4 +1202,35 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.getByText("Cancelled Project")).toBeInTheDocument();
     expect(screen.queryByText("Completed Project")).toBeNull();
   });
+
+  it("syncs the outer sidebar Inbox working badge with inboxWorkingScope (mine vs workspace)", async () => {
+    navState.inboxItems = [
+      { id: "n-1", issue_id: "iss-mine", read: false, archived: false },
+    ];
+    navState.activeTasks = [
+      { id: "t-1", issue_id: "iss-mine", status: "running" },
+      { id: "t-2", issue_id: "iss-team-1", status: "running" },
+      { id: "t-3", issue_id: "iss-team-2", status: "queued" },
+    ];
+    navState.inboxUnread = 1;
+
+    // Default scope ("mine") counts only personal active issues (1)
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(
+      document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+    ).toBe("1");
+    first.unmount();
+
+    // Workspace scope counts all active non-snoozed workspace issues (3)
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("3"),
+    );
+    second.unmount();
+  });
 });

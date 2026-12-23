@@ -804,6 +804,9 @@ function V1WorkspaceSidebarContent({
     () => new Set(snoozedRows.map((row) => row.issue_id)),
     [snoozedRows],
   );
+  const prefs = useV1SidebarPrefs(wsId);
+  const v1Actions = useV1SidebarActions(wsId);
+
   const inboxWorkingCount = useMemo(() => {
     if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
     return countV1InboxWorking({
@@ -811,15 +814,21 @@ function V1WorkspaceSidebarContent({
       activeIssueIds: activeWorkingIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
+      scope: guest ? "mine" : prefs.inboxWorkingScope,
     });
-  }, [memberWsId, rawInboxItems, activeWorkingIssueIds, subscribedIssueIds, snoozedIssueIds]);
+  }, [
+    memberWsId,
+    rawInboxItems,
+    activeWorkingIssueIds,
+    subscribedIssueIds,
+    snoozedIssueIds,
+    guest,
+    prefs.inboxWorkingScope,
+  ]);
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
     return countV1NeedsMeUnread(deduplicateInboxItems(rawInboxItems), activeWorkingIssueIds);
   }, [rawInboxItems, inboxUnreadRaw, activeWorkingIssueIds]);
-
-  const prefs = useV1SidebarPrefs(wsId);
-  const v1Actions = useV1SidebarActions(wsId);
 
   const headerAnchorRef = useRef<HTMLDivElement>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);

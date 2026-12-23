@@ -9,6 +9,11 @@ import type { WorkspacePaths } from "../paths";
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
 export type V1SidebarSectionKey = "pinned" | "agents" | "projects" | "issues";
 export type V1TopGlobalItemKey = "docs" | "automation";
+export type V1InboxWorkingScope = "mine" | "workspace";
+
+export function isV1InboxWorkingScope(value: unknown): value is V1InboxWorkingScope {
+  return value === "mine" || value === "workspace";
+}
 
 export const DEFAULT_V1_SECTION_ORDER: readonly V1SidebarSectionKey[] = [
   "pinned",
@@ -81,6 +86,10 @@ export interface V1WorkspaceSidebarPrefs {
   issuesCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf is manually collapsed. */
   inboxWorkingCollapsed: boolean;
+  /** Whether the Multica 1.0 Inbox Working shelf renders single-line compact rows (default true). */
+  inboxWorkingCompact: boolean;
+  /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
+  inboxWorkingScope: V1InboxWorkingScope;
   /** Whether the top-level Docs utility link is shown beneath Inbox. */
   showDocs: boolean;
   /** Whether the top-level Automation utility link is shown beneath Inbox. */
@@ -102,6 +111,8 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   projectsCollapsed: false,
   issuesCollapsed: false,
   inboxWorkingCollapsed: false,
+  inboxWorkingCompact: true,
+  inboxWorkingScope: "mine",
   showDocs: true,
   showAutomation: true,
   hiddenSections: [],
@@ -201,6 +212,8 @@ export function normalizeV1SidebarPrefs(
     projectsCollapsed: raw.projectsCollapsed ?? false,
     issuesCollapsed: raw.issuesCollapsed ?? false,
     inboxWorkingCollapsed: raw.inboxWorkingCollapsed ?? false,
+    inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
+    inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
     showDocs: raw.showDocs ?? true,
     showAutomation: raw.showAutomation ?? true,
     hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
@@ -224,6 +237,8 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     projectsCollapsed: parsed.projectsCollapsed,
     issuesCollapsed: parsed.issuesCollapsed,
     inboxWorkingCollapsed: parsed.inboxWorkingCollapsed,
+    inboxWorkingCompact: parsed.inboxWorkingCompact,
+    inboxWorkingScope: parsed.inboxWorkingScope,
     showDocs: parsed.showDocs,
     showAutomation: parsed.showAutomation,
     hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
@@ -248,6 +263,8 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     projectsCollapsed: prefs.projectsCollapsed,
     issuesCollapsed: prefs.issuesCollapsed,
     inboxWorkingCollapsed: prefs.inboxWorkingCollapsed,
+    inboxWorkingCompact: prefs.inboxWorkingCompact,
+    inboxWorkingScope: prefs.inboxWorkingScope,
     showDocs: prefs.showDocs,
     showAutomation: prefs.showAutomation,
     hiddenSections: prefs.hiddenSections,
@@ -378,6 +395,20 @@ export function computeSetInboxWorkingCollapsed(
   collapsed: boolean,
 ): V1WorkspaceSidebarPrefs {
   return { ...prev, inboxWorkingCollapsed: collapsed };
+}
+
+export function computeSetInboxWorkingCompact(
+  prev: V1WorkspaceSidebarPrefs,
+  compact: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingCompact: compact };
+}
+
+export function computeSetInboxWorkingScope(
+  prev: V1WorkspaceSidebarPrefs,
+  scope: V1InboxWorkingScope,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingScope: scope };
 }
 
 export function computeSetTopItemVisible(
