@@ -174,6 +174,8 @@ var concurrentIndexCleanups = map[string]string{
 	"997_user_passkey_user_idx":                                 "idx_user_passkey_user",
 	"993_auth_login_challenge_expires_idx":                      "idx_auth_login_challenge_expires",
 	"992_auth_login_challenge_user_idx":                         "idx_auth_login_challenge_user",
+	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
+	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
 	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
 	"985_qoder_session_cleanup_dedupe_idx":                      "uq_qoder_session_cleanup_session",
 	"983_activity_log_project_feed_idx":                         "idx_activity_log_project_feed",

@@ -25,6 +25,7 @@ const listData: {
   lookup?: InboxItem[];
   tasks: AgentTask[];
   subscribed: string[];
+  v1Prefs?: Record<string, unknown>;
   tasksLoading?: boolean;
   subscribedLoading?: boolean;
 } = {
@@ -51,7 +52,12 @@ vi.mock("@tanstack/react-query", () => ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
       : options.queryKey.includes("issue-view-prefs")
-        ? { scope_type: "v1_sidebar", scope_id: null, prefs: {}, updated_at: "" }
+        ? {
+            scope_type: "v1_sidebar",
+            scope_id: null,
+            prefs: listData.v1Prefs ?? {},
+            updated_at: listData.v1Prefs ? "2026-12-23T00:00:00Z" : "",
+          }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
       : options.queryKey.includes("working-agents") ? []
@@ -1827,5 +1833,115 @@ describe("InboxPage", () => {
 
     listData.subscribed = [];
     listData.tasks = [];
+  });
+
+  it("shares effective Workspace others visibility between J/K shortcuts and the list when folded, auto-expanded by deep-link, or manually re-collapsed", () => {
+    const setupData = () => {
+      reset();
+      layout.width = DESKTOP;
+      listData.v1Prefs = {
+        inboxWorkingScope: "workspace",
+        inboxWorkingOthersCollapsed: true,
+      };
+      listData.active = [
+        item({ id: "inbox-mine", issue_id: "issue-mine", title: "My running task", read: true }),
+      ];
+      listData.tasks = [
+        {
+          id: "task-mine",
+          issue_id: "issue-mine",
+          agent_id: "agent-1",
+          status: "running",
+          started_at: "2026-12-23T10:00:00Z",
+          issue_title: "My running task",
+        } as AgentTask,
+        {
+          id: "task-other-a",
+          issue_id: "issue-other-a",
+          agent_id: "agent-2",
+          status: "running",
+          started_at: "2026-12-23T10:10:00Z",
+          issue_title: "Teammate task A",
+        } as AgentTask,
+        {
+          id: "task-other-b",
+          issue_id: "issue-other-b",
+          agent_id: "agent-3",
+          status: "running",
+          started_at: "2026-12-23T10:05:00Z",
+          issue_title: "Teammate task B",
+        } as AgentTask,
+      ];
+    };
+
+    try {
+      // 1. Folded and selected on personal row: J stays on personal row and skips folded others.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-mine");
+      const first = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-other-a"));
+      first.unmount();
+
+      // 2. Deep-linked to Teammate A while persisted collapsed: auto-expands so J advances to B.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-other-a");
+      const second = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const dividerA = second.container.querySelector(
+        '[data-slot="v1-inbox-working-workspace-divider"]',
+      ) as HTMLElement;
+      expect(dividerA.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-b");
+      // Manually collapsing while on Teammate B hides rows and makes J/K skip hidden others.
+      fireEvent.click(dividerA);
+      expect(dividerA.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      second.unmount();
+
+      // 3. Deep-linked to Teammate B while persisted collapsed: auto-expands so K steps back to A,
+      //    then K steps to personal row and re-folds Workspace others so J skips hidden rows again.
+      setupData();
+      searchParams = new URLSearchParams("issue=issue-other-b");
+      const third = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const dividerB = third.container.querySelector(
+        '[data-slot="v1-inbox-working-workspace-divider"]',
+      ) as HTMLElement;
+      expect(dividerB.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-a");
+      fireEvent.keyDown(document, { key: "k", code: "KeyK" });
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
+      expect(dividerB.getAttribute("aria-expanded")).toBe("false");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      third.unmount();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
   });
 });
