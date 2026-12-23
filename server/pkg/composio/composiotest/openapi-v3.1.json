@@ -342,13 +342,26 @@
                             "example": "https://github.com/settings/tokens"
                           },
                           "is_connection_revoke_supported": {"type":"boolean"},
+                          "all_scopes": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {"type":"string"},
+                            "example": ["Mail.Read","Mail.Read.Shared","Mail.ReadWrite"]
+                          },
                           "deprecated_auth_provider_details": {
                             "type": "object",
                             "properties": {"authorization_url":{"type":"string"},"token_url":{"type":"string"}},
                             "deprecated": true
                           }
                         },
-                        "required": ["mode","required_scopes","fields","name","is_connection_revoke_supported"]
+                        "required": [
+                          "mode",
+                          "required_scopes",
+                          "fields",
+                          "name",
+                          "is_connection_revoke_supported",
+                          "all_scopes"
+                        ]
                       }
                     },
                     "auth_guide_url": {"type":"string","nullable":true,"example":"https://composio.dev/auth/github"},
@@ -679,10 +692,10 @@
                           "type": "object",
                           "properties": {
                             "allow_all_users": {"type":"boolean"},
-                            "allowed_user_ids": {"type":"array","items":{"type":"string"}},
-                            "not_allowed_user_ids": {"type":"array","items":{"type":"string"}}
+                            "allowed_user_ids": {"type":"array","items":{"type":"string"},"deprecated":true},
+                            "not_allowed_user_ids": {"type":"array","items":{"type":"string"},"deprecated":true}
                           },
-                          "required": ["allow_all_users","allowed_user_ids","not_allowed_user_ids"],
+                          "required": ["allow_all_users"],
                           "x-experimental": true
                         }
                       },
@@ -826,10 +839,10 @@
                                 "type": "object",
                                 "properties": {
                                   "allow_all_users": {"type":"boolean"},
-                                  "allowed_user_ids": {"type":"array","items":{"type":"string"}},
-                                  "not_allowed_user_ids": {"type":"array","items":{"type":"string"}}
+                                  "allowed_user_ids": {"type":"array","items":{"type":"string"},"deprecated":true},
+                                  "not_allowed_user_ids": {"type":"array","items":{"type":"string"},"deprecated":true}
                                 },
-                                "required": ["allow_all_users","allowed_user_ids","not_allowed_user_ids"],
+                                "required": ["allow_all_users"],
                                 "x-experimental": true
                               }
                             },
@@ -4012,7 +4025,6 @@
                           "id",
                           "word_id",
                           "alias",
-                          "user_id",
                           "status",
                           "created_at",
                           "updated_at",
@@ -4740,12 +4752,38 @@
                           "additionalProperties": false
                         },
                         "connected_accounts": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "type": "array",
-                            "items": {"type":"string","format":"connectedAccountId"},
-                            "minItems": 1
-                          }
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {"type":"string","format":"connectedAccountId"},
+                                "minItems": 1
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "shared": {
+                                    "type": "object",
+                                    "properties": {
+                                      "only": {
+                                        "type": "array",
+                                        "items": {"type":"string","format":"connectedAccountId"}
+                                      }
+                                    },
+                                    "required": ["only"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["shared"],
+                                "additionalProperties": false
+                              },
+                              "x-experimental": true
+                            }
+                          ]
                         },
                         "search": {"type":"object","properties":{"enable":{"type":"boolean","default":true}}},
                         "execute": {
