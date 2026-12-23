@@ -17,8 +17,8 @@ import (
 // registerIssueUnreadListeners marks an issue unread for its subscribed members
 // when autonomous work on it ends in failure (MUL-10815), and tells each of them
 // so their sidebar refetches. Retry-pending and delegated-recovery failures stay
-// quiet. Completed runs are marked by settleCompletedTask, which shares one
-// active-work check with turn settlement (MUL-10967).
+// quiet. Completed runs are marked by settleCompletedTask, which knows whether
+// their request is finished (MUL-10967).
 func registerIssueUnreadListeners(bus *events.Bus, queries *db.Queries) {
 	ctx := context.Background()
 
@@ -50,17 +50,13 @@ func registerIssueUnreadListeners(bus *events.Bus, queries *db.Queries) {
 	})
 }
 
-// markIssueUnreadForCompletedRun marks the issue unread once a completed run
-// leaves no active work behind. The caller has already skipped wakeup
-// check-ins and issues that still have active work.
+// markIssueUnreadForCompletedRun marks the issue unread once a run ended its
+// request without a report to deliver. deliverReport marks the others.
 //
-// When turn settlement just delivered a final squad_result comment (`settled`),
-// every active member subscriber is marked unread attributed to that settled
-// comment. Otherwise, when the completed run only produced a recipient-scoped
-// boundary comment (directed @member without @all, an addressed agent_question,
-// or an explicit @agent/@squad handoff), only the named recipients and verbose
-// squad_handoffs="all" subscribers are marked unread so quiet bystanders do not
-// see a phantom completion dot (MUL-11687).
+// When the run only produced a recipient-scoped comment (an addressed
+// agent_question or an explicit @agent/@squad handoff), only the named
+// recipients and verbose squad_handoffs="all" subscribers are marked, so quiet
+// bystanders do not see a phantom completion dot (MUL-11687).
 func markIssueUnreadForCompletedRun(
 	ctx context.Context,
 	bus *events.Bus,
@@ -69,18 +65,8 @@ func markIssueUnreadForCompletedRun(
 	issueUUID pgtype.UUID,
 	completedTask *db.AgentTaskQueue,
 	taskUUID pgtype.UUID,
-	settled *db.Comment,
 	settleFailed bool,
 ) {
-	if settled != nil {
-		attrTask := settled.SourceTaskID
-		if !attrTask.Valid {
-			attrTask = taskUUID
-		}
-		publishIssueUnread(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", settled.AuthorID, util.UUIDToString(settled.AuthorID), attrTask)
-		return
-	}
-
 	payload, _ := e.Payload.(map[string]any)
 	agentID, _ := payload["agent_id"].(string)
 	var scopedComment *db.Comment
@@ -154,11 +140,6 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 		}
 	}
 	return targetIDs, true
-}
-
-func markIssueUnreadForComment(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, comment db.Comment) {
-	agentID := util.UUIDToString(comment.AuthorID)
-	publishIssueUnread(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", comment.AuthorID, agentID, comment.SourceTaskID)
 }
 
 func publishIssueUnread(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID) {

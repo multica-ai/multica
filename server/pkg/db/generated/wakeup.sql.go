@@ -1180,8 +1180,7 @@ type ListIssuesWithActiveWorkParams struct {
 }
 
 // Which of these issues have an active task (queued / dispatched / deferred
-// count only with an online or no runtime) or an active continuation wakeup:
-// conditions 1 and 2 of IssueHasActiveWork, without its system rules.
+// count only with an online or no runtime) or an active continuation wakeup.
 // The runtime check is an EXISTS because joining agent_runtime makes the
 // statement about ten times slower to plan (MUL-11906).
 func (q *Queries) ListIssuesWithActiveWork(ctx context.Context, arg ListIssuesWithActiveWorkParams) ([]pgtype.UUID, error) {

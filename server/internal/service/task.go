@@ -8076,14 +8076,6 @@ func (s *TaskService) stopDelegatedFailureRecovery(ctx context.Context, target *
 		return false, err
 	}
 
-	// When the task:failed event follows, its listener reconciles the pending
-	// notice for the failed run's own lineage instead.
-	if created && !target.failureAlertFollows {
-		if err := ClearPendingIssueNotifyIfIdle(ctx, s.TxStarter, s.Queries, target.issue.ID, pgtype.UUID{}); err != nil {
-			slog.Warn("delegated failure recovery stop: clear pending issue notify failed",
-				"issue_id", util.UUIDToString(target.issue.ID), "error", err)
-		}
-	}
 	if created && s.Bus != nil {
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,

@@ -1325,39 +1325,25 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
 
-		// Turn-Boundary delivery (MUL-10815, MUL-11687):
+		// Quiet delivery (MUL-10815, MUL-11687, MUL-12028):
 		//   - Agent comments outside any task (source_task_id IS NULL) deliver
 		//     immediately because no task completion will ever settle them.
-		//   - Task-authored agent comments with @all cross the human boundary
-		//     globally.
-		//   - Task-authored agent comments with directed @member or an
-		//     addressed agent_question cross the human boundary ONLY for the
-		//     named recipient(s); other quiet-mode subscribers stay silent
-		//     (verbose squad_handoffs="all" subscribers still see them live).
-		//     Explicitly @mentioned members who muted mentions still receive
-		//     new_comment via bypassHandoff.
-		//   - Task-authored explicit @agent/@squad handoffs are never human
-		//     final deliverables; they stay tagged squad_handoff and clear any
-		//     superseded pending comment in the same turn.
-		//   - Task-authored agent reports without explicit mentions stay tagged
-		//     squad_handoff live and are held on issue_notify_cursor for
-		//     one-shot settlement when autonomous work finishes cleanly.
+		//   - A run's comment with @all, or a question nobody in particular is
+		//     asked, reaches every subscriber at once.
+		//   - A run's comment with a directed @member or an addressed question
+		//     reaches only the named recipients at once; quiet-mode subscribers
+		//     stay silent (squad_handoffs="all" subscribers see it live). An
+		//     @mentioned member who muted mentions still receives new_comment
+		//     via bypassHandoff.
+		//   - Any other comment of a run stays silent and waits as its
+		//     request's report until that request is finished. An explicit
+		//     @agent/@squad handoff is never a report.
 		newCommentDetails := commentDetails
 		var bypassHandoff map[string]bool
-		if authorType == "agent" {
+		if authorType == "agent" && sourceTaskID != "" {
 			allMention := hasAllMention(mentions)
 			targeted := targetedMemberIDs(mentions, e.ActorID)
-			agentHandoff := hasAgentMention(mentions)
-			directedQuestion := len(questionRecipients) > 0
-
-			switch {
-			case sourceTaskID == "":
-				if allMention || len(targeted) > 0 || isQuestion {
-					updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, "", allMention, !agentHandoff)
-				}
-			case allMention:
-				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, true, !agentHandoff)
-			case len(targeted) > 0 || directedQuestion:
+			if !allMention && (!isQuestion || len(questionRecipients) > 0 || len(targeted) > 0) {
 				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
 				for id := range targeted {
 					if !notified[id] {
@@ -1367,18 +1353,9 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 						bypassHandoff[id] = true
 					}
 				}
-				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, !agentHandoff)
-			case isQuestion:
-				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, !agentHandoff)
-			case agentHandoff:
-				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
-				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, false)
-			default:
-				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
-				if commentID != "" {
-					recordPendingAgentComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
-				}
 			}
+			trackReport(ctx, pool, queries, issueID, commentID, sourceTaskID,
+				!allMention && !isQuestion && !hasAgentMention(mentions))
 		}
 
 		notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
@@ -1477,8 +1454,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		)
 	})
 
-	// task:completed — settle the issue's agent turn once no autonomous work
-	// remains in flight (MUL-10815).
+	// task:completed — deliver the reports of finished requests (MUL-10815).
 	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
 		settleCompletedTask(ctx, pool, queries, bus, e)
 	})
@@ -1529,13 +1505,10 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			details, _ = json.Marshal(detailsMap)
 		}
 
-		// An unrecovered terminal failure alerts subscribers via task_failed;
-		// reconcile the pending cursor for this task's lineage before
-		// delivering the alert (in addition to trySettleIssueTurn's
-		// lock-internal lineage check) so a concurrent sweep or unrelated
-		// parallel completion cannot emit a stale squad_result (MUL-11687).
+		// An unrecovered failure alerts subscribers via task_failed, so the
+		// progress comment its request left waiting is dropped first.
 		if !hasRecovery {
-			handleAbortedTaskTurn(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID, false)
+			settleEndedTask(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID)
 		}
 
 		notifySubscribers(ctx, queries, bus, issueID, issue.Status, e.WorkspaceID,
@@ -1550,9 +1523,8 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			details)
 	})
 
-	// task:cancelled — clear a pending comment if this task belonged to its
-	// lineage; preserve (and settle if idle) an unrelated parallel track's
-	// pending deliverable (MUL-11687).
+	// task:cancelled — drop the progress comment the run's request left waiting
+	// (MUL-11687).
 	bus.Subscribe(protocol.EventTaskCancelled, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
 		if !ok {
@@ -1563,7 +1535,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			return
 		}
 		taskID, _ := payload["task_id"].(string)
-		handleAbortedTaskTurn(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID, true)
+		settleEndedTask(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID)
 	})
 }
 
