@@ -498,6 +498,7 @@ export function InboxPage() {
   const keptV1WorkingIssueKey = useInboxSelectionStore((s) =>
     v1Enabled && tab === "inbox" ? s.keptWorkingIssueKeyByWorkspace[wsId] : undefined,
   );
+  const hasSelected = selected != null;
   const selectedIsLiveV1WorkingIssue = Boolean(selectedKey) && v1WorkingIssueKeySet.has(selectedKey);
   const selectedIsV1WorkingIssue =
     selectedIsLiveV1WorkingIssue ||
@@ -510,45 +511,49 @@ export function InboxPage() {
     (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
 
   // Decouple reading an opened non-notification Working issue from the live
-  // `Working` list: once opened, keep the detail readable after the agent task
-  // finishes and leaves `Working`, until the user navigates away, a real inbox
-  // notification takes over, or the issue is deleted (`forgetRows`).
+  // `Working` list: hold only when entering a live non-notification Working
+  // selection (click, J/K, or deep-link hydration). Keeping
+  // `keptV1WorkingIssueKey` out of the hold effect ensures clearing it on
+  // `forgetRows` (realtime issue deletion) never re-holds the deleted issue
+  // while `agentTaskSnapshot` is still refreshing.
+  const workingHoldEligible =
+    v1Enabled && tab === "inbox" && Boolean(wsId) && !hasSelected && selectedIsLiveV1WorkingIssue;
+  const prevWorkingHoldRef = useRef<{ wsId: string; key: string; hadSelected: boolean } | null>(
+    null,
+  );
   useLayoutEffect(() => {
+    const prev = prevWorkingHoldRef.current;
+    const sameSelection = prev?.wsId === wsId && prev?.key === selectedKey;
+    const transitionedFromSelected = sameSelection && prev.hadSelected && !hasSelected;
+    prevWorkingHoldRef.current = {
+      wsId,
+      key: selectedKey,
+      hadSelected: hasSelected || (sameSelection && prev.hadSelected),
+    };
+    if (!workingHoldEligible || transitionedFromSelected) return;
+    useInboxSelectionStore.getState().holdWorkingIssue(wsId, selectedKey);
+  }, [wsId, selectedKey, hasSelected, workingHoldEligible]);
+
+  // Release the retained Working issue when leaving V1 Inbox, switching tabs,
+  // handing off to a real inbox notification, or navigating away once the
+  // deferred detail pane has settled off the retained key.
+  useLayoutEffect(() => {
+    if (!wsId || !keptV1WorkingIssueKey) return;
     const store = useInboxSelectionStore.getState();
-    if (!v1Enabled || tab !== "inbox" || !wsId) {
-      if (wsId) store.clearWorkingIssue(wsId);
+    if (!v1Enabled || tab !== "inbox") {
+      store.clearWorkingIssue(wsId);
       return;
     }
-    if (selected) {
-      if (
-        keptV1WorkingIssueKey &&
-        (keptV1WorkingIssueKey === selectedKey || keptV1WorkingIssueKey !== detailKey)
-      ) {
+    if (hasSelected) {
+      if (keptV1WorkingIssueKey === selectedKey || keptV1WorkingIssueKey !== detailKey) {
         store.clearWorkingIssue(wsId);
       }
       return;
     }
-    if (selectedIsLiveV1WorkingIssue) {
-      store.holdWorkingIssue(wsId, selectedKey);
-      return;
-    }
-    if (
-      keptV1WorkingIssueKey &&
-      keptV1WorkingIssueKey !== selectedKey &&
-      keptV1WorkingIssueKey !== detailKey
-    ) {
+    if (keptV1WorkingIssueKey !== selectedKey && keptV1WorkingIssueKey !== detailKey) {
       store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
     }
-  }, [
-    v1Enabled,
-    tab,
-    wsId,
-    selected,
-    selectedIsLiveV1WorkingIssue,
-    selectedKey,
-    detailKey,
-    keptV1WorkingIssueKey,
-  ]);
+  }, [v1Enabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -758,7 +763,6 @@ export function InboxPage() {
   // the agent filter this pins a row that matched when the user opened it.
   const agentFilter = effectiveFilters.agent;
   const unreadOnlyActive = effectiveFilters.unreadOnly;
-  const hasSelected = selected != null;
   useEffect(() => {
     if (agentFilter && hasSelected && selectedKey) {
       pinnedAgentRef.current = { key: selectedKey, agent: agentFilter };
