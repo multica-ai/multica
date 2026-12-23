@@ -457,7 +457,7 @@ function ToolSourcesOverview() {
             </>
           );
           const className = cn(
-            "block px-4 py-3.5",
+            "block px-4 py-3",
             index > 0 && "border-t border-surface-border sm:border-l sm:border-t-0",
           );
           return source.href ? (

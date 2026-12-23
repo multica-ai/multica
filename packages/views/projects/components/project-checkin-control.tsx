@@ -116,7 +116,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
   }
 
   return (
-    <section className="shrink-0 border-t border-surface-border p-3.5">
+    <section className="shrink-0 border-t border-surface-border p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
         {!closed && !forbidden && (
@@ -153,7 +153,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
           </Collapsible>
         )}
       </div>
-      <div className="mt-3.5 flex items-center justify-between gap-2">
+      <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-label text-foreground">{t(($) => $.wakeup.automatic)}</span>
         <Switch
           checked={enabled}
@@ -239,7 +239,7 @@ function QuietHoursControl({ hours, disabled, save }: {
 
   return (
     <Collapsible open={saved.enabled}>
-      <div className="mt-3.5 flex items-center justify-between gap-2">
+      <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-label text-foreground">{t(($) => $.wakeup.quiet_hours)}</span>
         <Switch
           checked={saved.enabled}

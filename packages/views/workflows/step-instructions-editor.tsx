@@ -228,7 +228,7 @@ const StepRefList = forwardRef<StepRefListRef, StepRefListProps>(function StepRe
       data-mc="editor-menu"
       role="listbox"
       aria-label={t(($) => $.workflows.handoff.ref_options)}
-      className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
+      className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-menu border bg-popover p-1 shadow-menu"
     >
       <p className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.workflows.handoff.ref_options)}</p>
       {items.map((item, index) => (
@@ -238,7 +238,7 @@ const StepRefList = forwardRef<StepRefListRef, StepRefListProps>(function StepRe
           role="option"
           aria-selected={index === selected}
           className={cn(
-            "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-body transition-colors",
+            "flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors",
             index === selected ? "bg-accent" : "hover:bg-accent/50",
           )}
           onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.key))}

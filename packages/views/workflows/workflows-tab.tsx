@@ -257,7 +257,7 @@ function WorkflowRowLayout({
   steps: IssueWorkflowStep[];
 }) {
   return (
-    <div className="relative flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-accent/40">
+    <div className="relative flex items-center gap-4 px-4 py-3 transition-colors hover:bg-accent/40">
       <div className="min-w-0 flex-1 space-y-2.5">
         <div className="flex min-h-7 min-w-0 items-center gap-2">
           {name}

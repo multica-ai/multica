@@ -57,8 +57,8 @@ test("accepts named, concentric computed, and explicitly allowlisted micro-geome
   );
 });
 
-test("rejects off-4px-grid container spacing in guarded primitives and nested surfaces", () => {
-  const guarded = resolve("packages/ui/components/ui/popover.tsx");
+test("rejects off-4px-grid container spacing across all product UI files while skipping landing and tests", () => {
+  const guarded = resolve("packages/views/modals/example-dialog.tsx");
   assert.deepEqual(
     spacingGridViolations(
       `const bad = "p-2.5 px-3.5 mb-3.5 p-[3px] px-2.5 p-3";`,
@@ -68,8 +68,15 @@ test("rejects off-4px-grid container spacing in guarded primitives and nested su
   );
   assert.equal(
     spacingGridViolations(
-      `const unguarded = "p-2.5 px-3.5";`,
-      probe,
+      `const landing = "p-2.5 px-3.5";`,
+      resolve("apps/web/features/landing/hero.tsx"),
+    ).length,
+    0,
+  );
+  assert.equal(
+    spacingGridViolations(
+      `const testFile = "p-2.5 px-3.5";`,
+      resolve("packages/views/modals/example.test.tsx"),
     ).length,
     0,
   );

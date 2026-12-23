@@ -928,7 +928,7 @@ export function CreateProjectModal({
           </DialogTitle>
 
           {/* Clean Header — no star/sparkles icon */}
-          <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5 shrink-0">
+          <div className="flex items-center justify-between border-b border-border/70 px-5 py-3 shrink-0">
             <span className="text-body font-semibold text-foreground">
               {t(($) => $.create_project.title)}
             </span>

@@ -549,7 +549,7 @@ function ActiveChip({
       <PopoverContent
         align="end"
         keepMounted
-        className="w-[min(21rem,calc(100vw-2rem))] rounded-2xl p-3.5 shadow-floating"
+        className="w-[min(21rem,calc(100vw-2rem))] rounded-2xl p-4 shadow-floating"
       >
         {isSingleTask && singleTask ? (
           <SingleRunPanel

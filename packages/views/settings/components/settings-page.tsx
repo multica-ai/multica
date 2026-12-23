@@ -436,7 +436,7 @@ export function SettingsPage({
                     <section
                       key={id}
                       aria-labelledby={id}
-                      className={cn(subgroupIndex > 0 && "mt-3.5")}
+                      className={cn(subgroupIndex > 0 && "mt-3")}
                     >
                       <div
                         className={cn(

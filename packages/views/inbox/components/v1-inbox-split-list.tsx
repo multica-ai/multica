@@ -118,7 +118,7 @@ function V1WorkingSettingsPopover({
         align="end"
         sideOffset={6}
         collisionPadding={12}
-        className="w-[254px] gap-0 p-2.5"
+        className="w-[254px] gap-0 p-3"
       >
         <div className="mb-1.5 px-1 text-micro font-medium text-faint-foreground">
           {t(($) => $.list.working_settings_title)}

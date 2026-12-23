@@ -323,7 +323,7 @@ function AnnotationsArt() {
   return (
     <>
       <Surface className="top-5 left-6 w-[22rem]">
-        <div className="px-4 pt-3.5">
+        <div className="px-4 pt-3">
           <div className="flex items-center gap-2">
             <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
               <Bot className="size-3" />
@@ -445,7 +445,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-floating">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink px-4 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (
@@ -496,7 +496,7 @@ function ChatWakeupArt() {
   });
   return (
     <Surface className="top-4 left-6 w-[22rem]">
-      <div className="px-4 pt-3.5">
+      <div className="px-4 pt-3">
         <div className="flex items-center gap-2">
           <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
             <Bot className="size-3" />
@@ -531,7 +531,7 @@ function ChatSteeringArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[21rem]">
-        <div className="px-4 pt-3.5 pb-8">
+        <div className="px-4 pt-3 pb-8">
           <div className="flex items-center gap-2">
             <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
               <Bot className="size-3" />
@@ -939,7 +939,7 @@ function PinnedCommentsArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[24rem]">
-        <div className="flex h-7 items-center px-3.5 pt-1 text-label font-medium">
+        <div className="flex h-7 items-center px-3 pt-1 text-label font-medium">
           {t(($) => $.detail.activity_section)}
         </div>
         <div className="mx-3 mt-1 overflow-hidden rounded-lg ring-1 ring-border">
@@ -948,7 +948,7 @@ function PinnedCommentsArt() {
             <PinnedRowArt name={SAMPLE.author} preview={[44, 60, 30, 48]} />
           </div>
         </div>
-        <div className="px-3.5 pt-3 pb-8">
+        <div className="px-3 pt-3 pb-8">
           <div className="flex items-center gap-2">
             <CommentAvatarArt agent name={SAMPLE.agent} />
             <span className="text-label font-medium">{SAMPLE.agent}</span>
@@ -975,7 +975,7 @@ function BlockEditingArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[24rem]">
-        <div className="space-y-1.5 pt-2 pr-3.5 pb-8 pl-6">
+        <div className="space-y-1.5 pt-2 pr-3 pb-8 pl-6">
           <div className="relative">
             <GripVertical className="absolute top-[3px] -left-5 size-3.5 text-muted-foreground" />
             <TextLine words={[44, 58, 32, 50]} />
@@ -1012,7 +1012,7 @@ function MulticaMcpArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[21.5rem]">
-        <div className="px-4 pt-3.5 pb-10">
+        <div className="px-4 pt-3 pb-10">
           <div className="flex items-center gap-2">
             <span className="text-label font-medium">{t(($) => $.multica_mcp.endpoint_label)}</span>
             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
@@ -1031,7 +1031,7 @@ function MulticaMcpArt() {
           </div>
         </div>
       </Surface>
-      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-2.5">
+      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-3">
         <div className="flex items-center gap-2">
           <CommentAvatarArt name={SAMPLE.author} />
           <span className="shrink-0 text-label font-medium">{SAMPLE.author}</span>
@@ -1197,7 +1197,7 @@ function SkillTriggerArt() {
   return (
     <>
       <Surface className="top-3 left-6 w-[22rem]">
-        <div className="flex items-center px-3.5 pt-3 pb-24">
+        <div className="flex items-center px-3 pt-3 pb-24">
           <TextLine words={[36, 24]} />
           <span className="flex h-5 items-center px-[3px] font-mono text-label text-info">
             ${SKILL_SAMPLE.query}
@@ -1259,7 +1259,7 @@ function FileSplitArt() {
           <FileText className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="shrink-0 font-medium">{FILE_SPLIT_SAMPLE.file}</span>
         </div>
-        <div className="px-3.5 pt-3">
+        <div className="px-3 pt-3">
           <span className="block h-2 w-24 rounded-full bg-foreground/70" />
           <div className="mt-2">
             <TextLine words={[30, 44, 26]} />

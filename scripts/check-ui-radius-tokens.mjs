@@ -41,33 +41,34 @@ const microGeometryAllowlist = new Set([
   "packages/views/runtimes/components/charts/activity-heatmap.tsx:rounded-[2px]",
 ]);
 
-// High-frequency nested surfaces & UI primitives held to the 4px container
-// spacing grid (see packages/ui/docs/geometry.md). Compact inline-control
-// horizontal padding (`px-2.5` = 10px, matching `--button-padding-default`) is
-// intentionally allowed; container-level half-grid steps (`p-2.5`, `*-3.5`,
-// `p-[3px]`) are blocked here so concentric padding does not silently drift.
-const guardedSpacingPrefixes = [
-  "packages/ui/components/ui/",
-];
-const guardedSpacingFiles = new Set([
-  "packages/views/settings/components/settings-layout.tsx",
-  "packages/views/chat/components/chat-input.tsx",
-  "packages/views/issues/components/comment-input.tsx",
-  "packages/views/modals/create-issue.tsx",
-  "packages/views/issues/components/board-card.tsx",
-  "packages/views/issues/components/board-column.tsx",
-  "packages/views/issues/components/pickers/property-picker.tsx",
-  "packages/views/editor/attachment-card.tsx",
-]);
+// Product UI files held to the 4px container spacing grid (see
+// packages/ui/docs/geometry.md). Compact inline-control horizontal padding
+// (`px-2.5` = 10px, matching `--button-padding-default`) is intentionally
+// allowed; container-level half-grid steps (`p-2.5`, `*-3.5`, `p-[3px]`) are
+// blocked across all Web + Desktop product source files (marketing landing
+// pages and tests are excluded).
 const containerHalfGridSpacingRe =
   /^(?:p-2\.5|p-3\.5|px-3\.5|py-3\.5|pt-3\.5|pb-3\.5|pl-3\.5|pr-3\.5|m-3\.5|mt-3\.5|mb-3\.5|p-\[3px\])$/;
 const orphanRadiusCalcRe =
   /^rounded(?:-t|-r|-b|-l|-s|-e|-x|-y|-tl|-tr|-br|-bl|-ss|-se|-es|-ee)?-\[calc\(var\(--radius\)-3px\)\]$/;
 
 function isSpacingGuarded(relativePath) {
-  if (/\.test\.[^/]+$/.test(relativePath) || relativePath.includes("/__tests__/")) return false;
-  if (guardedSpacingFiles.has(relativePath)) return true;
-  return guardedSpacingPrefixes.some((prefix) => relativePath.startsWith(prefix));
+  if (
+    relativePath.startsWith("apps/mobile/") ||
+    relativePath.startsWith("apps/web/features/landing/") ||
+    relativePath.startsWith("apps/web/app/(landing)/")
+  ) {
+    return false;
+  }
+  if (
+    /\.test\.[^/]+$/.test(relativePath) ||
+    /\.spec\.[^/]+$/.test(relativePath) ||
+    relativePath.includes("/test/") ||
+    relativePath.includes("/__tests__/")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function walk(directory, files = []) {

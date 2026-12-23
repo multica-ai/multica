@@ -81,7 +81,7 @@ type PendingScrollTarget =
 
 function TreeSkeleton() {
   const cardCls =
-    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-2.5";
+    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-3";
   return (
     <div className="relative h-full min-h-[280px] w-full overflow-hidden">
       <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 44 }}>

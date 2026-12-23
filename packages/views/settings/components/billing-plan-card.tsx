@@ -403,7 +403,7 @@ export function BillingPlanCard({
         {scaleSavings ? (
           <div
             data-slot="scale-savings-callout"
-            className="flex flex-wrap items-center justify-between gap-3 bg-brand/5 px-4 py-3.5 sm:px-5"
+            className="flex flex-wrap items-center justify-between gap-3 bg-brand/5 px-4 py-3 sm:px-5"
           >
             <div className="min-w-0 flex-1">
               <p className="text-body font-medium">
@@ -433,7 +433,7 @@ export function BillingPlanCard({
         ) : null}
 
         {planChangeHold ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <div className="min-w-0 flex-1">
               <p className="text-body font-medium">
                 {t(($) => $.workspace.current.plan_change_hold)}
@@ -704,7 +704,7 @@ export function BillingPlanCard({
             {isActiveTrial ? (
               <CollapsibleContent>
                 <div
-                  className="space-y-3 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+                  className="space-y-3 border-t border-surface-border bg-muted/35 px-4 py-3 sm:px-5"
                   data-slot="billing-trial-features"
                 >
                   <p className="text-caption leading-5 text-muted-foreground">

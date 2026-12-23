@@ -391,7 +391,7 @@ export function ChatTurnMinimap({
               }
               onPointerEnter={() => scheduleOpen()}
               onPointerLeave={scheduleClose}
-              className="pointer-events-auto absolute inset-y-0 right-7 my-auto h-fit max-h-[min(60vh,calc(100vh-10rem))] w-72 max-w-[calc(100vw-4rem)] origin-right overflow-y-auto overscroll-contain rounded-xl bg-popover p-1.5 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border"
+              className="pointer-events-auto absolute inset-y-0 right-7 my-auto h-fit max-h-[min(60vh,calc(100vh-10rem))] w-72 max-w-[calc(100vw-4rem)] origin-right overflow-y-auto overscroll-contain rounded-menu bg-popover p-1 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border"
             >
               <div className="px-2.5 py-1 text-micro font-medium text-muted-foreground">
                 {t(($) => $.minimap.heading, { count: turns.length })}
@@ -414,7 +414,7 @@ export function ChatTurnMinimap({
                           setRailHovered(false);
                         }}
                         className={cn(
-                          "flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "flex w-full min-w-0 flex-col gap-0.5 rounded-menu-item px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           isActive && "bg-surface-hover/80",
                         )}
                       >

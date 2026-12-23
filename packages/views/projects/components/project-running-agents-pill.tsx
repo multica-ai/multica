@@ -382,7 +382,7 @@ export function ProjectRunningAgentsPill({
               align="start"
               sideOffset={8}
               data-testid="project-running-agents-popover"
-              className="w-[min(364px,calc(var(--available-width,364px)-16px))] gap-0 overflow-hidden rounded-xl p-1.5"
+              className="w-[min(364px,calc(var(--available-width,364px)-16px))] gap-0 overflow-hidden rounded-menu p-1"
             >
               <RunningAgentsPopoverBody
                 wsId={wsId}

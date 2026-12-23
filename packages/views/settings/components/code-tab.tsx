@@ -434,7 +434,7 @@ export function CodeTab() {
                   disabled={disabled}
                   onClick={() => persistAgentGitIdentityMode(option.mode)}
                   className={cn(
-                    "flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     selected ? "bg-surface-selected/40" : "hover:bg-surface-hover/50",
                     disabled && "cursor-not-allowed opacity-70",
                   )}

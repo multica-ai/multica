@@ -247,7 +247,7 @@ export function WakeupCreateForm({
       <Title id={`${id}-title`} className="text-title-sm font-semibold">
         {t(($) => $.wakeups.create.title)}
       </Title>
-      <div className="mt-3.5 grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-y-2.5">
+      <div className="mt-3 grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-y-2.5">
         <span className="text-label text-muted-foreground">{t(($) => $.wakeups.create.when)}</span>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <ConditionMenu value={draft.condition} onChange={(condition) => update({ condition })} />

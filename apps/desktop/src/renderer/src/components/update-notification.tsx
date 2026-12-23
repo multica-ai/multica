@@ -781,7 +781,7 @@ function UpdateRailEntryButton({
           align="end"
           sideOffset={8}
           data-slot="update-notification"
-          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-3.5 shadow-floating"
+          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-4 shadow-floating"
         >
           <UpdatePromptCardBody
             version={version}

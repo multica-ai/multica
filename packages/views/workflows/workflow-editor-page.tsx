@@ -955,7 +955,7 @@ function StepDetail({
 
   return (
     <section className="min-w-0 rounded-xl border border-surface-border bg-card lg:sticky lg:top-4">
-      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3.5">
+      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3">
         {statusOptions && canEdit ? (
           // A middle step can switch to another status of the library.
           <DropdownMenu>

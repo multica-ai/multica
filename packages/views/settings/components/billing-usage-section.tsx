@@ -493,7 +493,7 @@ export function BillingUsageSection({
         >
           {appCallRow?.kind === "metered" && appCallMembers.length > 0 ? (
             <div
-              className="space-y-2.5 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+              className="space-y-2.5 border-t border-surface-border bg-muted/35 px-4 py-3 sm:px-5"
               data-slot="billing-app-calls-breakdown"
             >
               <div className="flex items-center justify-between gap-2 text-caption font-medium text-muted-foreground tabular-nums">

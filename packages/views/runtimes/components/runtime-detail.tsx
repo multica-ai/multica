@@ -253,7 +253,7 @@ export function RuntimeDetail({
           {registrationFailure && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-caption"
+              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-caption"
             >
               <AlertTriangle
                 aria-hidden="true"

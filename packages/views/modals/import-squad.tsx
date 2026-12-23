@@ -386,7 +386,7 @@ export function ImportSquadModal({
               </Label>
               <div
                 role="tablist"
-                className="flex items-center rounded-md bg-muted p-0.5 text-micro"
+                className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5 text-micro"
               >
                 <button
                   type="button"
@@ -398,7 +398,7 @@ export function ImportSquadModal({
                     setError("");
                   }}
                   className={cn(
-                    "rounded-xs px-2 py-0.5 transition-colors",
+                    "rounded-md px-2 py-0.5 transition-colors",
                     mode === "local"
                       ? "bg-surface font-medium text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",
@@ -416,7 +416,7 @@ export function ImportSquadModal({
                     setError("");
                   }}
                   className={cn(
-                    "rounded-xs px-2 py-0.5 transition-colors",
+                    "rounded-md px-2 py-0.5 transition-colors",
                     mode === "github"
                       ? "bg-surface font-medium text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",

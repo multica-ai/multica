@@ -555,7 +555,7 @@ export function V1SettingsSidebar({
                   <section
                     key={headingId}
                     aria-labelledby={headingId}
-                    className={cn(subgroupIndex > 0 && "mt-3.5")}
+                    className={cn(subgroupIndex > 0 && "mt-3")}
                   >
                     <div
                       className={cn(
