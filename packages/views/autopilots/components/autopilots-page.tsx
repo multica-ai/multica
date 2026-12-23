@@ -35,6 +35,7 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { V1AutomationTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -73,9 +74,11 @@ function NameCell({ autopilot }: { autopilot: Autopilot }) {
             title={
               autopilot.pause_reason === "agent_runtime_required"
                 ? t(($) => $.status.paused_runtime_required)
-                : t(($) => $.status.paused)
+                : autopilot.pause_reason === "project_archived"
+                  ? t(($) => $.status.paused_project_archived)
+                  : t(($) => $.status.paused)
             }
-            className="flex shrink-0 items-center text-amber-500"
+            className="flex shrink-0 items-center text-warning"
           >
             <Pause className="size-3" />
           </span>
@@ -137,13 +140,13 @@ function runStatusDotClass(status: string | null | undefined): string {
   switch (status) {
     case "completed":
     case "issue_created":
-      return "bg-emerald-500";
+      return "bg-success";
     case "failed":
-      return "bg-red-500";
+      return "bg-destructive";
     case "skipped":
-      return "bg-amber-500";
+      return "bg-warning";
     case "running":
-      return "bg-blue-500";
+      return "bg-info";
     default:
       return "bg-muted-foreground/40";
   }
@@ -470,6 +473,7 @@ function AutopilotList() {
         }
         tools={
           <>
+            <V1AutomationTabs />
             <AutopilotFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}

@@ -85,8 +85,7 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 		_ = stdin.Close()
 		signalProcessGroup(cmd, syscall.SIGKILL)
 		// Wait also consumes CommandContext watchers and closes its pipes.
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 	}()
 
 	// Wire frames carry no `jsonrpc` member — the server's strict schema

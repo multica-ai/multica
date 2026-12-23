@@ -33,6 +33,7 @@ vi.mock("@multica/core/platform", () => ({
 
 vi.mock("@multica/core/i18n", () => ({
   pickLocale: () => "en",
+  HTML_LANG: { en: "en" },
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -68,6 +69,7 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/analytics", () => ({ captureEvent: vi.fn() }));
 vi.mock("@multica/ui/components/common/theme-provider", () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useTheme: () => ({ theme: "system" }),
 }));
 vi.mock("@multica/ui/components/common/multica-icon", () => ({
   MulticaIcon: () => <div data-testid="app-loading" />,
@@ -98,11 +100,8 @@ vi.mock("./pages/auth-recovery", () => ({
 vi.mock("./components/desktop-layout", () => ({
   DesktopShell: () => <div data-testid="desktop-shell" />,
 }));
-vi.mock("./components/update-notification", () => ({
-  UpdateNotification: () => null,
-}));
-vi.mock("./components/issue-window", () => ({
-  IssueWindow: () => <div data-testid="issue-window" />,
+vi.mock("./components/entity-window", () => ({
+  EntityWindow: () => <div data-testid="issue-window" />,
 }));
 
 vi.mock("./stores/tab-store", () => ({
@@ -174,8 +173,11 @@ beforeEach(() => {
       closeWindow: vi.fn(),
       getLastFreeze: vi.fn(),
       onAuthToken: () => () => {},
+      onAuthCallbackRejected: () => () => {},
       onCloseActiveTab: () => () => {},
+      onContextMenu: () => () => {},
       onInviteOpen: () => () => {},
+      onIssueOpen: () => () => {},
       onSystemLocaleChanged: () => () => {},
       reportAuthSession: vi.fn(),
       runtimeConfig: {

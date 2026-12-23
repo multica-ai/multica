@@ -14,7 +14,8 @@ import (
 const addIssueReaction = `-- name: AddIssueReaction :one
 WITH inserted AS (
     INSERT INTO issue_reaction (issue_id, workspace_id, actor_type, actor_id, emoji)
-    VALUES ($1, $2, $3, $4, $5)
+    SELECT $1, $2, $3, $4, $5
+    WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
     ON CONFLICT (issue_id, actor_type, actor_id, emoji) DO NOTHING
     RETURNING id, issue_id, workspace_id, actor_type, actor_id, emoji, created_at
 ), bumped AS (
@@ -55,6 +56,7 @@ type AddIssueReactionRow struct {
 	IssueRevision int64              `json:"issue_revision"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) AddIssueReaction(ctx context.Context, arg AddIssueReactionParams) (AddIssueReactionRow, error) {
 	row := q.db.QueryRow(ctx, addIssueReaction,
 		arg.IssueID,

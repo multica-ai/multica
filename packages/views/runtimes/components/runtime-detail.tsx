@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Bot,
   ChevronRight,
   Lock,
@@ -25,6 +26,7 @@ import {
   runtimeDisplayName,
   runtimeProfileListOptions,
 } from "@multica/core/runtimes";
+import { runtimeReportsRateLimits } from "@multica/core/runtimes/rate-limits";
 import {
   type AgentPresenceDetail,
   useWorkspacePresenceMap,
@@ -37,7 +39,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
+import { Badge } from "@multica/ui/components/ui/badge";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   OBJECT_PAGE_BODY,
@@ -54,11 +57,16 @@ import { availabilityConfig, workloadConfig } from "../../agents/presence";
 import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
 import { ProviderLogo } from "./provider-logo";
 import { UsageSection } from "./usage-section";
+import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
+import {
+  customRuntimeRegistrationFailure,
+  pendingRuntimeCommandName,
+} from "./pending-runtime";
 import { useT, useTimeAgo } from "../../i18n";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
@@ -71,6 +79,16 @@ function getCliVersion(metadata: Record<string, unknown>): string | null {
     return metadata.cli_version;
   }
   return null;
+}
+
+function isCommandLookupFailure(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes("not found") ||
+    lower.includes("not executable") ||
+    // Server fallback when the daemon reports no reason.
+    lower.includes("could not be resolved")
+  );
 }
 
 // 30s tick keeps derived runtime health honest as time-based windows
@@ -115,6 +133,7 @@ export function RuntimeDetail({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const health = deriveRuntimeHealth(runtime, now);
+  const registrationFailure = customRuntimeRegistrationFailure(runtime);
   const ownerMember = runtime.owner_id
     ? members.find((m) => m.user_id === runtime.owner_id) ?? null
     : null;
@@ -132,6 +151,8 @@ export function RuntimeDetail({
     ? profiles.find((p) => p.id === runtime.profile_id) ?? null
     : null;
   const isCustomRuntime = !!runtime.profile_id;
+  const configuredCommand =
+    pendingRuntimeCommandName(runtime) ?? runtimeProfile?.command_name ?? null;
   const canDelete = isCustomRuntime
     ? isAdmin && !!runtimeProfile
     : canEditRuntime;
@@ -167,6 +188,7 @@ export function RuntimeDetail({
   return (
     <>
       <ObjectPage
+        type="runtime"
         layoutId="multica_runtime_detail_layout"
         segments={[
           { href: paths.runtimes(), label: t(($) => $.page.title) },
@@ -189,6 +211,7 @@ export function RuntimeDetail({
           <RuntimeProperties
             runtime={runtime}
             health={health}
+            registrationFailure={registrationFailure}
             lastSeen={lastSeen}
             ownerMember={ownerMember}
             device={device}
@@ -198,7 +221,7 @@ export function RuntimeDetail({
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={
               <div className="flex size-12 items-center justify-center rounded-xl border bg-muted/50">
@@ -208,7 +231,14 @@ export function RuntimeDetail({
             title={runtimeName}
             trailing={
               <>
-                <HealthBadge health={health} />
+                {registrationFailure ? (
+                  <Badge variant="destructive">
+                    <AlertTriangle aria-hidden="true" className="size-3" />
+                    {t(($) => $.list.pending_health_error)}
+                  </Badge>
+                ) : (
+                  <HealthBadge health={health} />
+                )}
                 {!canEditRuntime && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
                     <Lock className="size-3" />
@@ -220,6 +250,39 @@ export function RuntimeDetail({
             description={summary}
           />
 
+          {registrationFailure && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-caption"
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-destructive"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium text-foreground">
+                  {t(($) => $.detail.registration_error_title)}
+                </p>
+                <p className="break-words font-mono text-destructive">
+                  {registrationFailure}
+                </p>
+                {configuredCommand && (
+                  <p className="break-all text-muted-foreground">
+                    <span>{t(($) => $.profiles.detail.command)}: </span>
+                    <code className="font-mono text-foreground">{configuredCommand}</code>
+                  </p>
+                )}
+                {/* The daemon skips disabled profiles, so a restart won't retry them. */}
+                {runtimeProfile?.enabled !== false &&
+                  isCommandLookupFailure(registrationFailure) && (
+                    <p className="text-muted-foreground">
+                      {t(($) => $.detail.registration_error_hint)}
+                    </p>
+                  )}
+              </div>
+            </div>
+          )}
+
           <ObjectSection
             title={t(($) => $.page.columns.agents)}
             count={servingAgents.length}
@@ -230,6 +293,12 @@ export function RuntimeDetail({
               agentHref={(id) => paths.agentDetail(id)}
             />
           </ObjectSection>
+
+          {canReadRuntime && runtimeReportsRateLimits(runtime.provider) && (
+            <ObjectSection title={t(($) => $.rate_limits.title)}>
+              <RateLimitSection runtime={runtime} />
+            </ObjectSection>
+          )}
 
           {canReadRuntime && (
             <ObjectSection title={t(($) => $.detail.usage_title)}>
@@ -305,6 +374,7 @@ function RuntimeActionsMenu({ onDelete }: { onDelete: () => void }) {
 function RuntimeProperties({
   runtime,
   health,
+  registrationFailure,
   lastSeen,
   ownerMember,
   device,
@@ -314,6 +384,7 @@ function RuntimeProperties({
 }: {
   runtime: AgentRuntime;
   health: ReturnType<typeof deriveRuntimeHealth>;
+  registrationFailure: string | null;
   lastSeen: string;
   ownerMember: MemberWithUser | null;
   device: { hostname: string; runtime?: string } | null;
@@ -336,10 +407,21 @@ function RuntimeProperties({
     <div className="space-y-5">
       <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
         <ObjectProperty label={t(($) => $.page.columns.status)}>
-          <HealthIcon health={health} />
-          <span className="truncate">
-            {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
-          </span>
+          {registrationFailure ? (
+            <>
+              <AlertTriangle aria-hidden="true" className="size-3 shrink-0 text-destructive" />
+              <span className="truncate text-destructive">
+                {t(($) => $.list.pending_health_error)}
+              </span>
+            </>
+          ) : (
+            <>
+              <HealthIcon health={health} />
+              <span className="truncate">
+                {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
+              </span>
+            </>
+          )}
         </ObjectProperty>
         <ObjectProperty label={t(($) => $.detail.fact_owner)}>
           {ownerMember ? (
@@ -358,8 +440,9 @@ function RuntimeProperties({
         </ObjectProperty>
         <ObjectProperty label={t(($) => $.detail.fact_device)}>
           {device?.hostname ? (
-            <TruncatedTooltip content={device.hostname}>
-              <span className="block truncate font-mono">{device.hostname}</span>
+            <TruncatedTooltip content={device.hostname} focusable>
+              {/* The value column clips, so the focus ring draws inside. */}
+              <span className="block truncate font-mono focus-visible:ring-2 focus-visible:ring-inset">{device.hostname}</span>
             </TruncatedTooltip>
           ) : (
             <span className="text-muted-foreground">—</span>
@@ -444,9 +527,11 @@ export function ServingAgentList({
               {wl && detail && detail.workload !== "idle" && (
                 <span className={`inline-flex items-center gap-1 ${wl.textClass}`}>
                   <span className="text-muted-foreground">·</span>
-                  <wl.icon
-                    className={`h-3 w-3 ${detail.workload === "working" ? "animate-spin" : ""}`}
-                  />
+                  {detail.workload === "working" ? (
+                    <Spinner icon={wl.icon} aria-hidden className="size-3" />
+                  ) : (
+                    <wl.icon className="h-3 w-3" />
+                  )}
                   {tAgents(($) => $.workload[detail.workload])}
                   {running > 0 && (
                     <span className="text-muted-foreground">{t(($) => $.detail.running_chip, { count: running })}</span>

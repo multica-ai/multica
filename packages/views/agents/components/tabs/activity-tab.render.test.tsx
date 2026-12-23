@@ -32,7 +32,7 @@ vi.mock("../../../common/task-transcript", () => ({
   TranscriptButton: ({ task }: { task: AgentTask }) => <span data-testid={`task-${task.id}`} />,
 }));
 
-// Keep "Now" empty while varying activity outcomes and task-list loading.
+const snapshotRef = vi.hoisted(() => ({ current: [] as AgentTask[] }));
 const agentTasksRef = vi.hoisted(() => ({
   current: (_before?: string) => new Promise<unknown>(() => {}),
 }));
@@ -43,7 +43,7 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
     ...actual,
     agentTaskSnapshotOptions: () => ({
       queryKey: ["snapshot"],
-      queryFn: () => Promise.resolve([]),
+      queryFn: () => Promise.resolve(snapshotRef.current),
     }),
     agentTasksOptions: () => ({
       queryKey: ["agent-tasks"],
@@ -106,6 +106,7 @@ function renderTab(performance = false, onViewAll = vi.fn()) {
 }
 
 beforeEach(() => {
+  snapshotRef.current = [];
   agentTasksRef.current = () => new Promise<unknown>(() => {});
   activityRef.current = [];
   vi.mocked(api.getIssue).mockClear();
@@ -215,6 +216,38 @@ function historyTask(index: number): AgentTask {
     result: null, error: null,
   };
 }
+
+describe("issue links in agent work sections", () => {
+  it.each([
+    { scenario: "with a triggering comment", hasTrigger: true },
+    { scenario: "without a triggering comment", hasTrigger: false },
+  ])("builds issue links for both sections $scenario", async ({ hasTrigger }) => {
+    const live = { ...historyTask(0), issue_id: "TEST-1", status: "running" as const, completed_at: null,
+      trigger_comment_id: hasTrigger ? "live-comment" : undefined };
+    const recent = { ...historyTask(1), issue_id: "TEST-2",
+      trigger_comment_id: hasTrigger ? "recent-comment" : undefined };
+    snapshotRef.current = [live];
+    agentTasksRef.current = () => Promise.resolve({ tasks: [recent], nextCursor: null });
+    renderTab();
+    expect((await screen.findByText("Open")).closest("a")).toHaveAttribute(
+      "href", hasTrigger ? "/acme/issues/TEST-1#comment-live-comment" : "/acme/issues/TEST-1",
+    );
+    expect(await screen.findByLabelText("Open issue")).toHaveAttribute(
+      "href", hasTrigger ? "/acme/issues/TEST-2#comment-recent-comment" : "/acme/issues/TEST-2",
+    );
+  });
+
+  it("opens the issue for a wakeup run whose trigger comment is only the reply thread", async () => {
+    const live = { ...historyTask(0), issue_id: "TEST-1", status: "running" as const, completed_at: null,
+      wakeup_id: "wakeup-1", trigger_comment_id: "thread-root" };
+    const recent = { ...historyTask(1), issue_id: "TEST-2", wakeup_id: "wakeup-2", trigger_comment_id: "thread-root" };
+    snapshotRef.current = [live];
+    agentTasksRef.current = () => Promise.resolve({ tasks: [recent], nextCursor: null });
+    renderTab();
+    expect((await screen.findByText("Open")).closest("a")).toHaveAttribute("href", "/acme/issues/TEST-1");
+    expect(await screen.findByLabelText("Open issue")).toHaveAttribute("href", "/acme/issues/TEST-2");
+  });
+});
 
 describe("AgentWorkSections loaded history rows", () => {
   it("reveals cached rows before requesting older history and deduplicates overlapping pages", async () => {
@@ -329,5 +362,24 @@ describe("AgentWorkSections windowed history", () => {
     expect(vi.mocked(api.getIssue).mock.calls.length).toBeLessThan(30);
     expect(vi.mocked(api.getIssue).mock.calls.filter(([id]) => id === "issue-0")).toHaveLength(1);
     expect(screen.queryByText("Issue issue-104")).not.toBeInTheDocument();
+  });
+});
+
+describe("AgentWorkSections failure label", () => {
+  it("lets a long failure reason truncate beside the title and shows it in full on hover", async () => {
+    const failed: AgentTask = {
+      ...historyTask(0),
+      issue_id: "issue-1",
+      status: "failed",
+      failure_reason: "runtime_access_denied",
+    } as AgentTask;
+    agentTasksRef.current = () => Promise.resolve({ tasks: [failed], nextCursor: null });
+    renderTab();
+    const fullText = enAgents.task_failure.reasons.runtime_access_denied;
+    const label = await screen.findByText(fullText);
+    expect(label).toHaveAttribute("title", fullText);
+    expect(label).toHaveClass("min-w-0", "truncate");
+    expect(label).not.toHaveClass("shrink-0");
+    expect(await screen.findByText("Issue issue-1")).toBeInTheDocument();
   });
 });

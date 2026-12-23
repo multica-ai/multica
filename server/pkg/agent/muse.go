@@ -591,8 +591,7 @@ func (b *museBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			_ = stderr.Close()
 			<-drained
 		}
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 	})
 
 	go func() {

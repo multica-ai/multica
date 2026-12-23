@@ -54,6 +54,19 @@ func TestParseMentions(t *testing.T) {
 			want:    []Mention{{Type: "agent", ID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}},
 		},
 		{
+			name:    "one UUID in several spellings",
+			content: "[@A](mention://member/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://member/abcdef01-AAAA-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://agent/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa)",
+			want: []Mention{
+				{Type: "member", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+				{Type: "agent", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+			},
+		},
+		{
+			name:    "an ID that is not a UUID is left as written",
+			content: "[@A](mention://member/DEADBEEF) look",
+			want:    []Mention{{Type: "member", ID: "DEADBEEF"}},
+		},
+		{
 			name:    "no mentions",
 			content: "just a plain comment",
 			want:    nil,
@@ -433,5 +446,30 @@ func TestHasMentionAll(t *testing.T) {
 				t.Errorf("HasMentionAll() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseMentionOccurrences_ExactByteSpansWithPrecedingLinksAndBrackets(t *testing.T) {
+	const (
+		xID = "11111111-1111-4111-8111-111111111111"
+		yID = "22222222-2222-4222-8222-222222222222"
+	)
+	xRaw := "[@X](mention://agent/" + xID + ")"
+	yRaw := "[@Y](mention://member/" + yID + ")"
+
+	for _, content := range []string{
+		"跟进 [PR #13152](https://github.com/multica-ai/multica/pull/13152)，交给 " + xRaw + " 处理，cc " + yRaw,
+		"[Web] 交给 " + xRaw + " 处理，cc " + yRaw,
+	} {
+		occs := ParseMentionOccurrences(content)
+		if len(occs) != 2 {
+			t.Fatalf("ParseMentionOccurrences(%q) = %+v, want 2", content, occs)
+		}
+		if occs[0].Raw != xRaw || content[occs[0].Start:occs[0].End] != xRaw {
+			t.Errorf("occ[0] span mismatch: raw=%q slice=%q want=%q", occs[0].Raw, content[occs[0].Start:occs[0].End], xRaw)
+		}
+		if occs[1].Raw != yRaw || content[occs[1].Start:occs[1].End] != yRaw {
+			t.Errorf("occ[1] span mismatch: raw=%q slice=%q want=%q", occs[1].Raw, content[occs[1].Start:occs[1].End], yRaw)
+		}
 	}
 }

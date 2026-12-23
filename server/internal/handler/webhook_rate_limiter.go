@@ -19,18 +19,8 @@ type SlidingWindowRateLimit struct {
 // sliding-window implementation is shared with other admission gates.
 type WebhookRateLimit = SlidingWindowRateLimit
 
-// DefaultWebhookRateLimit is a coarse per-token sliding-window limiter.
-//
-// Defaults: 60 requests per 60s (1 RPS sustained, with bursts up to 60). The
-// goal is "stop a misconfigured or malicious sender from hammering us
-// indefinitely" — not "shape traffic to a precise budget" — so the
-// implementation aims for cheap and good-enough rather than exact.
-func DefaultWebhookRateLimit() WebhookRateLimit {
-	return WebhookRateLimit{Limit: 60, Window: time.Minute}
-}
-
 // DefaultWebhookIPRateLimit is the per-IP coarse budget applied BEFORE the
-// trigger lookup. Set lower than the per-token budget on purpose: a single
+// trigger lookup. Set lower than the per-trigger budget on purpose: a single
 // IP should rarely sustain more than 30 webhook deliveries / minute across
 // all its tokens, while a malicious IP spraying random tokens hits this
 // gate before it can probe Postgres.
@@ -278,12 +268,6 @@ return 1
 `
 
 var webhookLimiterCheckScript = redis.NewScript(webhookLimiterCheckSrc)
-
-// webhookLimiterAllowSource exposes the script body for tests that want to
-// assert structural invariants (e.g. trim before count before insert)
-// without spinning up a real Redis. Lower-cased "Source" makes the
-// test-only intent explicit.
-func webhookLimiterAllowSource() string { return webhookLimiterAllowSrc }
 
 type redisWebhookRateLimiter struct {
 	cfg       SlidingWindowRateLimit

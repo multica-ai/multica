@@ -23,9 +23,6 @@ func TestProjectDeletionPermissions(t *testing.T) {
 		{"agent deletes own", "member", "agent", "owned-agent", true},
 		{"agent denied human project", "owner", "agent", "self", false},
 		{"agent denied sibling project", "owner", "agent", "other-agent", false},
-		{"cloud PAT denied admin rights", "admin", "cloud_pat", "other", false},
-		{"cloud PAT denied owner rights", "owner", "cloud_pat", "other", false},
-		{"cloud PAT denied creator rights", "member", "cloud_pat", "self", false},
 		{"member denied unknown creator", "member", "member", "unknown", false},
 		{"admin deletes unknown creator", "admin", "member", "unknown", true},
 		{"agent denied unknown creator", "owner", "agent", "unknown", false},
@@ -64,7 +61,7 @@ func TestProjectDeletionPermissions(t *testing.T) {
 				id = created.ID
 				t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM project WHERE id=$1", id) })
 				if tc.creator == "missing-agent" {
-					dbfx.Exec(t, "DELETE FROM agent WHERE id=$1", agent)
+					dbfx.Exec(t, testutil.DeleteAgentByID, agent)
 				} else if tc.creator == "former-agent" {
 					dbfx.Exec(t, "UPDATE agent SET owner_id=$1 WHERE id=$2", other, agent)
 				}
@@ -74,8 +71,6 @@ func TestProjectDeletionPermissions(t *testing.T) {
 			if tc.actor == "agent" {
 				req.Header.Set("X-Actor-Source", "task_token")
 				req.Header.Set("X-Agent-ID", agent)
-			} else if tc.actor == "cloud_pat" {
-				req.Header.Set("X-Actor-Source", tc.actor)
 			}
 			want := http.StatusForbidden
 			if tc.allowed {

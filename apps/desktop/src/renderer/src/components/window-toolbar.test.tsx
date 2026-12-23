@@ -44,6 +44,7 @@ vi.mock("@multica/ui/components/ui/sidebar", () => ({
 
 const { WINDOW_TOOLBAR_CLEARANCE, WindowToolbar, historyIndicesForMenu } =
   await import("./window-toolbar");
+const { UpdatePromptProvider } = await import("./update-notification");
 
 function I18nWrapper({ children }: { children: ReactNode }) {
   return (
@@ -77,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
 });
 
 describe("historyIndicesForMenu", () => {
@@ -199,5 +201,88 @@ describe("WindowToolbar history controls", () => {
     act(() => vi.runOnlyPendingTimers());
 
     expect(forward).toHaveFocus();
+  });
+
+  it("collapses the 88px traffic-light clearance when macOS enters fullscreen and restores it on exit", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "macos" },
+        isFullScreen: () => false,
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
+      },
+    });
+
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+    const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+
+    act(() => onFullScreen?.(true));
+    expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+
+    act(() => onFullScreen?.(false));
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+  });
+
+  it("omits macOS traffic-light clearance on Windows and Linux", () => {
+    for (const os of ["windows", "linux"] as const) {
+      Object.defineProperty(window, "desktopAPI", {
+        configurable: true,
+        value: {
+          appInfo: { version: "0.14.1", os },
+          isFullScreen: () => false,
+          onFullScreenChanged: () => () => {},
+        },
+      });
+
+      const { unmount } = render(<WindowToolbar />, { wrapper: I18nWrapper });
+      const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+      expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+      unmount();
+    }
+  });
+
+  it("shows a compact-only green dot on the sidebar trigger when an update is deferred", () => {
+    let listener: ((state: { version: string | null; shouldAutoOpen: boolean; dismissed?: boolean }) => void) | null = null;
+    Object.defineProperty(window, "updater", {
+      configurable: true,
+      value: {
+        getPromptState: vi.fn().mockResolvedValue({ version: null, shouldAutoOpen: false, dismissed: false }),
+        onPromptState: (cb: NonNullable<typeof listener>) => {
+          listener = cb;
+          return () => {
+            listener = null;
+          };
+        },
+        dismissPrompt: vi.fn(),
+        installUpdate: vi.fn(),
+      },
+    });
+
+    render(
+      <I18nWrapper>
+        <UpdatePromptProvider>
+          <WindowToolbar />
+        </UpdatePromptProvider>
+      </I18nWrapper>,
+    );
+
+    expect(document.querySelector('[data-slot="compact-update-ready-dot"]')).toBeNull();
+
+    act(() => listener?.({ version: "0.18.2", shouldAutoOpen: true, dismissed: false }));
+    expect(document.querySelector('[data-slot="compact-update-ready-dot"]')).toBeNull();
+
+    act(() => listener?.({ version: "0.18.2", shouldAutoOpen: false, dismissed: true }));
+    const dot = document.querySelector('[data-slot="compact-update-ready-dot"]');
+    expect(dot).toBeInTheDocument();
+    expect(dot).toHaveClass("md:hidden");
+
+    delete (window as unknown as { updater?: unknown }).updater;
   });
 });

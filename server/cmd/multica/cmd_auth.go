@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,16 +19,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 // loginTokenPrefixes are the token prefixes `multica login --token` accepts.
-// The CLI used to hardcode `mul_` only, which made it impossible to log in
-// with a Multica Cloud Node PAT (`mcn_`) even though the server happily
-// authenticates both kinds. Keep this list in sync with the prefix branches
-// in server/internal/middleware/auth.go.
-var loginTokenPrefixes = []string{"mul_", auth.CloudPATPrefix}
+// Keep this list in sync with the prefix branches in
+// server/internal/middleware/auth.go.
+var loginTokenPrefixes = []string{"mul_"}
 
 // validateLoginTokenPrefix returns nil if token starts with one of the
 // CLI-recognised PAT prefixes, or an error describing the accepted set.
@@ -64,7 +62,7 @@ var authLogoutCmd = &cobra.Command{
 // localhost are rejected because the web login never accepts them.
 const callbackHostFlag = "callback-host"
 
-const callbackHostFlagHelp = "Callback host reachable from the browser: localhost, 127.0.0.1, or an RFC 1918 IPv4 address. For SSH-only machines, use the printed tunnel hint instead."
+const callbackHostFlagHelp = "Callback host reachable from the browser: localhost or 127.0.0.1 by default, or an RFC 1918 IPv4 address when the server enables ALLOW_PRIVATE_CLI_CALLBACK=true. For SSH-only machines, use --remote or the printed tunnel hint instead."
 
 func init() {
 	authCmd.AddCommand(authStatusCmd)
@@ -125,6 +123,9 @@ func openBrowser(url string) error {
 func runAuthLogin(cmd *cobra.Command, args []string) error {
 	if err := requireHumanLocalCommand("login"); err != nil {
 		return err
+	}
+	if remoteLoginRequested(cmd) {
+		return runAuthLoginRemote(cmd, os.Stdin)
 	}
 	if cmd.Flags().Changed("token") {
 		tokenFlag, _ := cmd.Flags().GetString("token")
@@ -205,7 +206,7 @@ func isSupportedCallbackHost(host string) bool {
 }
 
 func callbackHostError(host string) error {
-	return fmt.Errorf("cannot use %q as the login callback host: the web app accepts only localhost, 127.0.0.1, or RFC 1918 IPv4 addresses. If the browser runs on this machine, retry with --callback-host 127.0.0.1; otherwise use --callback-host <this-machine-LAN-IP> or sign in with multica login --token", host)
+	return fmt.Errorf("cannot use %q as the login callback host: the web app accepts loopback hosts (localhost, 127.0.0.1, [::1]) by default, or RFC 1918 IPv4 addresses when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser runs on this machine, retry with --callback-host 127.0.0.1; otherwise enable ALLOW_PRIVATE_CLI_CALLBACK=true on the server and use --callback-host <this-machine-LAN-IP>, or sign in with multica login --remote or multica login --token", host)
 }
 
 // urlPrivateIP returns the hostname of rawURL parsed as an RFC 1918 IP, or
@@ -333,7 +334,13 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 		return fmt.Errorf("timed out waiting for authentication")
 	}
 
-	// Use the JWT to create a PAT via the existing API.
+	return finishBrowserLogin(cmd, serverURL, appURL, jwtToken)
+}
+
+// finishBrowserLogin trades the session JWT from a browser sign-in (loopback
+// callback or --remote code) for a CLI personal access token, verifies it,
+// and saves it to the selected profile.
+func finishBrowserLogin(cmd *cobra.Command, serverURL, appURL, jwtToken string) error {
 	client := cli.NewAPIClient(serverURL, "", jwtToken)
 
 	ctx, cancel := cli.APIContext(context.Background())
@@ -349,7 +356,7 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 	var patResp struct {
 		Token string `json:"token"`
 	}
-	err = client.PostJSON(ctx, "/api/tokens", map[string]any{
+	err := client.PostJSON(ctx, "/api/tokens", map[string]any{
 		"name":            patName,
 		"expires_in_days": expiresInDays,
 	}, &patResp)
@@ -427,7 +434,10 @@ func browserLoginInstructions(loginURL, callbackHost string, port int, remoteSSH
 	var b strings.Builder
 	fmt.Fprintf(&b, "If the browser didn't open, visit:\n  %s\n", loginURL)
 	if remoteSSH && callbackHostIsLoopback(callbackHost) {
-		fmt.Fprintf(&b, "\nRemote SSH session detected. Before opening that URL on your local computer, forward the callback port in another terminal:\n  ssh -L %d:127.0.0.1:%d <user>@<remote-host>\nThen open the URL above in your local browser.\n", port, port)
+		fmt.Fprintf(&b, "\nRemote SSH session detected. Before opening that URL on your local computer, forward the callback port in another terminal:\n  ssh -L %d:127.0.0.1:%d <user>@<remote-host>\nThen open the URL above in your local browser.\nOr press Ctrl+C and run multica login --remote to sign in by pasting a code instead.\n", port, port)
+	}
+	if !callbackHostIsLoopback(callbackHost) {
+		fmt.Fprintf(&b, "\nThe browser will send your login to this machine's LAN address (%s). The web app accepts that only when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser says the callback address is not allowed, press Ctrl+C and either run multica login --callback-host 127.0.0.1 through an SSH port forward, or sign in with multica login --remote or multica login --token.\n", callbackHost)
 	}
 	fmt.Fprintln(&b, "\nWaiting for authentication...")
 	return b.String()
@@ -486,6 +496,10 @@ func runAuthLoginToken(cmd *cobra.Command, providedToken string) error {
 	return nil
 }
 
+// authStatusVersionTimeout caps the optional server version lookup in
+// auth status, so a slow /api/config never delays the identity output.
+var authStatusVersionTimeout = time.Second
+
 func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	if err := requireTaskLocalConfigRoot(); err != nil {
 		return err
@@ -493,7 +507,7 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	taskContext := inDaemonManagedExecutionContext()
 	token := resolveToken(cmd)
 	if taskContext && !strings.HasPrefix(token, "mat_") {
-		return fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token")
+		return fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", replacedTaskTokenHint(token))
 	}
 	serverURL := resolveServerURL(cmd)
 
@@ -512,23 +526,49 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 		Email string `json:"email"`
 	}
 	if err := client.GetJSON(ctx, "/api/me", &me); err != nil {
-		fmt.Fprintf(os.Stderr, "Token is invalid or expired: %v\nRun 'multica login' to re-authenticate.\n", err)
+		var httpErr *cli.HTTPError
+		if errors.As(err, &httpErr) && httpErr.Kind() == cli.KindAuthRequired {
+			if taskContext {
+				fmt.Fprintln(os.Stderr, cli.FormatError(err, debugFlag))
+			} else {
+				fmt.Fprintln(os.Stderr, "Token is invalid or expired. Run 'multica login' to re-authenticate.")
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "Could not verify the token: %s\n", cli.FormatError(err, debugFlag))
+		}
 		return nil
+	}
+
+	// The server version is best-effort: the managed cloud and dev builds do
+	// not report one, and a failed lookup must not turn a valid token into an
+	// error.
+	serverLine := serverURL
+	versionWarning := ""
+	versionCtx, cancelVersion := context.WithTimeout(ctx, authStatusVersionTimeout)
+	serverVersion, err := client.FetchServerVersion(versionCtx)
+	cancelVersion()
+	if err == nil && serverVersion != "" {
+		serverLine = fmt.Sprintf("%s (%s)", serverURL, serverVersion)
+		versionWarning = cli.CLINewerThanServerWarning(cli.ClientVersion, serverVersion)
 	}
 
 	if taskContext {
-		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\n", serverURL, me.Name, me.Email)
-		return nil
+		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\n", serverLine, me.Name, me.Email)
+	} else {
+		prefix := token
+		if len(prefix) > 12 {
+			prefix = prefix[:12] + "..."
+		}
+		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\nToken:   %s\n", serverLine, me.Name, me.Email, prefix)
 	}
-
-	prefix := token
-	if len(prefix) > 12 {
-		prefix = prefix[:12] + "..."
+	if versionWarning != "" {
+		fmt.Fprintln(os.Stderr, versionWarning)
 	}
-	fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\nToken:   %s\n", serverURL, me.Name, me.Email, prefix)
 	return nil
 }
 
+// The .brand SVG is written by `node scripts/brand/sync.mjs` from
+// packages/ui/lib/multica-brand.ts; CI fails when it drifts.
 const callbackSuccessHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -559,7 +599,7 @@ const callbackSuccessHTML = `<!DOCTYPE html>
     <div class="icon-wrap">
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>
     </div>
-    <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30.5 421.36 106.5" height="18" width="71" role="img" aria-label="Multica"><g fill="none" stroke="currentColor" stroke-width="16"><path d="M8 76V31A23 23 0 0 1 54 31V76M54 31A23 23 0 0 1 100 31V76"/><path d="M128 0V45A23 23 0 0 0 174 45M174 0V76"/><path d="M202 -30V76"/><path d="M239.6 -19.8V76M219.6 8H259.6"/><path d="M277.8 0V76"/><circle cx="277.8" cy="-18.6" r="8.96" fill="currentColor" stroke="none"/><path d="M344.103 14.737A23 23 0 0 0 304.84 31V45A23 23 0 0 0 344.103 61.263"/><path d="M367.36 31A23 23 0 0 1 413.36 31V45A23 23 0 0 1 367.36 45ZM413.36 0V76"/></g></svg></div>
+    <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -39.5 421.36 115.5" role="img" aria-label="Multica" height="19.5" width="71"><g fill="none" stroke="currentColor" stroke-width="16"><path d="M8 76V31A23 23 0 0 1 54 31V76M54 31A23 23 0 0 1 100 31V76"/><path d="M128 0V45A23 23 0 0 0 174 45M174 0V76"/><path d="M202 -30V76"/><path d="M239.6 -19.8V76M219.6 8H259.6"/><path d="M277.8 0V76"/><path d="M274.92 -23L274.92 -38.739A16 16 0 0 1 280.68 -38.739L280.68 -23ZM275.764 -25.036L286.892 -36.165A16 16 0 0 1 290.965 -32.092L279.836 -20.964ZM277.8 -25.88L293.539 -25.88A16 16 0 0 1 293.539 -20.12L277.8 -20.12ZM279.836 -25.036L290.965 -13.908A16 16 0 0 1 286.892 -9.835L275.764 -20.964ZM280.68 -23L280.68 -7.261A16 16 0 0 1 274.92 -7.261L274.92 -23ZM279.836 -20.964L268.708 -9.835A16 16 0 0 1 264.635 -13.908L275.764 -25.036ZM277.8 -20.12L262.061 -20.12A16 16 0 0 1 262.061 -25.88L277.8 -25.88ZM275.764 -20.964L264.635 -32.092A16 16 0 0 1 268.708 -36.165L279.836 -25.036Z" fill="currentColor" stroke="none"/><path d="M344.103 14.737A23 23 0 0 0 304.84 31V45A23 23 0 0 0 344.103 61.263"/><path d="M367.36 31A23 23 0 0 1 413.36 31V45A23 23 0 0 1 367.36 45ZM413.36 0V76"/></g></svg></div>
     <h1>Authentication successful</h1>
     <p>You can close this tab and return to the terminal.</p>
     <p class="hint">Your CLI session is now authenticated.</p>

@@ -26,20 +26,6 @@ const state = vi.hoisted(() => ({
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
-vi.mock("@dnd-kit/core", () => ({
-  DndContext: ({ children }: { children: ReactNode }) => <>{children}</>,
-  PointerSensor: vi.fn(),
-  closestCenter: vi.fn(),
-  useSensor: vi.fn(),
-  useSensors: vi.fn(),
-}));
-vi.mock("@dnd-kit/sortable", () => ({
-  SortableContext: ({ children }: { children: ReactNode }) => <>{children}</>,
-  useSortable: () => ({ attributes: {}, listeners: {}, setNodeRef: vi.fn() }),
-  verticalListSortingStrategy: vi.fn(),
-  arrayMove: vi.fn(),
-}));
-vi.mock("@dnd-kit/utilities", () => ({ CSS: { Translate: { toString: () => undefined } } }));
 vi.mock("../../navigation", () => ({
   AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
@@ -69,7 +55,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === "pins") return { data: state.pins };
-    if (queryKey[0] === "issue") return state.detail;
+    if (queryKey[0] === "issue" || queryKey[0] === "project") return state.detail;
     return { isPending: true, isError: false, data: undefined, error: null };
   },
 }));
@@ -85,12 +71,20 @@ const pin = (n: number): PinnedItem => ({
 });
 
 let activePinnedRoute = false;
-function Harness({ pathname, currentIssueId = null }: { pathname: string; currentIssueId?: string | null }) {
+function Harness({
+  pathname,
+  currentIssueId = null,
+  variant = "panel",
+}: {
+  pathname: string;
+  currentIssueId?: string | null;
+  variant?: "panel" | "v1";
+}) {
   const pins = usePanelPins("ws-1", "user-1", pathname, currentIssueId);
   activePinnedRoute = pins.isActivePinnedRoute;
   return (
     <IssueContextMenuProvider variant="sidebar">
-      <PinnedSection pins={pins} wsId="ws-1" />
+      <PinnedSection pins={pins} wsId="ws-1" variant={variant} />
     </IssueContextMenuProvider>
   );
 }
@@ -123,9 +117,9 @@ describe("PinnedSection", () => {
       data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
       error: null,
     };
-    // The issue route rewrites the pin's UUID URL to the identifier form.
     renderWithI18n(<Harness pathname="/acme/issues/MUL-123" currentIssueId="issue-1" />);
     const row = (await screen.findByText("Keep this pin")).closest("a");
+    expect(row).toHaveAttribute("href", "/acme/issues/MUL-123");
     expect(row).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText("MUL-123 Keep this pin")).toBeNull();
     expect(activePinnedRoute).toBe(true);
@@ -155,14 +149,22 @@ describe("PinnedSection", () => {
       error: null,
     };
     renderWithI18n(<Harness pathname="/acme/issues/MUL-6" currentIssueId="issue-6" />);
-    const lastPin = () => document.querySelector('a[href="/acme/issues/issue-6"]');
+    const lastPin = () => document.querySelectorAll("a")[5] ?? null;
 
     expect(lastPin()).toBeNull();
     expect(activePinnedRoute).toBe(false);
+    expect(screen.getByRole("button", { name: "Show 1 more..." }).parentElement).not.toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 more…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more..." }));
     expect(lastPin()).toHaveAttribute("aria-current", "page");
     expect(activePinnedRoute).toBe(true);
+    expect(screen.getByRole("button", { name: "Show fewer" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(lastPin()).toBeNull();
@@ -181,14 +183,123 @@ describe("PinnedSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Pinned" }));
     expect(useSidebarTreeStore.getState().pinnedCollapsed).toBe(true);
-    expect(screen.queryByText("Keep this pin")).toBeNull();
     expect(screen.getByRole("button", { name: "Pinned" })).toHaveAttribute("aria-expanded", "false");
     expect(activePinnedRoute).toBe(false);
+    await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
+  });
+
+  it("shows a pinned project's chosen icon, keeping the folder when it has none", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" />);
+    const iconSlot = async () => (await screen.findByText("Rocket launch")).closest("a")!.previousElementSibling;
+    expect(await iconSlot()).toHaveTextContent("🚀");
+    expect((await iconSlot())?.matches("svg")).toBe(false);
+    unmount();
+
+    state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: null }, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    expect(await iconSlot()).not.toHaveTextContent("🚀");
+    expect((await iconSlot())?.matches("svg")).toBe(true);
+  });
+
+  it("marks a pinned private project with a lock", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { title: "Fundraise", icon: null, visibility: "private" }, error: null };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" />);
+    const lock = await screen.findByRole("img", { name: "Visible to project members only" });
+    expect(lock.closest("a")).toHaveTextContent("Fundraise");
+    unmount();
+
+    state.detail = { isPending: false, isError: false, data: { title: "Fundraise", icon: null, visibility: "workspace" }, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    await screen.findByText("Fundraise");
+    expect(screen.queryByRole("img", { name: "Visible to project members only" })).toBeNull();
+  });
+
+  // dnd-kit stops the release's click at the document without cancelling
+  // it. Where React listens below the document (Desktop), it never sees that
+  // click, so the row must not wait for it before opening on the next one.
+  it("does not open the pin released at the end of a drag, and opens it on the next click", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    const row = (await screen.findByText("Keep this pin")).closest("a")!;
+    const pointer = { isPrimary: true, button: 0, clientX: 30, clientY: 100 };
+    fireEvent.pointerDown(row, pointer);
+    fireEvent.pointerMove(document, { ...pointer, clientY: 110 });
+    fireEvent.pointerUp(document, { ...pointer, clientY: 110 });
+
+    expect(fireEvent.click(row)).toBe(false);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(fireEvent.click(row)).toBe(true);
   });
 
   it("renders nothing without pins", () => {
     state.pins = [];
     const { container } = renderWithI18n(<Harness pathname="/acme/issues" />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders the V1 section header, chevron, and settings trigger when variant='v1'", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    const { container } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Keep this pin");
+
+    const section = container.querySelector("[data-pinned-section]");
+    expect(section?.className).toContain("group/section");
+    expect(screen.getByRole("region", { name: "Pinned" })).toBe(section);
+
+    const heading = screen.getByRole("heading", { level: 3, name: "Pinned" });
+    const toggleBtn = screen.getByRole("button", { name: "Pinned" });
+    expect(heading).toContainElement(toggleBtn);
+    expect(toggleBtn.className).toContain("text-faint-foreground");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("icon-chevron-right");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+
+    const settingsBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(heading).not.toContainElement(settingsBtn);
+    expect(settingsBtn.className).toContain("text-faint-foreground");
+    expect(settingsBtn.className).toContain("hover:bg-sidebar-accent");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).not.toContain("size-3.5");
+
+    fireEvent.click(toggleBtn);
+    expect(useSidebarTreeStore.getState().pinnedCollapsed).toBe(true);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).toContainElement(toggleBtn);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).not.toContainElement(settingsBtn);
+    await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
+  });
+
+  it("wraps pinned issue and project icons in a uniform 16px slot in variant='v1'", async () => {
+    state.pins = [pin(1)];
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Pinned issue", status: "todo" },
+      error: null,
+    };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const issueIconSlot = (await screen.findByText("Pinned issue")).closest("a")!.previousElementSibling;
+    expect(issueIconSlot?.className).toContain("size-4");
+    unmount();
+
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const projectIconSlot = (await screen.findByText("Rocket launch")).closest("a")!.previousElementSibling;
+    expect(projectIconSlot?.className).toContain("size-4");
+    expect(projectIconSlot).toHaveTextContent("🚀");
+    expect(projectIconSlot?.firstElementChild?.className).toContain("size-3.5");
   });
 });

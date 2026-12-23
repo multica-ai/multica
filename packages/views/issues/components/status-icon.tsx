@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { statusCategoryOfKey } from "@multica/core/issues";
 import { isBuiltInIssueStatus } from "@multica/core/issue-statuses";
 import type {
@@ -7,6 +8,7 @@ import type {
   IssueStatusIcon,
 } from "@multica/core/types";
 import { STATUS_CONFIG } from "@multica/core/issues/config";
+import { paletteColor, paletteSlot } from "@multica/core/appearance";
 
 // Geometry constants (viewBox 0 0 14 14, center 7,7)
 
@@ -168,25 +170,18 @@ const ICON_RENDERERS: Record<IssueStatusIcon, () => React.ReactNode> = {
 };
 
 const BUILT_IN_ICON_COLOR: Record<BuiltInIssueStatus, string> = {
-  backlog: "text-muted-foreground",
-  todo: "text-muted-foreground",
-  in_progress: "text-warning",
-  in_review: "text-success",
-  done: "text-info",
-  blocked: "text-destructive",
-  cancelled: "text-muted-foreground",
+  backlog: "text-status-backlog",
+  todo: "text-status-todo",
+  in_progress: "text-status-in-progress",
+  in_review: "text-status-in-review",
+  done: "text-status-done",
+  blocked: "text-status-blocked",
+  cancelled: "text-status-cancelled",
 };
 
 // Public component
 
-export function StatusIcon({
-  status,
-  category: categoryProp,
-  color,
-  icon,
-  className = "h-4 w-4",
-  inheritColor = false,
-}: {
+interface StatusIconProps {
   status: IssueStatus | string;
   /**
    * Resolved category, for callers that hold the workspace catalog. Without it
@@ -200,7 +195,21 @@ export function StatusIcon({
   icon?: string | null;
   className?: string;
   inheritColor?: boolean;
-}) {
+  /**
+   * Play a subtle 150ms spring confirmation pop when `status` changes in place
+   * after mount (never on initial render or virtualized scroll mount).
+   */
+  animateChange?: boolean;
+}
+
+function StaticStatusIcon({
+  status,
+  category: categoryProp,
+  color,
+  icon,
+  className = "h-4 w-4",
+  inheritColor = false,
+}: Omit<StatusIconProps, "animateChange">) {
   // Built-ins stay locked; custom geometry never determines lifecycle behavior.
   const category = categoryProp ?? statusCategoryOfKey(status);
   const builtIn = isBuiltInIssueStatus(status) ? status : null;
@@ -212,12 +221,16 @@ export function StatusIcon({
   // A custom color wins over the category's token, but only when the caller
   // isn't already forcing the glyph to inherit (selected rows, dark chips).
   const useCustomColor = !builtIn && !inheritColor && Boolean(color);
+  const customColor = !builtIn && color ? color : undefined;
 
   return (
     <svg
+      data-mc="status-icon"
+      data-color={customColor}
+      data-palette={customColor ? (paletteSlot(customColor) ?? undefined) : undefined}
       viewBox="0 0 14 14"
       fill="none"
-      style={useCustomColor ? { color: color ?? undefined } : undefined}
+      style={useCustomColor ? { color: paletteColor(color) } : undefined}
       className={`${className} ${
         inheritColor || useCustomColor
           ? ""
@@ -229,4 +242,38 @@ export function StatusIcon({
       <Renderer />
     </svg>
   );
+}
+
+function AnimatedStatusIcon({
+  status,
+  className = "h-4 w-4",
+  ...rest
+}: Omit<StatusIconProps, "animateChange">) {
+  const [prevStatus, setPrevStatus] = useState(status);
+  const [swapped, setSwapped] = useState(false);
+
+  if (status !== prevStatus) {
+    setPrevStatus(status);
+    setSwapped(true);
+  }
+
+  return (
+    <StaticStatusIcon
+      key={status}
+      status={status}
+      className={
+        swapped
+          ? `${className} animate-in fade-in-0 zoom-in-75 duration-150 ease-ui-spring motion-reduce:animate-none`
+          : className
+      }
+      {...rest}
+    />
+  );
+}
+
+export function StatusIcon({ animateChange = false, ...props }: StatusIconProps) {
+  if (animateChange) {
+    return <AnimatedStatusIcon {...props} />;
+  }
+  return <StaticStatusIcon {...props} />;
 }

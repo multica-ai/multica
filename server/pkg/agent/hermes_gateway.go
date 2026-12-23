@@ -7,9 +7,128 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
+
+// StartHermesTaskGateway owns the foreground gateway for a Windows task home.
+// ACP's detached auto-start requires breakaway, which would let tool processes
+// escape our kill-on-close job. A foreground owner needs no such exception.
+// The caller must first retire any previous owner with StopHermesTaskGateway.
+func StartHermesTaskGateway(ctx context.Context, cfg Config, home string) (func(), error) {
+	version, err := parseSemver(cfg.CLIVersion)
+	if runtime.GOOS != "windows" || home == "" || cfg.Env["HERMES_HOME"] != home ||
+		err != nil || version.lessThan(semver{Minor: 22}) {
+		return func() {}, nil
+	}
+	return startHermesTaskGateway(ctx, cfg, home, hermesGatewayReserved)
+}
+
+func startHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved func(string) (bool, error)) (func(), error) {
+	stop, err := runHermesTaskGateway(ctx, cfg, home, reserved)
+	if !errors.Is(err, errHermesNeedsRepair) {
+		return stop, err
+	}
+	// The gateway runs with lazy installs disabled, so a first-use home with no
+	// committed dependency environment exits before reserving it, and the ACP
+	// child that would commit one only starts after the reservation. Repair
+	// once without that flag and start again. See #11605.
+	if cfg.Logger != nil {
+		cfg.Logger.Info("hermes task gateway has no usable dependency environment; running pm repair", "hermes_home", home)
+	}
+	if err := repairHermesDependencyEnvironment(ctx, cfg); err != nil {
+		return nil, fmt.Errorf("start task Hermes gateway: %w", err)
+	}
+	return runHermesTaskGateway(ctx, cfg, home, reserved)
+}
+
+// errHermesNeedsRepair marks a gateway that exited because Hermes could not
+// activate its dependency environment. Hermes reports that on stderr as
+// "hermes: <reason>; run `hermes pm repair`".
+var errHermesNeedsRepair = errors.New("hermes dependency environment needs repair")
+
+// hermesDependencyRepairTimeout covers a first-use `hermes pm repair`, which
+// can spend a couple of minutes committing the managed Python environment.
+const hermesDependencyRepairTimeout = 5 * time.Minute
+
+func repairHermesDependencyEnvironment(ctx context.Context, cfg Config) error {
+	repairCtx, cancel := context.WithTimeout(ctx, hermesDependencyRepairTimeout)
+	defer cancel()
+	cmd := cfg.commandAt(cfg.ExecutablePath).exec(repairCtx, "--profile", "default", "pm", "repair")
+	hideAgentWindow(cmd)
+	cmd.Env = append(buildEnv(cfg.Env), "PYTHONIOENCODING=utf-8")
+	if err := runOwned(cmd, cfg.Logger); err != nil {
+		return fmt.Errorf("hermes pm repair: %w", err)
+	}
+	return nil
+}
+
+func runHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved func(string) (bool, error)) (func(), error) {
+	runCtx, cancel := context.WithCancel(ctx)
+	cmd := cfg.commandAt(cfg.ExecutablePath).exec(runCtx, "--profile", "default", "gateway", "run", "--quiet", "--external-supervisor")
+	hideAgentWindow(cmd)
+	cmd.Env = buildEnv(cfg.Env)
+	cmd.Env = append(cmd.Env, "HERMES_DISABLE_LAZY_INSTALLS=1", "PYTHONIOENCODING=utf-8", "HERMES_GATEWAY_DETACHED=1")
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error {
+		signalProcessGroup(cmd, syscall.SIGKILL)
+		return nil
+	}
+	// Keep gateway output out of ACP's protocol and avoid retaining unredacted
+	// startup output in task errors. Hermes writes diagnostics in the task home;
+	// the stderr tail is only matched for the repair hint once the gateway exits.
+	stderr := &tailBuffer{max: 4096}
+	cmd.Stderr = stderr
+	if err := startOwnedProcessTree(cmd, cfg.Logger); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start task Hermes gateway: %w", err)
+	}
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		// Stops the gateway's whole tree before reaping it, whether it exited
+		// on its own or was cancelled.
+		waitErr = waitOwnedProcessTree(cmd)
+		close(done)
+	}()
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); <-done }) }
+	fail := func(err error) (func(), error) {
+		stop()
+		return nil, fmt.Errorf("start task Hermes gateway: %w", err)
+	}
+	startup, finish := context.WithTimeout(ctx, 60*time.Second)
+	defer finish()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-startup.Done():
+			return fail(startup.Err())
+		case <-done:
+			if waitErr == nil {
+				waitErr = errors.New("gateway exited before reserving its task home")
+			}
+			if strings.Contains(string(stderr.Bytes()), "hermes pm repair") {
+				waitErr = fmt.Errorf("%w: %w", errHermesNeedsRepair, waitErr)
+			}
+			return fail(waitErr)
+		case <-tick.C:
+			owned, err := reserved(home)
+			if err != nil {
+				return fail(err)
+			}
+			if owned {
+				// This is a startup reservation, not readiness. ACP performs the
+				// authenticated readiness handshake and waits for this owner.
+				return stop, nil
+			}
+		}
+	}
+}
 
 // StopHermesTaskGateway retires the gateway of a daemon-created Hermes home.
 // Gateway-backed ACP detaches its execution owner from the stdio process; it

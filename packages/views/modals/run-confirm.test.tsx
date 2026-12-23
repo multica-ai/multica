@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
+import { issueKeys } from "@multica/core/issues/queries";
+import { workspaceUndoStack } from "@multica/core/undo";
+import type { Issue } from "@multica/core/types";
 import {
   configureShortcutPlatform,
   createShortcutChord,
@@ -31,6 +35,17 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 
 const mockUpdate = vi.fn().mockResolvedValue({ id: "issue-1" });
 const mockBatch = vi.fn().mockResolvedValue({ updated: 2 });
+const mockRevertApiUpdate = vi.hoisted(() => vi.fn());
+vi.mock("@multica/core/api", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/api")>("@multica/core/api");
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      updateIssue: mockRevertApiUpdate,
+    },
+  };
+});
 vi.mock("@multica/core/issues/mutations", () => ({
   useUpdateIssue: () => ({ mutateAsync: mockUpdate }),
   useBatchUpdateIssues: () => ({ mutateAsync: mockBatch }),
@@ -60,11 +75,28 @@ vi.mock("../i18n", () => ({
           title_promote: "Start work now?",
           promote_single: "move to {{status}}, {{name}} starts",
           confirm_promote: "Move and start",
+          title_assign_parked: "Issue is in {{status}}",
+          assign_parked_single: "Assign to {{name}} in {{status}}",
+          keep_parked: "Assign in {{status}}",
+          move_todo_and_start: "Move to Todo & start",
+          title_assign_batch_parked: "Issues are in parked statuses",
+          assign_batch_all_parked: "All {{count}} parked for {{name}}",
+          keep_batch_parked: "Assign & keep parked",
+          assign_batch_mixed: "Assign {{count}} to {{name}}, {{parkedCount}} parked",
+          promote_batch_parked_checkbox: "Also move {{parkedCount}} parked to Todo",
+          confirm_assign_and_move: "Assign & move to Todo",
         },
         // useStatusLabel resolves BUILT-IN keys through i18n and custom ones
         // through the catalog, so the promote headline needs both sources.
-        status: { todo: "Todo" },
+        status: { todo: "Todo", backlog: "Backlog" },
         batch: { update_partial: "updated {{updated}} of {{count}}" },
+        undo: {
+          status_updated: "Status updated",
+          assignee_updated: "Assignee updated",
+          issue_updated: "Issue updated",
+          action: "Undo",
+          failed: "Undo failed",
+        },
       };
       return sel(labels).replace(/\{\{(\w+)\}\}/g, (_m, k) => String(vars?.[k] ?? ""));
     },
@@ -93,15 +125,18 @@ vi.mock("@multica/ui/components/ui/spinner", () => ({
 }));
 // vi.hoisted: vi.mock factories run before module-level consts initialize.
 // Only error is used now — completion is silent (no result toast).
-const mockToast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn() }));
+const mockToast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }));
 vi.mock("sonner", () => ({ toast: mockToast }));
 
 beforeEach(() => {
   mockUpdate.mockClear().mockResolvedValue({ id: "issue-1" });
   mockBatch.mockClear().mockResolvedValue({ updated: 2 });
+  mockRevertApiUpdate.mockReset().mockResolvedValue({ id: "issue-1", workspace_id: "ws-test", revision: 2 });
   mockToast.error.mockClear();
   mockToast.success.mockClear();
   mockToast.warning.mockClear();
+  mockToast.dismiss.mockClear();
+  workspaceUndoStack.clear("ws-test");
   // The real shortcut store drives both the submit chord and the keycap hint,
   // and jsdom's platform follows the host OS — pin it so the chord is ⌘+Enter
   // everywhere, not Ctrl+Enter on a Linux CI runner.
@@ -345,4 +380,179 @@ describe("RunConfirmModal", () => {
       });
     }
   }
+
+  it("assign-parked primary moves to todo and starts; secondary keeps parked", async () => {
+    const parkedSingle = {
+      issueIds: ["i1"],
+      mode: "assign-parked" as const,
+      status: "backlog",
+      assigneeType: "agent" as const,
+      assigneeId: "a1",
+    };
+    const onClose = vi.fn();
+    render(<RunConfirmModal onClose={onClose} data={parkedSingle} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move to Todo & start" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        id: "i1",
+        assignee_type: "agent",
+        assignee_id: "a1",
+        status: "todo",
+      }),
+    );
+
+    cleanup();
+    mockUpdate.mockClear();
+    render(<RunConfirmModal onClose={vi.fn()} data={parkedSingle} />);
+    fireEvent.click(screen.getByRole("button", { name: "Assign in Backlog" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        id: "i1",
+        assignee_type: "agent",
+        assignee_id: "a1",
+        suppress_run: true,
+      }),
+    );
+  });
+
+  it("batch mixed parked+active splits updates when promote checkbox stays checked", async () => {
+    mockBatch.mockResolvedValue({ updated: 1 });
+    render(
+      <RunConfirmModal
+        onClose={vi.fn()}
+        data={{
+          ...single,
+          issueIds: ["active-1", "parked-1"],
+          parkedIssueIds: ["parked-1"],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Assign & move to Todo" }));
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
+    expect(mockBatch).toHaveBeenCalledWith({
+      ids: ["active-1"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1" },
+    });
+    expect(mockBatch).toHaveBeenCalledWith({
+      ids: ["parked-1"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1", status: "todo" },
+    });
+  });
+
+  describe("workspace undo after single-issue confirmation", () => {
+    const makeCachedChild = (overrides: Partial<Issue> = {}): Issue => ({
+      id: "issue-1",
+      workspace_id: "ws-test",
+      number: 11,
+      identifier: "TES-11",
+      title: "Child task",
+      description: "",
+      status: "todo",
+      priority: "medium",
+      assignee_type: null,
+      assignee_id: null,
+      creator_type: "member",
+      creator_id: "user-1",
+      parent_issue_id: "parent-1",
+      project_id: null,
+      position: 0,
+      stage: null,
+      start_date: null,
+      due_date: null,
+      metadata: {},
+      properties: {},
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      revision: 1,
+      ...overrides,
+    });
+
+    function renderWithChildCache(issue: Issue, data: Record<string, unknown>, onClose = vi.fn()) {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData<Issue[]>(issueKeys.children("ws-test", "parent-1"), [issue]);
+      return {
+        qc,
+        onClose,
+        ...render(
+          <QueryClientProvider client={qc}>
+            <RunConfirmModal onClose={onClose} data={data} />
+          </QueryClientProvider>,
+        ),
+      };
+    }
+
+    it("registers an undo entry restoring the previous assignee after confirming assign", async () => {
+      renderWithChildCache(makeCachedChild({ status: "todo", assignee_type: "member", assignee_id: "user-1" }), single);
+      fireEvent.click(confirmButton());
+
+      await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-test")).toBe(true));
+      await workspaceUndoStack.undoLatest("ws-test");
+
+      expect(mockRevertApiUpdate).toHaveBeenCalledWith("issue-1", {
+        assignee_type: "member",
+        assignee_id: "user-1",
+        suppress_run: true,
+      });
+    });
+
+    it("registers an undo entry restoring both status and assignee for assign-parked move-to-todo, or only assignee when kept parked", async () => {
+      const parkedSingle = {
+        issueIds: ["issue-1"],
+        mode: "assign-parked" as const,
+        status: "backlog",
+        assigneeType: "agent" as const,
+        assigneeId: "agent-1",
+      };
+
+      renderWithChildCache(makeCachedChild({ status: "backlog" }), parkedSingle);
+      fireEvent.click(screen.getByRole("button", { name: "Move to Todo & start" }));
+      await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-test")).toBe(true));
+      await workspaceUndoStack.undoLatest("ws-test");
+      expect(mockRevertApiUpdate).toHaveBeenCalledWith("issue-1", {
+        status: "backlog",
+        assignee_type: null,
+        assignee_id: null,
+        suppress_run: true,
+      });
+
+      cleanup();
+      mockRevertApiUpdate.mockClear();
+      workspaceUndoStack.clear("ws-test");
+
+      renderWithChildCache(makeCachedChild({ status: "backlog" }), parkedSingle);
+      fireEvent.click(screen.getByRole("button", { name: "Assign in Backlog" }));
+      await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-test")).toBe(true));
+      await workspaceUndoStack.undoLatest("ws-test");
+      expect(mockRevertApiUpdate).toHaveBeenCalledWith("issue-1", {
+        assignee_type: null,
+        assignee_id: null,
+        suppress_run: true,
+      });
+    });
+
+    it("registers an undo entry restoring the previous parked status after confirming promote", async () => {
+      renderWithChildCache(
+        makeCachedChild({ status: "backlog", assignee_type: "agent", assignee_id: "agent-1" }),
+        promote,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Move and start" }));
+
+      await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-test")).toBe(true));
+      await workspaceUndoStack.undoLatest("ws-test");
+
+      expect(mockRevertApiUpdate).toHaveBeenCalledWith("issue-1", {
+        status: "backlog",
+        suppress_run: true,
+      });
+    });
+
+    it("does not register an undo entry when the confirmed write fails", async () => {
+      mockUpdate.mockRejectedValueOnce(new Error("boom"));
+      renderWithChildCache(makeCachedChild({ status: "todo" }), single);
+      fireEvent.click(confirmButton());
+
+      await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith("boom"));
+      expect(workspaceUndoStack.hasUndo("ws-test")).toBe(false);
+    });
+  });
 });

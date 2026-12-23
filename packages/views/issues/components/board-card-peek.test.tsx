@@ -13,9 +13,16 @@ import {
 } from "../surface/peek-context";
 import { DraggableBoardCard } from "./board-card";
 
+const linked = vi.hoisted(() => ({ show: false, press: vi.fn(), menu: vi.fn(), standalone: vi.fn() }));
+vi.mock("../../platform/standalone", () => ({ isIosStandalonePwa: linked.standalone }));
+
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({ data: [] }),
+  useQuery: ({ select }: { select?: unknown }) => ({
+    data: linked.show && select
+      ? [{ id: "pr", number: 42, state: "open", html_url: "https://github.com/org/repo/pull/42" }]
+      : [],
+  }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -27,6 +34,7 @@ vi.mock("@multica/core/properties", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}` }),
 }));
 
@@ -36,7 +44,7 @@ vi.mock("@multica/core/issues/stores/view-store-context", () => ({
       viewMode: "board",
       grouping: "status",
       swimlaneGrouping: "assignee",
-      cardProperties: {},
+      cardProperties: { pullRequests: linked.show },
       cardPropertyIds: [],
     }),
 }));
@@ -52,7 +60,9 @@ vi.mock("../../i18n", () => ({
 }));
 
 vi.mock("../actions", () => ({
-  IssueActionsContextMenu: ({ children }: { children: ReactNode }) => children,
+  IssueActionsContextMenu: ({ children }: { children: ReactNode }) => (
+    <div onContextMenu={linked.menu} onPointerDown={linked.press}>{children}</div>
+  ),
 }));
 
 vi.mock("./issue-agent-activity-indicator", () => ({
@@ -125,7 +135,32 @@ const cardRoot = (container: HTMLElement) =>
 describe("DraggableBoardCard side peek", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    linked.show = false;
     useIssueOpeningStore.setState({ openMode: "page" });
+  });
+
+  it("keeps the PR address available to the native link menu without activating the card", () => {
+    linked.show = true;
+    const { container } = renderCard();
+    const chip = screen.getByTestId("issue-pull-request-chip");
+    expect(chip.tagName).toBe("A");
+    expect(chip).toHaveAttribute("href", "https://github.com/org/repo/pull/42");
+    expect(chip.parentElement?.closest("a")).toBeNull();
+    const card = cardRoot(container);
+    expect(fireEvent.pointerDown(chip, { pointerType: "touch" })).toBe(true);
+    linked.standalone.mockReturnValueOnce(true);
+    expect(fireEvent.contextMenu(chip)).toBe(true);
+    fireEvent.keyDown(chip, { key: " " });
+    expect(fireEvent.click(chip)).toBe(true);
+    expect(linked.press).not.toHaveBeenCalled();
+    expect(linked.menu).not.toHaveBeenCalled();
+    expect(peek.toggle).not.toHaveBeenCalled();
+    expect(navigation.push).not.toHaveBeenCalled();
+    expect(card.querySelector(":scope > a")).toHaveAttribute("href", "/acme/issues/MUL-1");
+
+    // Outside standalone iOS, right-click still opens the issue menu.
+    fireEvent.contextMenu(chip);
+    expect(linked.menu).toHaveBeenCalledTimes(1);
   });
 
   it("opens the peek on Shift+Click instead of navigating", () => {
@@ -138,7 +173,7 @@ describe("DraggableBoardCard side peek", () => {
   it("still navigates on a plain click", () => {
     renderCard();
     fireEvent.click(link());
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
     expect(peek.toggle).not.toHaveBeenCalled();
   });
 
@@ -167,7 +202,7 @@ describe("DraggableBoardCard side peek", () => {
     expect(navigation.push).not.toHaveBeenCalled();
     act(() => useIssueOpeningStore.getState().setOpenMode("page"));
     fireEvent.click(link());
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
   });
 
   it("opens the full page in place on Shift+Click when the preference is peek", () => {
@@ -175,7 +210,7 @@ describe("DraggableBoardCard side peek", () => {
     renderCard();
     // Handled here, not left to the browser (a new window on web).
     expect(fireEvent.click(link(), { shiftKey: true })).toBe(false);
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
     expect(peek.open).not.toHaveBeenCalled();
     expect(peek.toggle).not.toHaveBeenCalled();
   });
@@ -184,7 +219,7 @@ describe("DraggableBoardCard side peek", () => {
     useIssueOpeningStore.getState().setOpenMode("peek");
     renderCard({ withPeek: false });
     fireEvent.click(link());
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
     expect(peek.open).not.toHaveBeenCalled();
   });
 

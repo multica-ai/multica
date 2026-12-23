@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("../i18n", () => ({
   useT: () => ({
@@ -139,9 +139,62 @@ describe("AttachmentCard — Eye / Download buttons", () => {
     // interpolation behavior of the mock.
     expect(screen.getByText("Uploading {{filename}}")).toBeTruthy();
   });
+
+  it("clips overflow only while uploading so idle focus rings stay visible", () => {
+    const { container, rerender } = render(
+      <AttachmentCard
+        filename="report.html"
+        contentType="text/html"
+        attachmentId="att-1"
+        href="https://cdn.example/report.html"
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    const chrome = container.querySelector<HTMLElement>(".relative");
+    expect(chrome?.className).not.toContain("overflow-hidden");
+
+    rerender(
+      <AttachmentCard
+        filename="report.html"
+        contentType="text/html"
+        attachmentId="att-1"
+        href="https://cdn.example/report.html"
+        uploading
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    expect(chrome?.className).toContain("overflow-hidden");
+  });
 });
 
 describe("AttachmentFileCard — a file in a grid of cards (MUL-7649)", () => {
+  it("clips overflow only while uploading so whole-card focus rings stay visible", () => {
+    const { container, rerender } = render(
+      <AttachmentFileCard
+        filename="spec.pdf"
+        canPreview
+        canDownload
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.className).not.toContain("overflow-hidden");
+
+    rerender(
+      <AttachmentFileCard
+        filename="spec.pdf"
+        canPreview
+        canDownload
+        uploading
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    expect(card.className).toContain("overflow-hidden");
+  });
   it("shows the name, its badge and TYPE · size", () => {
     render(
       <AttachmentFileCard
@@ -214,5 +267,93 @@ describe("AttachmentFileCard — a file in a grid of cards (MUL-7649)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove attachment" }));
     expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each([
+  {
+    layout: "row",
+    activate: fireEvent.mouseDown,
+    attachment: (onDownload: () => void | Promise<unknown>) => (
+      <AttachmentCard
+        filename="bundle.zip"
+        href="https://example.test/bundle.zip"
+        onPreview={vi.fn()}
+        onDownload={onDownload}
+      />
+    ),
+  },
+  {
+    layout: "card",
+    activate: fireEvent.click,
+    attachment: (onDownload: () => void | Promise<unknown>) => (
+      <AttachmentFileCard
+        filename="bundle.zip"
+        canPreview={false}
+        canDownload
+        onPreview={vi.fn()}
+        onDownload={onDownload}
+      />
+    ),
+  },
+])("$layout download feedback", ({ attachment, activate }) => {
+  it("shows pending feedback and blocks repeat activation until completion", async () => {
+    const pending = Promise.withResolvers<void>();
+    const onDownload = vi.fn(() => pending.promise);
+    render(attachment(onDownload));
+    const button = screen.getByRole("button", { name: "Download" });
+
+    activate(button);
+
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button.querySelector(".animate-spin")).toBeInTheDocument();
+    activate(button);
+    expect(onDownload).toHaveBeenCalledOnce();
+
+    await act(async () => pending.resolve());
+
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-busy", "false");
+    expect(button.querySelector(".animate-spin")).toBeNull();
+  });
+
+  it("keeps sibling attachments available while preparing a download", async () => {
+    const pending = Promise.withResolvers<void>();
+    const onOtherDownload = vi.fn();
+    render(<>{attachment(() => pending.promise)}{attachment(onOtherDownload)}</>);
+    const [button, other] = screen.getAllByRole("button", { name: "Download" });
+
+    activate(button!);
+    activate(other!);
+
+    expect(onOtherDownload).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve());
+  });
+});
+
+describe("AttachmentFileCard — whole-card download", () => {
+  it("shares the download button's pending guard with the whole-card action", async () => {
+    const pending = Promise.withResolvers<void>();
+    const onDownload = vi.fn(() => pending.promise);
+    render(
+      <AttachmentFileCard
+        filename="bundle.zip"
+        canPreview={false}
+        canDownload
+        onPreview={vi.fn()}
+        onDownload={onDownload}
+      />,
+    );
+    const card = screen.getByRole("button", { name: "bundle.zip" });
+    const button = screen.getByRole("button", { name: "Download" });
+
+    fireEvent.click(card);
+
+    expect(card).toBeDisabled();
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onDownload).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve());
   });
 });

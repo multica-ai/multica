@@ -1,12 +1,20 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setApiInstance } from "../api";
+import type { ApiClient } from "../api/client";
 import type { TaskMessagePayload } from "../types/events";
-import type { ChatSession } from "../types/chat";
+import type { ChatMessage, ChatMessagesPage, ChatSession } from "../types/chat";
 import {
+  chatKeys,
+  chatMessagesPageOptions,
   countUnreadChatSessions,
+  holdChatSession,
   isTaskMessageTaskId,
+  isTaskMessageTimelineHeld,
   mergeTaskMessagesBySeq,
+  prefetchChatSession,
   sortChatSessions,
   taskMessagesOptions,
   unionTaskMessagesBySeq,
@@ -100,6 +108,28 @@ describe("mergeTaskMessagesBySeq", () => {
     // Query observers don't re-render on replayed events.
     expect(mergeTaskMessagesBySeq(existing, [])).toBe(existing);
     expect(mergeTaskMessagesBySeq(existing, [msg(1), msg(2)])).toBe(existing);
+  });
+
+  // A restricted agent's tool call reaches a reader twice: stripped through
+  // the workspace, whole through their own scope, in either order.
+  describe("a tool call sent both with and without its details", () => {
+    const hidden: TaskMessagePayload = { ...msg(2), type: "tool_use", tool: "Bash", content: undefined, details_hidden: true };
+    const whole: TaskMessagePayload = { ...msg(2), type: "tool_use", tool: "Bash", content: undefined, input: { command: "env" } };
+
+    it("keeps the whole call when it arrives second", () => {
+      const merged = mergeTaskMessagesBySeq([msg(1), hidden], [whole]);
+      expect(merged.find((m) => m.seq === 2)).toBe(whole);
+    });
+
+    it("keeps the whole call when the stripped one arrives second", () => {
+      const existing = [msg(1), whole];
+      expect(mergeTaskMessagesBySeq(existing, [hidden])).toBe(existing);
+    });
+
+    it("keeps the whole call when both land in one batch", () => {
+      expect(mergeTaskMessagesBySeq([msg(1)], [whole, hidden]).find((m) => m.seq === 2)).toBe(whole);
+      expect(mergeTaskMessagesBySeq([msg(1)], [hidden, whole]).find((m) => m.seq === 2)).toBe(whole);
+    });
   });
 });
 
@@ -198,5 +228,157 @@ describe("countUnreadChatSessions", () => {
     ];
 
     expect(countUnreadChatSessions(sessions)).toBe(0);
+  });
+});
+
+describe("prefetchChatSession", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const makeMessage = (over: Partial<ChatMessage> & Pick<ChatMessage, "id">): ChatMessage => ({
+    chat_session_id: "s-1",
+    role: "assistant",
+    content: "reply",
+    task_id: null,
+    created_at: "2026-01-01T00:00:00Z",
+    ...over,
+  });
+
+  it("warms messages, pending task, wakeups, and up to four tail assistant timelines", async () => {
+    const t1 = "11111111-1111-4111-8111-111111111111";
+    const t2 = "22222222-2222-4222-8222-222222222222";
+    const t3 = "33333333-3333-4333-8333-333333333333";
+    const t4 = "44444444-4444-4444-8444-444444444444";
+    const t5 = "55555555-5555-4555-8555-555555555555";
+
+    const listMessages = vi.fn(async () => ({
+      messages: [
+        makeMessage({ id: "m1", role: "assistant", task_id: t1 }),
+        makeMessage({ id: "m2", role: "user", task_id: t1 }),
+        makeMessage({ id: "m3", role: "assistant", task_id: t2 }),
+        makeMessage({ id: "m4", role: "assistant", task_id: "optimistic-1" }),
+        makeMessage({ id: "m5", role: "assistant", task_id: t3 }),
+        makeMessage({ id: "m6", role: "assistant", task_id: t4 }),
+        makeMessage({ id: "m7", role: "assistant", task_id: t5 }),
+      ],
+      limit: 50,
+      has_more: false,
+      next_cursor: null,
+    }));
+    const getPending = vi.fn(async (_sessionId: string) => ({}));
+    const listWakeups = vi.fn(async (_sessionId: string) => []);
+    const listTaskMessages = vi.fn(async (_taskId: string) => []);
+    setApiInstance({
+      listChatMessagesPage: listMessages,
+      getPendingChatTask: getPending,
+      listChatSessionWakeups: listWakeups,
+      listTaskMessages,
+    } as unknown as ApiClient);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await prefetchChatSession(qc, "s-1");
+
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    expect(getPending).toHaveBeenCalledWith("s-1");
+    expect(listWakeups).toHaveBeenCalledWith("s-1");
+    // Only the newest four valid UUID assistant task timelines are warmed.
+    expect(listTaskMessages.mock.calls.map(([id]) => id)).toEqual([t5, t4, t3, t2]);
+    expect(qc.getQueryData(chatKeys.pendingTask("s-1"))).toEqual({});
+    expect(qc.getQueryData(chatKeys.wakeups("s-1"))).toEqual([]);
+
+    // Second call hits the Infinity-staleTime cache without refetching.
+    await prefetchChatSession(qc, "s-1");
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    expect(getPending).toHaveBeenCalledTimes(1);
+    expect(listWakeups).toHaveBeenCalledTimes(1);
+    expect(listTaskMessages).toHaveBeenCalledTimes(4);
+  });
+
+  it("is a no-op for an empty session id", async () => {
+    const listMessages = vi.fn();
+    setApiInstance({ listChatMessagesPage: listMessages } as unknown as ApiClient);
+    const qc = new QueryClient();
+    await prefetchChatSession(qc, "");
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe("holdChatSession", () => {
+  const taskId = "11111111-1111-4111-8111-111111111111";
+  const keys = [
+    chatKeys.messagesPage("s-1"),
+    chatKeys.pendingTask("s-1"),
+    chatKeys.wakeups("s-1"),
+    chatKeys.taskMessages(taskId),
+  ];
+
+  async function loadAndHold() {
+    const reads = {
+      listChatMessagesPage: vi.fn(async () => ({
+        messages: [{
+          id: "m1", chat_session_id: "s-1", role: "assistant", content: "reply",
+          task_id: taskId, created_at: "2026-01-01T00:00:00Z",
+        }],
+        limit: 50, has_more: false, next_cursor: null,
+      })),
+      getPendingChatTask: vi.fn(async () => ({})),
+      listChatSessionWakeups: vi.fn(async () => []),
+      listTaskMessages: vi.fn(async () => []),
+    };
+    setApiInstance(reads as unknown as ApiClient);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: 1_000 } },
+    });
+    await prefetchChatSession(qc, "s-1");
+    const release = holdChatSession(qc, "s-1");
+    const requests = () => Object.values(reads).reduce((n, read) => n + read.mock.calls.length, 0);
+    return { qc, reads, release, requests, cached: () => keys.map((key) => qc.getQueryData(key) !== undefined) };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps a loaded session cached until it is released", async () => {
+    const { release, cached } = await loadAndHold();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(cached()).toEqual([true, true, true, true]);
+
+    release();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(cached()).toEqual([false, false, false, false]);
+  });
+
+  it("does not register a timeline that was never loaded", async () => {
+    const { qc } = await loadAndHold();
+    // A turn finishes in the unopened chat: its reply is cached, its steps are not.
+    const newTaskId = "22222222-2222-4222-8222-222222222222";
+    qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage("s-1"), (old) => ({
+      ...old!,
+      pages: old!.pages.map((page) => ({
+        ...page,
+        messages: [...page.messages, { ...page.messages[0]!, id: "m2", task_id: newTaskId }],
+      })),
+    }));
+    holdChatSession(qc, "s-1");
+
+    // An entry would let a late frame stand in for the whole transcript.
+    expect(isTaskMessageTimelineHeld(qc, newTaskId)).toBe(false);
+    expect(isTaskMessageTimelineHeld(qc, taskId)).toBe(true);
+  });
+
+  it("only goes stale on an invalidation, and refetches when it is opened", async () => {
+    const { qc, reads, requests } = await loadAndHold();
+    const loaded = requests();
+
+    // What a reconnect does to every chat query.
+    await qc.invalidateQueries();
+    expect(requests()).toBe(loaded);
+    expect(keys.map((queryKey) => qc.getQueryState(queryKey)?.isInvalidated)).toEqual([true, true, true, true]);
+
+    const close = new InfiniteQueryObserver(qc, chatMessagesPageOptions("s-1")).subscribe(() => {});
+    expect(qc.getQueryData(chatKeys.messagesPage("s-1"))).toBeDefined();
+    expect(reads.listChatMessagesPage).toHaveBeenCalledTimes(2);
+    close();
   });
 });

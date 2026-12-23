@@ -14,6 +14,7 @@ import {
   chatKeys,
   chatMessagesOptions,
   pendingChatTaskOptions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
@@ -26,8 +27,8 @@ import { useT } from "../../i18n";
 const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
 
 /**
- * Lifecycle of one AI-builder conversation: create the hidden carrier session,
- * exchange messages on it, rebind its runtime, and destroy it on request.
+ * Lifecycle of one AI-builder conversation: exchange messages on the hidden
+ * carrier session, rebind its runtime, and destroy it on request.
  *
  * The conversation is identified by `sessionId`, which the page reads off its
  * own URL. That is what makes it survive a refresh, a back/forward, and a
@@ -36,13 +37,14 @@ const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
  * server. Destroying one is now an explicit act, never a side effect of
  * navigation.
  *
- * There is no polling: the global realtime sync already invalidates
- * `chatKeys.messages` / `chatKeys.pendingTask` per session id on
- * `chat:message`, `chat:done` and the task lifecycle events, exactly as it does
- * for the main chat window — which has never polled.
+ * The global realtime sync invalidates `chatKeys.messages` /
+ * `chatKeys.pendingTask` per session id on `chat:message`, `chat:done` and the
+ * task lifecycle events, exactly as it does for the main chat window. Like the
+ * main chat window, this polls a running turn only while the socket is not
+ * connected (usePendingChatTurnPolling).
  */
 export function useBuilderSession(options: {
-  /** The conversation to operate on; empty string before one is started. */
+  /** The conversation to operate on. */
   sessionId: string;
   /** Encodes composer text into the builder wire format for the current draft. */
   encodeInput: (text: string) => string;
@@ -58,7 +60,6 @@ export function useBuilderSession(options: {
   const invalidateDraftList = () =>
     qc.invalidateQueries({ queryKey: agentBuilderSessionKeys.list(wsId) });
 
-  const [starting, setStarting] = useState(false);
   const [closing, setClosing] = useState(false);
   const [switchingRuntime, setSwitchingRuntime] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +91,7 @@ export function useBuilderSession(options: {
   const pendingQuery = useQuery(pendingChatTaskOptions(sessionId));
   const messages = messagesQuery.data ?? EMPTY_CHAT_MESSAGES;
   const pending = !!pendingQuery.data?.task_id;
+  usePendingChatTurnPolling(wsId, sessionId, pendingQuery.data?.task_id);
   // The conversation named by the URL is gone — discarded here, deleted from
   // another tab, or a link that outlived it. Read off the transcript fetch
   // rather than "absent from the drafts list", because a conversation is only
@@ -98,34 +100,6 @@ export function useBuilderSession(options: {
   const missing =
     messagesQuery.error instanceof ApiError &&
     messagesQuery.error.status === 404;
-
-  /** Creates the conversation. Returns its id so the caller can address it. */
-  const start = async (
-    runtimeId: string,
-    model: string,
-  ): Promise<string | null> => {
-    setStarting(true);
-    setError(null);
-    try {
-      const session = await api.createAgentBuilderSession({
-        runtime_id: runtimeId,
-        model: model.trim() || undefined,
-      });
-      if (!session.session_id) {
-        throw new Error(t(($) => $.creation_studio.builder.start_failed));
-      }
-      return session.session_id;
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : t(($) => $.creation_studio.builder.start_failed),
-      );
-      return null;
-    } finally {
-      setStarting(false);
-    }
-  };
 
   /**
    * Destroys the conversation. Returns false when the server refused, so the
@@ -327,7 +301,6 @@ export function useBuilderSession(options: {
     messagesLoading: messagesQuery.isLoading,
     pendingTask: pendingQuery.data,
     pending,
-    starting,
     closing,
     switchingRuntime,
     error,
@@ -339,7 +312,6 @@ export function useBuilderSession(options: {
       }
       handleDurableRestoreApplied();
     },
-    start,
     destroy,
     archiveAfterCreate,
     switchRuntime,

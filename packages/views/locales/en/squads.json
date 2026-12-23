@@ -12,7 +12,12 @@
     },
     "no_matches": "No squads match",
     "row_menu": "Squad actions",
-    "archive_action": "Archive"
+    "archive_action": "Archive",
+    "create_blank": "Create blank squad",
+    "create_blank_desc": "Start from scratch with agents in this workspace",
+    "import_action": "Import squad",
+    "import_action_desc": "From a .squad package, folder, or GitHub URL",
+    "export_action": "Export squad"
   },
   "member_type": {
     "agent": "Agent",
@@ -23,20 +28,14 @@
     "description": "\"{{name}}\" will be archived. Issues currently assigned to this squad will be transferred to its leader. This can't be undone — create a new squad if you need the routing back.",
     "cancel": "Cancel",
     "confirm": "Archive",
-    "archiving": "Archiving…",
+    "archiving": "Archiving...",
     "success": "Squad archived"
   },
   "name_editor": {
-    "title": "Rename squad",
-    "placeholder": "Squad name",
-    "required": "Name is required",
-    "cancel": "Cancel",
-    "save": "Save",
-    "saved": "Saved",
-    "save_failed": "Failed to save"
+    "placeholder": "Squad name"
   },
   "add_member_dialog": {
-    "title": "Add Member",
+    "title": "Add member",
     "description": "Choose workspace members or agents.",
     "label_member": "Member",
     "label_role": "Role",
@@ -50,22 +49,19 @@
     "add": "Add"
   },
   "role_editor": {
-    "empty": "Add role…",
+    "empty": "Add role...",
     "placeholder": "Role (e.g. Reviewer)"
   },
-  "description_dialog": {
-    "title": "Edit description",
-    "placeholder_empty": "Add a description",
-    "cancel": "Cancel",
-    "responsibility_placeholder": "What is this squad responsible for?",
-    "save": "Save"
+  "description_editor": {
+    "empty": "Add a description",
+    "placeholder": "What is this squad responsible for?"
   },
   "members_tab": {
     "section_title": "Members",
     "add_member_button": "Add member",
     "empty_title": "No members yet",
     "empty_description": "Add agents or members, and issues assigned to this squad go to them.",
-    "create_agent_button": "Create Agent",
+    "create_agent_button": "Create agent",
     "leader_chip": "Leader",
     "view_agent_tooltip": "Open agent detail",
     "make_leader_tooltip": "Make squad leader",
@@ -102,6 +98,21 @@
     "visibility": "Visibility",
     "visibility_workspace": "Workspace"
   },
+  "handoff": {
+    "section_title": "Collaboration",
+    "mode_leader_title": "Leader assigns",
+    "mode_leader_description": "Every step returns to the leader, {{leader}}, who picks the next one. The default for existing squads.",
+    "mode_direct_title": "Members hand off directly",
+    "mode_direct_description": "The leader assigns the first step and handles exceptions. Members pick the next step themselves; handing off for review or asking a person no longer wakes the leader.",
+    "guard_rounds": "Back-and-forth: up to {{limit}} rounds",
+    "guard_daily": "Up to {{limit}} handoffs per issue per day",
+    "guard_failed": "Run failed → back to leader",
+    "guard_no_next": "No next step → back to leader",
+    "saved": "Collaboration mode updated",
+    "brief_title": "What members receive",
+    "brief_hint": "Added to every run on an issue assigned to this squad",
+    "brief_empty": "No agent members yet"
+  },
   "toasts": {
     "member_added": "Member added",
     "member_add_failed": "Failed to add member",
@@ -112,11 +123,12 @@
     "leader_updated": "Leader updated",
     "leader_update_failed": "Failed to update leader",
     "archive_failed": "Failed to archive squad",
-    "instructions_saved": "Instructions saved"
+    "instructions_saved": "Instructions saved",
+    "update_failed": "Failed to save"
   },
   "profile_card": {
     "unavailable": "Squad unavailable",
-    "detail_link": "Detail →",
+    "detail_link": "View details →",
     "archived": "Archived",
     "member_count_one": "{{count}} member",
     "member_count_other": "{{count}} members",
@@ -125,7 +137,7 @@
     "more_members_other": "+{{count}} more"
   },
   "instructions_tab": {
-    "description": "The leader reads these instructions whenever it works on an issue assigned to this squad.",
+    "description": "The leader and every agent member read these instructions whenever they work on an issue assigned to this squad.",
     "unsaved_changes": "Unsaved changes",
     "save_button": "Save",
     "placeholder": "e.g. Always start by writing a failing test. Prefer small, atomic commits."
@@ -134,7 +146,6 @@
     "mine": "My squads",
     "all": "All squads"
   },
-  "toolbar": {},
   "intro": {
     "title": "Put agents in a squad and they work like a team",
     "description": "Assign an issue to the squad. Its leader agent reads it, hands each step to the member whose role fits, and follows up until the goal is met. You only deal with one assignee.",
@@ -164,5 +175,70 @@
       "role_testing": "Testing",
       "role_product": "Product"
     }
+  },
+  "export_dialog": {
+    "title": "Export {{name}}",
+    "description": "Exports a portable SQUAD.md package with selected members and linked skills.",
+    "members_label": "Members",
+    "selected_count": "{{selected}} / {{total}}",
+    "human_slot_default": "Human reviewer",
+    "human_slot_badge": "Human slot",
+    "human_slot_hint": "Exported as role slot",
+    "inaccessible_badge": "Restricted",
+    "skills_label": "Linked skills",
+    "skill_origin_link": "Source URL",
+    "skill_origin_bundled": "Bundled",
+    "review_notice": "Env vars, MCP configs, runtimes, and member emails are excluded automatically. Prompts, skill files, and source URLs are exported as written - review them or uncheck any member or skill with sensitive info before sharing.",
+    "copy_to_workspace": "Copy to workspace",
+    "copy_menu_hint": "Choose target workspace",
+    "copy_same_workspace": "Duplicate in {{workspace}}",
+    "other_window_fallback": "That workspace is open in another window. Downloaded the .squad package so you can drop it there.",
+    "cancel": "Cancel",
+    "download": "Download .squad",
+    "exporting": "Exporting...",
+    "load_failed": "Failed to load export preview.",
+    "toast_downloaded": "Squad exported",
+    "toast_failed": "Failed to export squad"
+  },
+  "import_dialog": {
+    "title": "Import squad",
+    "description": "Hand a .squad package, folder, or GitHub URL to an agent to rebuild and tailor the squad in this workspace.",
+    "source_label": "Squad source",
+    "tab_local": "Local package",
+    "tab_github": "GitHub URL",
+    "choose_archive": "Choose .squad / .zip",
+    "choose_folder": "Choose folder",
+    "packing_folder": "Packing folder...",
+    "drop_hint": "Drop a .squad / .zip file or squad folder here",
+    "replace_file": "Replace",
+    "from_workspace": "from {{workspace}}",
+    "file_count_one": "{{count}} file",
+    "file_count_other": "{{count}} files",
+    "github_hint": "Paste a public GitHub repository or subfolder URL containing SQUAD.md.",
+    "agent_label": "Assign to agent",
+    "agent_hint": "Reads the package and creates agents, skills, and the squad",
+    "select_agent": "Select an agent",
+    "agent_online": "Online",
+    "no_agents": "No agents with an active runtime in this workspace yet. Connect a runtime and add an agent first.",
+    "no_online_agents": "No agents are online right now. Connect a runtime first to start an agent-driven import.",
+    "connect_runtime_cta": "Open runtimes",
+    "customization_label": "Customization",
+    "customization_hint": "Optional",
+    "customization_placeholder": "e.g. Adapt to our Go + Next.js repo, bind all agents to my local Claude runtime, and skip the DB role",
+    "footer_hint": "Creates an issue assigned to the agent",
+    "cancel": "Cancel",
+    "submit": "Start import",
+    "submitting": "Starting...",
+    "issue_title_prefix": "Import squad",
+    "toast_created": "Import issue created",
+    "toast_failed": "Failed to start squad import",
+    "error_missing_squad_md": "Selected folder does not contain a SQUAD.md file.",
+    "error_empty": "Selected file or folder is empty.",
+    "error_too_large": "Squad package exceeds the 50 MB limit.",
+    "error_too_many_files": "Selected folder contains too many files (max 500).",
+    "error_invalid_extension": "Please choose a .squad or .zip package.",
+    "error_unreadable": "Could not read the selected files.",
+    "error_invalid_github_url": "Enter a valid GitHub repository URL (e.g. https://github.com/owner/repo).",
+    "error_github_url_credentials": "Remove embedded credentials, tokens, query parameters, or fragments from the GitHub URL before importing."
   }
 }
