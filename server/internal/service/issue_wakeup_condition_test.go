@@ -351,11 +351,23 @@ func TestWakeupConditionPRConflictsAcrossSeveralPRs(t *testing.T) {
 	}
 }
 
-// Checks and merged keys carry only the PR number, so same-numbered PRs from
-// two repositories share a key. The second one satisfying still wakes.
+// Same-numbered PRs can share a legacy key even when one replaces the other.
 func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
-	for _, event := range []string{"merged", "checks_finished"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		event   string
+		replace bool
+	}{
+		{"merged", false},
+		{"checks_finished", false},
+		{"merged", true},
+		{"checks_finished", true},
+	} {
+		event := tc.event
+		name := event
+		if tc.replace {
+			name += "/replacement"
+		}
+		t.Run(name, func(t *testing.T) {
 			f, s, issue, agent := conditionFixture(t)
 			s.Tasks.PRSnapshotsEnabled = true
 			insertPR := func(repo string) string {
@@ -389,10 +401,25 @@ func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
 			if n := wakeRuns(t, f, w.ID); n != 1 {
 				t.Fatalf("after the first PR: %d runs, want 1", n)
 			}
-			f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			complete := func() {
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			}
+			complete()
+			if tc.replace {
+				if event == "merged" {
+					f.Exec(t, "DELETE FROM issue_pull_request WHERE issue_id=$1 AND pull_request_id=$2", issue, a)
+				} else {
+					f.Exec(t, "UPDATE github_pull_request SET checks_rollup_state='PENDING' WHERE id=$1", a)
+				}
+			}
 			satisfy(b)
 			if n := wakeRuns(t, f, w.ID); n != 2 {
 				t.Fatalf("after the second PR: %d runs, want 2", n)
+			}
+			complete()
+			wakeTick(t, f, s, w.ID)
+			if n := wakeRuns(t, f, w.ID); n != 2 {
+				t.Fatalf("unchanged recheck: %d runs, want 2", n)
 			}
 		})
 	}
