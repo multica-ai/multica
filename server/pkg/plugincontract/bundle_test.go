@@ -41,6 +41,30 @@ func zipBundle(t *testing.T, files map[string]string) []byte {
 	return buffer.Bytes()
 }
 
+type zipEntry struct {
+	name    string
+	content string
+}
+
+func zipEntries(t *testing.T, entries []zipEntry) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, item := range entries {
+		entry, err := writer.Create(item.name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", item.name, err)
+		}
+		if _, err := entry.Write([]byte(item.content)); err != nil {
+			t.Fatalf("write zip entry %s: %v", item.name, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buffer.Bytes()
+}
+
 func TestParseBundleKeepsOnlyDeclaredFiles(t *testing.T) {
 	archive := zipBundle(t, map[string]string{
 		plugincontract.ManifestFilename: bundleManifest,
@@ -174,7 +198,7 @@ func TestParseBundleRejections(t *testing.T) {
 }
 
 func TestParseBundleRejectsTraversingEntries(t *testing.T) {
-	for _, name := range []string{"../escape.js", "/absolute.js", "ui/../../escape.js"} {
+	for _, name := range []string{"../escape.js", "/absolute.js", "ui/../../escape.js", ".", ".."} {
 		archive := zipBundle(t, map[string]string{
 			plugincontract.ManifestFilename: bundleManifest,
 			name:                            "console.log('hi');",
@@ -182,6 +206,28 @@ func TestParseBundleRejectsTraversingEntries(t *testing.T) {
 		if _, err := plugincontract.ParseBundle(archive); err == nil {
 			t.Fatalf("ParseBundle accepted entry %q", name)
 		}
+	}
+}
+
+func TestParseBundleRejectsDuplicateEntries(t *testing.T) {
+	archive := zipEntries(t, []zipEntry{
+		{plugincontract.ManifestFilename, bundleManifest},
+		{"ui/main.js", "console.log('one');"},
+		{"ui/main.js", "console.log('two');"},
+		{"skills/pr-review/SKILL.md", "Read the diff.\n"},
+	})
+	if _, err := plugincontract.ParseBundle(archive); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("ParseBundle duplicate entries error = %v, want duplicate entry rejection", err)
+	}
+}
+
+func TestParseBundleRejectsRootAndSubdirectoryManifest(t *testing.T) {
+	archive := zipBundle(t, map[string]string{
+		plugincontract.ManifestFilename:          bundleManifest,
+		"sub/" + plugincontract.ManifestFilename: bundleManifest,
+	})
+	if _, err := plugincontract.ParseBundle(archive); err == nil || !strings.Contains(err.Error(), "more than one") {
+		t.Fatalf("ParseBundle root+subdir manifest error = %v, want multiple manifest rejection", err)
 	}
 }
 
