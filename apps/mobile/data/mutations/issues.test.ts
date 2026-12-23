@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/data/api";
 import { appConfigOptions } from "@/data/queries/billing";
 import { issueKeys } from "@/data/queries/issue-keys";
-import { appendTimelineEntry, commentToTimelineEntry } from "@/data/realtime/issue-ws-updaters";
+import { appendCreatedComment, commentToTimelineEntry } from "@/data/realtime/issue-ws-updaters";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import { useAuthStore } from "@/data/auth-store";
 import {
@@ -97,7 +97,7 @@ function seedThread() {
 }
 
 describe("useCreateComment retry after a lost response", () => {
-  const saved = comment("comment-1");
+  const saved = { ...comment("comment-1", "root-1"), content: "ping" };
   let server: TimelineEntry[];
   let refetchFails: boolean;
   let stopWatching: () => void;
@@ -137,7 +137,7 @@ describe("useCreateComment retry after a lost response", () => {
   it.each(["before the failure", "before the retry", "after the retry"])(
     "sends the same key and shows one comment when comment:created arrives %s",
     async (arrives) => {
-      const broadcast = () => appendTimelineEntry(state.qc, wsId, issueId, saved);
+      const broadcast = () => appendCreatedComment(state.qc, wsId, issueId, saved);
       const sending = useCreateComment(issueId).mutateAsync({
         content: "ping",
         parentId: "root-1",

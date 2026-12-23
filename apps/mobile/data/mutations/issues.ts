@@ -175,7 +175,7 @@ export function useCreateComment(issueId: string) {
       // linger next to it when comment:created already arrived or the refetch
       // below fails. A replayed key returns the same comment for every send of
       // it, so drop the row instead when that comment is already shown.
-      const optimisticId = ctx?.optimisticId;
+      const optimisticId = ctx?.optimistic?.id;
       if (optimisticId && comment.id) {
         qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(wsId, issueId), (old) => {
           if (!old) return old;
