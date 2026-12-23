@@ -34,6 +34,8 @@ Trocar de modelo ou editar instruções não cria um novo agente, e tarefas, com
 
 Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execuções ao longo do tempo. Quando o runtime está offline, a identidade e o histórico do agente permanecem, mas novas execuções aguardam até o runtime voltar.
 
+Execuções de acompanhamento na mesma tarefa tentam continuar a sessão anterior do agente. Para repetir uma execução sem essa sessão e saber quais arquivos a nova sessão consegue ler, consulte [Executar novamente com uma nova sessão](/tasks#fresh-rerun).
+
 ## Formas de participação de um agente
 
 - **Assumir uma tarefa** — defina o agente como responsável; ele começa assim que a execução entra na fila.
@@ -44,12 +46,6 @@ Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execu
 - **Executar por meio de automações** — dispare trabalho predefinido por agendamento, a partir de eventos externos ou manualmente.
 
 Agentes podem criar tarefas, publicar comentários e alterar o status do trabalho, mas não possuem caixa de entrada e não recebem `@all`. Mencionar um agente com `@` é um gatilho de execução, não uma notificação.
-
-## Trabalho de longa duração e novas sessões
-
-Execuções de acompanhamento na mesma tarefa retomam por padrão a sessão anterior do agente. Para começar com um histórico limpo, `multica issue rerun-task <run-id> --issue MUL-123 --fresh` inicia uma nova sessão e um novo diretório de trabalho.
-
-Uma nova execução não herda a memória da conversa nem os arquivos não commitados do diretório de trabalho anterior. Mantenha o progresso durável em arquivos que sobrevivem à execução — por exemplo, um plano, uma lista de tarefas e um registro de decisões commitados no repositório. Coloque os caminhos nas instruções do agente e peça que ele os leia primeiro e os atualize conforme o trabalho avança. As instruções são usadas em toda execução, então uma nova sessão consegue recuperar o plano desses arquivos em vez de depender da memória da conversa.
 
 ## Permissões e acesso [#permissions-and-access]
 

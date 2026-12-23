@@ -34,6 +34,8 @@ Changer de modèle ou modifier les instructions ne crée pas de nouvel agent, et
 
 Un runtime peut héberger plusieurs agents, et un agent peut mener à bien de nombreuses exécutions au fil du temps. Lorsque le runtime est hors ligne, l'identité et l'historique de l'agent sont conservés, mais les nouvelles exécutions attendent le retour du runtime.
 
+Les exécutions de suivi sur une même tâche tentent de poursuivre la session précédente de l'agent. Pour relancer une exécution sans cette session et savoir quels fichiers la nouvelle session peut lire, voir [Relancer avec une nouvelle session](/tasks#fresh-rerun).
+
 ## Comment un agent participe
 
 - **Prendre en charge une tâche** — définissez l'agent comme assigné ; il démarre dès que l'exécution est mise en file d'attente.
@@ -44,12 +46,6 @@ Un runtime peut héberger plusieurs agents, et un agent peut mener à bien de no
 - **S'exécuter via des automatisations** — déclenchez un travail prédéfini selon une planification ou à partir d'événements externes, ou lancez-le manuellement.
 
 Les agents peuvent créer des tâches, publier des commentaires et changer le statut du travail, mais ils n'ont pas de boîte de réception et ne reçoivent pas `@all`. Une @mention d'un agent est un déclencheur d'exécution, pas une notification.
-
-## Travail de longue durée et nouvelles sessions
-
-Les exécutions de suivi sur une même tâche reprennent par défaut la session précédente de l'agent. Pour repartir d'un historique propre, `multica issue rerun-task <run-id> --issue MUL-123 --fresh` démarre une nouvelle session et un nouveau répertoire de travail.
-
-Une nouvelle exécution n'hérite ni de la mémoire de la conversation ni des fichiers non validés du répertoire de travail précédent. Conservez la progression durable dans des fichiers qui survivent à l'exécution — par exemple un plan, une liste de tâches et un journal de décisions validés dans le dépôt. Indiquez leurs chemins dans les instructions de l'agent et demandez-lui de les lire en premier et de les mettre à jour au fil du travail. Les instructions s'appliquent à chaque exécution : une nouvelle session peut donc reconstituer le plan à partir de ces fichiers plutôt que de la conversation.
 
 ## Permissions et accès
 
