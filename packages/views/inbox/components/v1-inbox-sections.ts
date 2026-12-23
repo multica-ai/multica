@@ -1,7 +1,7 @@
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { isInboxItemSnoozed } from "@multica/core/inbox/snooze";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
-import type { InboxItem, IssueStatus } from "@multica/core/types";
+import type { AppRequest, InboxItem, IssueStatus } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 
 export interface V1InboxPartition {
@@ -44,12 +44,22 @@ export type V1InboxWorkingEntry =
  * than `Working` so the user never sees a "Waiting for your ..." item hidden
  * inside the `Working` shelf.
  */
-export const V1_ACTION_REQUIRED_INBOX_TYPES: ReadonlySet<InboxItem["type"]> = new Set([
-  "agent_question",
+export const V1_APP_ACTION_INBOX_TYPES: ReadonlySet<InboxItem["type"]> = new Set([
   "app_action_requested",
   "app_action_reminder",
   "app_connect_requested",
 ]);
+
+export const V1_ACTION_REQUIRED_INBOX_TYPES: ReadonlySet<InboxItem["type"]> = new Set([
+  "agent_question",
+  ...V1_APP_ACTION_INBOX_TYPES,
+]);
+
+export function isV1AppActionInboxItem(
+  item: Pick<InboxItem, "type">,
+): boolean {
+  return V1_APP_ACTION_INBOX_TYPES.has(item.type);
+}
 
 export function isV1ActionRequiredInboxItem(
   item: Pick<InboxItem, "type">,
@@ -57,29 +67,69 @@ export function isV1ActionRequiredInboxItem(
   return V1_ACTION_REQUIRED_INBOX_TYPES.has(item.type);
 }
 
+export interface CollectV1ActionRequiredOptions {
+  /**
+   * Caller's live pending Connected Apps requests from `myPendingAppRequestsOptions`.
+   * - When provided (loaded array), app-request prompts are judged strictly by
+   *   whether the issue still has a decidable `pending` request here — so
+   *   approving/rejecting/expiring a request immediately allows the issue to
+   *   return to `Working` even when the user keeps old inbox notifications
+   *   unarchived.
+   * - When omitted (`undefined`), falls back to checking live unarchived
+   *   `V1_APP_ACTION_INBOX_TYPES` notifications (e.g. while loading).
+   */
+  pendingAppRequests?: readonly Pick<
+    AppRequest,
+    "issue_id" | "status" | "can_decide"
+  >[];
+  now?: number;
+}
+
 /**
  * Collects issue IDs that currently hold at least one live (unarchived,
- * non-snoozed) action-required notification (`V1_ACTION_REQUIRED_INBOX_TYPES`).
+ * non-snoozed) action-required prompt for the viewer:
+ * - Any unarchived, non-snoozed `agent_question` notification;
+ * - Any live issue that still has a decidable `pending` Connected Apps request
+ *   (or, while `pendingAppRequests` is omitted/loading, an unarchived
+ *   `V1_APP_ACTION_INBOX_TYPES` notification).
  *
- * Grouping notifications by issue (`deduplicateInboxItems` / `filterInboxItems`)
- * collapses each issue to its newest row, so a newer comment or status change
- * would otherwise mask an earlier unarchived `agent_question` or app approval
- * prompt. Computing this set from the raw inbox rows keeps `Needs me`
- * precedence consistent across the list, sidebar badges, and triage
- * advancement until the prompt itself is archived.
+ * Always a subset of issues that have at least one live (unarchived,
+ * non-snoozed) inbox notification so `Needs me` and `Working` counts stay in
+ * 1:1 sync across list, sidebar, and triage advancement.
  */
 export function collectV1ActionRequiredIssueIds(
   items: readonly Pick<InboxItem, "issue_id" | "type" | "archived" | "snoozed_until">[],
-  now = Date.now(),
+  optionsOrNow?: CollectV1ActionRequiredOptions | number,
 ): Set<string> {
+  const options: CollectV1ActionRequiredOptions =
+    typeof optionsOrNow === "number" ? { now: optionsOrNow } : (optionsOrNow ?? {});
+  const now = options.now ?? Date.now();
+  const { pendingAppRequests } = options;
+  const liveIssueIds = new Set<string>();
   const ids = new Set<string>();
+
   for (const item of items) {
     if (!item.issue_id || item.archived) continue;
     if (isInboxItemSnoozed(item, now)) continue;
-    if (isV1ActionRequiredInboxItem(item)) {
+    liveIssueIds.add(item.issue_id);
+    if (item.type === "agent_question") {
+      ids.add(item.issue_id);
+    } else if (pendingAppRequests === undefined && isV1AppActionInboxItem(item)) {
       ids.add(item.issue_id);
     }
   }
+
+  if (pendingAppRequests) {
+    for (const req of pendingAppRequests) {
+      if (!req.issue_id) continue;
+      if (req.status !== "pending") continue;
+      if (req.can_decide === false) continue;
+      if (liveIssueIds.has(req.issue_id)) {
+        ids.add(req.issue_id);
+      }
+    }
+  }
+
   return ids;
 }
 
@@ -89,9 +139,10 @@ export function isV1WorkingInboxItem(
   actionRequiredIssueIds?: ReadonlySet<string>,
 ): boolean {
   if (!item.issue_id || !activeIssueIds.has(item.issue_id)) return false;
-  if (isV1ActionRequiredInboxItem(item)) return false;
-  if (actionRequiredIssueIds?.has(item.issue_id)) return false;
-  return true;
+  if (actionRequiredIssueIds !== undefined) {
+    return !actionRequiredIssueIds.has(item.issue_id);
+  }
+  return !isV1ActionRequiredInboxItem(item);
 }
 
 /**
@@ -274,7 +325,7 @@ export function buildV1WorkingEntries(input: {
 
   for (const item of workingInboxItems) {
     if (!item.issue_id || seenIssueIds.has(item.issue_id)) continue;
-    if (isV1ActionRequiredInboxItem(item)) {
+    if (excludedIssueIds === undefined && isV1ActionRequiredInboxItem(item)) {
       excluded.add(item.issue_id);
       continue;
     }
@@ -380,7 +431,11 @@ export function countV1InboxWorking(input: {
   const seen = new Set<string>();
   for (const item of inboxItems) {
     if (!item.issue_id) continue;
-    if (isV1ActionRequiredInboxItem(item) || heldInNeedsMe.has(item.issue_id)) {
+    const held =
+      actionRequiredIssueIds !== undefined
+        ? heldInNeedsMe.has(item.issue_id)
+        : isV1ActionRequiredInboxItem(item);
+    if (held) {
       heldInNeedsMe.add(item.issue_id);
       continue;
     }

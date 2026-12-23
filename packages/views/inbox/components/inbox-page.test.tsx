@@ -2,7 +2,9 @@ import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import type { AgentTask, InboxItem } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import type { AgentTask, AppRequest, InboxItem } from "@multica/core/types";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { AppShellProvider } from "../../layout/app-shell-context";
 import { CollapsedNavTrigger } from "../../layout/page-header";
@@ -25,6 +27,7 @@ const listData: {
   lookup?: InboxItem[];
   tasks: AgentTask[];
   subscribed: string[];
+  pendingAppRequests: AppRequest[];
   v1Prefs?: Record<string, unknown>;
   tasksLoading?: boolean;
   subscribedLoading?: boolean;
@@ -33,6 +36,7 @@ const listData: {
   archived: [],
   tasks: [],
   subscribed: [],
+  pendingAppRequests: [],
 };
 
 const NO_SNOOZED: never[] = [];
@@ -60,6 +64,7 @@ vi.mock("@tanstack/react-query", () => ({
           }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
+      : options.queryKey.includes("connected-apps") ? listData.pendingAppRequests
       : options.queryKey.includes("working-agents") ? []
       : options.queryKey.includes("snoozed") ? NO_SNOOZED : listData.active,
     isLoading:
@@ -357,6 +362,7 @@ function reset() {
   listData.lookup = undefined;
   listData.tasks = [];
   listData.subscribed = [];
+  listData.pendingAppRequests = [];
   listData.tasksLoading = false;
   listData.subscribedLoading = false;
   lookupState.isLoading = false;
@@ -1647,6 +1653,7 @@ describe("InboxPage", () => {
     // Task completes and drops from the snapshot before any new inbox notification lands.
     listData.tasks = [];
   listData.subscribed = [];
+  listData.pendingAppRequests = [];
   listData.tasksLoading = false;
   listData.subscribedLoading = false;
     rerender(
@@ -1669,6 +1676,7 @@ describe("InboxPage", () => {
     listData.subscribed = [];
     listData.tasks = [];
   listData.subscribed = [];
+  listData.pendingAppRequests = [];
   listData.tasksLoading = false;
   listData.subscribedLoading = false;
     listData.tasksLoading = true;
@@ -2099,6 +2107,113 @@ describe("InboxPage", () => {
     } finally {
       listData.v1Prefs = undefined;
       listData.tasks = [];
+    }
+  });
+
+  it("checks myPendingAppRequests so multi-request issues return to Working only after the last request is decided while keeping old notifications unarchived", () => {
+    reset();
+    layout.width = DESKTOP;
+    const prevFlags = configStore.getState().featureFlags;
+    configStore.setState({
+      featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
+    });
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingCompact: true,
+    };
+    const appRow1 = item({
+      id: "inbox-app-1",
+      issue_id: "issue-app",
+      type: "app_action_requested",
+      severity: "action_required",
+      title: "App confirmation issue",
+      read: false,
+      archived: false,
+      created_at: "2026-12-23T10:00:00Z",
+      details: { request_id: "req-1" },
+    });
+    const appRow2 = item({
+      id: "inbox-app-2",
+      issue_id: "issue-app",
+      type: "app_connect_requested",
+      severity: "action_required",
+      title: "App confirmation issue",
+      read: false,
+      archived: false,
+      created_at: "2026-12-23T10:02:00Z",
+      details: { request_id: "req-2" },
+    });
+    listData.active = [appRow1, appRow2];
+    listData.tasks = [
+      {
+        id: "task-app",
+        issue_id: "issue-app",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T10:03:00Z",
+        issue_title: "App confirmation issue",
+      } as AgentTask,
+    ];
+
+    try {
+      // 1. Two pending requests on the same active issue -> stays in Needs me (unread=1, Working absent).
+      listData.pendingAppRequests = [
+        { id: "req-1", issue_id: "issue-app", status: "pending", can_decide: true } as AppRequest,
+        { id: "req-2", issue_id: "issue-app", status: "pending", can_decide: true } as AppRequest,
+      ];
+      const first = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(
+        (first.container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement).textContent,
+      ).toContain("inbox-app-2");
+      expect(first.container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
+      expect(
+        (first.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).toContain("1");
+      first.unmount();
+
+      // 2. First request approved, second still pending (both old notifications still unarchived) -> STILL in Needs me.
+      listData.pendingAppRequests = [
+        { id: "req-2", issue_id: "issue-app", status: "pending", can_decide: true } as AppRequest,
+      ];
+      const second = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(
+        (second.container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement).textContent,
+      ).toContain("inbox-app-2");
+      expect(second.container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
+      second.unmount();
+
+      // 3. Last request approved -> pending list empty, BOTH old app notifications remain unarchived -> moves back to Working.
+      listData.pendingAppRequests = [];
+      const third = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(third.container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
+      expect(third.container.querySelector('[data-testid="working-row-issue-app"]')).not.toBeNull();
+      expect(
+        (third.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).not.toContain("1");
+      third.unmount();
+    } finally {
+      configStore.setState({ featureFlags: prevFlags });
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+      listData.pendingAppRequests = [];
     }
   });
 });

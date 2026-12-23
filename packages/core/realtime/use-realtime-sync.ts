@@ -825,6 +825,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: issueViewKeys.all(wsId) },
       { queryKey: issueViewPrefKeys.all(wsId) },
       { queryKey: docKeys.all(wsId) },
+      { queryKey: connectedAppsKeys.requests(wsId) },
     ]);
     // Always coalesced, first load included (#12821): these stay fresh
     // forever and do not refetch on focus, so a first response read before

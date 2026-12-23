@@ -118,13 +118,13 @@ import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "
 import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WorkingEntries,
-  collectV1ActionRequiredIssueIds,
   countV1NeedsMeUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "./use-v1-action-required-issue-ids";
 import {
   V1InboxSplitList,
   useV1WorkspaceOthersDisclosure,
@@ -397,9 +397,10 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
-  const v1ActionRequiredIssueIds = useMemo(
-    () => (v1Enabled ? collectV1ActionRequiredIssueIds(activeRows) : undefined),
-    [v1Enabled, activeRows],
+  const v1ActionRequiredIssueIds = useV1ActionRequiredIssueIds(
+    wsId,
+    activeRows,
+    v1Enabled && tab === "inbox",
   );
   const v1LiveSplit = useMemo(
     () =>

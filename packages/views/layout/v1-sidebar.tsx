@@ -117,10 +117,10 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
-  collectV1ActionRequiredIssueIds,
   countV1InboxWorking,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { useBuiltinViewLabel, useBuiltinViewNavigation } from "../issue-views/builtin-views";
@@ -815,9 +815,10 @@ function V1WorkspaceSidebarContent({
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
   );
-  const actionRequiredInboxIssueIds = useMemo(
-    () => (rawInboxItems ? collectV1ActionRequiredIssueIds(rawInboxItems) : undefined),
-    [rawInboxItems],
+  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
+    memberWsId,
+    rawInboxItems,
+    !!memberWsId,
   );
   const inboxWorkingCount = useMemo(() => {
     if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;

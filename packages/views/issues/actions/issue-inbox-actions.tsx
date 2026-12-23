@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, Archive } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -37,10 +37,10 @@ import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import {
-  collectV1ActionRequiredIssueIds,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
 } from "../../inbox/components/v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "../../inbox/components/use-v1-action-required-issue-ids";
 import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
@@ -65,9 +65,10 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
       isSnoozedView ? null : issueId,
       !isSnoozedView,
     );
-  const actionRequiredIssueIds = useMemo(
-    () => (v1Enabled ? collectV1ActionRequiredIssueIds(notifications) : undefined),
-    [v1Enabled, notifications],
+  const actionRequiredIssueIds = useV1ActionRequiredIssueIds(
+    wsId,
+    notifications,
+    v1Enabled && !isSnoozedView,
   );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;

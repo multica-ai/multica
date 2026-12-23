@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { deduplicateInboxItems } from "@multica/core/inbox/queries";
-import type { AgentTask, InboxItem } from "@multica/core/types";
+import type { AgentTask, AppRequest, InboxItem } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 import {
   buildV1WorkingEntries,
@@ -820,5 +820,162 @@ describe("v1-inbox-sections", () => {
         actionRequiredAfterArchive,
       ),
     ).toBeNull();
+  });
+
+  it("checks pending app requests so multi-request issues return to Working only after the last request is decided even when old notifications stay unarchived", () => {
+    const idleItem = makeItem({
+      id: "i-idle",
+      issue_id: "issue-idle",
+      type: "mentioned",
+      read: true,
+      created_at: "2026-12-22T10:10:00Z",
+    });
+    const appReqNotif1 = makeItem({
+      id: "i-app-1",
+      issue_id: "issue-app",
+      type: "app_action_requested",
+      severity: "action_required",
+      read: false,
+      archived: false,
+      created_at: "2026-12-22T10:00:00Z",
+      details: { request_id: "req-1" },
+    });
+    const appReqNotif2 = makeItem({
+      id: "i-app-2",
+      issue_id: "issue-app",
+      type: "app_connect_requested",
+      severity: "action_required",
+      read: false,
+      archived: false,
+      created_at: "2026-12-22T10:02:00Z",
+      details: { request_id: "req-2" },
+    });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-app",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-app",
+              issue_id: "issue-app",
+              status: "running",
+              started_at: "2026-12-22T10:03:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+    const activeIssueIds = new Set(activityByIssueId.keys());
+    const subscribedIssueIds = new Set(["issue-app"]);
+    const rawItems = [idleItem, appReqNotif1, appReqNotif2];
+    const deduped = deduplicateInboxItems(rawItems);
+
+    const makePending = (overrides: Partial<AppRequest>): Pick<AppRequest, "issue_id" | "status" | "can_decide"> => ({
+      issue_id: "issue-app",
+      status: "pending",
+      can_decide: true,
+      ...overrides,
+    });
+
+    // Step 1: 2 pending requests -> stays in Needs me (unread=1, Working=0, Next lands on issue-app).
+    const twoPending = collectV1ActionRequiredIssueIds(rawItems, {
+      pendingAppRequests: [makePending({}), makePending({})],
+    });
+    expect(twoPending.has("issue-app")).toBe(true);
+    expect(partitionV1InboxItems(deduped, activeIssueIds, twoPending).needsMe.map((i) => i.issue_id)).toEqual([
+      "issue-idle",
+      "issue-app",
+    ]);
+    expect(countV1NeedsMeUnread(deduped, activeIssueIds, twoPending)).toBe(1);
+    expect(
+      countV1InboxWorking({
+        inboxItems: deduped,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        actionRequiredIssueIds: twoPending,
+        scope: "workspace",
+      }),
+    ).toBe(0);
+
+    // Step 2: First request decided, 1 still pending -> STILL in Needs me.
+    const onePending = collectV1ActionRequiredIssueIds(rawItems, {
+      pendingAppRequests: [makePending({})],
+    });
+    expect(onePending.has("issue-app")).toBe(true);
+    expect(partitionV1InboxItems(deduped, activeIssueIds, onePending).working).toEqual([]);
+    expect(nextV1InboxRow(deduped, "issue-idle", activeIssueIds, undefined, onePending)?.issue_id).toBe(
+      "issue-app",
+    );
+
+    // Step 3: Last request decided -> pending list is empty while BOTH old app notifications remain unarchived.
+    // Issue must return to Working across partition, buildV1WorkingEntries, counts, and Next.
+    const zeroPending = collectV1ActionRequiredIssueIds(rawItems, {
+      pendingAppRequests: [],
+    });
+    expect(zeroPending.has("issue-app")).toBe(false);
+    const splitAfterAllDecided = partitionV1InboxItems(deduped, activeIssueIds, zeroPending);
+    expect(splitAfterAllDecided.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle"]);
+    expect(splitAfterAllDecided.working.map((i) => i.issue_id)).toEqual(["issue-app"]);
+    expect(
+      buildV1WorkingEntries({
+        workingInboxItems: splitAfterAllDecided.working,
+        activityByIssueId,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        excludedIssueIds: new Set(["issue-idle"]),
+        includeSubscribedActive: true,
+        scope: "workspace",
+      }).map((e) => e.issueId),
+    ).toEqual(["issue-app"]);
+    expect(countV1NeedsMeUnread(deduped, activeIssueIds, zeroPending)).toBe(0);
+    expect(
+      countV1InboxWorking({
+        inboxItems: deduped,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        actionRequiredIssueIds: zeroPending,
+        scope: "workspace",
+      }),
+    ).toBe(1);
+    expect(nextV1InboxRow(deduped, "issue-idle", activeIssueIds, undefined, zeroPending)).toBeNull();
+
+    // Non-decidable team connect request (can_decide: false) does not hold the issue in Needs me.
+    const nonDecidable = collectV1ActionRequiredIssueIds(rawItems, {
+      pendingAppRequests: [makePending({ can_decide: false })],
+    });
+    expect(nonDecidable.has("issue-app")).toBe(false);
+
+    // Mixed: an unarchived agent_question still holds the issue in Needs me after all app requests are decided,
+    // and once the question is archived it returns to Working even with old app notifications still unarchived.
+    const questionNotif = makeItem({
+      id: "i-q",
+      issue_id: "issue-app",
+      type: "agent_question",
+      severity: "action_required",
+      read: false,
+      archived: false,
+      created_at: "2026-12-22T10:01:00Z",
+    });
+    const mixedOpen = collectV1ActionRequiredIssueIds([...rawItems, questionNotif], {
+      pendingAppRequests: [],
+    });
+    expect(mixedOpen.has("issue-app")).toBe(true);
+    const mixedClosed = collectV1ActionRequiredIssueIds(
+      [...rawItems, { ...questionNotif, archived: true }],
+      { pendingAppRequests: [] },
+    );
+    expect(mixedClosed.has("issue-app")).toBe(false);
+
+    // Archived notifications are excluded from liveIssueIds so pendingAppRequests never desyncs sidebar counts.
+    const archivedAll = collectV1ActionRequiredIssueIds(
+      rawItems.map((i) => ({ ...i, archived: true })),
+      { pendingAppRequests: [makePending({})] },
+    );
+    expect(archivedAll.has("issue-app")).toBe(false);
   });
 });
