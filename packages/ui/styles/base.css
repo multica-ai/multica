@@ -1498,7 +1498,11 @@ html[data-resizing] [data-right-sidebar-panel] {
  * which fall back cleanly to standard circular `border-radius` with zero visual
  * distortion. True circles and full pills (`rounded-full`, `rounded-avatar`,
  * `rounded-label`, and toast close circles) are explicitly excluded so circles
- * stay round. */
+ * stay round.
+ *
+ * `corner-shape` does not inherit, so the rule also covers `::before` and
+ * `::after`: hairlines, highlights and focus rings drawn as overlays must bend
+ * exactly like the surface they trace. Overlays of excluded hosts stay round. */
 :root {
   --surface-corner-shape: round;
 }
@@ -1513,6 +1517,10 @@ html[data-resizing] [data-right-sidebar-panel] {
       .mc-toast-btn-primary,
       .mc-notice-card
     ):not([class*="rounded-full"]):not([class*="rounded-avatar"]):not([class*="rounded-label"]) {
-    corner-shape: var(--surface-corner-shape);
+    &,
+    &::before,
+    &::after {
+      corner-shape: var(--surface-corner-shape);
+    }
   }
 }
