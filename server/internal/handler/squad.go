@@ -1519,8 +1519,12 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		agent, err := h.Queries.GetAgent(r.Context(), m.MemberID)
-		if err != nil || agent.ArchivedAt.Valid {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
 			continue
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+			return
 		}
 		brief, err := buildSquadMemberBriefing(r.Context(), h.Queries, squad, agent)
 		if err != nil {

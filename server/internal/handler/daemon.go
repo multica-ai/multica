@@ -3166,6 +3166,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 	}
 }
 
+// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
+// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
+// the daemon at once, so a read that keeps failing would loop without a pause
+// and never reach the delivery window.
+func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
+	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	failure.awaitStaleReclaim = true
+	return failure
+}
+
 // rejectClaimSkillLoad preserves a claim whose agent skills could not be read.
 // Like other transient source failures, the batch endpoint requeues it within
 // its response budget; the singular endpoint retains stale-dispatch recovery.
@@ -3963,7 +3973,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					WorkspaceID: issue.WorkspaceID,
 				})
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "squad", uuidToString(task.SquadID))
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(task.SquadID))
 				}
 				if err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
 					// Parent-status authority is deliberately NARROWER than
@@ -3979,7 +3989,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
 					briefing, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
 					if err != nil {
-						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "squad roster", uuidToString(squad.ID))
+						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(squad.ID))
 					}
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
@@ -4016,7 +4026,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// leader already gets: roster, rules, its role, and how to hand off.
 			brief, err := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent)
 			if err != nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "squad roster", uuidToString(issue.AssigneeID))
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(issue.AssigneeID))
 			}
 			if brief != "" {
 				if strings.TrimSpace(resp.Agent.Instructions) == "" {

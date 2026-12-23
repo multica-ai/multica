@@ -376,13 +376,28 @@ func TestClaim_LeaderSwappedAfterEnqueue_NoBriefingAndNoLeaderRole(t *testing.T)
 }
 
 // A squad whose rows cannot be read fails the claim instead of starting the
-// agent with an empty roster, or a leader as an ordinary agent (GH #12787).
-// The task goes back to the queue and the next claim carries the full roster.
-func TestClaim_SquadReadFailureRequeuesTask(t *testing.T) {
+// agent with an empty roster, or a leader as an ordinary agent (GH #12787). The
+// task stays dispatched under its first delivery window: an immediate requeue
+// would wake the daemon at once and loop for as long as the read fails.
+func TestClaimTasksByRuntime_SquadReadFailureKeepsDeliveryWindow(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
+	claim := func(t *testing.T, h *Handler, runtimeID string) []AgentTaskResponse {
+		t.Helper()
+		var resp struct {
+			Tasks []AgentTaskResponse `json:"tasks"`
+		}
+		testutil.Call(t, h.ClaimTasksByRuntime, batchClaimRequest(testWorkspaceID, []string{runtimeID}, 1, "")).
+			Want(http.StatusOK).JSON(&resp)
+		return resp.Tasks
+	}
+	// Age the dispatch past the reclaim interval, as a later poll would see it.
+	ageDispatch := func(t *testing.T, taskID string) {
+		t.Helper()
+		dbfx.Exec(t, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes', prepare_lease_expires_at = NULL WHERE id = $1`, taskID)
+	}
 
 	for _, seat := range []struct {
 		name, agentID, runtimeID string
@@ -402,36 +417,51 @@ func TestClaim_SquadReadFailureRequeuesTask(t *testing.T) {
 					cols["squad_id"] = f.squadID
 				}
 				taskID := dbfx.Task(t, seat.agentID, cols)
+				t.Cleanup(func() { dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, taskID) })
 				broken := *testHandler
 				broken.Queries = db.New(failQueryDBTX{
 					DBTX: testPool, failOn: "-- name: " + query + " :", err: errors.New("simulated read failure"),
 				})
-				claim := func(h *Handler) []AgentTaskResponse {
-					var resp struct {
-						Tasks []AgentTaskResponse `json:"tasks"`
+				failClaim := func() db.AgentTaskQueue {
+					t.Helper()
+					if tasks := claim(t, &broken, seat.runtimeID); len(tasks) != 0 {
+						t.Fatalf("claim delivered a run without its squad roster: %+v", tasks[0].Agent)
 					}
-					testutil.Call(t, h.ClaimTasksByRuntime, batchClaimRequest(testWorkspaceID, []string{seat.runtimeID}, 1, "")).
-						Want(http.StatusOK).JSON(&resp)
-					return resp.Tasks
+					task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(taskID))
+					if err != nil {
+						t.Fatalf("load task: %v", err)
+					}
+					if task.Status != "dispatched" || !task.FirstDispatchedAt.Valid {
+						t.Fatalf("after a failed claim: status=%s first_dispatched=%v, want dispatched for stale reclaim", task.Status, task.FirstDispatchedAt)
+					}
+					return task
 				}
 
-				if tasks := claim(&broken); len(tasks) != 0 {
-					t.Fatalf("claim delivered a run without its squad roster: %+v", tasks[0].Agent)
+				first := failClaim()
+				if tasks := claim(t, testHandler, seat.runtimeID); len(tasks) != 0 {
+					t.Fatalf("task was redelivered before the reclaim interval: %+v", tasks)
 				}
-				var status string
-				dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status)
-				if status != "queued" {
-					t.Fatalf("task status = %q, want queued for the next claim", status)
+				ageDispatch(t, taskID)
+				if again := failClaim(); !again.FirstDispatchedAt.Time.Equal(first.FirstDispatchedAt.Time) {
+					t.Fatalf("repeated failure reset the delivery window: %v -> %v", first.FirstDispatchedAt, again.FirstDispatchedAt)
 				}
 
-				tasks := claim(testHandler)
+				ageDispatch(t, taskID)
+				tasks := claim(t, testHandler, seat.runtimeID)
 				if len(tasks) != 1 || tasks[0].ID != taskID || tasks[0].IsLeaderTask != seat.leader || tasks[0].Agent == nil {
 					t.Fatalf("reclaim = %+v, want task %s with leader=%v", tasks, taskID, seat.leader)
 				}
 				if !strings.Contains(tasks[0].Agent.Instructions, "mention://agent/"+f.memberA) {
 					t.Fatalf("reclaimed run is missing its roster:\n%s", tasks[0].Agent.Instructions)
 				}
-				dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, taskID)
+
+				// Past the window even a healthy claim leaves the task for the
+				// undelivered-task sweeper, which the service tests cover.
+				ageDispatch(t, taskID)
+				dbfx.Exec(t, `UPDATE agent_task_queue SET first_dispatched_at = now() - interval '1 hour' WHERE id = $1`, taskID)
+				if tasks := claim(t, testHandler, seat.runtimeID); len(tasks) != 0 {
+					t.Fatalf("claim past the delivery window delivered %+v", tasks)
+				}
 			})
 		}
 	}
