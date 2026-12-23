@@ -18,6 +18,7 @@ import {
   computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
+  computeSetInboxWorkingShowInSidebar,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   isV1AgentInSidebar,
@@ -170,6 +171,9 @@ describe("v1-sidebar-store route helpers", () => {
     expect(standard.inboxWorkingCompact).toBe(false);
     const workspaceScope = computeSetInboxWorkingScope(standard, "workspace");
     expect(workspaceScope.inboxWorkingScope).toBe("workspace");
+    expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingShowInSidebar).toBe(true);
+    const hiddenSidebarCount = computeSetInboxWorkingShowInSidebar(workspaceScope, false);
+    expect(hiddenSidebarCount.inboxWorkingShowInSidebar).toBe(false);
   });
 });
 
@@ -619,6 +623,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       inboxWorkingOthersCollapsed: true,
       inboxWorkingCompact: false,
       inboxWorkingScope: "workspace" as const,
+      inboxWorkingShowInSidebar: false,
       showDocs: false,
       showAutomation: false,
       hiddenSections: ["pinned" as const, "issues" as const],
@@ -636,6 +641,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       inboxWorkingOthersCollapsed: "nope",
       inboxWorkingCompact: "no",
       inboxWorkingScope: "everything",
+      inboxWorkingShowInSidebar: "never",
       showDocs: "yes",
       hiddenSections: ["agents", "unknown", 42],
       sectionOrder: ["issues", "issues", "bogus"],
@@ -648,6 +654,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.inboxWorkingOthersCollapsed).toBe(false);
     expect(resilient.inboxWorkingCompact).toBe(true);
     expect(resilient.inboxWorkingScope).toBe("mine");
+    expect(resilient.inboxWorkingShowInSidebar).toBe(true);
     expect(resilient.showDocs).toBe(true);
     expect(resilient.showAutomation).toBe(true);
     expect(resilient.hiddenSections).toEqual(["agents"]);

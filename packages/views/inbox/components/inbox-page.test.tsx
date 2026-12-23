@@ -1782,8 +1782,10 @@ describe("InboxPage", () => {
     fireEvent.click(moreTrigger);
     const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
     const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    const sidebarCountItem = document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
     expect(compactItem?.getAttribute("aria-checked")).toBe("true");
     expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
+    expect(sidebarCountItem?.getAttribute("aria-checked")).toBe("true");
 
     listData.tasks = [];
   });

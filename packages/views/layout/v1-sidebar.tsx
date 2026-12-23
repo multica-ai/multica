@@ -1727,7 +1727,7 @@ function V1WorkspaceSidebarContent({
                 />
               </span>
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
-              {!guest && inboxWorkingCount > 0 ? (
+              {!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0 ? (
                 <TooltipHint
                   label={inboxWorkingTooltip}
                   side="right"
@@ -2006,11 +2006,19 @@ function V1CollapsedRailContent({
         `${tInbox(($) => $.list.needs_me_title)} ${inboxUnread > 99 ? "99+" : inboxUnread}`,
       );
     }
-    if (!guest && inboxWorkingCount > 0) {
+    if (!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0) {
       parts.push(inboxWorkingTooltip);
     }
     return parts.join(" · ");
-  }, [t, tInbox, inboxUnread, guest, inboxWorkingCount, inboxWorkingTooltip]);
+  }, [
+    t,
+    tInbox,
+    inboxUnread,
+    guest,
+    prefs.inboxWorkingShowInSidebar,
+    inboxWorkingCount,
+    inboxWorkingTooltip,
+  ]);
   const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
   const { data: squads = EMPTY_SQUADS } = useQuery({
     ...squadListOptions(wsId),

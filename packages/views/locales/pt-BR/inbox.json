@@ -73,6 +73,8 @@
     "working_compact_hint": "Linhas únicas para mostrar mais tarefas",
     "working_workspace_label": "Mostrar todo o espaço",
     "working_workspace_hint": "Incluir tarefas ativas da equipe não seguidas",
+    "working_sidebar_label": "Mostrar contador na barra lateral",
+    "working_sidebar_hint": "Exibir tarefas em andamento ao lado da caixa de entrada",
     "working_scope_all_badge": "Todos",
     "working_workspace_others": "Outros do espaço",
     "working_collapse_aria": "Recolher seção",

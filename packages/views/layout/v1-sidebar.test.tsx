@@ -1263,6 +1263,36 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     guestRail.unmount();
   });
 
+  it("hides expanded Inbox working badge and collapsed rail working summary when inboxWorkingShowInSidebar is false", async () => {
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 3;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingShowInSidebar: false };
+
+    const expanded = renderV1Sidebar(true);
+    await screen.findByText("JSquad");
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull(),
+    );
+    const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
+    expect(unreadBadge?.textContent).toBe("2");
+    expanded.unmount();
+
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox = rail.querySelector('a[href="/acme/inbox"]');
+    await waitFor(() =>
+      expect(railInbox?.getAttribute("aria-label")).toBe("Inbox · Needs me 2"),
+    );
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    collapsed.unmount();
+  });
+
   it("excludes cancelled and completed projects from the sidebar by default while allowing explicit star override", async () => {
     navState.projects = [
       {

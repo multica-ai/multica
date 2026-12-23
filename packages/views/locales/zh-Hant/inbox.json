@@ -71,6 +71,8 @@
     "working_compact_hint": "單行顯示，一屏查看更多任務",
     "working_workspace_label": "顯示整個工作區",
     "working_workspace_hint": "包含未訂閱的團隊執行中任務",
+    "working_sidebar_label": "在側欄顯示執行中數量",
+    "working_sidebar_hint": "在左側欄收件匣旁顯示執行中數量",
     "working_scope_all_badge": "全部",
     "working_workspace_others": "工作區其他",
     "working_collapse_aria": "收合分區",

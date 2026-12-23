@@ -71,6 +71,8 @@
     "working_compact_hint": "한 줄 표시로 더 많은 작업 확인",
     "working_workspace_label": "전체 워크스페이스 표시",
     "working_workspace_hint": "구독하지 않은 팀의 실행 중 이슈 포함",
+    "working_sidebar_label": "사이드바에 개수 표시",
+    "working_sidebar_hint": "사이드바 받은 편지함 옆에 실행 중 개수 표시",
     "working_scope_all_badge": "전체",
     "working_workspace_others": "워크스페이스 기타",
     "working_collapse_aria": "섹션 접기",

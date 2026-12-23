@@ -89,15 +89,19 @@ function useOptionalIssueTabNavigate() {
 function V1WorkingSettingsPopover({
   compact,
   scope,
+  showInSidebar,
   canToggleWorkspaceScope,
   onCompactChange,
   onScopeChange,
+  onShowInSidebarChange,
 }: {
   compact: boolean;
   scope: V1InboxWorkingScope;
+  showInSidebar: boolean;
   canToggleWorkspaceScope: boolean;
   onCompactChange: (compact: boolean) => void;
   onScopeChange: (scope: V1InboxWorkingScope) => void;
+  onShowInSidebarChange: (show: boolean) => void;
 }) {
   const { t } = useT("inbox");
   const label = t(($) => $.list.working_display_settings);
@@ -160,6 +164,23 @@ function V1WorkingSettingsPopover({
                   onCheckedChange={(checked) =>
                     onScopeChange(checked ? "workspace" : "mine")
                   }
+                />
+              </div>
+              <div className="my-1 border-t border-border" />
+              <div className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50">
+                <div className="min-w-0">
+                  <div className="text-label font-medium text-foreground">
+                    {t(($) => $.list.working_sidebar_label)}
+                  </div>
+                  <div className="text-micro text-muted-foreground">
+                    {t(($) => $.list.working_sidebar_hint)}
+                  </div>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={showInSidebar}
+                  aria-label={t(($) => $.list.working_sidebar_label)}
+                  onCheckedChange={onShowInSidebarChange}
                 />
               </div>
             </>
@@ -731,12 +752,14 @@ export function V1InboxSplitList({
     inboxWorkingOthersCollapsed: persistedOthersCollapsed,
     inboxWorkingCompact: workingCompact,
     inboxWorkingScope: persistedScope,
+    inboxWorkingShowInSidebar: showInSidebar,
   } = useV1SidebarPrefs(wsId);
   const {
     setInboxWorkingCollapsed,
     setInboxWorkingOthersCollapsed,
     setInboxWorkingCompact,
     setInboxWorkingScope,
+    setInboxWorkingShowInSidebar,
   } = useV1SidebarActions(wsId);
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
@@ -1118,9 +1141,11 @@ export function V1InboxSplitList({
                   <V1WorkingSettingsPopover
                     compact={workingCompact}
                     scope={effectiveScope}
+                    showInSidebar={showInSidebar}
                     canToggleWorkspaceScope={!isGuest}
                     onCompactChange={setInboxWorkingCompact}
                     onScopeChange={setInboxWorkingScope}
+                    onShowInSidebarChange={setInboxWorkingShowInSidebar}
                   />
                   <CollapsibleTrigger
                     data-slot="v1-inbox-working-chevron"
