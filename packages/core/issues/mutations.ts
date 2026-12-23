@@ -298,7 +298,7 @@ export type UpdateIssueMutationInput = {
 // Shared by the single and batch update hooks, so the inbox re-read can wait
 // for the last of them (see `owedInboxRereads`).
 const ISSUE_WRITE = "issue-write";
-const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
+export const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
 
 // Workspaces whose inbox lists owe a re-read, per client.
 const inboxRereadsOwed = new WeakMap<QueryClient, Set<string>>();
@@ -419,6 +419,7 @@ export function useUpdateIssue() {
         duplicate_of_issue_id: _duplicateOfIssueId,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         title_base: _titleBase,
@@ -534,6 +535,7 @@ export function useUpdateIssue() {
         enter_workflow_step: _enterWorkflowStep,
         duplicate_of_issue_id: _duplicateOfIssueId,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         move_intent: _moveIntent,
@@ -800,6 +802,7 @@ export function useBatchUpdateIssues() {
         enter_workflow_step: _enterWorkflowStep,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         ...patch
