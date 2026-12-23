@@ -20,12 +20,12 @@ import (
 )
 
 type stubRollingSummaryLLM struct {
-	enabled  bool
-	calls    int
-	prompts  []string
-	reply    string
-	err      error
-	onCall   func(call int)
+	enabled bool
+	calls   int
+	prompts []string
+	reply   string
+	err     error
+	onCall  func(call int)
 }
 
 func (s *stubRollingSummaryLLM) Enabled() bool { return s.enabled }
@@ -94,11 +94,11 @@ func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rol
 			FeatureFlags:   projectWorkbenchFlags(ws),
 			RollingSummary: llmStub,
 		},
-		fx:      fx,
-		ws:      util.MustParseUUID(ws),
-		owner:   util.MustParseUUID(owner),
-		runtime: util.MustParseUUID(rt),
-		agent:   util.MustParseUUID(agent),
+		fx:       fx,
+		ws:       util.MustParseUUID(ws),
+		owner:    util.MustParseUUID(owner),
+		runtime:  util.MustParseUUID(rt),
+		agent:    util.MustParseUUID(agent),
 		project:  util.MustParseUUID(p),
 		session:  util.MustParseUUID(sid),
 		llm:      llmStub,
