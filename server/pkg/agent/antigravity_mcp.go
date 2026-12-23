@@ -26,8 +26,11 @@ import (
 //
 // The directory's path is part of what the provider's prompt cache matches on:
 // resuming a conversation with a path it has not seen reads nothing from the
-// cache (MUL-11997). So the contents are per run, but the name is derived from
-// the working directory and repeats when the conversation is resumed.
+// cache (MUL-11997). So the contents are per run, but the name repeats when the
+// conversation is resumed. It must never repeat across conversations: agy
+// remembers the --add-dir paths a conversation was given and loads them again
+// on resume, ahead of the current one. A path another conversation can occupy
+// would hand over that conversation's servers and credentials.
 //
 // agy loads the other two files on every run and they win a same-name clash:
 // their entry starts, with its own command and credentials, and the managed
@@ -103,7 +106,7 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 	if err := antigravityMcpNameClash(servers, antigravityGlobalMcpConfigPath(), opts.Cwd); err != nil {
 		return "", "", err
 	}
-	dir, err = writeAntigravityMcpDir(servers, opts.Cwd)
+	dir, err = writeAntigravityMcpDir(servers, opts.ConversationKey)
 	return dir, notice, err
 }
 
@@ -388,12 +391,12 @@ func readAntigravityMcpNames(path string) map[string]bool {
 // is written, since agy does not expand ${VAR}), so the
 // directory is private to the daemon user and removeAntigravityMcpDir deletes
 // it when the run ends.
-func writeAntigravityMcpDir(servers map[string]any, cwd string) (string, error) {
+func writeAntigravityMcpDir(servers map[string]any, conversationKey string) (string, error) {
 	encoded, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	dir, err := makeAntigravityMcpDir(cwd)
+	dir, err := makeAntigravityMcpDir(conversationKey)
 	if err != nil {
 		return "", err
 	}
@@ -410,14 +413,14 @@ func writeAntigravityMcpDir(servers map[string]any, cwd string) (string, error) 
 }
 
 // makeAntigravityMcpDir creates the run's directory under a name derived from
-// cwd. Conversations usually keep their working directory, and one that moves
-// to another changes agy's first --add-dir anyway. Mkdir only succeeds for a
-// path that does not exist, so a run never shares or replaces a directory
-// another live run in the same cwd is using; it takes a random name instead.
-func makeAntigravityMcpDir(cwd string) (string, error) {
-	if cwd != "" {
-		sum := sha256.Sum256([]byte(filepath.Clean(cwd)))
-		dir := filepath.Join(os.TempDir(), antigravityMcpDirPrefix+hex.EncodeToString(sum[:8]))
+// conversationKey, or a random one when the run belongs to no conversation.
+// Mkdir only succeeds for a path that does not exist, so a run never writes
+// into or removes a directory it did not create; if the name is taken it uses
+// a random one.
+func makeAntigravityMcpDir(conversationKey string) (string, error) {
+	if conversationKey != "" {
+		sum := sha256.Sum256([]byte(conversationKey))
+		dir := filepath.Join(os.TempDir(), antigravityMcpDirPrefix+hex.EncodeToString(sum[:16]))
 		if os.Mkdir(dir, 0o700) == nil {
 			return dir, nil
 		}
