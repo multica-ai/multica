@@ -1,7 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { projectProgressOptions } from "@multica/core/projects/queries";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Agent, AgentRuntime, Project } from "@multica/core/types";
@@ -18,8 +17,10 @@ import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
+  readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   readSavedWorkbenchTab,
+  saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
 } from "./workbench-storage";
@@ -245,7 +246,7 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledWith("agent-1");
   });
 
-  it("Block 3: Overview embeds inline core properties, collapsible More properties, Progress & Breakdown, and omits Recent activity", () => {
+  it("Block 3: Overview embeds inline core properties, collapsible More properties, and omits Progress, Breakdown, and Recent activity", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const project = {
       id: "proj-1",
@@ -263,25 +264,7 @@ describe("Project Workbench 4-block redesign", () => {
       done_count: 1,
       archived_at: null,
     } as unknown as Project;
-    qc.setQueryData(projectProgressOptions("ws-1", "proj-1").queryKey, {
-      progress: {
-        unit: "issues",
-        scope: 4,
-        completed: 1,
-        started: 2,
-        unstarted: 1,
-        cancelled: 0,
-        percent: 25,
-      },
-      history: [],
-      forecast: null,
-      by_assignee: [
-        { assignee_type: "member", assignee_id: "user-1", completed: 1, started: 2, scope: 4 },
-      ],
-      by_label: [],
-    });
 
-    const onBreakdownFilter = vi.fn();
     render(
       wrap(
         <ProjectWorkbenchOverview
@@ -290,7 +273,6 @@ describe("Project Workbench 4-block redesign", () => {
           onUpdate={vi.fn()}
           onStatusChange={vi.fn()}
           onOpenWorkflow={vi.fn()}
-          onBreakdownFilter={onBreakdownFilter}
         />,
         qc,
       ),
@@ -299,6 +281,8 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByTestId("project-overview-core-properties")).toBeTruthy();
     expect(screen.queryByTestId("project-overview-more-properties-panel")).toBeNull();
     expect(screen.queryByText(/Recent activity/i)).toBeNull();
+    expect(screen.queryByTestId("project-overview-progress-section")).toBeNull();
+    expect(screen.queryByTestId("project-overview-breakdown-toggle")).toBeNull();
 
     fireEvent.click(screen.getByTestId("project-overview-more-properties-toggle"));
     expect(screen.getByTestId("project-overview-more-properties-panel")).toBeTruthy();
@@ -306,16 +290,6 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByText("Start date")).toBeTruthy();
     expect(screen.getByText("Access")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId("project-overview-breakdown-toggle"));
-    const breakdownPanel = screen.getByTestId("project-overview-breakdown-panel");
-    expect(breakdownPanel).toBeTruthy();
-    fireEvent.click(within(breakdownPanel).getByRole("button", { name: /Alice/ }));
-    expect(onBreakdownFilter).toHaveBeenCalledWith({
-      kind: "assignee",
-      type: "member",
-      id: "user-1",
-    });
   });
 
   it("Block 4: workbench storage defaults new projects to Issues while preserving prior tab and expanded choices per project", () => {
@@ -336,5 +310,41 @@ describe("Project Workbench 4-block redesign", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
     expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
+  });
+
+  it("persists workbench list display settings (including no grouping) per project and sanitizes manual sort", () => {
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({});
+
+    saveWorkbenchDisplay("proj-a", {
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+    expect(readSavedWorkbenchDisplay("proj-b")).toEqual({});
+
+    // Persisted manual sort under ungrouped list normalizes to updated_at desc.
+    window.localStorage.setItem(
+      "multica_project_workbench_display:proj-manual",
+      JSON.stringify({ listGrouping: "none", sortBy: "position", sortDirection: "asc" }),
+    );
+    expect(readSavedWorkbenchDisplay("proj-manual")).toEqual({
+      listGrouping: "none",
+      sortBy: "updated_at",
+      sortDirection: "desc",
+    });
+
+    // Corrupted JSON falls back cleanly.
+    window.localStorage.setItem("multica_project_workbench_display:proj-bad", "{broken");
+    expect(readSavedWorkbenchDisplay("proj-bad")).toEqual({});
   });
 });

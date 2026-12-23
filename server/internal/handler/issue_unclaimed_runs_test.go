@@ -21,7 +21,7 @@ func newUnclaimedRunsFixture(t *testing.T, name string, issue testutil.Cols) unc
 	t.Helper()
 	runtimeID := dbfx.Runtime(t, name+" runtime")
 	issueID := dbfx.Issue(t, name+" issue", issue)
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	return unclaimedRunsFixture{runtimeID: runtimeID, issueID: issueID}
 }
 
@@ -153,7 +153,7 @@ func handoffFixture(t *testing.T, name, implementer, reviewer string) (unclaimed
 	issueID := dbfx.Issue(t, name+" issue", testutil.Cols{
 		"project_id": projectID, "status": "in_progress", "assignee_type": "agent", "assignee_id": implementer,
 	})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	return unclaimedRunsFixture{runtimeID: runtimeID, issueID: issueID}, implementer
 }
 
@@ -244,7 +244,7 @@ func TestHandoffFromASquadToItsLeaderGetsItsOwnRun(t *testing.T) {
 	f, _ := handoffFixture(t, "handoff squad leader", "", leader)
 	f.runtimeID = runtimeID
 	squadID := dbfx.Squad(t, "handoff squad leader squad", leader)
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM squad WHERE id = $1", squadID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteSquadByID, squadID) })
 	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
 	stage := f.task(t, leader, testutil.Cols{"squad_id": squadID, "is_leader_task": true, "workflow_step": "in_progress"})
 

@@ -222,6 +222,7 @@
       "show_fewer_agents": "Afficher moins",
       "running_tasks_one": "{{count}} exécution en cours",
       "running_tasks_other": "{{count}} exécutions en cours",
+      "running_and_waiting_tasks": "{{running}} en cours · {{waiting}} en attente",
       "all_agents": "Tous les agents",
       "my_agents": "Mes agents",
       "squads_and_members": "Squads et membres",
@@ -252,7 +253,9 @@
     "get_more_themes": "Obtenir plus de thèmes...",
     "appearance_settings": "Paramètres d’apparence",
     "language": "Langue",
-    "shortcuts": "Raccourcis clavier"
+    "shortcuts": "Raccourcis clavier",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition"
   },
   "collection": {
     "filter": "Filtrer",
@@ -330,6 +333,31 @@
     "collapse_sidebar": "Réduire la barre latérale",
     "directory_all": "Tous",
     "open_squad": "Ouvrir l’équipe",
-    "quota_attention": "Quota d’exécution faible"
+    "quota_attention": "Quota d’exécution faible",
+    "add_to_sidebar": "Ajouter à la barre latérale",
+    "remove_from_sidebar": "Retirer de la barre latérale",
+    "open_project": "Ouvrir le projet",
+    "create_first_agent": "Créer le premier agent",
+    "create_first_project": "Créer le premier projet",
+    "no_sidebar_agents": "Aucun agent dans la barre latérale",
+    "browse_agents": "Voir tous les agents ({{count}})",
+    "no_sidebar_projects": "Aucun projet dans la barre latérale",
+    "browse_projects": "Voir tous les projets ({{count}})",
+    "customize_sidebar": "Personnaliser la barre latérale...",
+    "customize_sidebar_title": "Personnaliser la barre latérale",
+    "reset_sidebar_layout": "Réinitialiser",
+    "top_entries_label": "Navigation supérieure",
+    "always_shown": "Toujours affiché",
+    "sidebar_sections_label": "Sections",
+    "drag_to_reorder": "Glisser pour réordonner",
+    "section_sub_pinned": "Affiché si épinglé",
+    "section_sub_agents": "Agents et équipes",
+    "section_sub_projects": "Liste manuelle",
+    "section_sub_issues": "Vues rapides",
+    "customize_sync_hint": "Synchronisé partout · Les éléments masqués restent dans ⌘K",
+    "hide_section": "Masquer la section {{section}}",
+    "hide_entry": "Masquer {{name}} de la barre latérale",
+    "toggle_item_visibility": "Afficher ou masquer {{name}}",
+    "drag_section_handle": "Réordonner {{section}}"
   }
 }

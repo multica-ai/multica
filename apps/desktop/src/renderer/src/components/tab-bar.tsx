@@ -9,7 +9,7 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { toast } from "sonner";
-import { X, Plus, ListX, ListEnd, AppWindow, Link2 } from "@multica/ui/icons";
+import { X, Plus, ListX, ListEnd, AppWindow, ExternalLink, Link2 } from "@multica/ui/icons";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useNavigation } from "@multica/views/navigation";
@@ -48,7 +48,7 @@ import {
   useTabPresentation,
   ResourceLeadingVisual,
 } from "@multica/views/layout";
-import { parseIssueWindowPath } from "../../../shared/issue-window";
+import { parseEntityWindowPath } from "../../../shared/entity-window";
 
 const TAB_SCROLL_FADE_SIZE = 24;
 const TAB_ENTRY_EASE = [0.22, 1, 0.36, 1] as const;
@@ -167,6 +167,7 @@ function SortableTabItem({
 }) {
   const { t } = useT("settings");
   const setActiveTab = useTabStore((s) => s.setActiveTab);
+  const addTab = useTabStore((s) => s.addTab);
   const closeTab = useTabStore((s) => s.closeTab);
   const closeOtherTabs = useTabStore((s) => s.closeOtherTabs);
   const closeTabsToRight = useTabStore((s) => s.closeTabsToRight);
@@ -178,7 +179,7 @@ function SortableTabItem({
     s.tabAttention?.tabId === tab.id ? s.tabAttention.sequence : 0,
   );
   const clearTabAttention = useTabStore((s) => s.clearTabAttention);
-  const issueWindowPath = parseIssueWindowPath(tab.url);
+  const entityWindowPath = parseEntityWindowPath(tab.url);
 
   // The tab's leading visual and title are derived live from its URL and the
   // query cache — a resource's own icon/status/avatar and its real title,
@@ -197,6 +198,7 @@ function SortableTabItem({
     : t(($) => $.desktop.tab_bar.pin);
   const closeLabel = t(($) => $.desktop.tab_bar.close);
   const closeOthersLabel = t(($) => $.desktop.tab_bar.close_others);
+  const openTabLabel = t(($) => $.desktop.tab_bar.open_tab);
   const openWindowLabel = t(($) => $.desktop.tab_bar.open_window);
   const tabName = tab.pinned
     ? t(($) => $.desktop.tab_bar.pinned_name, { title })
@@ -259,12 +261,27 @@ function SortableTabItem({
     });
   };
 
+  const handleOpenInNewTab = () => {
+    if (entityWindowPath?.kind !== "doc") return;
+    const tabId = addTab(tab.url, title);
+    if (tabId) setActiveTab(tabId);
+  };
+
   const handleOpenAsWindow = () => {
-    if (!issueWindowPath) return;
-    void window.desktopAPI.openIssueWindow({
-      path: issueWindowPath.path,
-      title,
-    });
+    if (!entityWindowPath) return;
+    if (typeof window.desktopAPI.openEntityWindow === "function") {
+      void window.desktopAPI.openEntityWindow({
+        path: entityWindowPath.path,
+        title,
+      });
+      return;
+    }
+    if (entityWindowPath.kind === "issue") {
+      void window.desktopAPI.openIssueWindow({
+        path: entityWindowPath.path,
+        title,
+      });
+    }
   };
 
   // Pinned tabs keep their full title (RFC §3 D1v-ii FINAL). The only visual
@@ -462,8 +479,14 @@ function SortableTabItem({
             <ContextMenuTrigger render={tabButton} />
           </TooltipHint>
           <ContextMenuContent>
-            {issueWindowPath && (
+            {entityWindowPath && (
               <>
+                {entityWindowPath.kind === "doc" && (
+                  <ContextMenuItem onClick={handleOpenInNewTab}>
+                    <ExternalLink />
+                    {openTabLabel}
+                  </ContextMenuItem>
+                )}
                 <ContextMenuItem onClick={handleOpenAsWindow}>
                   <AppWindow />
                   {openWindowLabel}

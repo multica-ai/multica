@@ -160,12 +160,20 @@ Um `@Nome` isolado no texto do comentário é texto simples. A CLI avisa em stde
 
 Em uma tarefa delegada por outro agente, `issue comment add` pode retornar `no_agent_route: true`. A CLI também informa na saída de erro que nenhuma menção ou regra de squad acionou um agente. Confira o link da menção e os despertares existentes apenas se alguém precisar assumir a tarefa. O aviso não aparece em respostas diretas a pedidos de pessoas nem em execuções iniciadas por um despertar que o agente criou para si. Versões anteriores do servidor omitem esse campo.
 
-Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo, das opções `--steer` e `--steer-active` e dos caminhos e conteúdos dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
-
-Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
+Somente um agente em execução pode adicionar [botões de ação](/comments#reply-actions) a um comentário. Repita `--action` até três vezes com ações distintas. Neste exemplo, o membro pode concluir a tarefa e resolver a discussão separadamente.
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**Formatos aceitos** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
+
+Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo, das opções `--steer` e `--steer-active`, dos valores de `--action` após a resolução e dos caminhos e conteúdos dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
+
+Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão, `--attachment` anexa imagens e arquivos a esse texto e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -232,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
-Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos. Uma listagem não inclui descrições: o campo `description` de cada linha é `null`, e `--fields` não o aceita ali. Leia a descrição de uma tarefa com `multica issue get`.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
 
@@ -523,9 +531,11 @@ Arquivos de configuração da CLI contêm tokens que podem acessar o Multica com
 
 As tabelas abaixo cobrem todos os comandos de nível superior atuais, agrupados da mesma forma que a própria CLI os agrupa. Todos os comandos aceitam as flags globais `--server-url`, `--workspace-id`, `--profile` e `--debug`. `--output` é registrado por comando e o formato padrão varia: comandos `list` usam tabela por padrão, enquanto comandos `get` e `create` geralmente usam JSON. A lista completa de flags é definida por `multica <command> --help`.
 
+Em caso de erro HTTP 401, 403 ou 5xx da API, compartilhe apenas o trecho de diagnóstico no fim da mensagem, como `(HTTP 401, request_id=…)`, se houver. Um proxy pode alterar o ID gerado pela CLI, por isso os logs do servidor podem mostrar outro ID. Evite publicar a saída de `--debug`, pois ela pode conter caminhos de URL e corpos de resposta.
+
 ### Anexos de tarefas
 
-Em `issue create`, `issue update` e `issue comment add`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.
+Em `issue create`, `issue update`, `issue comment add` e `issue question ask`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.
 
 Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a --attachment b` para anexar dois arquivos. O primeiro formato agora seleciona um único arquivo chamado `a,b`. Remova aspas CSV extras da solução alternativa antiga `--attachment '"report,final.csv"'`; use `--attachment 'report,final.csv'`, a menos que o próprio nome do arquivo contenha essas aspas duplas.
 
@@ -550,8 +560,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `pull-requests <id>` | Listar PRs vinculados | |
 | | `pull-requests link <id> <pr-url>` | Vincular um PR sincronizado cujo título e branch não contêm a chave da tarefa | Também restaura um PR removido com `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remover um PR vinculado e mantê-lo removido | `<pr>` é a URL, o número ou o ID do PR |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gerenciar comentários | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (obrigatório), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: fixar ou desafixar comentários em uma tarefa |
-| | `question ask <issue-id>` | Publicar um cartão de pergunta cuja resposta inicia a próxima execução do agente; veja [Responder à pergunta de um agente](/comments#answer-an-agents-question) | `--file` (obrigatório; perguntas em JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gerenciar comentários | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (obrigatório), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: fixar ou desafixar comentários em uma tarefa |
+| | `question ask <issue-id>` | Publicar um cartão de pergunta cuja resposta inicia a próxima execução do agente; veja [Responder à pergunta de um agente](/comments#answer-an-agents-question) | `--file` (obrigatório; perguntas em JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | Listar registros de atividade e comentários em ordem cronológica | `--action` (repetível), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gerenciar despertares de tarefas; veja [Despertar de tarefas](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, condições `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Gerenciar inscritos | `--user`, `--user-id` (padrão: usuário atual) |

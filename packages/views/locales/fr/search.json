@@ -48,7 +48,9 @@
     "copy_issue_link": "Copier le lien de la tâche",
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
     "fold_all_comments": "Replier tous les commentaires",
-    "unfold_all_comments": "Déplier tous les commentaires"
+    "unfold_all_comments": "Déplier tous les commentaires",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition"
   },
   "issue": {
     "change_status": "Changer le statut...",

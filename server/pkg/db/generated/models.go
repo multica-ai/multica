@@ -362,6 +362,7 @@ type Autopilot struct {
 	ProjectID           pgtype.UUID        `json:"project_id"`
 	PauseReason         pgtype.Text        `json:"pause_reason"`
 	TargetChatSessionID pgtype.UUID        `json:"target_chat_session_id"`
+	QuietHours          []byte             `json:"quiet_hours"`
 }
 
 type AutopilotCollaborator struct {
@@ -690,27 +691,32 @@ type ChatPinnedAgent struct {
 }
 
 type ChatSession struct {
-	ID                  pgtype.UUID        `json:"id"`
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	AgentID             pgtype.UUID        `json:"agent_id"`
-	CreatorID           pgtype.UUID        `json:"creator_id"`
-	Title               string             `json:"title"`
-	SessionID           pgtype.Text        `json:"session_id"`
-	WorkDir             pgtype.Text        `json:"work_dir"`
-	Status              string             `json:"status"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	UnreadSince         pgtype.Timestamptz `json:"unread_since"`
-	RuntimeID           pgtype.UUID        `json:"runtime_id"`
-	LastReadAt          pgtype.Timestamptz `json:"last_read_at"`
-	IsAgentIntro        bool               `json:"is_agent_intro"`
-	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
-	ProjectID           pgtype.UUID        `json:"project_id"`
-	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
-	IsProjectMain       bool               `json:"is_project_main"`
-	IsAgentMain         pgtype.Bool        `json:"is_agent_main"`
-	SquadID             pgtype.UUID        `json:"squad_id"`
-	IsSquadMain         bool               `json:"is_squad_main"`
+	ID                      pgtype.UUID        `json:"id"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	AgentID                 pgtype.UUID        `json:"agent_id"`
+	CreatorID               pgtype.UUID        `json:"creator_id"`
+	Title                   string             `json:"title"`
+	SessionID               pgtype.Text        `json:"session_id"`
+	WorkDir                 pgtype.Text        `json:"work_dir"`
+	Status                  string             `json:"status"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	UnreadSince             pgtype.Timestamptz `json:"unread_since"`
+	RuntimeID               pgtype.UUID        `json:"runtime_id"`
+	LastReadAt              pgtype.Timestamptz `json:"last_read_at"`
+	IsAgentIntro            bool               `json:"is_agent_intro"`
+	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
+	ProjectID               pgtype.UUID        `json:"project_id"`
+	ExplicitlyCreatedAt     pgtype.Timestamptz `json:"explicitly_created_at"`
+	IsProjectMain           bool               `json:"is_project_main"`
+	RollingSummary          pgtype.Text        `json:"rolling_summary"`
+	RollingSummaryCursorAt  pgtype.Timestamptz `json:"rolling_summary_cursor_at"`
+	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
+	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
+	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
+	IsAgentMain             pgtype.Bool        `json:"is_agent_main"`
+	SquadID                 pgtype.UUID        `json:"squad_id"`
+	IsSquadMain             bool               `json:"is_squad_main"`
 }
 
 type ChatSessionAgentState struct {
@@ -849,6 +855,7 @@ type Comment struct {
 	QuestionAnswer          []byte             `json:"question_answer"`
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+	ReplyActions            []byte             `json:"reply_actions"`
 }
 
 type CommentDeliveryObligation struct {
@@ -1405,6 +1412,16 @@ type IssueNotifySweepState struct {
 	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
 	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IssuePendingReport struct {
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	CommentID     pgtype.UUID        `json:"comment_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RequestTaskID pgtype.UUID        `json:"request_task_id"`
+	OwedByTaskID  pgtype.UUID        `json:"owed_by_task_id"`
+	ReplyPosted   bool               `json:"reply_posted"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type IssuePrAutomation struct {
@@ -2051,6 +2068,8 @@ type Project struct {
 	CheckinLastOverviewHash  pgtype.Text        `json:"checkin_last_overview_hash"`
 	CheckinLastResourcesHash pgtype.Text        `json:"checkin_last_resources_hash"`
 	CheckinQuietHours        []byte             `json:"checkin_quiet_hours"`
+	CheckinInstructions      pgtype.Text        `json:"checkin_instructions"`
+	CheckinDailyTime         []byte             `json:"checkin_daily_time"`
 }
 
 type ProjectFolder struct {

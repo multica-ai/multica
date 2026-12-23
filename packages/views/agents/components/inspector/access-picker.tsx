@@ -358,7 +358,7 @@ export function AccessPicker({
       ) : null}
 
       {hasComposioAllowlist && persistedPrivate && draftScope !== "private" ? (
-        <div className="border-t border-surface-border bg-muted/20 px-4 py-3.5 sm:px-6">
+        <div className="border-t border-surface-border bg-muted/20 px-4 py-3 sm:px-6">
           <p className="flex items-start gap-2 text-caption leading-5 text-muted-foreground">
             <TriangleAlert
               className="mt-0.5 size-3.5 shrink-0 text-warning"
@@ -370,7 +370,7 @@ export function AccessPicker({
       ) : null}
 
       {hideFooter ? null : (
-        <div className="flex justify-end border-t border-surface-border px-4 py-3.5">
+        <div className="flex justify-end border-t border-surface-border px-4 py-3">
           <Button
             type="button"
             onClick={() => void save()}
@@ -419,7 +419,7 @@ function AccessChoice({
   // loads must not remount (and unfocus) the radio.
   return (
     <div className="flex items-start">
-      <label className="flex min-h-16 flex-1 cursor-pointer items-start gap-3 px-4 py-3.5 transition-colors hover:bg-surface-hover has-disabled:cursor-default has-disabled:opacity-60 has-disabled:hover:bg-transparent">
+      <label className="flex min-h-16 flex-1 cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-hover has-disabled:cursor-default has-disabled:opacity-60 has-disabled:hover:bg-transparent">
         <input
           type="radio"
           name={name}

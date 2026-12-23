@@ -52,8 +52,8 @@ Subscribing to Pro, Business, or Scale ends the trial right away, and it does no
 - **First subscription**: autopilot runs and app calls start counting again from the moment you pay, for the rest of that UTC month. This happens once per workspace; later plan changes, added seats, or subscribing again after cancelling don't reset usage.
 - **Annual billing**: new annual Pro, Business, and Scale subscriptions get a first-year launch discount until the date on the [pricing page](https://multica.ai/pricing).
 - **Upgrade** from Pro to Business: takes effect immediately, and the prorated difference is charged right away.
-- **Downgrade** from Business to Pro: takes effect immediately, and the unused difference is credited toward your next invoice. Business features follow the [rules below](#business-features).
-- **Switching to or from Scale**: takes effect immediately. The Scale price doesn't depend on team size, so the prorated difference is either charged right away or credited toward your next invoice. When you move from Scale to Pro or Business, you pay for a seat for every member and pending invitation again.
+- **Downgrade** from Scale to Business or Pro, or from Business to Pro: takes effect at the end of the period you paid for, monthly or yearly. You keep your current plan until then, the next renewal bills the new plan, and nothing is refunded or credited. The Billing page shows the date, and you can keep your current plan until then. After the change, Business features follow the [rules below](#business-features).
+- **Switching to or from Scale**: the Scale price doesn't depend on team size. Moving to Scale takes effect immediately, and the prorated difference is either charged right away or credited toward your next invoice. When you move from Scale to Pro or Business, you pay for a seat for every member and pending invitation again, counted on the day the new plan starts; the Billing page shows the current number and amount. If that costs more than Scale, the switch takes effect immediately and the prorated difference is charged right away.
 - **Cancel** in the billing portal: the plan stays active until the end of the period you paid for, then the workspace moves to Free.
 
 Refunds follow the policy in the [pricing FAQ](https://multica.ai/pricing).
@@ -107,13 +107,14 @@ These features are available on Business and Scale, and during the Business tria
 - [Guests](/members-roles#guests)
 - [Agent Access for specific people](/agents#permissions-and-access)
 - [Runtime sharing with specific members](/daemon-runtimes#private-and-public-runtimes)
+- [Skill access for specific members](/skills#access)
 - Team app accounts
 - [Comment secret scanning](/comments#post-comments-and-replies)
 
 When the workspace's plan does not include them, for example after a trial ends or a downgrade:
 
 - What is already set up keeps working.
-- You can still remove it: take people off a list, make a project or runtime visible to the whole workspace, or delete it.
+- You can still remove it: take people off a list, make a project, runtime, or skill visible to the whole workspace, or delete it.
 - You can't add to it: create a new private project, add people to a list, invite a guest, or share more projects with a guest.
 
 Comment secret scanning is the exception: scanning new and edited comments, including automatic redaction, pauses until the workspace is back on Business or Scale. Existing findings can still be redacted or dismissed.

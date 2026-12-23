@@ -215,6 +215,7 @@
       "show_more_agents": "再顯示 {{count}} 項...",
       "show_fewer_agents": "收起",
       "running_tasks_other": "{{count}} 次執行進行中",
+      "running_and_waiting_tasks": "{{running}} 個執行中 · {{waiting}} 個等待續跑",
       "all_agents": "全部 AI 代理",
       "my_agents": "我的 AI 代理",
       "squads_and_members": "小隊與成員",
@@ -243,7 +244,9 @@
     "get_more_themes": "取得更多主題...",
     "appearance_settings": "外觀設定",
     "language": "語言",
-    "shortcuts": "快捷鍵"
+    "shortcuts": "快捷鍵",
+    "switch_to_classic_layout": "切回舊版版面",
+    "switch_to_new_layout": "切回新版版面"
   },
   "collection": {
     "filter": "篩選",
@@ -319,6 +322,31 @@
     "collapse_sidebar": "收起側欄",
     "directory_all": "全部",
     "open_squad": "開啟小隊",
-    "quota_attention": "執行額度偏緊"
+    "quota_attention": "執行額度偏緊",
+    "add_to_sidebar": "加入側欄",
+    "remove_from_sidebar": "從側欄移出",
+    "open_project": "開啟專案",
+    "create_first_agent": "建立第一個智能體",
+    "create_first_project": "建立第一個專案",
+    "no_sidebar_agents": "尚未加入任何智能體",
+    "browse_agents": "瀏覽全部智能體 ({{count}})",
+    "no_sidebar_projects": "尚未加入任何專案",
+    "browse_projects": "瀏覽全部專案 ({{count}})",
+    "customize_sidebar": "自訂側欄...",
+    "customize_sidebar_title": "自訂側欄",
+    "reset_sidebar_layout": "恢復預設",
+    "top_entries_label": "頂部入口",
+    "always_shown": "始終顯示",
+    "sidebar_sections_label": "側欄分組",
+    "drag_to_reorder": "可拖曳排序",
+    "section_sub_pinned": "有釘選項時顯示",
+    "section_sub_agents": "智能體與小隊",
+    "section_sub_projects": "手動維護",
+    "section_sub_issues": "檢視捷徑",
+    "customize_sync_hint": "跨端即時同步 · 隱藏項仍可用 ⌘K 直達",
+    "hide_section": "隱藏「{{section}}」分組",
+    "hide_entry": "從側欄隱藏「{{name}}」",
+    "toggle_item_visibility": "切換「{{name}}」顯示狀態",
+    "drag_section_handle": "拖曳調整「{{section}}」順序"
   }
 }

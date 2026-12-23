@@ -39,6 +39,7 @@ const (
 	MaxLabelRunes             = 120
 	MaxOptionDescriptionRunes = 300
 	MaxOtherRunes             = 2000
+	MaxNoteRunes              = 2000
 )
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -84,6 +85,7 @@ type Answer struct {
 type AnswerPayload struct {
 	QuestionCommentID string   `json:"question_comment_id"`
 	Answers           []Answer `json:"answers"`
+	Note              string   `json:"note,omitempty"`
 }
 
 // OtherAllowed reports whether q offers a free-text answer.
@@ -173,9 +175,9 @@ func Normalize(p Payload) (Payload, error) {
 }
 
 // NormalizeAnswers validates answers against p and returns them in question
-// order with duplicate option ids removed. Every question must be answered:
-// a card is submitted as a whole, so the agent never resumes with half a
-// decision.
+// order with duplicate option ids removed. A person may leave any question
+// unanswered (MUL-12056): one that is missing, or that chooses nothing, is
+// left out of the result, and RenderAnswer tells the agent about it.
 func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 	byID := map[string]Answer{}
 	for i, a := range answers {
@@ -193,7 +195,7 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 	for _, q := range p.Questions {
 		a, ok := byID[q.ID]
 		if !ok {
-			return nil, fmt.Errorf("question %q is not answered", q.ID)
+			continue
 		}
 		delete(byID, q.ID)
 		valid := map[string]bool{}
@@ -226,7 +228,7 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 			picked++
 		}
 		if picked == 0 {
-			return nil, fmt.Errorf("question %q is not answered", q.ID)
+			continue
 		}
 		if q.Type == TypeSingle && picked > 1 {
 			return nil, fmt.Errorf("question %q takes one answer", q.ID)
@@ -237,6 +239,16 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 		return nil, fmt.Errorf("the question has no %q", id)
 	}
 	return out, nil
+}
+
+// NormalizeNote trims and validates the optional card-level supplemental note
+// submitted alongside a card's answers.
+func NormalizeNote(note string) (string, error) {
+	note = strings.TrimSpace(note)
+	if err := checkText("note", note, 0, MaxNoteRunes); err != nil {
+		return "", err
+	}
+	return note, nil
 }
 
 func checkID(field, id string) error {

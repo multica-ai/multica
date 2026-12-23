@@ -1191,9 +1191,17 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		)
 		if err != nil {
 			_ = sp.Rollback(r.Context())
-			slog.Warn("failed to record runtime profile registration failure",
-				"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
-				"profile_id", profileID, "error", err)
+			if errors.Is(err, pgx.ErrNoRows) ||
+				errors.Is(err, errRuntimeProfileDisabled) ||
+				errors.Is(err, errRuntimeProfileMachine) {
+				slog.Debug("skipping stale runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			} else {
+				slog.Warn("failed to record runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			}
 			continue
 		}
 		if err := sp.Commit(r.Context()); err != nil {
@@ -1332,7 +1340,7 @@ var errRuntimeMergeUnauthorized = errors.New("runtime merge refused: caller does
 // target workspace is being torn down. Its verdict is separate from its row
 // count for exactly this reason: "0 tasks reassigned" is also what a legacy runtime
 // with no history looks like, and treating a fenced refusal as success would take
-// us straight to DeleteAgentRuntime below — where agent_task_queue's
+// us straight to DeleteAgentRuntime below — where agent_task_queue's dropped
 // ON DELETE CASCADE used to delete the history this merge is supposed to carry
 // forward (MUL-5999 review). service.DeleteAgentRuntime now refuses a runtime
 // that a task still names (MUL-11575), so that mistake fails the merge instead.
@@ -1365,7 +1373,8 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	// against the OLD runtime slipped through after the task scan — writers hold
 	// only FOR KEY SHARE on the workspace, and so did this merge, and two KEY SHARE
 	// locks do not conflict — and DeleteAgentRuntime below then removed that
-	// brand-new task through ON DELETE CASCADE (today it would refuse instead).
+	// brand-new task through the ON DELETE CASCADE since dropped (today it would
+	// refuse instead).
 	runtimeIDs := []pgtype.UUID{oldRuntimeID, newRuntimeID}
 	if err := qtx.LockWorkspaceForRuntimeMerge(ctx, runtimeIDs); err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
@@ -3135,14 +3144,11 @@ type claimBuildFailure struct {
 //     omitted claims within its response budget; the singular endpoint
 //     retains stale-dispatch recovery, as for chat-input reads (MUL-4351).
 //   - The row is GONE (ErrNoRows). Cancel: the task can never run, and
-//     preserving it would spin in the reclaim loop forever. Legacy FKs
-//     currently keep every one of these states from arising —
-//     agent_task_queue.issue_id ON DELETE CASCADE,
-//     agent_task_queue.chat_session_id ON DELETE SET NULL, and
-//     autopilot_run.autopilot_id ON DELETE CASCADE feeding
-//     agent_task_queue.autopilot_run_id ON DELETE SET NULL — so this branch is
-//     defensive. It is what protects the claim path when those FKs are dropped
-//     for the repo's no-FK rule.
+//     preserving it would spin in the reclaim loop forever. The delete paths
+//     keep every one of these states from arising — DeleteIssue deletes the
+//     issue's tasks, chat-session and autopilot deletes detach theirs — and no
+//     foreign key backs them (MUL-11577), so this branch is what protects the
+//     claim path from a row one of them missed.
 func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
 	if errors.Is(err, pgx.ErrNoRows) {
 		slog.Error("task claim: source row is missing; cancelling task",
@@ -3164,6 +3170,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 		status:  http.StatusInternalServerError,
 		message: fmt.Sprintf("failed to load task %s", source),
 	}
+}
+
+// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
+// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
+// the daemon at once, so a read that keeps failing would loop without a pause
+// and never reach the delivery window.
+func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
+	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	failure.awaitStaleReclaim = true
+	return failure
 }
 
 // rejectClaimSkillLoad preserves a claim whose agent skills could not be read.
@@ -3537,6 +3553,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Agent questions are always on too; the field stays because installed
 	// daemons teach `multica issue question ask` only when the claim says so.
 	resp.AgentQuestionsEnabled = true
+	resp.ReplyActionsEnabled = true
 	isQuickCreateClaim := isQuickCreateTask(task)
 	// Agent-trigger plugin hooks, as tools. Quick-create is a single-shot issue
 	// filer and never executes plugin hooks or external MCP tools (MUL-11485).
@@ -3568,8 +3585,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// The current schema cascades agent deletion to task rows, so a
-			// durable orphan task cannot normally reach this branch. It remains a
+			// Every agent delete deletes the agent's tasks first, so a durable
+			// orphan task cannot normally reach this branch. It remains a
 			// fail-closed guard for a deletion racing response assembly or for
 			// externally corrupted data; settlement may report that the task row
 			// already disappeared, but no claim payload is dispatched either way.
@@ -3929,9 +3946,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// task was enqueued, we never feed a stale briefing to a
 		// non-leader. It also doubles as the dangling-squad_id guard: a
 		// squad hard-deleted after enqueue makes GetSquadInWorkspace
-		// return no row (err != nil) — we skip injection silently, which
-		// is exactly the same observable result as "condition not
-		// matched". Claim still succeeds; no stale briefing is emitted.
+		// return no row — we skip injection silently, which is exactly
+		// the same observable result as "condition not matched". Claim
+		// still succeeds; no stale briefing is emitted. Any other read
+		// error on the squad or its members fails the claim for
+		// redelivery: a leader without its real roster would do the
+		// work itself.
 		// (No FK on squad_id — see migration 127.) We append (not replace)
 		// so per-agent instructions stay authoritative; the squad briefing
 		// stacks on top as task-specific squad context.
@@ -3957,10 +3977,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.IsLeaderTask {
 			injected := false
 			if resp.Agent != nil && task.SquadID.Valid {
-				if squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
+				squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
 					ID:          task.SquadID,
 					WorkspaceID: issue.WorkspaceID,
-				}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(task.SquadID))
+				}
+				if err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
 					// Parent-status authority is deliberately NARROWER than
 					// briefing injection. Injection is keyed off is_leader_task
 					// (see above) and therefore also fires on the MUL-3724 path,
@@ -3972,7 +3996,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					ownsIssueStatus := issue.AssigneeType.Valid &&
 						issue.AssigneeType.String == "squad" &&
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
-					briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					briefing, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					if err != nil {
+						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(squad.ID))
+					}
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
 					} else {
@@ -4006,13 +4033,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else if resp.Agent != nil {
 			// A member's run on its squad's issue carries the squad context the
 			// leader already gets: roster, rules, its role, and how to hand off.
-			if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
-				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent); brief != "" {
-					if strings.TrimSpace(resp.Agent.Instructions) == "" {
-						resp.Agent.Instructions = brief
-					} else {
-						resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
-					}
+			brief, err := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(issue.AssigneeID))
+			}
+			if brief != "" {
+				if strings.TrimSpace(resp.Agent.Instructions) == "" {
+					resp.Agent.Instructions = brief
+				} else {
+					resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
 				}
 			}
 		}
@@ -4497,7 +4526,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.Agent.Instructions += h.privateContinuity(r.Context(), cs, task)
 		}
 		resp.IsProjectMainChat = cs.IsProjectMain
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
 			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
@@ -4506,7 +4536,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			if cs.WorkDir.Valid && cs.AgentID == task.AgentID && (!cs.RuntimeID.Valid || cs.RuntimeID == task.RuntimeID) {
+			// A shared work directory is a best-effort hint. The daemon
+			// checks reachability locally, even when the provider session cannot resume.
+			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4552,7 +4584,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Input ownership is the claim's fail-closed boundary. Resume-history
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
-		if !task.ForceFreshSession {
+		if !forceFresh {
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
@@ -4578,7 +4610,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					if resp.PriorSessionID == "" && prior.RuntimeID == task.RuntimeID {
 						resp.PriorSessionID = prior.SessionID.String
 					}
-					if prior.WorkDir.Valid && resp.PriorWorkDir == "" && prior.RuntimeID == task.RuntimeID {
+					if prior.WorkDir.Valid && resp.PriorWorkDir == "" {
 						resp.PriorWorkDir = prior.WorkDir.String
 					}
 				case errors.Is(err, pgx.ErrNoRows):
@@ -4702,15 +4734,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
-		// starts a fresh provider session inside a Project main chat that
-		// already has prior conversation history — or inherits a retried turn
-		// with guidance already confirmed by the outgoing Lead — prepend a
-		// concise recent transcript so the incoming Lead picks up seamlessly
-		// with zero amnesia while keeping prior-Lead guidance in history.
+		// Project main chat continuity (MUL-11612, MUL-11913):
+		//  - Fresh provider session (idle rollover, manual compact, overflow
+		//    recovery, Lead swap, or isolated check-in): prepend rolling
+		//    summary + recent verbatim messages so the turn starts clean with
+		//    zero amnesia.
+		//  - Warm resumed main session: prepend any visible briefs posted by
+		//    isolated Project check-ins since the Lead's last main turn.
 		var handoff string
-		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
-			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) {
+			if resp.PriorSessionID == "" || len(otherAgentDelivered) > 0 {
+				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs, messageIDs)
+			} else if !service.IsIsolatedProjectCheckinTask(*task) {
+				handoff = h.buildProjectIsolatedCheckinPrefix(r.Context(), cs.ID, task.AgentID)
+			}
 			if handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
@@ -6025,10 +6062,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 
 	// Best-effort revoke of any agent task token minted at claim time.
 	// The token would naturally expire at the 24h watermark and is also
-	// cascaded on agent_task deletion, but eagerly deleting it on
+	// deleted with the task (DeleteTaskBatch), but eagerly deleting it on
 	// completion shrinks the window where a compromised agent process
 	// can keep making API calls after its task finishes. Failure here is
-	// non-fatal; the expiry / cascade are the durable guards.
+	// non-fatal; the expiry and the task delete are the durable guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
@@ -6766,7 +6803,8 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-
-	// terminal window. The 24h expiry / cascade are the durable guards.
+	// terminal window. The 24h expiry and the task delete are the durable
+	// guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}

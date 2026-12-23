@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bot, Hourglass, Lock, Sparkles, Users, X } from "@multica/ui/icons";
+import { Bot, Hourglass, Lock, Users } from "@multica/ui/icons";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   hasSeenTrialNotice,
@@ -27,6 +27,11 @@ import { useCurrentMember } from "@multica/core/permissions";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import { Button } from "@multica/ui/components/ui/button";
 import {
+  CORNER_NOTICE_WIDTH_CLASS,
+  CornerNoticeCard,
+  useCornerNoticeStackSlot,
+} from "@multica/ui/components/ui/corner-notice";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -39,6 +44,7 @@ import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility"
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
+import { resolveSettingsLocation } from "../settings/components/settings-navigation";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -155,7 +161,7 @@ function TrialReminderBanner({
     <section
       role="status"
       data-slot="trial-reminder"
-      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-2.5 ring-1 ring-warning/30"
+      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
     >
       <Hourglass aria-hidden="true" className="size-4 shrink-0 text-warning" />
       <p className="min-w-0 flex-1 text-body">
@@ -193,70 +199,84 @@ function TrialWelcomeCard({
 }) {
   const { t } = useT("billing");
   const titleId = useId();
+  const cardRef = useRef<HTMLElement>(null);
   const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "welcome", userId);
   const openBilling = useOpenBilling();
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
-  const { pathname } = useNavigation();
-  const chatPath = useWorkspacePaths().chat();
+  const { pathname, searchParams } = useNavigation();
+  const paths = useWorkspacePaths();
   const corner = useSessionPromptStore((s) => s.corner);
+  const cornerStack = useSessionPromptStore((s) => s.cornerStack);
   const updatePending = useSessionPromptStore((s) => s.updatePending);
+  const updateExiting = useSessionPromptStore((s) => s.updateExiting);
   const launcherVisible =
-    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
+    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, paths.chat());
+  // Billing opens with the trial's own section, and its plan buttons sit under this corner.
+  const onBilling =
+    pathname === paths.settings() && resolveSettingsLocation(searchParams).tab === "billing";
 
-  // Claim the corner whenever it is free, including after another card that
-  // held it closes; give it back once seen or unmounted.
+  // Join the corner notice stack whenever eligible (stacks behind higher-priority
+  // update cards once mounted, yields to What's New); release once seen or unmounted.
   useEffect(() => {
     const store = useSessionPromptStore.getState();
     if (seen) store.releaseCorner("trial");
-    else if (corner === null && !updatePending) store.claimCorner("trial");
-  }, [corner, seen, updatePending]);
+    else if (store.canClaimCorner("trial")) store.claimCorner("trial");
+  }, [corner, cornerStack, seen, updatePending, updateExiting]);
   useEffect(() => () => useSessionPromptStore.getState().releaseCorner("trial"), []);
 
-  // Another card holds the corner, or the chat window covers it.
-  if (seen || corner !== "trial" || chatOpen) return null;
+  const inStack =
+    corner !== null &&
+    corner !== "whats-new" &&
+    (corner === "trial" || cornerStack.includes("trial"));
+  const visible = !seen && inStack && !chatOpen && !onBilling;
+  const stackSlot = useCornerNoticeStackSlot("trial", 1, cardRef, visible);
+
+  // Another exclusive card holds the corner, the chat window covers it, or Billing needs it clear.
+  if (!visible) return null;
 
   return (
     <section
+      ref={cardRef}
       aria-labelledby={titleId}
-      aria-live="polite"
+      aria-live={stackSlot.isFront ? "polite" : undefined}
+      aria-hidden={!stackSlot.isFront || undefined}
+      inert={!stackSlot.isFront ? true : undefined}
       data-slot="trial-welcome"
+      data-depth={stackSlot.depth}
+      style={stackSlot.style}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
-        "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+        "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
+        CORNER_NOTICE_WIDTH_CLASS,
+        stackSlot.isFront
+          ? "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none"
+          : "animate-in fade-in-0 duration-200 ease-ui-out motion-reduce:animate-none",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
     >
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t(($) => $.trial.welcome.close)}
-        onClick={markSeen}
-        className="absolute top-2 right-2 text-muted-foreground"
-      >
-        <X />
-      </Button>
-      <div className="flex items-start gap-2 pr-6">
-        <Sparkles aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
-        <div className="min-w-0">
-          <h2 id={titleId} className="text-body font-semibold">
-            {t(($) => $.trial.welcome.title, { count: trial.totalDays })}
-          </h2>
-          <p className="mt-1 text-label text-muted-foreground">{t(($) => $.trial.welcome.body)}</p>
-        </div>
-      </div>
-      <div className="mt-3 flex justify-end">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            markSeen();
-            openBilling();
-          }}
-        >
-          {t(($) => $.trial.welcome.action)}
-        </Button>
-      </div>
+      <CornerNoticeCard
+        badge={t(($) => $.trial.status.active)}
+        badgeTone="brand"
+        pattern="grid"
+        titleId={titleId}
+        title={t(($) => $.trial.welcome.title, { count: trial.totalDays })}
+        body={t(($) => $.trial.welcome.body)}
+        closeLabel={t(($) => $.trial.welcome.close)}
+        onClose={markSeen}
+        footerActions={
+          <Button
+            variant="outline"
+            size="sm"
+            className="mc-toast-btn border-0 text-caption"
+            onClick={() => {
+              markSeen();
+              openBilling();
+            }}
+          >
+            {t(($) => $.trial.welcome.action)}
+          </Button>
+        }
+      />
     </section>
   );
 }
@@ -373,18 +393,18 @@ function TrialEndedDialog({
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-2.5 text-body">
-          <li className="flex items-start gap-2.5">
+          <li className="flex items-start gap-2">
             <Users aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <span>{t(($) => $.trial.ended.kept)}</span>
           </li>
           {privateProjectsLocked ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>{t(($) => $.trial.ended.private_projects)}</span>
             </li>
           ) : null}
           {autopilotEnforced && usage ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>
                 {usage.reached && usage.reset_at

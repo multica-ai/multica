@@ -1,24 +1,118 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
+import type { AppRequest, IssueWaitingSummaryRow } from "@multica/core/types";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "../locales";
 import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
-import { useV1SidebarStore } from "@multica/core/navigation";
+import {
+  DEFAULT_V1_SIDEBAR_PREFS,
+  useV1SidebarStore,
+  v1SidebarPrefsToDoc,
+  type V1WorkspaceSidebarPrefs,
+} from "@multica/core/navigation";
 
 const navState = vi.hoisted(() => ({
   pathname: "/acme/issues",
   searchParams: new URLSearchParams(),
   push: vi.fn(),
+  openModal: vi.fn(),
   isGuest: false,
   role: "admin" as "owner" | "admin" | "member" | "guest",
   stuckCount: 0,
   inboxUnread: 0,
+  inboxItems: [] as Array<{
+    id: string;
+    issue_id: string | null;
+    type?: string;
+    actor_type?: "member" | "agent" | "system" | null;
+    read: boolean;
+    archived: boolean;
+    created_at?: string;
+  }>,
+  pendingAppRequests: [] as Array<Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide">>,
+  waitingSummaries: [] as IssueWaitingSummaryRow[],
+  activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
+  subscribedIssueIds: [] as string[],
   quotaTone: "none" as "none" | "healthy" | "warning",
   globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
   isActivePinnedRoute: false,
+  agents: [
+    { id: "ag-1", name: "Lambda", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+    { id: "ag-2", name: "ColleagueBot", avatar_url: null, updated_at: "2026-06-02T00:00:00Z", archived_at: null },
+  ] as Array<Record<string, unknown>>,
+  squads: [
+    {
+      id: "sq-1",
+      name: "JSquad",
+      leader_id: "ag-1",
+      creator_id: "u-1",
+      avatar_url: null,
+      updated_at: "2026-06-01T00:00:00Z",
+      archived_at: null,
+    },
+    {
+      id: "sq-2",
+      name: "OpsSquad",
+      leader_id: "ag-1",
+      creator_id: "u-1",
+      avatar_url: null,
+      updated_at: "2026-06-01T00:00:00Z",
+      archived_at: null,
+    },
+  ] as Array<Record<string, unknown>>,
+  sessions: [
+    {
+      id: "sess-ag-1",
+      is_agent_main: true,
+      agent_id: "ag-1",
+      status: "active",
+      is_project_main: false,
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "2026-06-01T01:00:00Z",
+      last_message: { created_at: "2026-06-01T01:00:00Z" },
+    },
+  ] as Array<Record<string, unknown>>,
+  v1Prefs: null as Partial<V1WorkspaceSidebarPrefs> | null,
+  projects: [
+    {
+      id: "p-1",
+      title: "Multica 1.0",
+      icon: null,
+      creator_id: "u-1",
+      lead_type: "member",
+      lead_id: "u-1",
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "2026-06-01T00:00:00Z",
+      archived_at: null,
+    },
+    {
+      id: "p-other",
+      title: "Other Team Project",
+      icon: null,
+      creator_id: "u-2",
+      lead_type: "member",
+      lead_id: "u-2",
+      created_at: "2026-06-02T00:00:00Z",
+      updated_at: "2026-06-05T00:00:00Z",
+      archived_at: null,
+    },
+  ] as Array<Record<string, unknown>>,
+  customViews: [
+    {
+      id: "v-1",
+      name: "Needs Review",
+      scope_type: "workspace",
+      scope_id: null,
+      owner_id: "u-1",
+      visibility: "private",
+    },
+  ] as Array<Record<string, unknown>>,
+  activeWorkspaceView: null as string | null,
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -26,7 +120,12 @@ vi.mock("@multica/core/auth", () => ({
     selector({ user: { id: "u-1", name: "Alex" } }),
 }));
 
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { identifier?: string; id: string }) => issue.identifier ?? issue.id,
   useCurrentWorkspace: () => ({
     id: "ws-1",
     slug: "acme",
@@ -44,6 +143,7 @@ vi.mock("@multica/core/paths", () => ({
     projects: () => "/acme/projects",
     projectDetail: (id: string) => `/acme/projects/${id}`,
     issues: () => "/acme/issues",
+    issueDetail: (ref: string) => `/acme/issues/${ref}`,
     myIssues: () => "/acme/my-issues",
     views: () => "/acme/views",
     docs: () => "/acme/docs",
@@ -65,6 +165,51 @@ vi.mock("@multica/core/permissions", () => ({
 
 vi.mock("@multica/core/inbox/queries", () => ({
   useInboxUnreadCount: () => navState.inboxUnread,
+  inboxListOptions: () => ({
+    queryKey: ["inbox-list"],
+    queryFn: async () => navState.inboxItems,
+    initialData: navState.inboxItems,
+  }),
+  snoozedInboxOptions: () => ({
+    queryKey: ["inbox-snoozed"],
+    queryFn: async () => [],
+    initialData: [],
+  }),
+  deduplicateInboxItems: <
+    T extends { id: string; issue_id?: string | null; archived?: boolean; created_at?: string },
+  >(
+    items: readonly T[],
+  ) => {
+    const byKey = new Map<string, T>();
+    for (const item of items) {
+      if (item.archived) continue;
+      const key = item.issue_id ?? item.id;
+      const prev = byKey.get(key);
+      if (
+        !prev ||
+        (item.created_at && (!prev.created_at || item.created_at > prev.created_at))
+      ) {
+        byKey.set(key, item);
+      }
+    }
+    return [...byKey.values()];
+  },
+}));
+
+vi.mock("@multica/core/issues/subscribed", () => ({
+  subscribedIssueIdsOptions: () => ({
+    queryKey: ["issue-subscribed"],
+    queryFn: async () => navState.subscribedIssueIds,
+    initialData: navState.subscribedIssueIds,
+  }),
+}));
+
+vi.mock("@multica/core/issues/wakeups", () => ({
+  workspaceWaitingSummariesOptions: (wsId: string) => ({
+    queryKey: ["issue-waiting-summaries", wsId],
+    queryFn: async () => navState.waitingSummaries,
+    initialData: navState.waitingSummaries,
+  }),
 }));
 
 vi.mock("@multica/core/inbox/use-snooze-wake", () => ({
@@ -76,8 +221,8 @@ vi.mock("@multica/core/command-bar", () => ({
 }));
 
 vi.mock("@multica/core/modals", () => ({
-  useModalStore: (selector: (s: { open: () => void }) => unknown) =>
-    selector({ open: vi.fn() }),
+  useModalStore: (selector: (s: { open: typeof navState.openModal }) => unknown) =>
+    selector({ open: navState.openModal }),
 }));
 
 vi.mock("@multica/core/shortcuts", async (importOriginal) => {
@@ -88,25 +233,98 @@ vi.mock("@multica/core/shortcuts", async (importOriginal) => {
   };
 });
 
+vi.mock("@multica/core/issue-views/preferences", () => ({
+  issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
+    queryKey: ["issue-view-prefs", wsId, scope.scope_type],
+    queryFn: async () => {
+      if (scope.scope_type === "v1_sidebar" && navState.v1Prefs) {
+        return {
+          scope_type: scope.scope_type,
+          scope_id: null,
+          prefs: v1SidebarPrefsToDoc({ ...DEFAULT_V1_SIDEBAR_PREFS, ...navState.v1Prefs }),
+          updated_at: "2026-12-23T00:00:00Z",
+        };
+      }
+      return {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs: { hidden: [], order: [] },
+        updated_at: "",
+      };
+    },
+  }),
+  useUpdateIssueViewPreference: (wsId: string, scope: { scope_type: string }) => {
+    const qc = useQueryClient();
+    return (prefs: Record<string, unknown>) => {
+      qc.setQueryData(["issue-view-prefs", wsId, scope.scope_type], {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs,
+        updated_at: "2026-12-23T00:00:00Z",
+      });
+    };
+  },
+}));
+
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: (_wsId: string, issueId: string) => ({
+    queryKey: ["issue-detail", issueId],
+    queryFn: async () => ({
+      id: issueId,
+      identifier: "ACM-1",
+      title: `Pinned Issue ${issueId}`,
+      status: "in_progress",
+    }),
+  }),
+}));
+
+vi.mock("@multica/core/issue-views/sidebar-views", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/issue-views/sidebar-views")>();
+  return {
+    ...actual,
+    useSidebarViews: () => ({
+      items: navState.customViews.map((view) => ({
+        id: `view:${String(view.id)}`,
+        kind: "view" as const,
+        view,
+      })),
+      viewsPending: false,
+      isStarred: () => true,
+      star: vi.fn(),
+      unstar: vi.fn(),
+      reorder: vi.fn(),
+    }),
+  };
+});
+
+vi.mock("@multica/core/issue-views/active-view-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/issue-views/active-view-store")>();
+  return {
+    ...actual,
+    useActiveIssueViewStore: (selector: (s: { active: Record<string, string | null>; setActive: () => void }) => unknown) =>
+      selector({
+        active: { "ws-1:workspace:": navState.activeWorkspaceView },
+        setActive: vi.fn(),
+      }),
+  };
+});
+
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    agentTaskSnapshotOptions: () => ({
+      queryKey: ["agent-task-snapshot"],
+      queryFn: async () => navState.activeTasks,
+      initialData: navState.activeTasks,
+    }),
+  };
+});
+
 vi.mock("@multica/core/chat/queries", () => ({
   chatSessionsOptions: () => ({
-    queryKey: ["chat-sessions"],
-    queryFn: async () => [
-      {
-        id: "newer-side",
-        agent_id: "ag-1",
-        status: "active",
-        updated_at: "2026-06-02T01:00:00Z",
-      },
-      {
-        id: "sess-ag-1",
-        is_agent_main: true,
-        agent_id: "ag-1",
-        status: "active",
-        created_at: "2026-06-01T00:00:00Z",
-        updated_at: "2026-06-01T01:00:00Z",
-      },
-    ],
+    queryKey: ["chat-sessions", navState.sessions],
+    queryFn: async () => navState.sessions,
   }),
 }));
 
@@ -115,10 +333,8 @@ vi.mock("@multica/core/projects/queries", async (importOriginal) => {
   return {
     ...actual,
     projectListOptions: () => ({
-      queryKey: ["projects"],
-      queryFn: async () => [
-        { id: "p-1", title: "Multica 1.0", icon: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
-      ],
+      queryKey: ["projects", navState.projects],
+      queryFn: async () => navState.projects,
     }),
   };
 });
@@ -128,12 +344,13 @@ vi.mock("@multica/core/workspace/avatar-url", () => ({
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
+  workspaceListOptions: () => ({
+    queryKey: ["workspaces"],
+    queryFn: async () => [{ id: "ws-1", slug: "acme", name: "Acme", feature_flags: { multica_v1: true } }],
+  }),
   squadListOptions: () => ({
-    queryKey: ["squads"],
-    queryFn: async () => [
-      { id: "sq-1", name: "JSquad", leader_id: "ag-1", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
-      { id: "sq-2", name: "OpsSquad", leader_id: "ag-1", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
-    ],
+    queryKey: ["squads", navState.squads],
+    queryFn: async () => navState.squads,
   }),
   memberListOptions: () => ({
     queryKey: ["members"],
@@ -203,6 +420,11 @@ vi.mock("@multica/core/connected-apps", () => ({
     queryKey: ["apps"],
     queryFn: async () => null,
   }),
+  myPendingAppRequestsOptions: () => ({
+    queryKey: ["connected-apps", "requests", "mine"],
+    queryFn: async () => navState.pendingAppRequests,
+    initialData: navState.pendingAppRequests,
+  }),
 }));
 
 vi.mock("../common/use-composio-available", () => ({
@@ -234,9 +456,15 @@ vi.mock("./panels/pinned-section", () => ({
     isDraggingRef: { current: false },
     viewPins: [],
   }),
-  PinnedSection: ({ pins }: { pins: { visible: Array<{ id: string }> } }) =>
+  PinnedSection: ({
+    pins,
+    variant,
+  }: {
+    pins: { visible: Array<{ id: string }> };
+    variant?: string;
+  }) =>
     pins.visible.length > 0 ? (
-      <section data-pinned-section="" aria-label="Pinned">
+      <section data-pinned-section="" data-variant={variant ?? "panel"} aria-label="Pinned">
         Pinned items ({pins.visible.length})
       </section>
     ) : null,
@@ -248,6 +476,7 @@ vi.mock("../navigation", () => ({
     searchParams: navState.searchParams,
     push: navState.push,
     replace: vi.fn(),
+    getShareableUrl: (href: string) => `https://app.multica.ai${href}`,
   }),
   AppLink: ({ href, children, ...props }: { href: string; children: ReactNode } & Record<string, unknown>) => (
     <a href={href} {...props}>
@@ -257,7 +486,16 @@ vi.mock("../navigation", () => ({
 }));
 
 vi.mock("./rail-workspaces", () => ({
-  RailWorkspaces: () => <div data-testid="workspace-switcher">Acme</div>,
+  RailWorkspaces: ({ onCustomizeSidebar }: { onCustomizeSidebar?: () => void }) => (
+    <div data-testid="workspace-switcher">
+      <span>Acme</span>
+      {onCustomizeSidebar ? (
+        <button type="button" data-testid="open-customize-sidebar" onClick={onCustomizeSidebar}>
+          Customize sidebar...
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
 
 vi.mock("./account-menu", () => ({
@@ -280,16 +518,14 @@ vi.mock("../billing/trial-status", () => ({
 vi.mock("./panels/team-status", () => ({
   useTeamAgentStatus: () => {
     const stuck =
-      navState.stuckCount > 0
-        ? [{ id: "ag-1", name: "Lambda", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null }]
-        : [];
+      navState.stuckCount > 0 && navState.agents[0] ? [navState.agents[0]] : [];
     const byAgent = new Map(
       navState.stuckCount > 0
         ? [["ag-1", { availability: "offline", workload: "idle", runningCount: 0, queuedCount: navState.stuckCount }]]
         : [["ag-1", { availability: "online", workload: "idle", runningCount: 0, queuedCount: 0 }]],
     );
     return {
-      agents: [{ id: "ag-1", name: "Lambda", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null }],
+      agents: navState.agents,
       stuck,
       working: [],
       byAgent,
@@ -357,34 +593,418 @@ vi.mock("../settings/components/use-settings-tabs", () => ({
   },
 }));
 
-function renderV1Sidebar() {
+function renderV1Sidebar(defaultOpen = true) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
-        <SidebarProvider>
+        <SidebarProvider defaultOpen={defaultOpen}>
           <V1Sidebar />
         </SidebarProvider>
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return { ...result, qc };
 }
 
-describe("V1Sidebar", () => {
+describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues section)", () => {
   beforeEach(() => {
     navState.pathname = "/acme/issues";
     navState.searchParams = new URLSearchParams();
+    navState.push.mockReset();
+    navState.openModal.mockReset();
     navState.isGuest = false;
     navState.role = "admin";
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
+    navState.inboxItems = [];
+    navState.pendingAppRequests = [];
+    navState.waitingSummaries = [];
+    navState.activeTasks = [];
+    navState.subscribedIssueIds = [];
     navState.quotaTone = "none";
     navState.globalPins = [];
     navState.isActivePinnedRoute = false;
-    useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+    navState.activeWorkspaceView = null;
+    navState.agents = [
+      { id: "ag-1", name: "Lambda", owner_id: "u-1", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+      { id: "ag-2", name: "ColleagueBot", owner_id: "u-2", avatar_url: null, created_at: "2026-06-02T00:00:00Z", updated_at: "2026-06-02T00:00:00Z", archived_at: null },
+    ];
+    navState.squads = [
+      {
+        id: "sq-1",
+        name: "JSquad",
+        leader_id: "ag-1",
+        creator_id: "u-1",
+        avatar_url: null,
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "sq-2",
+        name: "OpsSquad",
+        leader_id: "ag-1",
+        creator_id: "u-1",
+        avatar_url: null,
+        created_at: "2026-06-02T00:00:00Z",
+        updated_at: "2026-06-02T00:00:00Z",
+        archived_at: null,
+      },
+    ];
+    navState.sessions = [
+      {
+        id: "sess-ag-1",
+        is_agent_main: true,
+        agent_id: "ag-1",
+        status: "active",
+        is_project_main: false,
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T01:00:00Z",
+        last_message: { created_at: "2026-06-01T01:00:00Z" },
+      },
+    ];
+    navState.v1Prefs = {
+      addedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+      agentOrder: ["squad:sq-1", "squad:sq-2"],
+    };
+    navState.projects = [
+      {
+        id: "p-1",
+        title: "Multica 1.0",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "p-other",
+        title: "Other Team Project",
+        icon: null,
+        creator_id: "u-2",
+        lead_type: "member",
+        lead_id: "u-2",
+        created_at: "2026-06-02T00:00:00Z",
+        updated_at: "2026-06-05T00:00:00Z",
+        archived_at: null,
+      },
+    ];
+    navState.customViews = [
+      {
+        id: "v-1",
+        name: "Needs Review",
+        scope_type: "workspace",
+        scope_id: null,
+        owner_id: "u-1",
+        visibility: "private",
+      },
+    ];
+    useV1SidebarStore.setState({ lastWorkspacePath: {} });
   });
 
-  it("does not duplicate active highlight in Projects or Workbench when the active route is already lit in Pinned", async () => {
+  it("renders Agents (dynamic), Projects (static), and independent Issues section with standalone Docs/Automation and no Workbench heading", async () => {
+    const { container } = renderV1Sidebar();
+
+    // Unified Agents: shows owned/chatted Lambda & squads, hides unrelated ColleagueBot
+    expect(await screen.findByText("Lambda")).toBeInTheDocument();
+    expect(await screen.findByText("JSquad")).toBeInTheDocument();
+    expect(screen.queryByText("ColleagueBot")).toBeNull();
+
+    // Static Projects: shows user's Multica 1.0, hides unrelated Other Team Project
+    expect(screen.getByText("Multica 1.0")).toBeInTheDocument();
+    expect(screen.queryByText("Other Team Project")).toBeNull();
+
+    // Independent Issues section with core 3 built-ins + starred custom view + All views
+    expect(screen.getByText("Working")).toBeInTheDocument();
+    expect(screen.getByText("My work")).toBeInTheDocument();
+    expect(screen.getByText("All issues")).toBeInTheDocument();
+    expect(screen.getByText("Needs Review")).toBeInTheDocument();
+    expect(screen.getByText("All views")).toBeInTheDocument();
+
+    // No redundant sidebar counts on All agents, All projects, Working, or All views
+    expect(screen.getByText("All agents").closest("a")?.textContent?.trim()).toBe("All agents");
+    expect(screen.getByText("All projects").closest("a")?.textContent?.trim()).toBe("All projects");
+    expect(screen.getByText("Working").closest("a")?.textContent?.trim()).toBe("Working");
+    expect(screen.getByText("All views").closest("a")?.textContent?.trim()).toBe("All views");
+    expect(container.querySelector('[data-slot="v1-working-count"]')).toBeNull();
+
+    // Top global utility block: Inbox -> Docs -> Automation at the top of nav
+    const topNavLinks = Array.from(
+      container.querySelectorAll('[data-slot="v1-top-global-nav"] a'),
+    ).map((el) => el.textContent?.trim());
+    expect(topNavLinks).toEqual(["Inbox", "Docs", "Automation"]);
+
+    // Sections inside scroll nav: Agents, Projects, Issues — NO Workbench section anywhere
+    const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
+      el.getAttribute("aria-label"),
+    );
+    expect(scrollSections).toEqual(["Agents", "Projects", "Issues"]);
+    expect(screen.queryByText("Workbench")).toBeNull();
+
+    // Zero legacy customize popovers / sliders buttons
+    expect(screen.queryByRole("button", { name: "Customize agents" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Customize projects" })).toBeNull();
+  });
+
+  it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
+    const { container, unmount, qc } = renderV1Sidebar();
+    await screen.findByText("Lambda");
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
+
+    // Open Customize Sidebar from Workspace menu hook
+    fireEvent.click(screen.getByTestId("open-customize-sidebar"));
+    expect(await screen.findByText("Customize sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Always shown")).toBeInTheDocument();
+
+    // Toggle Docs & Automation off
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Docs" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Automation" }));
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+          el.textContent?.trim(),
+        ),
+      ).toEqual(["Inbox"]),
+    );
+
+    // Hide Issues section via switch
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Issues" }));
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("nav section")).map((el) =>
+          el.getAttribute("aria-label"),
+        ),
+      ).toEqual(["Agents", "Projects"]),
+    );
+
+    // Reorder sections via cloud preference doc update (simulating drag reorder) and re-enable Issues at the top
+    act(() => {
+      qc.setQueryData(["issue-view-prefs", "ws-1", "v1_sidebar"], {
+        scope_type: "v1_sidebar",
+        scope_id: null,
+        prefs: v1SidebarPrefsToDoc({
+          ...DEFAULT_V1_SIDEBAR_PREFS,
+          addedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+          agentOrder: ["squad:sq-1", "squad:sq-2"],
+          showDocs: false,
+          showAutomation: false,
+          hiddenSections: [],
+          sectionOrder: ["issues", "projects", "agents", "pinned"],
+        }),
+        updated_at: "2026-12-23T00:00:01Z",
+      });
+    });
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("nav section")).map((el) =>
+          el.getAttribute("aria-label"),
+        ),
+      ).toEqual(["Issues", "Projects", "Agents"]),
+    );
+
+    // Reset restores top entries & default section order
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+          el.textContent?.trim(),
+        ),
+      ).toEqual(["Inbox", "Docs", "Automation"]),
+    );
+    expect(
+      Array.from(container.querySelectorAll("nav section")).map((el) =>
+        el.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Agents", "Projects", "Issues"]);
+    unmount();
+
+    // Verify 52px collapsed rail mirrors top-block toggles, hidden sections, pinned items, and custom section order
+    navState.globalPins = [{ id: "pin-1", item_type: "issue", item_id: "iss-1" }];
+    navState.v1Prefs = {
+      showDocs: false,
+      hiddenSections: ["agents"],
+      sectionOrder: ["issues", "pinned", "projects", "agents"],
+    };
+
+    const collapsed = renderV1Sidebar(false);
+    await waitFor(() =>
+      expect(collapsed.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    expect(rail.querySelector('a[aria-label="Inbox"]')).not.toBeNull();
+    expect(rail.querySelector('a[aria-label="Docs"]')).toBeNull();
+    expect(rail.querySelector('a[aria-label="Automation"]')).not.toBeNull();
+    expect(rail.querySelector('[data-slot="v1-rail-section-agents"]')).toBeNull();
+    const railSectionSlots = Array.from(
+      rail.querySelectorAll('[data-slot^="v1-rail-section-"]'),
+    ).map((el) => el.getAttribute("data-slot"));
+    expect(railSectionSlots).toEqual([
+      "v1-rail-section-issues",
+      "v1-rail-section-pinned",
+      "v1-rail-section-projects",
+    ]);
+    collapsed.unmount();
+
+    // Hiding pinned hides the pinned rail block too
+    navState.v1Prefs = {
+      hiddenSections: ["pinned"],
+      sectionOrder: ["issues", "pinned", "projects", "agents"],
+    };
+    const collapsedHiddenPin = renderV1Sidebar(false);
+    await waitFor(() =>
+      expect(
+        collapsedHiddenPin.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status,
+      ).toBe("success"),
+    );
+    const railHiddenPin = collapsedHiddenPin.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
+  });
+
+  it("assigns every section + button strictly to creation (New agent / New project / New issue)", async () => {
+    renderV1Sidebar();
+    await screen.findByText("Lambda");
+
+    fireEvent.click(screen.getByRole("button", { name: "New agent" }));
+    expect(navState.push).toHaveBeenCalledWith("/acme/agents/new");
+
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    expect(navState.openModal).toHaveBeenCalledWith("create-project");
+
+    fireEvent.click(screen.getByRole("button", { name: "New issue" }));
+    expect(navState.openModal).toHaveBeenCalledWith("create-issue");
+  });
+
+  it("removes an agent or squad via context menu immediately even while active, with no pin/unpin or hover × controls", async () => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=sess-ag-1");
+    const { qc } = renderV1Sidebar();
+    const lambdaLink = (await screen.findByText("Lambda")).closest("a")!;
+    await waitFor(() => expect(lambdaLink).toHaveAttribute("aria-current", "page"));
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
+    const jsquadLink = (await screen.findByText("JSquad")).closest("a")!;
+
+    // No hover × button on agent/squad rows (consistent with Projects)
+    expect(screen.queryByRole("button", { name: "Remove from list" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove from sidebar" })).toBeNull();
+
+    // Right-click menu offers Open chat, Open profile, and Remove from sidebar — no Pin/Unpin
+    fireEvent.contextMenu(lambdaLink);
+    expect(await screen.findByRole("menuitem", { name: "Open chat" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Open profile" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Pin|Unpin/i })).toBeNull();
+
+    // Removing the actively viewed agent takes effect immediately
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from sidebar" }));
+    await waitFor(() => expect(screen.queryByText("Lambda")).toBeNull());
+
+    // Squad row also removes cleanly via context menu
+    fireEvent.contextMenu(jsquadLink);
+    expect(await screen.findByRole("menuitem", { name: "Open squad" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Pin|Unpin/i })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from sidebar" }));
+    await waitFor(() => expect(screen.queryByText("JSquad")).toBeNull());
+  });
+
+  it("collapses Issues section cleanly without rendering a redundant working count badge", async () => {
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    const { container, qc } = renderV1Sidebar();
+    await screen.findByText("Working");
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
+
+    const issuesButton = screen.getByRole("button", { name: "Issues" });
+    fireEvent.click(issuesButton);
+    await waitFor(() => expect(issuesButton).toHaveAttribute("aria-expanded", "false"));
+
+    expect(container.querySelector('[data-slot="v1-issues-collapsed-working-count"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-working-count"]')).toBeNull();
+    const newIssueActionWrap = screen.getByRole("button", { name: "New issue" }).parentElement!;
+    expect(newIssueActionWrap.className).toContain("group-has-[:focus-visible]/section:opacity-100");
+  });
+
+  it("shows distinct empty states for cold-start empty workspace vs populated workspace with empty personal lists", async () => {
+    // 1. Cold start: workspace truly empty (0 agents, 0 projects)
+    navState.agents = [];
+    navState.squads = [];
+    navState.sessions = [];
+    navState.projects = [];
+    const first = renderV1Sidebar();
+
+    expect(await screen.findByText("No agents yet")).toBeInTheDocument();
+    expect(screen.getByText("Create first agent")).toBeInTheDocument();
+    expect(screen.getByText("No projects yet")).toBeInTheDocument();
+    expect(screen.getByText("Create first project")).toBeInTheDocument();
+    // Redundant "All agents" / "All projects" rows are hidden when workspace is empty
+    expect(screen.queryByText("All agents")).toBeNull();
+    expect(screen.queryByText("All projects")).toBeNull();
+    first.unmount();
+
+    // 2. Populated workspace, empty personal lists
+    navState.agents = [
+      { id: "ag-other", name: "ColleagueBot", owner_id: "u-2", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+    ];
+    navState.projects = [
+      {
+        id: "p-other",
+        title: "Team Project",
+        icon: null,
+        creator_id: "u-2",
+        lead_type: "member",
+        lead_id: "u-2",
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T00:00:00Z",
+        archived_at: null,
+      },
+    ];
+    renderV1Sidebar();
+
+    expect(await screen.findByText("No agents in sidebar yet")).toBeInTheDocument();
+    expect(screen.getByText("Browse all agents (1)")).toBeInTheDocument();
+    expect(await screen.findByText("No projects in sidebar yet")).toBeInTheDocument();
+    expect(screen.getByText("Browse all projects (1)")).toBeInTheDocument();
+  });
+
+  it("mirrors 3 core issue icons in collapsed 52px rail when expanded, collapsing to 1 icon without working badges when Issues is collapsed", async () => {
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    const first = renderV1Sidebar(false);
+    await waitFor(() =>
+      expect(first.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
+    const rail = first.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const workingLink = rail.querySelector('a[aria-label="Working"]')!;
+    expect(workingLink).not.toBeNull();
+    expect(workingLink.querySelector(".bg-warning")).toBeNull();
+    expect(rail.querySelector('a[aria-label="My work"]')).not.toBeNull();
+    expect(rail.querySelector('a[aria-label="All issues"]')).not.toBeNull();
+    first.unmount();
+
+    navState.v1Prefs = { issuesCollapsed: true };
+    const second = renderV1Sidebar(false);
+    await waitFor(() =>
+      expect(second.qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe(
+        "success",
+      ),
+    );
+    const railCollapsed = second.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const issuesLink = railCollapsed.querySelector('a[aria-label="Issues"]')!;
+    expect(issuesLink).not.toBeNull();
+    expect(issuesLink.querySelector(".bg-warning")).toBeNull();
+    expect(railCollapsed.querySelector('a[aria-label="My work"]')).toBeNull();
+  });
+
+  it("does not duplicate active highlight in Projects or Issues when the active route is already lit in Pinned", async () => {
     navState.pathname = "/acme/projects/p-1";
     navState.globalPins = [{ id: "pin-p1", item_type: "project", item_id: "p-1" }];
     navState.isActivePinnedRoute = true;
@@ -397,9 +1017,9 @@ describe("V1Sidebar", () => {
     navState.globalPins = [{ id: "pin-i1", item_type: "issue", item_id: "iss-1" }];
     navState.isActivePinnedRoute = true;
     renderV1Sidebar();
-    await screen.findByText("JSquad");
-    const issuesLink = screen.getByText("Issues").closest("a");
-    expect(issuesLink).not.toHaveAttribute("aria-current", "page");
+    await screen.findByText("All issues");
+    const allIssuesLink = screen.getByText("All issues").closest("a");
+    expect(allIssuesLink).not.toHaveAttribute("aria-current", "page");
   });
 
   it("renders global Pinned section above Agents when pins exist and hides it when empty", async () => {
@@ -415,67 +1035,19 @@ describe("V1Sidebar", () => {
     const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
       el.getAttribute("aria-label"),
     );
-    expect(scrollSections).toEqual(["Pinned", "Agents", "Projects"]);
-  });
-
-  it("supports drag-to-reorder on Agents and Projects without redundant per-group pin buttons", async () => {
-    const { container } = renderV1Sidebar();
-    const jsquadRow = (await screen.findByText("JSquad")).closest("li");
-    const projectRow = screen.getByText("Multica 1.0").closest("li");
-    expect(jsquadRow).toHaveAttribute("aria-roledescription", "sortable");
-    expect(projectRow).toHaveAttribute("aria-roledescription", "sortable");
-    expect(container.querySelector('button[aria-label*="Pin to sidebar"]')).toBeNull();
-  });
-
-  it("renders Agents (with Squads merged) above Projects in scroll nav and pins Workbench outside scroll nav (2B)", async () => {
-    const { container } = renderV1Sidebar();
-
-    expect(await screen.findByText("JSquad")).toBeInTheDocument();
-    expect(screen.getAllByText("Squad")).toHaveLength(2);
-    expect(screen.getByText("Lambda")).toBeInTheDocument();
-    expect(screen.getByText("Multica 1.0")).toBeInTheDocument();
-
-    // Agents and Projects live inside the scrollable <nav>
-    const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
-      el.getAttribute("aria-label"),
-    );
-    expect(scrollSections).toEqual(["Agents", "Projects"]);
-
-    // Workbench is pinned outside the scrollable <nav> so many pins never scroll it off-screen
-    const allSections = Array.from(
-      container.querySelectorAll('[data-slot="v1-workspace-sidebar"] section'),
-    ).map((el) => el.getAttribute("aria-label"));
-    expect(allSections).toEqual(["Agents", "Projects", "Workbench"]);
-    expect(container.querySelector('nav section[aria-label="Workbench"]')).toBeNull();
-
-    // Healthy state renders zero runtime anomaly banner
-    expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
-  });
-
-  it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {
-    navState.pathname = "/acme/chat";
-    navState.searchParams = new URLSearchParams("session=sess-ag-1");
-
-    renderV1Sidebar();
-
-    const jsquadLink = (await screen.findByText("JSquad")).closest("a");
-    const opsSquadLink = screen.getByText("OpsSquad").closest("a");
-    const leaderLink = screen.getByText("Lambda").closest("a");
-
-    // Each squad links to its own private thread, never the leader's 1-on-1 chat.
-    expect(jsquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-1");
-    expect(opsSquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-2");
-    expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
-
-    // Chatting with the leader highlights ONLY the leader agent, never either squad.
-    expect(leaderLink).toHaveAttribute("aria-current", "page");
-    expect(jsquadLink).not.toHaveAttribute("aria-current", "page");
-    expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
+    expect(scrollSections).toEqual(["Pinned", "Agents", "Projects", "Issues"]);
+    expect(container.querySelector("[data-pinned-section]")).toHaveAttribute("data-variant", "v1");
   });
 
   it.each(["side", "main"])("keeps the same agent selected in both sidebar modes on a %s link", async (intent) => {
     navState.pathname = "/acme/chat";
     navState.searchParams = new URLSearchParams(`${intent}=ag-1`);
+    navState.sessions.push({
+      id: "newer-side",
+      agent_id: "ag-1",
+      status: "active",
+      last_message: { created_at: "2026-06-02T01:00:00Z" },
+    });
     const { container } = renderV1Sidebar();
     // The agent can appear before the session query resolves.
     await waitFor(() => {
@@ -488,17 +1060,23 @@ describe("V1Sidebar", () => {
     });
   });
 
-  it("highlights only the active squad when viewing a squad route", async () => {
-    navState.pathname = "/acme/squads/sq-2";
+  it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=sess-ag-1");
+
     renderV1Sidebar();
 
     const jsquadLink = (await screen.findByText("JSquad")).closest("a");
     const opsSquadLink = screen.getByText("OpsSquad").closest("a");
     const leaderLink = screen.getByText("Lambda").closest("a");
 
-    expect(opsSquadLink).toHaveAttribute("aria-current", "page");
+    expect(jsquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-1");
+    expect(opsSquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-2");
+    expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+
+    expect(leaderLink).toHaveAttribute("aria-current", "page");
     expect(jsquadLink).not.toHaveAttribute("aria-current", "page");
-    expect(leaderLink).not.toHaveAttribute("aria-current", "page");
+    expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
   });
 
   it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
@@ -509,55 +1087,36 @@ describe("V1Sidebar", () => {
     expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
 
-    // Clicking the dismiss button closes the runtime anomaly banner cleanly
     const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;
-    expect(dismissBtn).not.toBeNull();
     fireEvent.click(dismissBtn);
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
   });
 
-  it("places Search beside New Issue in the header and consolidates Account + Runtimes + Usage + Quota + Settings in one bottom dock row", async () => {
-    navState.quotaTone = "warning";
-    const { container } = renderV1Sidebar();
-    await screen.findByText("JSquad");
-
-    // Search sits inline beside New Issue in the workspace header
-    expect(screen.getByTestId("search-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("new-issue-btn")).toBeInTheDocument();
-
-    // Bottom dock holds Account + Runtimes + Usage + Quota + Settings in one row
-    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
-    expect(dock).not.toBeNull();
-    expect(dock.querySelector('[data-testid="account-menu"]')).not.toBeNull();
-    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toHaveAttribute("href", "/acme/runtimes");
-    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toHaveAttribute("href", "/acme/usage");
-    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
-    expect(dock.querySelectorAll('[data-slot="runtime-quota-trigger"]')).toHaveLength(1);
-    expect(container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
-    expect(screen.queryByText("Runtime quota low")).toBeNull();
-  });
-
-  it("restricts guests to Inbox, Shared Projects, Issues, and Personal Settings", async () => {
+  it("restricts guests to Inbox, Shared Projects (without destructive remove), core Issues views, and Personal Settings", async () => {
     navState.isGuest = true;
     navState.role = "guest";
     navState.stuckCount = 3;
+    navState.v1Prefs = { removedProjectIds: ["p-1"] };
     const { container } = renderV1Sidebar();
 
-    expect(await screen.findByText("Multica 1.0")).toBeInTheDocument();
+    const projectLink = (await screen.findByText("Multica 1.0")).closest("a")!;
     expect(screen.queryByText("JSquad")).toBeNull();
     expect(screen.queryByText("Automation")).toBeNull();
     expect(screen.queryByText("Docs")).toBeNull();
+    expect(screen.queryByText("Needs Review")).toBeNull();
+    expect(screen.queryByText("All views")).toBeNull();
+    expect(screen.getByText("All issues")).toBeInTheDocument();
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
-    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
-    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toBeNull();
-    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toBeNull();
-    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
+
+    // Right-clicking a shared project as a guest opens Open project only — never Remove from sidebar
+    fireEvent.contextMenu(projectLink);
+    expect(await screen.findByRole("menuitem", { name: "Open project" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
   });
 
   it("transforms in place into the Settings sidebar on consolidated infrastructure routes (3A)", async () => {
     navState.pathname = "/acme/runtimes";
     useV1SidebarStore.setState({
-      byWorkspace: {},
       lastWorkspacePath: { "ws-1": "/acme/projects/p-1" },
     });
 
@@ -566,41 +1125,7 @@ describe("V1Sidebar", () => {
 
     const backLink = container.querySelector('[data-slot="v1-settings-back"]');
     expect(backLink).toHaveAttribute("href", "/acme/projects/p-1");
-
-    expect(screen.getByText("Acme")).toBeInTheDocument();
-    expect(screen.getByText("Issue customization")).toBeInTheDocument();
-    expect(screen.getByText("Capabilities & infra")).toBeInTheDocument();
-    expect(screen.getByText("Integrations")).toBeInTheDocument();
-    const runtimesLink = screen.getByText("Runtimes").closest("a");
-    expect(runtimesLink).toHaveAttribute("aria-current", "page");
-    expect(runtimesLink).toHaveClass("bg-sidebar-accent", "text-sidebar-accent-foreground");
-    expect(runtimesLink).not.toHaveClass("shadow-surface");
-    expect(screen.getByText("Skills").closest("a")).toHaveAttribute("href", "/acme/skills");
-    expect(screen.getByText("Apps").closest("a")).toHaveAttribute("href", "/acme/apps");
-    expect(screen.getByText("Analytics").closest("a")).toHaveAttribute("href", "/acme/usage");
-    expect(screen.getByText("Members").closest("a")).toHaveAttribute("href", "/acme/settings?tab=members");
-    expect(screen.getByText("Workflows & statuses").closest("a")).toHaveAttribute(
-      "href",
-      "/acme/settings?tab=workflows",
-    );
-    expect(screen.getByText("Code").closest("a")).toHaveAttribute("href", "/acme/settings?tab=code");
-  });
-
-  it("supports deep settings anchor search and consolidated route search inside V1SettingsSidebar", () => {
-    navState.pathname = "/acme/settings";
-    navState.searchParams = new URLSearchParams("tab=workspace");
-    renderV1Sidebar();
-
-    const searchInput = screen.getByRole("searchbox", { name: "Search settings" });
-    fireEvent.change(searchInput, { target: { value: "Language" } });
-    expect(screen.getByRole("listbox", { name: "Search settings" })).toBeInTheDocument();
-    fireEvent.keyDown(searchInput, { key: "Enter" });
-    expect(navState.push).toHaveBeenCalledWith("/acme/settings?tab=preferences&section=language");
-
-    navState.push.mockClear();
-    fireEvent.change(searchInput, { target: { value: "Runtimes" } });
-    fireEvent.click(screen.getAllByRole("option")[0]!);
-    expect(navState.push).toHaveBeenCalledWith("/acme/runtimes");
+    expect(screen.getByText("Runtimes").closest("a")).toHaveAttribute("aria-current", "page");
   });
 
   it("closes V1CompactNavSheet when searchParams change on the same pathname", async () => {
@@ -629,12 +1154,10 @@ describe("V1Sidebar", () => {
     );
 
     const { rerender } = render(tree());
-    // Open the compact drawer while on /acme/chat?session=s-1
     drawer.open();
     rerender(tree());
     expect(drawer.isOpen).toBe(true);
 
-    // Switching to another session on the same /acme/chat pathname closes the drawer
     navState.searchParams = new URLSearchParams("session=s-2");
     rerender(tree());
     expect(drawer.isOpen).toBe(false);
@@ -672,7 +1195,6 @@ describe("V1Sidebar", () => {
 
     expect(screen.getByTestId("compact-doc-tree")).toBeInTheDocument();
 
-    // Switching the compact drawer tab reveals the workspace sidebar
     fireEvent.click(screen.getByRole("tab", { name: "Back to workspace" }));
     expect(screen.queryByTestId("compact-doc-tree")).toBeNull();
     expect(screen.getByTestId("workspace-switcher")).toBeInTheDocument();
@@ -680,43 +1202,482 @@ describe("V1Sidebar", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
   });
 
-  it("uses shared VisibilityToggleIcon in both Agents and Projects customize popovers", async () => {
-    renderV1Sidebar();
+  it("shows working inbox issue count beside the Needs me unread badge and hides it for guests", async () => {
+    navState.inboxItems = [
+      { id: "n-1", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-2", issue_id: "iss-idle", read: false, archived: false },
+      { id: "n-3", issue_id: null, read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 3;
+
+    const { unmount } = renderV1Sidebar();
     await screen.findByText("JSquad");
 
-    // 1. Agents customize popover
-    fireEvent.click(screen.getByRole("button", { name: "Customize agents" }));
-    const agentHideButtons = await screen.findAllByRole("button", { name: "Hide from sidebar" });
-    const firstAgentBtn = agentHideButtons[0]!;
-    const agentIcon = firstAgentBtn.querySelector('[data-slot="visibility-toggle-icon"]');
-    expect(agentIcon).toHaveAttribute("data-visible", "true");
-    expect(firstAgentBtn.querySelector(".icon-eye-off")).toBeNull();
+    const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
+    expect(workingBadge).not.toBeNull();
+    expect(workingBadge?.textContent).toBe("1");
+    expect(workingBadge?.className).toContain("text-muted-foreground");
+    expect(workingBadge?.className).not.toContain("text-info");
+    expect(workingBadge?.className).not.toContain("px-1");
+    expect(workingBadge?.querySelector("svg")).toBeNull();
+    const workingDot = workingBadge?.querySelector("span.rounded-full");
+    expect(workingDot?.className).toContain("bg-faint-foreground");
+    expect(workingDot?.className).not.toContain("bg-info");
 
-    fireEvent.click(firstAgentBtn);
-    const agentShowBtn = await screen.findByRole("button", { name: "Show in sidebar" });
-    expect(agentShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
-      "data-visible",
-      "false",
-    );
-    fireEvent.click(agentShowBtn);
-    expect(agentShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
-      "data-visible",
-      "true",
-    );
+    const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
+    expect(unreadBadge).not.toBeNull();
+    expect(unreadBadge?.textContent).toBe("2");
+    expect(unreadBadge).toHaveClass("bg-brand/12", "text-brand", "font-medium");
+    expect(unreadBadge).not.toHaveClass("bg-brand");
+    expect(unreadBadge).not.toHaveClass("text-brand-foreground");
 
-    // 2. Projects customize popover
-    fireEvent.click(screen.getByRole("button", { name: "Customize projects" }));
-    const projectHideButtons = await screen.findAllByRole("button", { name: "Hide from sidebar" });
-    const firstProjectBtn = projectHideButtons[projectHideButtons.length - 1]!;
-    const projectIcon = firstProjectBtn.querySelector('[data-slot="visibility-toggle-icon"]');
-    expect(projectIcon).toHaveAttribute("data-visible", "true");
-    expect(firstProjectBtn.querySelector(".icon-eye-off")).toBeNull();
+    const inboxLink = workingBadge?.closest("a");
+    expect(inboxLink?.textContent).toContain("2");
 
-    fireEvent.click(firstProjectBtn);
-    const projectShowBtn = await screen.findByRole("button", { name: "Show in sidebar" });
-    expect(projectShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
-      "data-visible",
-      "false",
+    unmount();
+    navState.isGuest = true;
+    renderV1Sidebar();
+    expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+  });
+
+  it("aligns collapsed 52px rail Inbox dot to Needs me only and summarizes counts in its label", async () => {
+    // 1. Only a running issue has an unread notification -> Needs me=0, Working=1 -> no rail unread dot
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 1;
+
+    const workingOnly = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail1 = workingOnly.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox1 = rail1.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox1?.getAttribute("aria-label")).toBe("Inbox · 1 run in progress");
+    expect(railInbox1?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).toBeNull();
+    workingOnly.unmount();
+
+    // 2. Both Needs me (2) and Working (1) -> lights brand dot and summarizes both
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+    ];
+    navState.inboxUnread = 3;
+
+    const both = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail2 = both.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox2 = rail2.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox2?.getAttribute("aria-label")).toBe(
+      "Inbox · Needs me 2 · 1 run in progress",
     );
+    expect(railInbox2?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    both.unmount();
+
+    // 3. Guest never sees working summary in collapsed rail label
+    navState.isGuest = true;
+    const guestRail = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail3 = guestRail.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox3 = rail3.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox3?.getAttribute("aria-label")).toBe("Inbox · Needs me 3");
+    expect(railInbox3?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    guestRail.unmount();
+  });
+
+  it("hides expanded Inbox working badge and collapsed rail working summary when inboxWorkingShowInSidebar is false", async () => {
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 3;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingShowInSidebar: false };
+
+    const expanded = renderV1Sidebar(true);
+    await screen.findByText("JSquad");
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull(),
+    );
+    const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
+    expect(unreadBadge?.textContent).toBe("2");
+    expanded.unmount();
+
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox = rail.querySelector('a[href="/acme/inbox"]');
+    await waitFor(() =>
+      expect(railInbox?.getAttribute("aria-label")).toBe("Inbox · Needs me 2"),
+    );
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    collapsed.unmount();
+  });
+
+  it("excludes cancelled and completed projects from the sidebar by default while allowing explicit star override", async () => {
+    navState.projects = [
+      {
+        id: "p-active",
+        title: "Active Project",
+        status: "in_progress",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "p-cancelled",
+        title: "Cancelled Project",
+        status: "cancelled",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-02T00:00:00Z",
+        updated_at: "2026-06-02T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "p-completed",
+        title: "Completed Project",
+        status: "completed",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-03T00:00:00Z",
+        updated_at: "2026-06-03T00:00:00Z",
+        archived_at: null,
+      },
+    ];
+
+    const first = renderV1Sidebar();
+    expect(await screen.findByText("Active Project")).toBeInTheDocument();
+    expect(screen.queryByText("Cancelled Project")).toBeNull();
+    expect(screen.queryByText("Completed Project")).toBeNull();
+    first.unmount();
+
+    // Explicitly starring a closed project brings it into the sidebar
+    navState.v1Prefs = { addedProjectIds: ["p-cancelled"] };
+    renderV1Sidebar();
+    expect(await screen.findByText("Active Project")).toBeInTheDocument();
+    expect(screen.getByText("Cancelled Project")).toBeInTheDocument();
+    expect(screen.queryByText("Completed Project")).toBeNull();
+  });
+
+  it("syncs the outer sidebar Inbox working badge with inboxWorkingScope (mine vs workspace)", async () => {
+    navState.inboxItems = [
+      { id: "n-1", issue_id: "iss-mine", read: false, archived: false },
+    ];
+    navState.activeTasks = [
+      { id: "t-1", issue_id: "iss-mine", status: "running" },
+      { id: "t-2", issue_id: "iss-team-1", status: "running" },
+      { id: "t-3", issue_id: "iss-team-2", status: "queued" },
+    ];
+    navState.inboxUnread = 1;
+
+    // Default scope ("mine") counts only personal active issues (1)
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(
+      document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+    ).toBe("1");
+    first.unmount();
+
+    // Workspace scope counts all active non-snoozed workspace issues (3)
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("3"),
+    );
+    second.unmount();
+  });
+
+  it("counts an active agent_question toward Needs me unread and excludes it from the Working badge in both scopes", async () => {
+    navState.inboxItems = [
+      { id: "n-q", issue_id: "iss-question", type: "agent_question", read: false, archived: false },
+      { id: "n-w", issue_id: "iss-working", type: "status_changed", read: false, archived: false },
+    ];
+    navState.activeTasks = [
+      { id: "t-q", issue_id: "iss-question", status: "running" },
+      { id: "t-w", issue_id: "iss-working", status: "running" },
+    ];
+    navState.inboxUnread = 2;
+
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
+    expect(workingBadge?.textContent).toBe("1");
+    const inboxLink = workingBadge?.closest("a");
+    // Unread Needs me badge counts iss-question (1), not iss-working.
+    expect(inboxLink?.textContent).toContain("1");
+    first.unmount();
+
+    // Workspace scope still excludes iss-question because it is held in Needs me.
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("1"),
+    );
+    second.unmount();
+  });
+
+  it("keeps sidebar Needs me unread and Working counts synced across question -> newer update -> question archived", async () => {
+    navState.activeTasks = [
+      { id: "t-q", issue_id: "iss-question", status: "running" },
+    ];
+    navState.subscribedIssueIds = ["iss-question"];
+    navState.inboxUnread = 1;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+
+    // 1. Older unarchived agent_question + newer update on the same active issue -> Needs me=1, Working=0.
+    navState.inboxItems = [
+      {
+        id: "n-q",
+        issue_id: "iss-question",
+        type: "agent_question",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:00:00Z",
+      },
+      {
+        id: "n-c",
+        issue_id: "iss-question",
+        type: "status_changed",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+    const inboxLink1 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+    expect(inboxLink1?.textContent).toContain("1");
+    first.unmount();
+
+    // 2. Question is archived while the newer update & running task remain -> Needs me=0, Working=1.
+    navState.inboxItems = [
+      {
+        id: "n-q",
+        issue_id: "iss-question",
+        type: "agent_question",
+        read: false,
+        archived: true,
+        created_at: "2026-12-23T10:00:00Z",
+      },
+      {
+        id: "n-c",
+        issue_id: "iss-question",
+        type: "status_changed",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("1"),
+    );
+    const inboxLink2 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+    expect(inboxLink2?.querySelectorAll("span.tabular-nums").length).toBeLessThanOrEqual(1);
+    second.unmount();
+  });
+
+  it("syncs sidebar Needs me and Working badges with myPendingAppRequests when old app notifications stay unarchived", async () => {
+    const prevFlags = configStore.getState().featureFlags;
+    configStore.setState({
+      featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
+    });
+    navState.activeTasks = [{ id: "t-app", issue_id: "iss-app", status: "running" }];
+    navState.subscribedIssueIds = ["iss-app"];
+    navState.inboxUnread = 1;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    navState.inboxItems = [
+      {
+        id: "n-app-1",
+        issue_id: "iss-app",
+        type: "app_action_requested",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:00:00Z",
+      },
+      {
+        id: "n-app-2",
+        issue_id: "iss-app",
+        type: "app_connect_requested",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:02:00Z",
+      },
+    ];
+
+    try {
+      // 1. One pending request remains -> Needs me=1, Working=0.
+      navState.pendingAppRequests = [
+        { id: "req-2", issue_id: "iss-app", status: "pending", can_decide: true },
+      ];
+      const first = renderV1Sidebar();
+      await screen.findByText("JSquad");
+      expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+      expect(
+        document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]')?.textContent,
+      ).toContain("1");
+      first.unmount();
+
+      // 2. Last pending request decided while BOTH old app notifications remain unarchived -> Needs me=0, Working=1.
+      navState.pendingAppRequests = [];
+      const second = renderV1Sidebar();
+      await screen.findByText("Inbox");
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+        ).toBe("1"),
+      );
+      const inboxLink2 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+      expect(inboxLink2?.querySelectorAll("span.tabular-nums").length).toBeLessThanOrEqual(1);
+      second.unmount();
+    } finally {
+      configStore.setState({ featureFlags: prevFlags });
+    }
+  });
+
+  it("counts only running tasks beside Inbox, names waiting ones in the label, and keeps waiting mentions in Needs me", async () => {
+    const makeWaiting = (issueId: string, overrides: Partial<IssueWaitingSummaryRow> = {}): IssueWaitingSummaryRow => ({
+      id: `w-${issueId}`,
+      issue_id: issueId,
+      waiting_source: "self",
+      agent_id: "ag-1",
+      agent_name: "Lambda",
+      kind: "event",
+      mode: "once",
+      event_types: [],
+      filter_task_id: null,
+      filter_agent_name: null,
+      filter_actor_type: null,
+      filter_actor_id: null,
+      filter_actor_name: null,
+      interval_seconds: null,
+      cron_expression: null,
+      timezone: "UTC",
+      next_fire_at: null,
+      expires_at: null,
+      condition: { type: "pull_request", event: "checks_finished" },
+      created_by_agent: true,
+      created_at: "2026-12-23T10:06:00Z",
+      waiting_until: null,
+      ...overrides,
+    });
+
+    // The whole workspace's runs count here; a teammate's wait still does not.
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-run", status: "running" }];
+    navState.subscribedIssueIds = ["iss-pr-wait", "iss-at-wait", "iss-mention-wait"];
+    navState.inboxUnread = 2;
+    navState.inboxItems = [
+      {
+        id: "n-status-wait",
+        issue_id: "iss-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:04:00Z",
+      },
+      {
+        id: "n-mention",
+        issue_id: "iss-mention-wait",
+        type: "mentioned",
+        actor_type: "member",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    navState.waitingSummaries = [
+      makeWaiting("iss-pr-wait"),
+      makeWaiting("iss-at-wait", {
+        kind: "at",
+        condition: null,
+        next_fire_at: "2099-12-23T18:30:00Z",
+        waiting_until: "2099-12-23T18:30:00Z",
+      }),
+      makeWaiting("iss-mention-wait"),
+      makeWaiting("iss-other-wait"),
+    ];
+
+    // 1. Expanded sidebar: 1 running (2 more waiting), Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
+    const expanded = renderV1Sidebar(true);
+    await screen.findByText("JSquad");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("1"),
+    );
+    expect(
+      document.querySelector('[data-slot="v1-inbox-unread-badge"]')?.textContent,
+    ).toBe("1");
+    expanded.unmount();
+
+    // 2. Collapsed 52px rail says both ("1 running · 2 waiting") beside the Needs me count.
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox = rail.querySelector('a[href="/acme/inbox"]');
+    await waitFor(() =>
+      expect(railInbox?.getAttribute("aria-label")).toBe(
+        "Inbox · Needs me 1 · 1 running · 2 waiting",
+      ),
+    );
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    collapsed.unmount();
+
+    // 3. Nothing running: tasks that only wait raise no count, label or unread dot.
+    navState.activeTasks = [];
+    navState.inboxUnread = 1;
+    navState.inboxItems = [
+      {
+        id: "n-status-wait",
+        issue_id: "iss-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:04:00Z",
+      },
+    ];
+    navState.waitingSummaries = [
+      makeWaiting("iss-pr-wait"),
+      makeWaiting("iss-at-wait", {
+        kind: "at",
+        condition: null,
+        next_fire_at: "2099-12-23T18:30:00Z",
+        waiting_until: "2099-12-23T18:30:00Z",
+      }),
+    ];
+
+    const waitingOnly = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const railWaitingOnly = waitingOnly.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInboxWaitingOnly = railWaitingOnly.querySelector('a[href="/acme/inbox"]');
+    expect(railInboxWaitingOnly?.getAttribute("aria-label")).toBe("Inbox");
+    expect(
+      railInboxWaitingOnly?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]'),
+    ).toBeNull();
+    waitingOnly.unmount();
   });
 });

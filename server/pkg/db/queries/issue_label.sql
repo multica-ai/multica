@@ -93,8 +93,8 @@ WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1 AND kind = 'system
 -- Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 -- and the label belong to the given workspace. A future caller that forgets
 -- handler-level prechecks still cannot attach labels across workspaces. The
--- label is locked FOR KEY SHARE, as by its foreign key, to fence the write
--- against DeleteLabel; the issue is the create transaction's own new row.
+-- label is locked FOR KEY SHARE, as by its dropped foreign key, to fence the
+-- write against DeleteLabel; the issue is the create transaction's own new row.
 WITH touched_issue AS (
     UPDATE issue
     SET last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
@@ -120,8 +120,8 @@ WHERE EXISTS (SELECT 1 FROM touched_issue)
 ON CONFLICT DO NOTHING;
 
 -- name: AttachLabelToIssue :one
--- Locks the issue and then the label FOR KEY SHARE: the locks the issue_id and
--- label_id foreign keys take, in the order they take them. The issue lock
+-- Locks the issue and then the label FOR KEY SHARE: the locks the dropped
+-- issue_id and label_id foreign keys took, in the order they took them. The issue lock
 -- fences the write against an issue delete (MUL-11573): a label attached while
 -- the issue is being deleted waits for the delete and then attaches nothing.
 -- The label lock fences it against DeleteLabel. The order matters to workspace

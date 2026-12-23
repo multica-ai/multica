@@ -47,7 +47,9 @@
     "copy_issue_link": "태스크 링크 복사",
     "copy_identifier": "식별자 복사 ({{identifier}})",
     "fold_all_comments": "모든 댓글 접기",
-    "unfold_all_comments": "모든 댓글 펼치기"
+    "unfold_all_comments": "모든 댓글 펼치기",
+    "switch_to_classic_layout": "클래식 레이아웃으로 전환",
+    "switch_to_new_layout": "새 레이아웃으로 전환"
   },
   "issue": {
     "change_status": "상태 변경...",

@@ -263,7 +263,7 @@ export function InlineChatQueue({
               ) : (
                 <div
                   className={cn(
-                    "max-w-[82%] rounded-2xl border border-dashed px-3.5 py-2 text-body break-words whitespace-pre-wrap transition-colors duration-150 motion-reduce:transition-none",
+                    "max-w-[82%] rounded-2xl border border-dashed px-4 py-2 text-body break-words whitespace-pre-wrap transition-colors duration-150 motion-reduce:transition-none",
                     isEditing
                       ? "border-brand/55 bg-brand/5 text-foreground"
                       : "border-surface-border bg-surface/60 text-foreground",

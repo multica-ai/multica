@@ -63,7 +63,7 @@ export interface WakeupDraft {
   /** A `datetime-local` value, read in the browser's timezone. */
   atCustom: string;
   recurrence: WakeupRecurrence;
-  /** A `date` value; the rule ends at the end of that local day. */
+  /** A `date` value; the rule ends at the end of that day in `timezone`. */
   until: string;
   /** Null waits for anyone's reply. */
   replyActor: { type: "member" | "agent"; id: string } | null;
@@ -107,6 +107,47 @@ function pad(n: number) {
 
 export function localDate(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The last second of `date` (YYYY-MM-DD) on `timeZone`'s clock: one second
+ *  before the next day starts there. A daily check runs on the schedule's clock,
+ *  so its last day must end on that clock too, not the browser's. Anchoring on
+ *  the next day's start keeps the whole day when a DST change repeats or skips
+ *  the hour around midnight. A zone this runtime does not know falls back to the
+ *  browser's day. */
+function endOfDayIn(date: string, timeZone: string): Date {
+  const local = new Date(`${date}T23:59:59`);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return local;
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+  } catch {
+    return local;
+  }
+  // `timeZone`'s wall clock at instant `t`, written as if it were UTC.
+  const wallAt = (t: number) => {
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(format.formatToParts(t).find((p) => p.type === type)?.value);
+    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+  };
+  const nextDay = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1);
+  // The next day starts under the offset in force just before or just after
+  // midnight; the earliest candidate already on that day is the real start.
+  const starts = [nextDay - 12 * 3600_000, nextDay + 12 * 3600_000]
+    .map((t) => nextDay - (wallAt(t) - t))
+    .filter((t) => wallAt(t) >= nextDay);
+  if (starts.length === 0) return local;
+  return new Date(Math.min(...starts) - 1000);
 }
 
 export function emptyWakeupDraft(agentId: string, timezone: string, now = new Date()): WakeupDraft {
@@ -218,7 +259,7 @@ export function buildWakeupInput(
       return { input: { ...base, kind: "at", mode: "once", at: at.toISOString() } };
     }
     case "recurring": {
-      const end = new Date(`${d.until}T23:59:59`);
+      const end = endOfDayIn(d.until, d.timezone);
       if (!Number.isFinite(end.getTime()) || end.getTime() <= now.getTime()) return { error: "until_future" };
       const schedule: Pick<IssueWakeupInput, "kind" | "interval_seconds" | "cron_expression" | "timezone"> =
         d.recurrence === "hourly"

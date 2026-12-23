@@ -52,8 +52,8 @@ Souscrire à Pro, Business ou Scale met fin à l'essai immédiatement, et il ne 
 - **Premier abonnement** : les exécutions d'automatisation et les appels d'apps recommencent à être comptés à partir du moment où vous payez, pour le reste de ce mois UTC. Cela n'arrive qu'une fois par espace de travail ; les changements de forfait ultérieurs, les sièges ajoutés ou un nouvel abonnement après une résiliation ne réinitialisent pas la consommation.
 - **Facturation annuelle** : les nouveaux abonnements annuels Pro, Business et Scale bénéficient d'une remise de lancement la première année, jusqu'à la date indiquée sur la [page des tarifs](https://multica.ai/pricing).
 - **Mise à niveau** de Pro vers Business : prend effet immédiatement, et la différence calculée au prorata est facturée tout de suite.
-- **Rétrogradation** de Business vers Pro : prend effet immédiatement, et la différence non utilisée est créditée sur votre prochaine facture. Les fonctionnalités Business suivent les [règles ci-dessous](#business-features).
-- **Passage à Scale ou depuis Scale** : prend effet immédiatement. Le prix de Scale ne dépend pas de la taille de l'équipe ; la différence calculée au prorata est donc soit facturée tout de suite, soit créditée sur votre prochaine facture. En passant de Scale à Pro ou Business, vous payez de nouveau un siège pour chaque membre et chaque invitation en attente.
+- **Rétrogradation** de Scale vers Business ou Pro, ou de Business vers Pro : prend effet à la fin de la période payée, en facturation mensuelle comme annuelle. Vous gardez votre forfait actuel jusque-là, le prochain renouvellement est facturé au nouveau forfait, et rien n'est remboursé ni crédité. La page de facturation indique la date, et vous pouvez choisir de garder votre forfait actuel jusque-là. Après le changement, les fonctionnalités Business suivent les [règles ci-dessous](#business-features).
+- **Passage à Scale ou depuis Scale** : le prix de Scale ne dépend pas de la taille de l'équipe. Le passage à Scale prend effet immédiatement, et la différence calculée au prorata est soit facturée tout de suite, soit créditée sur votre prochaine facture. En passant de Scale à Pro ou Business, vous payez de nouveau un siège pour chaque membre et chaque invitation en attente, comptés le jour où le nouveau forfait commence ; la page de facturation indique le nombre et le montant actuels. Si le total dépasse le prix de Scale, le changement prend effet immédiatement et la différence calculée au prorata est facturée tout de suite.
 - **Résiliation** dans le portail de facturation : le forfait reste actif jusqu'à la fin de la période payée, puis l'espace de travail passe sur Free.
 
 Les remboursements suivent la politique indiquée dans la [FAQ des tarifs](https://multica.ai/pricing).
@@ -107,13 +107,14 @@ Ces fonctionnalités sont disponibles sur Business et Scale, ainsi que pendant l
 - [Invités](/members-roles#invités)
 - [Accès des agents limité à des personnes précises](/agents#permissions-et-accès)
 - [Partage des runtimes avec des membres spécifiques](/daemon-runtimes#runtimes-privés-et-publics)
+- [Accès aux skills limité à des membres précis](/skills#access)
 - Comptes d'applications d'équipe
 - [Détection de secrets dans les commentaires](/comments#publier-des-commentaires-et-des-réponses)
 
 Lorsque le forfait de l'espace de travail ne les inclut pas, par exemple après la fin d'un essai ou une rétrogradation :
 
 - Ce qui est déjà configuré continue de fonctionner.
-- Vous pouvez toujours le retirer : retirer des personnes d'une liste, rendre un projet ou un runtime visible par tout l'espace de travail, ou le supprimer.
+- Vous pouvez toujours le retirer : retirer des personnes d'une liste, rendre un projet, un runtime ou un skill visible par tout l'espace de travail, ou le supprimer.
 - Vous ne pouvez pas l'étendre : créer un nouveau projet privé, ajouter des personnes à une liste, inviter un invité ou partager davantage de projets avec un invité.
 
 La détection de secrets dans les commentaires fait exception : l'analyse des commentaires nouveaux ou modifiés, y compris le masquage automatique, est en pause jusqu'au retour sur Business ou Scale. Les détections existantes peuvent toujours être masquées ou ignorées.

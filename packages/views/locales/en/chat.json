@@ -51,7 +51,7 @@
     "empty": "No notes yet",
     "fail": "Could not load or save changes. Try again.",
     "suggestion": "Review suggestion",
-    "loading": "Loading…"
+    "loading": "Loading..."
   },
   "page": {
     "open_failed": "Couldn’t open the main chat.",
@@ -270,7 +270,8 @@
     },
     "retry_fresh_context": "Retry in fresh context",
     "project_fresh_context_guidance": "This conversation exceeded the model's context window. Retry or send a new message to continue in a fresh model session while keeping project context.",
-    "in_place_fresh_context_guidance": "This conversation exceeded the model's context window. Retry or send a new message to continue in a fresh model session."
+    "in_place_fresh_context_guidance": "This conversation exceeded the model's context window. Retry or send a new message to continue in a fresh model session.",
+    "context_compacted_notice": "Earlier context organized"
   },
   "session_history": {
     "untitled": "Untitled",
@@ -459,7 +460,8 @@
       "fired": "Reported back",
       "expired": "Deadline reached",
       "cancelled": "Cancelled",
-      "failed": "Couldn't run"
+      "failed": "Couldn't run",
+      "silent_dismissed": "Dismissed silently"
     },
     "report": {
       "waiting": "Waiting to report",

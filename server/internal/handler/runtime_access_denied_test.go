@@ -40,7 +40,7 @@ func TestCreateIssue_RuntimeAccessDeniedLeavesNoticeWithoutTask(t *testing.T) {
 	})).Want(http.StatusCreated)
 	var issue IssueResponse
 	w.JSON(&issue)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issue.ID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issue.ID) })
 
 	var taskCount int
 	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issue.ID).Scan(&taskCount)

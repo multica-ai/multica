@@ -5,6 +5,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -179,7 +180,8 @@ interface ChatMessageListProps {
    */
   quickActionsPendingMessageId?: string | null;
   /** Lets the reader annotate settled assistant replies into the next message. */
-  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
+  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef"> &
+    Partial<Pick<ChatAnnotations, "isQuoting">>;
   /** The conversation's wakeups: dividers for wakeup turns, receipts inside the replies that made them. */
   wakeups?: ChatWakeup[];
   /** Project workbenches manage promises in the header. Keep their return dividers. */
@@ -218,6 +220,21 @@ interface ChatMessageListProps {
   scrollHandleRef?: RefObject<ChatMessageListScrollHandle | null>;
   /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
   showMinimap?: boolean;
+}
+
+/** Shorter than a message row, so the opening rows always fill the viewport. */
+const MIN_ROW_PX = 44;
+
+/**
+ * How many of the newest rows fill the viewport. Virtuoso renders its first
+ * range from scroll position 0 and only then scrolls to the newest row, so a
+ * list that opens with every row mounts a screenful of the OLDEST ones, unseen,
+ * on every chat switch. Opening with just the newest rows makes that range the
+ * one the reader lands on; the rest are prepended once it has landed. Null when
+ * the viewport has no height to measure.
+ */
+function openingRowCount(viewportHeight: number): number | null {
+  return viewportHeight > 0 ? Math.ceil(viewportHeight / MIN_ROW_PX) + 1 : null;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -335,9 +352,12 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
+  // How many of the newest rows the list opens with; null when it opens with all.
+  const [openingRows, setOpeningRows] = useState<number | null>(null);
   const setScrollContainerRef = useCallback((node: HTMLDivElement | null) => {
     scrollRef.current = node;
     setScrollContainerEl(node);
+    setOpeningRows(node ? openingRowCount(node.clientHeight) : null);
   }, []);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -367,6 +387,7 @@ export function ChatMessageList({
     }
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
+  const isQuoting = Boolean(annotations?.isQuoting);
   const {
     isFollowing,
     isLatched,
@@ -383,6 +404,7 @@ export function ChatMessageList({
     revealKey,
     {
       initialRestored: shouldRestoreSavedScroll,
+      suppressed: isQuoting,
     },
   );
   hasReachedLiveEndRef.current = hasReachedLiveEnd;
@@ -546,8 +568,8 @@ export function ChatMessageList({
     if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
     lastProcessedSendNonceRef.current = sendScrollNonce;
     engage();
-    pinToLiveEnd();
-  }, [engage, pinToLiveEnd, sendScrollNonce]);
+    runExplicitScroll(pinToLiveEnd);
+  }, [engage, pinToLiveEnd, runExplicitScroll, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
   // retry target lookup for FailureBubble (U4 / MUL-11898).
@@ -704,6 +726,20 @@ export function ChatMessageList({
   }, [disengage, reduceMotion, runExplicitScroll]);
 
   const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
+  // A restored reading position needs every row above it from the start.
+  const heldBackRows =
+    openingRows === null || shouldRestoreSavedScroll || hasReachedLiveEnd
+      ? 0
+      : Math.max(0, renderItems.length - openingRows);
+  const holdsEveryRow = heldBackRows === 0;
+  useLayoutEffect(() => {
+    // Prepending moves the newest row down; pin it again within the same frame.
+    if (holdsEveryRow && openingRows !== null) onContentHeightChanged();
+  }, [holdsEveryRow, openingRows, onContentHeightChanged]);
+  const listItems = useMemo(
+    () => (heldBackRows > 0 ? renderItems.slice(heldBackRows) : renderItems),
+    [heldBackRows, renderItems],
+  );
   const tailItem = renderItems[renderItems.length - 1];
   // Follow-up suggestions are next-turn continuations for the current trailing
   // assistant reply only; once a newer message or live run follows, earlier
@@ -811,13 +847,15 @@ export function ChatMessageList({
         // Measure in the same frame as IssueDetail, before LazyRichBlock's
         // one-shot observer corrects any remaining shift above the reader.
         skipAnimationFrameInResizeObserver
-        data={renderItems}
-        firstItemIndex={firstIndex}
+        data={listItems}
+        firstItemIndex={firstIndex + heldBackRows}
         // Open pinned to the newest message, or pass numeric 0 + initialScrollTop
         // when restoring a saved mid-thread offset (never `undefined`, which
         // crashes react-virtuoso's `typeof t === "number" ? t : t.index`).
+        // Opening rows are rendered, measured and pinned by the bottom-stick,
+        // so they skip Virtuoso's own opening scroll and its four-frame wait.
         initialTopMostItemIndex={
-          shouldRestoreSavedScroll ? 0 : { index: "LAST", align: "end" }
+          shouldRestoreSavedScroll || openingRows !== null ? 0 : { index: "LAST", align: "end" }
         }
         {...(shouldRestoreSavedScroll && savedScroll
           ? { initialScrollTop: savedScroll.scrollTop }
@@ -833,7 +871,7 @@ export function ChatMessageList({
         // height signal instead.
         totalListHeightChanged={onContentHeightChanged}
         startReached={() => {
-          if (hasOlderMessages && !isFetchingOlderMessages) {
+          if (heldBackRows === 0 && hasOlderMessages && !isFetchingOlderMessages) {
             onLoadOlderMessages?.();
           }
         }}
@@ -997,6 +1035,20 @@ function ChatSkeletonBody() {
   );
 }
 
+function ContextCompactedDivider() {
+  const { t } = useT("chat");
+  return (
+    <div
+      data-testid="project-chat-context-compacted"
+      className="flex items-center gap-3 py-1.5 text-micro text-muted-foreground select-none"
+    >
+      <div className="h-px flex-1 bg-border/60" />
+      <span className="shrink-0">{t(($) => $.message_list.context_compacted_notice)}</span>
+      <div className="h-px flex-1 bg-border/60" />
+    </div>
+  );
+}
+
 // ─── Message bubbles ─────────────────────────────────────────────────────
 
 // memo: every streamed task:message re-renders ChatMessageList, and with it
@@ -1103,9 +1155,13 @@ const MessageBubble = memo(function MessageBubble({
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
   }
 
-  // System notices written into a Project main chat (e.g. Lead Agent swap or
-  // flowback rate-limit degradation) render as a subtle centered divider.
+  // System notices written into a Project main chat (e.g. Lead Agent swap,
+  // context rollover divider, or flowback rate-limit degradation) render as a
+  // subtle centered divider.
   if (message.message_kind === "project_notice") {
+    if (message.content.trim() === "Earlier context organized") {
+      return <ContextCompactedDivider />;
+    }
     return (
       <div
         data-testid="project-chat-notice"
@@ -1415,7 +1471,7 @@ function UserMessageBubble({
             <div
               data-mc="chat-bubble"
               className={cn(
-                "relative max-w-full rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
+                "relative max-w-full rounded-2xl bg-muted/85 px-4 py-2 text-body break-words",
                 prevIsUser && media.length === 0 && "rounded-tr-md",
                 nextIsUser && "rounded-br-md",
               )}
@@ -1818,7 +1874,7 @@ function QuickActions({
   return (
     <div
       data-slot="chat-quick-actions"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-label={t(($) => $.message_list.quick_actions_aria)}
     >
       {actions.slice(0, 3).map((action, index) => (
@@ -1910,7 +1966,7 @@ function QuickActionsSkeleton() {
   return (
     <div
       data-slot="chat-quick-actions-skeleton"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-hidden="true"
     >
       <Skeleton className="h-7 w-28 rounded-button" />
@@ -2248,7 +2304,7 @@ function FailureBubble({
             data-failure-category={meta.category}
             className="overflow-hidden rounded-xl border border-surface-border bg-surface shadow-surface"
           >
-            <div className="px-3.5 py-3">
+            <div className="px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
@@ -2282,7 +2338,7 @@ function FailureBubble({
               </p>
 
               {showActionBar && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {hasPrimaryAgentSettings && agentSettingsHref && (
                     <Button
                       variant="outline"
@@ -2375,7 +2431,7 @@ function FailureBubble({
 
             {cleanedRawError && (
               <CollapsibleContent>
-                <div className="border-t border-surface-border bg-muted/45 px-3.5 py-2.5">
+                <div className="border-t border-surface-border bg-muted/45 p-3">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <span className="text-micro font-medium text-muted-foreground">
                       {t(($) => $.message_list.raw_error_heading)}

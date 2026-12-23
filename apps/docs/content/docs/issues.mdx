@@ -44,6 +44,7 @@ Pick an assignee under **Assign to** at the top — a **member**, an **agent**, 
 - **Automatic title generation**: When the title is blank, short single-line plain text (up to 60 characters, with no links, mentions, attachments, or captured comment context) promotes directly to the title. Longer or structured descriptions are preserved verbatim while the server summarizes a concise title via the [server-side LLM](/environment-variables#server-side-llm), silently falling back to the first sentence when the LLM is unconfigured or times out.
 - **Mixed quick-switch bar**: Up to three frequently assigned members, agents, and squads appear as quick-switch chips next to **Assign to**; click one or press `⌥1`–`⌥3` (`Alt+1`–`Alt+3` on Windows and Linux) to switch, click **×** to clear back to Unassigned, or open the chevron to search everyone you are allowed to assign.
 - **All properties in place**: Status, project, priority, labels, start and due dates, parent/sub-issues, custom properties, attachments, voice input, and **Create another** are all available in the same dialog without switching modes. Choose which toolbar fields stay visible in **Settings → Preferences → Fields shown when creating issues**.
+- **Create another** keeps the current project, status and assignee for the next issue in the same dialog. Change or clear the project in the toolbar to update the next issue’s destination.
 - **Legacy inbox recovery**: If an older client previously created a failed background quick-create notification in your inbox, **Edit in form** and **Submit again** still reopen this unified dialog prefilled with the original text, assignee, and available attachments (leaving out deleted or inaccessible files).
 
 ## Choose an assignee
@@ -188,7 +189,7 @@ Clicking an issue card or row opens the full page by default. Switch to **Side p
 
 An issue mention works the same way: Shift+Click it, or hover it and choose **Preview** on its card, on the issue page, in the Inbox, and on the **Chat** page. On the issue page and in the Inbox, opening a preview shares the right slot cleanly with the properties sidebar and file previews, and `J` / `K` (or the header arrows) step through the issues mentioned in the current issue or conversation.
 
-While the preview is open, `J` / `K` move to the next or previous issue when more than one issue is in context (the header arrows hide when only one issue is present), `H` / `L` move between adjacent board columns, and `Esc` closes it. **Open full page** takes you to the issue page.
+While the preview is open, `J` / `K` move to the next or previous issue when more than one issue is in context (the header arrows hide when only one issue is present), `H` / `L` move between adjacent board columns, and `Esc` closes it. Click the issue identifier in the preview header to open the full issue page.
 
 ## Batch edits
 

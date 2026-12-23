@@ -40,6 +40,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
+	"notebooks/{subject}":              func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -74,6 +75,7 @@ type outsideProjectParam struct {
 // it cannot name a private project's object. A route declaring only these is
 // not probed.
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
+	"notebooks/{kind}":               {why: "notebook scope discriminator", value: func(*privateRouteFixture) string { return "project" }},
 	"workspaces/{id}":                {why: "the workspace itself"},
 	"members/{memberId}":             {why: "a workspace membership"},
 	"invitations/{id}":               {why: "the caller's own workspace invitation"},
@@ -466,8 +468,8 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	// The insider's control calls create rows no fixture names.
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM autopilot WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project

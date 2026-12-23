@@ -54,13 +54,30 @@
       "days": "{{count}} 天"
     },
     "archived_title": "已归档",
+    "waiting_title": "等待中",
     "snoozed_title": "已延后",
     "archived_empty": "暂无已归档通知",
     "unarchive_tooltip": "取消归档",
     "actions_aria": "通知操作",
     "load_more": "加载更多",
     "loading_more": "加载中...",
-    "retry": "重试"
+    "retry": "重试",
+    "needs_me_title": "待我处理",
+    "working_title": "运行中",
+    "needs_me_caught_up": "暂无待你处理的事项",
+    "needs_me_caught_up_hint": "智能体完成后会自动回到这里",
+    "working_display_settings": "显示设置",
+    "working_settings_title": "运行中视图",
+    "working_compact_label": "紧凑视图",
+    "working_compact_hint": "单行展示，一屏查看更多任务",
+    "working_workspace_label": "显示整个工作区",
+    "working_workspace_hint": "包含未订阅的团队运行中任务",
+    "working_sidebar_label": "在侧栏显示运行中数量",
+    "working_sidebar_hint": "在左侧栏收件箱旁显示运行中数量",
+    "working_scope_all_badge": "全部",
+    "working_workspace_others": "工作区其他",
+    "working_collapse_aria": "收起分区",
+    "working_expand_aria": "展开分区"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
@@ -182,6 +199,7 @@
     "unarchive_failed": "取消归档失败",
     "archived_load_failed": "无法加载已归档通知",
     "load_failed": "无法加载通知",
+    "waiting_load_failed": "无法加载等待中的任务",
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
@@ -211,6 +229,11 @@
     "this_issue": "仅此任务",
     "subtree_other": "此任务及其 {{count}} 个子任务",
     "subtree_unknown": "此任务及其子任务"
+  },
+  "waiting": {
+    "resumes_at": "{{time}} 继续运行",
+    "view_empty": "没有等待中的任务",
+    "view_empty_description": "智能体要等 PR 合并、CI 结束或到指定时间再继续时，任务会在这里等待。"
   },
   "snooze": {
     "action": "延后",

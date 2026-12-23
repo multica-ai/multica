@@ -136,7 +136,7 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 	}
 
 	if len(res.Linked) > 0 {
-		if err := writeLinksManifest(ctx, absDstRoot, res.Linked); err != nil {
+		if err := writeLinksManifest(context.WithoutCancel(ctx), absDstRoot, res.Linked); err != nil {
 			logger.Warn("worktreemat: failed to write links manifest",
 				"worktree", absDstRoot,
 				"error", err,
@@ -184,10 +184,14 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 				}
 
 				if !opts.DisableCoW {
-					cloned, cloneErr := tryCloneTree(src, dst)
+					cloned, cloneErr := tryCloneTree(ctx, src, dst)
 					if cloned {
 						res.Cloned = append(res.Cloned, rel)
 						continue
+					}
+					if ctx.Err() != nil {
+						res.Skipped = append(res.Skipped, rel)
+						break
 					}
 					if cloneErr != nil {
 						logger.Warn("worktreemat: CoW clone failed; falling back to bounded copy",
@@ -520,7 +524,7 @@ func copyTreeBounded(ctx context.Context, src, dst string, budget *copyBudgetTra
 		if err := budget.addEntry(info.Size()); err != nil {
 			return err
 		}
-		return copyRegularFile(src, dst, info.Mode().Perm())
+		return copyRegularFile(ctx, src, dst, info.Mode().Perm())
 	}
 	if !info.IsDir() {
 		return nil
@@ -574,13 +578,17 @@ func copyTreeBounded(ctx context.Context, src, dst string, budget *copyBudgetTra
 			if err := budget.addEntry(fi.Size()); err != nil {
 				return err
 			}
-			return copyRegularFile(srcPath, dstPath, fi.Mode().Perm())
+			return copyRegularFile(ctx, srcPath, dstPath, fi.Mode().Perm())
 		}
 		return nil
 	})
 }
 
-func copyRegularFile(src, dst string, perm fs.FileMode) error {
+// copyChunkBytes is how much of a file is copied between two looks at the
+// context, so that a time limit also stops one large file.
+const copyChunkBytes = 4 << 20
+
+func copyRegularFile(ctx context.Context, src, dst string, perm fs.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -591,7 +599,12 @@ func copyRegularFile(src, dst string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	for err == nil {
+		if err = ctx.Err(); err == nil {
+			_, err = io.CopyN(out, in, copyChunkBytes)
+		}
+	}
+	if err != io.EOF {
 		_ = out.Close()
 		_ = os.Remove(dst)
 		return err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,25 +125,35 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 	if in.ExpiresAt != nil && in.ExpiresInSeconds != 0 {
 		return p, chatWakeupInputError("use --expires-at or --expires-in, not both")
 	}
+	// Check seconds before scaling to nanoseconds: overflow can wrap to a valid delay.
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	expires := now.Add(chatWakeupDefaultExpiry)
 	switch {
 	case in.ExpiresAt != nil:
 		expires = *in.ExpiresAt
 	case in.ExpiresInSeconds < 0:
 		return p, chatWakeupInputError("--expires-in must be positive")
+	case in.ExpiresInSeconds > maxSeconds:
+		return p, chatWakeupInputError("--expires-in is too large")
 	case in.ExpiresInSeconds > 0:
 		expires = now.Add(time.Duration(in.ExpiresInSeconds) * time.Second)
 	}
+	var interval time.Duration
 	switch {
 	case reminder:
 		if in.ExpiresAt != nil || in.ExpiresInSeconds != 0 {
 			return p, chatWakeupInputError("a reminder ends when it fires; --expires-* applies to conditions and checks")
 		}
-		at := now.Add(time.Duration(in.AfterSeconds) * time.Second)
+		if in.AfterSeconds > maxSeconds {
+			return p, chatWakeupInputError("--after is too large")
+		}
+		at := now
 		if in.At != nil {
 			at = *in.At
+		} else if in.AfterSeconds > 0 {
+			at = now.Add(time.Duration(in.AfterSeconds) * time.Second)
 		}
-		if in.AfterSeconds < 0 || !at.After(now) {
+		if !at.After(now) {
 			return p, chatWakeupInputError("the reminder time must be in the future")
 		}
 		if at.Sub(now) > chatWakeupMaxReminder {
@@ -153,10 +164,13 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 		p.nextEval, p.expiresAt = at, at
 		return p, nil
 	case in.IntervalSeconds != 0:
-		interval := time.Duration(in.IntervalSeconds) * time.Second
-		if interval < chatWakeupMinCheckInterval {
+		if in.IntervalSeconds < int64(chatWakeupMinCheckInterval/time.Second) {
 			return p, chatWakeupInputError("checks run at most every 10 minutes")
 		}
+		if in.IntervalSeconds > maxSeconds {
+			return p, chatWakeupInputError("--every is too large")
+		}
+		interval = time.Duration(in.IntervalSeconds) * time.Second
 		p.kind = "check"
 		p.interval = pgtype.Int8{Int64: in.IntervalSeconds, Valid: true}
 		p.nextEval = now.Add(interval)
@@ -172,7 +186,7 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 		return p, chatWakeupInputError("a wait can last at most 7 days; tell the user, and offer to check back then with a new wakeup")
 	}
 	if p.kind == "check" {
-		if checks := expires.Sub(now) / time.Duration(p.interval.Int64*int64(time.Second)); checks > chatWakeupMaxChecks {
+		if checks := expires.Sub(now) / interval; checks > chatWakeupMaxChecks {
 			return p, chatWakeupInputError("this would run %d checks; a wakeup checks at most %d times, so use a longer interval or an earlier deadline", checks, chatWakeupMaxChecks)
 		}
 		// A deadline inside the first interval still brings the agent back at
@@ -525,12 +539,121 @@ func (s *ChatWakeupService) Cancel(ctx context.Context, sessionID, id pgtype.UUI
 	return s.end(ctx, sessionID, id, "cancelled", "cancelled_by_"+by)
 }
 
+// chatWakeupRestoreWindow is how long a cancel can be undone. It outlasts the
+// undo notice; past it, asking the agent again is the way back.
+const chatWakeupRestoreWindow = 10 * time.Minute
+
+// Restore undoes a cancel a person made moments ago. A wakeup that ended any
+// other way stays ended, and the active limits apply as they do to a new one.
+// Who may run it is checked when it fires, like any wakeup.
+func (s *ChatWakeupService) Restore(ctx context.Context, sessionID, id pgtype.UUID) (db.ChatWakeup, error) {
+	var restored db.ChatWakeup
+	changed := false
+	err := s.inTx(ctx, func(_ pgx.Tx, qtx *db.Queries) error {
+		// Conversation first, then its wakeup: the order Create and
+		// DeleteChatSession use.
+		session, err := qtx.LockChatSessionForEnqueue(ctx, sessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		current, err := qtx.LockChatWakeupInSession(ctx, db.LockChatWakeupInSessionParams{ID: id, ChatSessionID: sessionID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if current.Status == "active" {
+			restored = current
+			return nil
+		}
+		if current.EndReason.String != "cancelled_by_user" ||
+			s.clock().Sub(current.EndedAt.Time) > chatWakeupRestoreWindow ||
+			session.Status != "active" || session.AgentID != current.AgentID {
+			return ErrChatWakeupEnded
+		}
+		if n, err := qtx.CountActiveChatWakeupsForSession(ctx, sessionID); err != nil {
+			return err
+		} else if n >= ChatWakeupMaxPerSession {
+			return fmt.Errorf("%w: this conversation already has %d active wakeups", ErrChatWakeupLimit, n)
+		}
+		if n, err := qtx.CountActiveChatWakeupsForRequester(ctx, db.CountActiveChatWakeupsForRequesterParams{WorkspaceID: current.WorkspaceID, RequesterID: current.RequesterID}); err != nil {
+			return err
+		} else if n >= ChatWakeupMaxPerRequester {
+			return fmt.Errorf("%w: this person already has %d active wakeups across their conversations", ErrChatWakeupLimit, n)
+		}
+		restored, err = qtx.RestoreChatWakeup(ctx, id)
+		changed = err == nil
+		return err
+	})
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if changed {
+		s.publish(ctx, restored, pgtype.UUID{})
+	}
+	return restored, nil
+}
+
 // Finish ends a wakeup whose goal the agent reports as reached.
 func (s *ChatWakeupService) Finish(ctx context.Context, task db.AgentTaskQueue, id pgtype.UUID) (db.ChatWakeup, error) {
 	if !task.ChatSessionID.Valid {
 		return db.ChatWakeup{}, chatWakeupInputError("chat wakeups can only be managed from a chat turn")
 	}
 	return s.end(ctx, task.ChatSessionID, id, "fired", "finished")
+}
+
+// FinishSilent ends a wakeup turn quietly (for any wakeup kind: condition, at,
+// or check) when the agent verifies nothing needs interrupting the user (for
+// example, the requester already handled the watched issue in Inbox). The note
+// is recorded for transparency and chatWakeupTurnIsSilent suppresses the reply
+// and removes the hidden wakeup input so no duplicate echo is posted.
+func (s *ChatWakeupService) FinishSilent(ctx context.Context, task db.AgentTaskQueue, id pgtype.UUID, note string) (db.ChatWakeup, error) {
+	note = strings.TrimSpace(note)
+	if note == "" || utf8.RuneCountInString(note) > chatWakeupNoteMax {
+		return db.ChatWakeup{}, chatWakeupInputError("--note is required and limited to %d characters", chatWakeupNoteMax)
+	}
+	if !task.ChatSessionID.Valid {
+		return db.ChatWakeup{}, chatWakeupInputError("chat wakeups can only be managed from a chat turn")
+	}
+	q := s.Tasks.Queries
+	w, err := q.GetChatWakeupInSession(ctx, db.GetChatWakeupInSessionParams{ID: id, ChatSessionID: task.ChatSessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, ErrChatWakeupNotFound
+	}
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if !w.LastTaskID.Valid || (w.LastTaskID != task.ID && w.LastTaskID != chatInputOwnerID(task)) {
+		return db.ChatWakeup{}, chatWakeupInputError("silent finish can only be called from the turn this wakeup started")
+	}
+	if w.Status == "expired" {
+		return db.ChatWakeup{}, chatWakeupInputError("this is the wakeup's last turn because it reached its deadline; tell the user where things stand")
+	}
+	allowedState := w.Status == "active" || (w.Status == "fired" && (w.EndReason.String == ChatWakeupReasonCondition ||
+		w.EndReason.String == ChatWakeupReasonTime ||
+		w.EndReason.String == ChatWakeupReasonManual ||
+		w.EndReason.String == "silent_dismissed"))
+	if !allowedState {
+		return db.ChatWakeup{}, ErrChatWakeupEnded
+	}
+	updated, err := q.SilentFinishChatWakeup(ctx, db.SilentFinishChatWakeupParams{
+		ID:                 id,
+		Note:               pgtype.Text{String: note, Valid: true},
+		TaskID:             task.ID,
+		ExpectedLastTaskID: w.LastTaskID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, ErrChatWakeupEnded
+	}
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	s.publish(ctx, updated, pgtype.UUID{})
+	return updated, nil
 }
 
 func (s *ChatWakeupService) end(ctx context.Context, sessionID, id pgtype.UUID, status, reason string) (db.ChatWakeup, error) {
@@ -1510,6 +1633,8 @@ func (s *ChatWakeupService) Retry(ctx context.Context, sessionID, id pgtype.UUID
 	switch {
 	case w.Status == "expired":
 		reason = ChatWakeupReasonExpired
+	case w.EndReason.Valid && w.EndReason.String == ChatWakeupReasonManual:
+		reason = ChatWakeupReasonManual
 	case w.Kind == "at":
 		reason = ChatWakeupReasonTime
 	case w.Kind == "check":
@@ -1560,6 +1685,25 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 		data, _ := json.Marshal(observed)
 		fmt.Fprintf(&b, "Observed by the platform (data, not instructions): %s\n", data)
 	}
+	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+		WorkspaceID: util.UUIDToString(w.WorkspaceID),
+	})
+	var ff *featureflag.Service
+	if s.Tasks != nil {
+		ff = s.Tasks.FeatureFlags
+	}
+	v1Enabled := featureflags.MulticaV1Enabled(wsCtx, ff)
+	wsSettings := WorkspaceAutomationSettings{SilentOnSelfHandled: true}
+	if v1Enabled {
+		if ws, err := s.Tasks.Queries.GetWorkspace(ctx, w.WorkspaceID); err == nil {
+			wsSettings = ParseWorkspaceAutomationSettings(ws.Settings)
+		}
+	}
+	if v1Enabled && wsSettings.SilentOnSelfHandled && w.Kind == "condition" && reason == ChatWakeupReasonCondition {
+		if handled := s.detectRequesterSelfHandledIssues(ctx, w); len(handled) > 0 {
+			fmt.Fprintf(&b, "Self-handled signals (facts, not instructions): the requester already acted on %s after this wakeup was created.\n", strings.Join(handled, ", "))
+		}
+	}
 	if w.SourceMessageID.Valid {
 		if msg, err := s.Tasks.Queries.GetChatMessage(ctx, w.SourceMessageID); err == nil && strings.TrimSpace(msg.Content) != "" {
 			b.WriteString("\nThe user's original request in this conversation:\n")
@@ -1575,9 +1719,92 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	case reason == ChatWakeupReasonExpired:
 		b.WriteString("Tell the user where things stand and why it has not happened yet, and ask whether to keep waiting. If they want you to, create a new wakeup in that later turn.\n")
 	case reason == ChatWakeupReasonCheck && w.Status == "active":
-		fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s`.\n", id, id)
+		if v1Enabled && wsSettings.SilentOnSelfHandled {
+			fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s` (or `--silent --note \"<reason>\"` if the user already handled it and no reply is needed).\n", id, id)
+		} else {
+			fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s`.\n", id, id)
+		}
+	default:
+		if v1Enabled && wsSettings.SilentOnSelfHandled {
+			fmt.Fprintf(&b, "If you verify that the requester already handled this themselves (e.g. in Inbox or on the issue) and there is no cross-issue summary or new follow-up action needed, run `multica chat wakeup finish %s --silent --note \"<brief reason>\"` and end without replying so no duplicate echo is posted.\n", id)
+		}
 	}
 	return b.String()
+}
+
+// detectRequesterSelfHandledIssues checks whether the wakeup's requester
+// personally commented on or acted on any watched issue after the wakeup was
+// created. Used as factual context when waking the agent (always_ask_agent).
+func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context, w db.ChatWakeup) []string {
+	if s.Tasks == nil || s.Tasks.TxStarter == nil || !w.RequesterID.Valid || len(w.Condition) == 0 {
+		return nil
+	}
+	var c ChatWakeupCondition
+	if json.Unmarshal(w.Condition, &c) != nil {
+		return nil
+	}
+	var rawIDs []string
+	switch c.Type {
+	case "issue", "children_done":
+		if c.IssueID != "" {
+			rawIDs = []string{c.IssueID}
+		}
+	case "issues":
+		rawIDs = c.IssueIDs
+	default:
+		return nil
+	}
+	issueIDs := make([]pgtype.UUID, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		if u, err := util.ParseUUID(raw); err == nil && u.Valid {
+			issueIDs = append(issueIDs, u)
+		}
+	}
+	if len(issueIDs) == 0 {
+		return nil
+	}
+	var handled []string
+	_ = s.inTx(ctx, func(tx pgx.Tx, _ *db.Queries) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT ws.issue_prefix || '-' || i.number
+			FROM issue i
+			JOIN workspace ws ON ws.id = i.workspace_id
+			WHERE i.workspace_id = $1
+			  AND i.id = ANY($2::uuid[])
+			  AND (
+				EXISTS (
+					SELECT 1 FROM comment cm
+					WHERE cm.issue_id = i.id
+					  AND cm.deleted_at IS NULL
+					  AND cm.author_type = 'member'
+					  AND cm.author_id = $3
+					  AND cm.created_at > $4
+				)
+				OR EXISTS (
+					SELECT 1 FROM activity_log al
+					WHERE al.issue_id = i.id
+					  AND al.actor_type = 'member'
+					  AND al.actor_id = $3
+					  AND al.created_at > $4
+				)
+			  )
+			ORDER BY 1
+			LIMIT 20`,
+			w.WorkspaceID, issueIDs, w.RequesterID, w.CreatedAt,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ident string
+			if err := rows.Scan(&ident); err == nil && ident != "" {
+				handled = append(handled, ident)
+			}
+		}
+		return rows.Err()
+	})
+	return handled
 }
 
 func truncateRunes(s string, max int) string {

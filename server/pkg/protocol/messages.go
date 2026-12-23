@@ -430,9 +430,17 @@ const (
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
 	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
-	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
-	// notice when the hourly circuit breaker is tripped).
+	// inside a Project main chat (e.g. Lead Agent hot-swap, context rollover
+	// divider, or passive flowback notice when the hourly circuit breaker is
+	// tripped).
 	ChatMessageKindProjectNotice = "project_notice"
+	// ChatContextCompactedNoticeText is the canonical English body written on
+	// a project_notice row when a long chat session rolls over to a fresh
+	// underlying model session (auto idle rollover or manual organize-context).
+	// Updated clients localize this canonical notice into a subtle hairline
+	// divider, while older web/desktop/mobile clients still render it cleanly
+	// as a centered project_notice without schema breakage (MUL-11913).
+	ChatContextCompactedNoticeText = "Earlier context organized"
 	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
 	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
 	// of user-facing APIs and clients while kept in ListChatInputMessages so the

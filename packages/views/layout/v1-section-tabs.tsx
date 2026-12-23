@@ -1,8 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { myChatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { projectListOptions } from "@multica/core/projects/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { isWakeupsTab, wakeupCountsOptions, wakeupsHref } from "../autopilots/components/wakeups-tab";
 import { useT } from "../i18n";
@@ -17,12 +19,20 @@ interface TabItem {
   count?: number;
 }
 
-function SectionTabBar({ label, items }: { label: string; items: readonly TabItem[] }) {
+function SectionTabBar({
+  label,
+  items,
+  className,
+}: {
+  label: string;
+  items: readonly TabItem[];
+  className?: string;
+}) {
   return (
     <nav
       aria-label={label}
       data-slot="v1-section-tabs"
-      className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      className={cn("inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}
     >
       {items.map((item) => (
         <AppLink
@@ -30,52 +40,19 @@ function SectionTabBar({ label, items }: { label: string; items: readonly TabIte
           href={item.href}
           aria-current={item.active ? "page" : undefined}
           className={cn(
-            "inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-caption font-medium whitespace-nowrap transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+            "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-caption font-medium whitespace-nowrap transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
             item.active
               ? "bg-background text-foreground shadow-surface"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <span>{item.label}</span>
+          <span className="truncate">{item.label}</span>
           {item.count !== undefined && item.count > 0 ? (
-            <span className="text-micro tabular-nums text-muted-foreground">{item.count}</span>
+            <span className="shrink-0 text-micro tabular-nums text-muted-foreground">{item.count}</span>
           ) : null}
         </AppLink>
       ))}
     </nav>
-  );
-}
-
-/**
- * Compact header switcher linking All issues, My issues, and Saved views
- * under Multica 1.0's single `Issues` base entry. Renders nothing while
- * `multica_v1` is off or outside the app shell.
- */
-export function V1IssuesTabs({ withDivider = false }: { withDivider?: boolean } = {}) {
-  const shell = useAppShell();
-  if (!shell?.v1Enabled) return null;
-  return <V1IssuesTabsInner withDivider={withDivider} />;
-}
-
-function V1IssuesTabsInner({ withDivider }: { withDivider: boolean }) {
-  const { t } = useT("layout");
-  const p = useWorkspacePaths();
-  const { pathname } = useNavigation();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
-
-  const items: TabItem[] = [
-    { label: t(($) => $.v1.issues_all), href: p.issues(), active: isPathWithin(pathname, p.issues()) },
-    { label: t(($) => $.v1.issues_mine), href: p.myIssues(), active: isPathWithin(pathname, p.myIssues()) },
-    ...(!guest
-      ? [{ label: t(($) => $.v1.issues_views), href: p.views(), active: isPathWithin(pathname, p.views()) }]
-      : []),
-  ];
-
-  return (
-    <>
-      <SectionTabBar label={t(($) => $.nav.issues)} items={items} />
-      {withDivider ? <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" /> : null}
-    </>
   );
 }
 
@@ -126,23 +103,44 @@ function V1AutomationTabsInner() {
     ...wakeupCountsOptions(wsId),
     enabled: !!wsId,
   });
+  const { data: chatWakeups = [] } = useQuery({
+    ...myChatWakeupsOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: autopilots = [] } = useQuery({
+    ...autopilotListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: projects = [] } = useQuery({
+    ...projectListOptions(wsId),
+    enabled: !!wsId,
+  });
 
   const onAutopilots = pathname === p.autopilots();
   const onWakeups = onAutopilots && isWakeupsTab(searchParams);
 
+  const activeAutopilots = autopilots.filter((a) => a.status === "active").length;
+  const activeProjectCheckins = projects.filter(
+    (proj) => !proj.archived_at && proj.checkin_enabled,
+  ).length;
+  const activeChatFollowups = chatWakeups.filter((w) => w.status === "active").length;
+  const activeIssueFollowups = wakeups?.counts.active ?? 0;
+
   const items: TabItem[] = [
     {
-      label: t(($) => $.panels.autopilots.list),
+      label: tAutopilots(($) => $.automation.tabs.routines),
       href: p.autopilots(),
       active: isPathWithin(pathname, p.autopilots()) && !onWakeups,
+      count: activeAutopilots + activeProjectCheckins,
     },
     {
-      label: tAutopilots(($) => $.wakeups.title),
+      label: tAutopilots(($) => $.automation.tabs.followups),
       href: wakeupsHref(p.autopilots()),
       active: onWakeups,
-      count: wakeups?.counts.active ?? 0,
+      count: activeChatFollowups + activeIssueFollowups,
     },
   ];
 
-  return <SectionTabBar label={t(($) => $.v1.automation)} items={items} />;
+  // Long tab names shorten on a phone instead of pushing the header's actions off it.
+  return <SectionTabBar label={t(($) => $.v1.automation)} items={items} className="min-w-0 shrink" />;
 }

@@ -2339,8 +2339,8 @@ func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
 // current workspace.
 //
 // Tenancy is enforced uniformly through the task's owning agent: every
-// agent_task_queue row carries a NOT NULL agent_id (ON DELETE CASCADE, so the
-// agent always exists), and agents are workspace-scoped. GetAgentTaskInWorkspace
+// agent_task_queue row carries a NOT NULL agent_id (an agent delete deletes
+// its tasks first, so the agent always exists), and agents are workspace-scoped. GetAgentTaskInWorkspace
 // is therefore the single tenant guard that works regardless of which optional
 // source FK (issue / chat_session / autopilot_run) is set — which is what makes
 // run_only autopilot tasks and quick_create tasks (whose issue does not exist
@@ -2842,7 +2842,11 @@ func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjec
 	}
 	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
 		enabled := true
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil))
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet))
 		if err != nil {
 			return db.Project{}, err
 		}

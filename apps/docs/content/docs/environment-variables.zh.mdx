@@ -194,7 +194,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一规范化收件邮箱跨工作区在 24 小时滑动窗口内可收到的邀请数；设为 `0` 可关闭此项限流 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的个人访问令牌在每个工作区每小时可发出的 API 请求数，不带工作区的请求另计一份；`0` 为不限。需要 `REDIS_URL`。见[限流](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 网页、桌面端、移动端登录会话的同类额度，和令牌分开计；`0` 为不限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 每次智能体执行的临时令牌每小时可发出的 API 请求数；`0` 为不限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 智能体执行每小时可发出的 API 请求数，按智能体所有者在每个工作区计；`0` 为不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客户端 IP 每小时允许的认证失败次数，超出后 API 返回 `429` 而不是 `401`；`0` 为不限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 用 `429` 拒绝超出 `RATE_LIMIT_API_*` 额度的请求；`observe` 只在指标和 `X-RateLimit-*` header 中报告；`off` 关闭 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允许提供 `X-Forwarded-For` 的代理 CIDR，逗号分隔 |
@@ -272,7 +272,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | `MULTICA_LLM_MAX_RETRIES` | `2` | 单次调用的重试上限；`0` 表示禁用重试，`1`–`5` 表示最多重试 N 次 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每个请求中附带 `chat_template_kwargs: {"enable_thinking": false}`，供支持该字段的网关关闭模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重试策略的唯一配置源。不设置时使用默认的 2 次；设为 `0` 表示每次调用只发一个请求；设为 1–5 表示最多重试这么多次。它是上限而不是配额：只有可重试的失败才会消耗它，请求成功或调用方自身的超时都会让调用提前结束。其它取值（负数、非数字、大于 5）会让服务启动失败，不会被静默纠正。上限是一个延迟预算：退避从 0.5s 开始翻倍，上限 8s，更大的预算会超出调用方自身的超时，把可重试的失败变成超时失败。重试覆盖连接失败以及 HTTP 408、409、429 和 5xx；其余 4xx 直接返回。服务启动时会以 `llm retry policy` 打印生效策略，其中不包含任何凭据。
+`MULTICA_LLM_MAX_RETRIES` 是重试策略的唯一配置源。不设置时使用默认的 2 次；设为 `0` 表示关闭传输重试；设为 1–5 表示最多重试这么多次。它是上限而不是配额：只有可重试的失败才会消耗它，请求成功或调用方自身的超时都会让调用提前结束。其它取值（负数、非数字、大于 5）会让服务启动失败，不会被静默纠正。上限是一个延迟预算：退避从 0.5s 开始翻倍，上限 8s，更大的预算会超出调用方自身的超时，把可重试的失败变成超时失败。重试覆盖连接失败以及 HTTP 408、409、429 和 5xx；其余 4xx 直接返回。有一个例外不占用这个预算：后续提问建议请求收到 HTTP 400，且指明上游不支持某个参数时（`max_completion_tokens`、`reasoning_effort`，或模型只接受默认值的 `temperature`），服务端会调整该参数后重发，每次调用最多两次。设为 `0` 时同样如此。服务启动时会以 `llm retry policy` 打印生效策略，其中不包含任何凭据。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型会先跑一段推理（thinking）并吃掉辅助调用延迟预算"的网关。设为 `true`（或 `1`）时，服务端会在每个请求体中附带 `chat_template_kwargs: {"enable_thinking": false}`；支持透传该字段的网关（vLLM/sglang 类部署、部分 GLM/Qwen 系的 LiteLLM 路由）会因此跳过思考阶段。标准 OpenAI 端点会拒绝未知的请求体字段，所以仅在上游接受时启用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 辅助请求（后续提问建议和任务自动成题）中已由服务端附带 `reasoning_effort: none`。会话自动命名不发送推理字段；只有当所配置的上游接受 `chat_template_kwargs` 时，此项才会影响它。可接受的取值为 `true`/`false` 和 `1`/`0`（不区分大小写）；其它取值会让服务启动失败。启动日志会在重试策略旁打印生效状态。
 

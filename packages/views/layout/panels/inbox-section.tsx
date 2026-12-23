@@ -77,7 +77,7 @@ import {
   useArchiveInboxBatchWithUndo,
   useArchiveInboxWithUndo,
   useLeaveInboxRow,
-  useRestoreInbox,
+  useRestoreArchivedInboxRow,
 } from "../../inbox/components/use-leave-inbox-row";
 import { useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import { StatusIcon } from "../../issues/components";
@@ -164,7 +164,6 @@ export function InboxSection({
   const qc = useQueryClient();
   const unread = useInboxUnreadCount(wsId);
   const archive = useArchiveInboxWithUndo();
-  const restoreInbox = useRestoreInbox();
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
   const leave = useLeaveInboxRow();
@@ -258,17 +257,11 @@ export function InboxSection({
   // every navigation that re-renders this section (MUL-9609); the handlers
   // keep one identity and read this render's state when they run.
   const archivedOpenKey = pageTab === "archived" ? pageKey : null;
-  const restoreArchivedItem = (item: InboxItem) => {
-    const key = inboxRowKey(item);
-    if (key === archivedOpenKey) {
-      leaveRow(wsId, key);
-      const next = nextInboxRow(archived.items, key);
-      const nextKey = next ? inboxRowKey(next) : "";
-      recordTransition(wsId, nextKey, "next");
-      replace(inboxTabHref(p, "archived", nextKey || null));
-    }
-    void restoreInbox(item.id);
-  };
+  const restoreArchivedItem = useRestoreArchivedInboxRow({
+    rows: archived.items,
+    openKey: archivedOpenKey,
+    open: (key) => replace(inboxTabHref(p, "archived", key || null)),
+  });
   const markItemRead = (id: string) => {
     useInboxSelectionStore.getState().clearManualUnread(wsId, id);
     markRead.mutate(id, {
@@ -387,7 +380,7 @@ export function InboxSection({
     contextAction: (id: string) => {
       if (contextView === "archived") {
         const target = archived.items.find((item) => item.id === id);
-        if (target) restoreArchivedItem(target);
+        if (target) void restoreArchivedItem(target);
         return;
       }
       const target = all.find((item) => item.id === id);
@@ -532,6 +525,7 @@ export function InboxSection({
             archived={archived}
             limit={limit}
             openKey={archivedOpenKey}
+            onRestore={(item) => void restoreArchivedItem(item)}
           />
         ) : displayed.length > 0 ? (
           displayed.length > VIRTUALIZE_AFTER && scrollRef ? (
@@ -673,7 +667,7 @@ function InboxTabBody({
             <Skeleton className="h-3 w-8 shrink-0" />
           </div>
         ) : (
-          <div key={i} className="flex h-[50px] items-center gap-2.5 px-2">
+          <div key={i} className="flex h-[50px] items-center gap-2 px-2">
             <Skeleton className="size-6 shrink-0 rounded-full" />
             <div className="min-w-0 flex-1 space-y-1.5">
               <Skeleton className="h-3.5 w-4/5" />
@@ -1066,7 +1060,7 @@ const InboxRow = memo(function InboxRow({
   const at = new Date(inboxRowTime(item)).toISOString();
   // Hidden while the row's buttons stand in its place.
   const yields = cn(
-    !settled && "group-hover/inbox:invisible group-focus-within/inbox:invisible",
+    !settled && "group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible",
     snoozeOpen && "invisible",
   );
   const timeClass = "shrink-0 text-caption tabular-nums text-faint-foreground";
@@ -1144,10 +1138,10 @@ const InboxRow = memo(function InboxRow({
           onPointerDown={dismissCard}
           onPointerLeave={() => setCardDismissed(false)}
           onContextMenu={
-            !settled && openContextMenu
+            openContextMenu && (!settled || Boolean(item.issue_id))
               ? (event) => {
                   dismissCard();
-                  openContextMenu(item, event);
+                  openContextMenu(item, event, settled ? { settled: true } : undefined);
                 }
               : undefined
           }
@@ -1186,9 +1180,9 @@ const InboxRow = memo(function InboxRow({
             onNavigateInPlace={land}
             className={cn(
               ISSUE_ROW_LINK_CLASS,
-              compact ? "gap-2.5" : "flex-col items-stretch gap-0",
+              compact ? "gap-2" : "flex-col items-stretch gap-0",
               // Room for the snooze button beside the archive one.
-              item.issue_id && !settled && "group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
+              item.issue_id && !settled && "group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
               snoozeOpen && "pr-5",
             )}
           >
@@ -1512,12 +1506,12 @@ function SnoozedSectionRow({
           data-issue-id={entry.issue_id}
           draggable={false}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText active={running} className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS)}>
             {title}
           </ShimmerText>
-          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible">
             <span
               title={t(($) => $.snooze.back_at, { time: backAt })}
               className="text-caption tabular-nums text-faint-foreground"
@@ -1552,36 +1546,20 @@ function ArchivedSectionList({
   archived,
   limit,
   openKey,
+  onRestore,
 }: {
   wsId: string;
   archived: ReturnType<typeof useArchivedInboxRows>;
   limit: number;
   openKey: string | null;
+  onRestore: (item: InboxItem) => void;
 }) {
   const { t } = useT("inbox");
-  const p = useWorkspacePaths();
-  const { replace } = useNavigation();
   const { query, items, filters } = archived;
   const filtered = inboxFilterCount(filters) > 0;
   const clearFilters = useInboxFilterStore((state) => state.clearFilters);
-  const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
-  const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
-  const restoreInbox = useRestoreInbox();
   const openIndex = openKey ? items.findIndex((item) => inboxRowKey(item) === openKey) : -1;
   const { shown, more, hidden, expanded, toggle } = useSectionLimit(items, limit, openIndex);
-  // Restoring the open row moves the page on to the next archived one, as
-  // its own bar's restore does.
-  const restore = (item: InboxItem) => {
-    const key = inboxRowKey(item);
-    if (key === openKey) {
-      leaveRow(wsId, key);
-      const next = nextInboxRow(items, key);
-      const nextKey = next ? inboxRowKey(next) : "";
-      recordTransition(wsId, nextKey, "next");
-      replace(inboxTabHref(p, "archived", nextKey || null));
-    }
-    void restoreInbox(item.id);
-  };
   if (items.length === 0) {
     if (query.isError) {
       return (
@@ -1615,7 +1593,7 @@ function ArchivedSectionList({
               key={item.id}
               item={item}
               active={inboxRowKey(item) === openKey}
-              onRestore={() => restore(item)}
+              onRestore={() => onRestore(item)}
             />
           ))}
         </AnimatePresence>
@@ -1712,7 +1690,7 @@ function ArchivedSectionRow({
             if (item.issue_id) requestLanding(item.issue_id);
           }}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText
             active={running}
@@ -1724,7 +1702,7 @@ function ArchivedSectionRow({
           >
             {title}
           </ShimmerText>
-          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-has-[:focus-visible]/inbox:invisible [@media(hover:none)]:group-focus-within/inbox:invisible">
             <span className="text-caption tabular-nums text-faint-foreground">
               {timeAgo(new Date(inboxRowTime(item)).toISOString())}
             </span>
@@ -1753,7 +1731,7 @@ function ArchivedSectionRow({
 /** A row's hover button. */
 function rowButtonClass(compact: boolean) {
   return cn(
-    "pointer-events-none absolute z-10 flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/inbox:pointer-events-auto group-hover/inbox:opacity-100 group-focus-within/inbox:pointer-events-auto group-focus-within/inbox:opacity-100 hover:bg-surface-selected hover:text-foreground motion-reduce:transition-none",
+    "pointer-events-none absolute z-10 flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/inbox:pointer-events-auto group-hover/inbox:opacity-100 group-has-[:focus-visible]/inbox:pointer-events-auto [@media(hover:none)]:group-focus-within/inbox:pointer-events-auto group-has-[:focus-visible]/inbox:opacity-100 [@media(hover:none)]:group-focus-within/inbox:opacity-100 hover:bg-surface-selected hover:text-foreground motion-reduce:transition-none",
     // On the title's line, where the time was.
     compact ? "top-1/2 -translate-y-1/2" : "top-1.5",
   );

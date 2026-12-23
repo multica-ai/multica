@@ -14,19 +14,24 @@ type EditorMode = "write" | "preview";
 export function InstructionsTab({
   agent,
   onSave,
+  onSaved,
   onDirtyChange,
 }: {
   agent: Agent;
   onSave: (updates: { instructions: string }) => Promise<void>;
+  onSaved?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useT("agents");
   const [value, setValue] = useState(agent.instructions ?? "");
   const [mode, setMode] = useState<EditorMode>("write");
-  const [saving, setSaving] = useState(false);
+  // The agent whose save is in flight; a reused editor may have moved on.
+  const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
+  const saving = savingAgentId !== null;
   const [systemOpen, setSystemOpen] = useState(false);
   const persisted = agent.instructions ?? "";
   const persistedRef = useRef({ agentId: agent.id, instructions: persisted });
+  const seenPersistedRef = useRef(persisted);
   const localRef = useRef(value);
   localRef.current = value;
   const isDirty = value !== persisted;
@@ -47,11 +52,16 @@ export function InstructionsTab({
   useEffect(() => {
     const previous = persistedRef.current;
     const switchingAgents = previous.agentId !== agent.id;
+    const persistedChanged = seenPersistedRef.current !== persisted;
+    seenPersistedRef.current = persisted;
 
     // The parent publishes the value optimistically while a save is in
     // flight. Neither that snapshot nor a later rollback is confirmed server
     // state, so keep the submitted value available for retry on failure.
-    if (!switchingAgents && saving) return;
+    // A save finishing is not a server change either: only a copy that
+    // arrives afterwards may replace the baseline the save left behind.
+    const savingThisAgent = savingAgentId === agent.id;
+    if (!switchingAgents && (savingThisAgent || !persistedChanged)) return;
 
     const wasLocallyDirty = localRef.current !== previous.instructions;
     persistedRef.current = { agentId: agent.id, instructions: persisted };
@@ -61,21 +71,32 @@ export function InstructionsTab({
     ) {
       setValue(persisted);
     }
-  }, [agent.id, persisted, saving]);
+  }, [agent.id, persisted, savingAgentId]);
 
   // Report dirty state up so the parent can guard tab switches.
   useEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
+  const activeAgent = useRef<string | null>(null);
+  useEffect(() => {
+    activeAgent.current = agent.id;
+    return () => { activeAgent.current = null; };
+  }, [agent.id]);
+
   const handleSave = async () => {
-    setSaving(true);
+    setSavingAgentId(agent.id);
     try {
       await onSave({ instructions: value });
+      if (activeAgent.current !== agent.id) return;
+      // Even restoring the pre-save text is a new edit relative to the
+      // submitted instructions. Keep it through the optimistic refetch.
+      persistedRef.current = { agentId: agent.id, instructions: value };
+      if (localRef.current === value) onSaved?.();
     } catch {
       // toast handled by parent
     } finally {
-      setSaving(false);
+      setSavingAgentId(null);
     }
   };
 
@@ -89,7 +110,7 @@ export function InstructionsTab({
 
       {hasSystemLayer && (
         <div className="rounded-lg border bg-muted/30">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
             <span className="text-body font-medium">
               {t(($) => $.tab_body.instructions.system_layer_label)}
             </span>
@@ -109,7 +130,7 @@ export function InstructionsTab({
             </Button>
           </div>
           {systemOpen && (
-            <pre className="max-h-80 overflow-auto border-t px-3 py-2.5 text-caption leading-6 whitespace-pre-wrap text-muted-foreground">
+            <pre className="max-h-80 overflow-auto border-t p-3 text-caption leading-6 whitespace-pre-wrap text-muted-foreground">
               {systemInstructions}
             </pre>
           )}

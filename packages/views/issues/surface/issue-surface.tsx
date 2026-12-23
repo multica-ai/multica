@@ -292,6 +292,7 @@ function IssueSurfaceContent({
     createDefaults,
     search,
   });
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const [tableLoadedIssues, setTableLoadedIssues] = useState<Issue[]>([]);
   const handleTableLoadedIssuesChange = useCallback((next: Issue[]) => {
     setTableLoadedIssues((current) =>
@@ -355,7 +356,7 @@ function IssueSurfaceContent({
           renderLoading ? (
             renderLoading(renderContext)
           ) : (
-            <IssueSurfaceSkeleton mode={controller.viewMode} />
+            <IssueSurfaceSkeleton mode={controller.viewMode} listGrouped={listGrouping !== "none"} />
           )
         ) : controller.isEmpty || shouldShowClientEmpty ? (
           // A filtered-empty surface is NOT an empty surface. Claiming "no
@@ -428,7 +429,8 @@ function IssueSurfaceContent({
                 isRefreshing={controller.isRefreshing}
                 onMoveIssue={controller.moveIssue}
                 onCreateIssue={canCreate ? openCreateIssue : undefined}
-                statusPagination={controller.statusPagination!}
+                statusPagination={controller.statusPagination}
+                flatPagination={controller.flatPagination}
               />
             )}
             {controller.viewMode === "table" && (
@@ -587,8 +589,24 @@ function FilteredEmptyState() {
 // reason list and board are drawn box-for-box with `ListView` (40px group
 // header, issue-row-height rows) and `BoardView` (fixed-width columns, plain
 // one-line cards).
-function IssueSurfaceSkeleton({ mode }: { mode: string }) {
+function IssueSurfaceSkeleton({ mode, listGrouped = true }: { mode: string; listGrouped?: boolean }) {
   if (mode === "list") {
+    if (!listGrouped) {
+      return (
+        <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-2.5">
+              <span className="size-4 shrink-0" aria-hidden />
+              <Skeleton className="size-3.5 shrink-0 rounded-full" />
+              <span className="min-w-[8.5ch] shrink-0">
+                <Skeleton className="h-3 w-12" />
+              </span>
+              <Skeleton className="h-3.5 w-full max-w-80" />
+            </div>
+          ))}
+        </div>
+      );
+    }
     return (
       <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
         <div className="space-y-3">

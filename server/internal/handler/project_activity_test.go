@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestListProjectActivityEndpoint(t *testing.T) {
@@ -27,7 +29,7 @@ func TestListProjectActivityEndpoint(t *testing.T) {
 		t.Fatalf("decode project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project.ID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project.ID)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 
@@ -128,8 +130,7 @@ func TestListProjectActivityPagesAcrossIssues(t *testing.T) {
 	}
 	var issueIDs []string
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = ANY($1::uuid[])`, issueIDs)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = ANY($1::uuid[])`, issueIDs)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere("id = ANY($1::uuid[])"), issueIDs)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 

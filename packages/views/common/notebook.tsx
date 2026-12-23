@@ -107,7 +107,7 @@ function Book({ kind, subject, suggestion }: Props) {
           change.reset();
         }}
       >
-        <DialogContent className="flex max-h-[85vh] flex-col gap-4 overflow-y-auto sm:max-w-xl">
+        <DialogContent className="flex max-h-[85%] flex-col gap-4 overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
               {role

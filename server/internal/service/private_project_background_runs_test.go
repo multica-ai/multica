@@ -46,7 +46,7 @@ func newPrivateRunFixture(t *testing.T, inProject bool) privateRunFixture {
 	issue := f.Issue(t, "pp-run secret issue", testutil.Cols{"project_id": project, "creator_id": member})
 	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
 	f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
 	return privateRunFixture{principalFixture: f, member: member, agent: agent, project: project, issue: parseTestUUID(t, issue)}
 }

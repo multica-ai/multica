@@ -21,6 +21,8 @@ export interface IndexTarget {
   workspaceId: string;
   /** Sent with every request the tab makes on the worker's behalf. */
   workspaceSlug: string;
+  /** The workspace's current issue prefix; search results are named with it. */
+  issuePrefix?: string;
 }
 
 export function indexTargetKey(target: Pick<IndexTarget, "userId" | "workspaceId">): string {

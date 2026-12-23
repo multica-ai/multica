@@ -44,7 +44,7 @@ import {
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
@@ -281,6 +281,7 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealPostedComment } from "../utils/reveal-posted-comment";
+import { holdTimelinePosition } from "../utils/hold-timeline-position";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
@@ -393,7 +394,7 @@ function SubscriberPopoverContent({
                     key={`member-${m.user_id}`}
                     onSelect={() => toggleSubscriber(m.user_id, "member", isSubbed)}
                     disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
+                    className="flex items-center gap-2"
                   >
                     <Checkbox checked={isSubbed} className="pointer-events-none" />
                     <ActorAvatar actorType="member" actorId={m.user_id} size="md" />
@@ -413,7 +414,7 @@ function SubscriberPopoverContent({
                     key={`agent-${a.id}`}
                     onSelect={() => toggleSubscriber(a.id, "agent", isSubbed)}
                     disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
+                    className="flex items-center gap-2"
                   >
                     <Checkbox checked={isSubbed} className="pointer-events-none" />
                     <ActorAvatar actorType="agent" actorId={a.id} size="md" showStatusDot />
@@ -669,7 +670,7 @@ function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
     <div data-slot="timeline-skeleton" className="mt-4 flex flex-col gap-3">
       {Array.from({ length: count }).map((_, i) => (
         <Card key={i} className="!py-0 !gap-0 overflow-clip">
-          <div className="flex items-center gap-2.5 px-4 pt-3 pb-2 max-md:px-3">
+          <div className="flex items-center gap-2 px-4 pt-3 pb-2 max-md:px-3">
             <Skeleton className="size-6 shrink-0 rounded-full" />
             <Skeleton className="h-4 w-24" />
             <Skeleton className="h-3.5 w-14" />
@@ -851,7 +852,7 @@ export const SubIssueRow = memo(function SubIssueRow({
     <IssueActionsContextMenu issue={child}>
       <div
         className={cn(
-          "flex items-center gap-2.5 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
+          "flex items-center gap-2 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
           selected && "bg-accent/30",
         )}
       >
@@ -902,7 +903,7 @@ export const SubIssueRow = memo(function SubIssueRow({
         )}
         <AppLink
           href={paths.issueDetail(issueRouteRef(child))}
-          className="flex min-w-0 flex-1 items-center gap-2.5"
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
           <span className="text-caption text-muted-foreground tabular-nums shrink-0">
             {child.identifier}
@@ -1038,7 +1039,7 @@ function SubIssueDisplayPopover({
         <TooltipContent side="bottom">{t(($) => $.display.tooltip)}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" className="w-56 p-0">
-        <div className="px-3 py-2.5">
+        <div className="p-3">
           <div className="space-y-2">
             {SUB_ISSUE_ROW_PROPERTY_KEYS.map((key) => (
               <label
@@ -1143,7 +1144,7 @@ interface IssueDetailProps {
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
    */
   variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  /** Peek only: host controls at the end of the header (e.g. close). */
   trailingActions?: ReactNode;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
@@ -1483,6 +1484,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const outerPeekOpen = !isPeek && !!outerPeekId;
   const [returnPeekId, setReturnPeekId] = useState<string | null>(null);
   const returnPeekRef = useIssueRouteRef(wsId, returnPeekId ?? "");
+  const peekFallbackRef = useIssueRouteRef(wsId, isPeek ? id : "");
   const dock = usePreviewDock(desktopSidebarOpen || !!returnPeekId, {
     compact: isMobile,
     covered: outerPeekOpen,
@@ -2773,7 +2775,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [holdingWithoutTarget, releaseLandingChrome, releaseLandingOverscan]);
   // Capture the initial target. Consuming a highlight updates the memento
   // synchronously, while its virtual row may still be settling.
-  const [opensOnComment] = useState(() => desktopPage && (landingAtMount || !!readingAnchor));
+  const [landsOnComment] = useState(() => landingAtMount || !!readingAnchor);
+  // Keep the resolved target after the highlight or reading anchor is consumed.
+  const landedCommentIdRef = useRef<string | undefined>(undefined);
+  const opensOnComment = desktopPage && landsOnComment;
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
   // Virtuoso can spend a frame with no rows. If the timeline fits above
   // the composer, show the column immediately. The normal landing still
@@ -2832,17 +2837,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const list = virtualTimelineRef.current;
       return list ? revealTimelineList(container, list, completeAnchorRestore) : undefined;
     }
+    const landingId = commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
     return scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current, index,
-      commentId: commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES),
+      commentId: landingId,
       offset: readingAnchor.offset,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
       },
+      onUserCancel: () => { landedCommentIdRef.current = undefined; },
       onComplete: completeAnchorRestore,
     });
   }, [readingAnchor, scrollContainerEl, issueLoading, timelineLoading, commentTasksLoading, replyToRoot, commentRuns, items, timelineSized, timelineView.threadReplies, completeAnchorRestore, releaseLandingChrome]);
+  // Once landed, the overscan grows back; the rows it mounts above the target
+  // must not push it away. A layout effect, so the hold is in place before the
+  // first step, which waits for an idle period.
+  useLayoutEffect(() => {
+    const timeline = virtualTimelineRef.current;
+    if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
+    return holdTimelinePosition(scrollContainerEl, timeline, landedCommentIdRef.current);
+  }, [landsOnComment, landingSettled, scrollContainerEl]);
   // Reveal a freshly posted comment or reply only if it sits outside the
   // unobstructed viewport, using a single measured scroll instead of forcing
   // visible threads down to the composer or running a blind 100ms second jump.
@@ -3306,11 +3322,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Sub-issue queries
   const parentIssueId = issue?.parent_issue_id;
-  const { data: parentIssue = null } = useQuery({
+  // A list row names the parent without a request, but it is shown as is and
+  // never written to the detail cache: it has no description, and the parent's
+  // page and hover card read that entry as a hydrated issue.
+  const parentListRow = parentIssueId ? allIssues.find((i) => i.id === parentIssueId) : undefined;
+  const { data: parentDetail } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
-    enabled: !!parentIssueId,
-    initialData: () => allIssues.find((i) => i.id === parentIssueId),
+    // A detail entry that already exists is preferred below, so it has to stay
+    // observed: an invalidation only refetches a query that has an enabled
+    // observer, and a disabled one would keep showing the entry's old title.
+    enabled: (query) => !!parentIssueId && (!parentListRow || query.state.data !== undefined),
   });
+  const parentIssue = parentDetail ?? parentListRow ?? null;
 
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.
@@ -3542,6 +3565,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      landedCommentIdRef.current = undefined;
       cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
@@ -3573,6 +3597,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container, virtualizer: virtuosoRef.current,
       index: targetIdx, commentId: landingId,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         // After the frame that paints the target, not inside it.
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
@@ -3903,6 +3928,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
+  const handleUpdateFieldRef = useRef(handleUpdateField);
+  handleUpdateFieldRef.current = handleUpdateField;
+  const handleCommentUpdateIssue = useCallback(
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => handleUpdateFieldRef.current(updates, options),
+    [],
+  );
   // The Inbox page owns archive and restore for the notification it has open.
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
@@ -4079,12 +4113,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [resolvedIssueId, resolvedIssueIdentifier],
   );
 
+  const peekOpenFullPageLabel = t(($) => $.peek.open_full_page);
+  // While peek has not rendered its loaded header identifier link (loading,
+  // load error, or missing issue), keep a trailing fallback link so users can
+  // still navigate to the full issue page.
+  const peekFallbackTrailing = isPeek ? (
+    <>
+      <TooltipHint label={peekOpenFullPageLabel} side="bottom">
+        <AppLink
+          href={paths.issueDetail(peekFallbackRef)}
+          aria-label={
+            peekFallbackRef !== id
+              ? `${peekFallbackRef}: ${peekOpenFullPageLabel}`
+              : peekOpenFullPageLabel
+          }
+          className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </AppLink>
+      </TooltipHint>
+      {trailingActions}
+    </>
+  ) : (
+    trailingActions
+  );
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
         showBackLink={!onDelete}
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         onRetry={issueReadState.retry}
         isRetrying={issueReadState.isRetrying}
       />
@@ -4097,7 +4156,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <IssueDetailSkeleton
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         sidebar={!isPeek && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
@@ -4106,7 +4165,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   if (!issue) {
-    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={peekFallbackTrailing} />;
   }
 
   const requesterName =
@@ -4174,7 +4233,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     <div className="col-span-2 mt-1">
       <Popover open={addPropPopoverOpen} onOpenChange={setAddPropPopoverOpen}>
         <PopoverTrigger
-          className="-mx-2 flex items-center gap-2.5 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
         >
           <Plus className="size-3.5 shrink-0" />
           <span>{t(($) => $.detail.add_property_action)}</span>
@@ -4560,6 +4619,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
@@ -4635,6 +4695,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
@@ -4733,9 +4794,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const titleSizeClass = isPeek ? "text-title-lg font-semibold" : ISSUE_PAGE_TITLE_CLASS;
 
-  // What the header names the issue: the identifier only in a peek, where the
-  // title is right below it; identifier and title on the page.
-  const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
+  const headerLeafLabel = `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
   const jumpToLatestButton = jumpToLatest.visible ? (
@@ -4825,16 +4884,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            inbox ? (
-              // On the Inbox page the H1 title sits directly below the header,
-              // so default to the compact identifier link (opening the full
-              // issue page) and fade the title in only once the H1 has
-              // scrolled completely out of the scroll container.
-              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+            inbox || isPeek ? (
+              // On Inbox and peek surfaces the H1 title sits directly below the
+              // header, so keep the leaf to a compact identifier link that opens
+              // the full issue page (hover background, trailing arrow, tooltip).
+              // Inbox also fades the title in once the H1 has scrolled completely
+              // out of the scroll container.
+              <TooltipHint
+                label={isPeek ? peekOpenFullPageLabel : t(($) => $.detail.open_issue_page)}
+                side="bottom"
+              >
                 <AppLink
                   href={paths.issueDetail(issueRouteRef(issue))}
-                  aria-label={t(($) => $.detail.open_issue_page)}
-                  className="group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent @[28rem]/issue-header:-ml-1.5"
+                  aria-label={
+                    isPeek
+                      ? `${issue.identifier}: ${peekOpenFullPageLabel}`
+                      : t(($) => $.detail.open_issue_page)
+                  }
+                  className={cn(
+                    "group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent",
+                    inbox ? "@[28rem]/issue-header:-ml-1.5" : breadcrumbSegments.length > 0 && "-ml-1.5",
+                  )}
                 >
                   <span
                     className={cn(
@@ -4863,7 +4933,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </AnimatePresence>
                   <ArrowUpRight
                     aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 @max-[28rem]/issue-header:hidden"
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+                      !isPeek && "@max-[28rem]/issue-header:hidden",
+                    )}
                   />
                 </AppLink>
               </TooltipHint>
@@ -5546,14 +5619,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
                   <div
                     role="tablist"
                     aria-label={t(($) => $.timeline.filter_label)}
                     data-timeline-filter
-                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
                   >
                     {(
                       [
@@ -5571,7 +5644,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
                               ? "bg-surface text-foreground shadow-surface"
                               : "text-muted-foreground hover:text-foreground",
@@ -6052,13 +6125,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onResize={sidebarGuard ? undefined : handleDesktopSidebarResize}
         >
           {/* Sections inset their own bodies and rows, so the panel itself only
-              needs a narrow gutter. pt-2.5 centres the first 28px section
+              needs a narrow gutter. pt-3 centres the first 28px section
               header on the 48px page header beside it. */}
           <AnimatedRightSidebar
             open={desktopSidebarVisualOpen}
             motionEnabled={desktopSidebarMotionEnabled}
             className={sidebarOverridden ? "invisible" : undefined}
-            contentClassName="px-2 pt-2.5 pb-4"
+            contentClassName="px-2 pt-3 pb-4"
           >
             {sidebarContent}
           </AnimatedRightSidebar>

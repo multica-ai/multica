@@ -4,6 +4,7 @@ import {
   byTextContent,
   setSeatCapacity,
   resetBillingTabTestState,
+  FEB_15_2030,
 } from "../../test/billing-tab-harness";
 import { storageUpgradeHref } from "../../billing/storage-upgrade";
 import { BillingTab } from "./billing-tab";
@@ -19,7 +20,7 @@ describe("BillingTab (plans and trials)", () => {
   });
 
   describe("plan switching", () => {
-    function setPaidPlan(plan: "pro" | "business") {
+    function setPaidPlan(plan: "pro" | "business" | "scale") {
       Object.assign(mocks.entitlements, {
         plan,
         status: "active",
@@ -229,6 +230,183 @@ describe("BillingTab (plans and trials)", () => {
       expect(
         await screen.findByText("This workspace is now on Pro."),
       ).toBeInTheDocument();
+    });
+
+    it("schedules a downgrade for the end of the period and offers no credit", async () => {
+      const user = userEvent.setup();
+      setPaidPlan("business");
+      Object.assign(mocks.summary, {
+        autopilotAddon: {
+          purchasedRuns: 1000,
+          periodStart: "2030-01-01T00:00:00Z",
+          periodEnd: "2030-02-01T00:00:00Z",
+        },
+      });
+      mocks.previewPlanChange.mockResolvedValue({
+        currentPlan: "business",
+        targetPlan: "pro",
+        interval: "month",
+        seats: 4,
+        subscriptionVersion: 8,
+        currency: "usd",
+        prorationAmount: 0,
+        nextInvoiceAmount: 6000,
+        invoiceNow: false,
+        quotedAt: "2030-01-15T00:00:00Z",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        autopilotRunsLimitAfter: 2000,
+      });
+      mocks.changePlan.mockResolvedValue({
+        plan: "pro",
+        previousPlan: "business",
+        interval: "month",
+        seats: 4,
+        currency: "usd",
+        prorationAmount: 0,
+        invoiceNow: false,
+        effectiveAt: "2030-02-15T00:00:00Z",
+      });
+      renderWithI18n(<BillingTab />);
+
+      await user.click(screen.getByRole("button", { name: "Switch to Pro" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        await within(dialog).findByText(
+          `Business stays active until ${FEB_15_2030}, then the next renewal is billed as Pro. Nothing is refunded or credited for the current period.`,
+        ),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText("$60.00")).toBeInTheDocument();
+      expect(within(dialog).queryByText("Credit on next invoice")).toBeNull();
+      expect(within(dialog).queryByText(/Takes effect immediately/)).toBeNull();
+      // This month's limit does not change, so there is nothing to warn about.
+      expect(within(dialog).queryByText(/This month's limit becomes/)).toBeNull();
+
+      await user.click(
+        within(dialog).getByRole("button", { name: "Switch to Pro" }),
+      );
+      await waitFor(() => expect(mocks.changePlan).toHaveBeenCalledOnce());
+      expect(mocks.changePlan.mock.calls[0]?.[0]).toMatchObject({
+        plan: "pro",
+        acceptedProrationAmount: 0,
+        effectiveAt: "2030-02-15T00:00:00Z",
+      });
+      expect(
+        await screen.findByText(`This workspace changes to Pro on ${FEB_15_2030}.`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("This workspace is now on Pro.")).toBeNull();
+    });
+
+    it("shows a scheduled downgrade and lets a manager keep the current plan", async () => {
+      const user = userEvent.setup();
+      setPaidPlan("business");
+      mocks.summary.scheduledPlanChange = {
+        targetPlan: "pro",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
+      };
+      mocks.summary.availableActions.cancelScheduledPlanChange = true;
+      mocks.keepCurrentPlan.mockResolvedValue(undefined);
+      renderWithI18n(<BillingTab />);
+
+      expect(
+        screen.getByText(`Changes to Pro on ${FEB_15_2030}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Switch to Pro" })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Compare plans" }));
+      const compare = await screen.findByRole("dialog");
+      expect(
+        within(compare).getByRole("button", { name: `Starts ${FEB_15_2030}` }),
+      ).toBeDisabled();
+      await user.keyboard("{Escape}");
+
+      await user.click(
+        await screen.findByRole("button", { name: "Keep Business" }),
+      );
+      expect(mocks.keepCurrentPlan).toHaveBeenCalledOnce();
+      expect(
+        await screen.findByText("This workspace stays on Business."),
+      ).toBeInTheDocument();
+    });
+
+    it("shows a scheduled downgrade without the action to someone who cannot cancel it", () => {
+      setPaidPlan("scale");
+      mocks.summary.scheduledPlanChange = {
+        targetPlan: "pro",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
+      };
+      renderWithI18n(<BillingTab />);
+      expect(
+        screen.getByText(`Changes to Pro on ${FEB_15_2030}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Keep Scale" })).toBeNull();
+    });
+
+    it("shows what the renewal would bill after people join a downgrading Scale workspace", () => {
+      setPaidPlan("scale");
+      mocks.summary.scheduledPlanChange = {
+        targetPlan: "pro",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        seats: 30,
+      };
+      const { rerender } = renderWithI18n(<BillingTab />);
+      expect(screen.getByText(/As of now: 30 seats · \$450\.00\./)).toBeInTheDocument();
+
+      // Without prices the seats still show.
+      mocks.prices = null;
+      rerender(<BillingTab />);
+      expect(screen.getByText(/As of now: 30 seats\./)).toBeInTheDocument();
+    });
+
+    it("says a scheduled move off Scale counts people at the renewal, not now", async () => {
+      const user = userEvent.setup();
+      setPaidPlan("scale");
+      mocks.summary.seatCapacity = null;
+      mocks.previewPlanChange.mockResolvedValue({
+        currentPlan: "scale",
+        targetPlan: "business",
+        interval: "month",
+        seats: 2,
+        subscriptionVersion: 8,
+        currency: "usd",
+        prorationAmount: 0,
+        nextInvoiceAmount: 6000,
+        invoiceNow: false,
+        quotedAt: "2030-01-15T00:00:00Z",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        autopilotRunsLimitAfter: null,
+      });
+      renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Compare plans" }));
+      await user.click(await screen.findByRole("button", { name: "Switch to Business" }));
+      const dialog = await screen.findByRole("dialog", { name: "Switch to Business" });
+      expect(
+        await within(dialog).findByText(/adding people before then raises the amount/),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText("All Business features stay active.")).toBeInTheDocument();
+      expect(within(dialog).queryByText(/based on current members/)).toBeNull();
+    });
+
+    it("tells the manager when the scheduled change could not be cancelled", async () => {
+      const user = userEvent.setup();
+      setPaidPlan("business");
+      mocks.summary.scheduledPlanChange = {
+        targetPlan: "pro",
+        effectiveAt: "2030-02-15T00:00:00Z",
+        seats: null,
+      };
+      mocks.summary.availableActions.cancelScheduledPlanChange = true;
+      mocks.keepCurrentPlan.mockRejectedValue(new Error("offline"));
+      renderWithI18n(<BillingTab />);
+
+      await user.click(screen.getByRole("button", { name: "Keep Business" }));
+      expect(
+        await screen.findByText(
+          "The scheduled change could not be cancelled. Try again.",
+        ),
+      ).toBeInTheDocument();
+      expect(mocks.refetchSummary).toHaveBeenCalled();
     });
 
     it("tells a downgrading manager this month's limit when add-ons were bought", async () => {
@@ -697,13 +875,13 @@ describe("BillingTab (plans and trials)", () => {
       expect(reservedBar).toHaveStyle({ width: "20%" });
 
       const flowsBefore = Array.from(container.querySelectorAll("number-flow-react"));
-      expect(flowsBefore.some((el) => el.getAttribute("aria-label") === "$15.00")).toBe(true);
-      expect(flowsBefore.some((el) => el.getAttribute("aria-label") === "$30.00")).toBe(true);
+      expect(flowsBefore.some((el) => el.getAttribute("aria-label") === "$12.00")).toBe(true);
+      expect(flowsBefore.some((el) => el.getAttribute("aria-label") === "$24.00")).toBe(true);
 
-      await user.click(screen.getByRole("button", { name: "Yearly" }));
+      await user.click(screen.getByRole("button", { name: "Monthly" }));
       const flowsAfter = Array.from(container.querySelectorAll("number-flow-react"));
-      expect(flowsAfter.some((el) => el.getAttribute("aria-label") === "$12.00")).toBe(true);
-      expect(flowsAfter.some((el) => el.getAttribute("aria-label") === "$24.00")).toBe(true);
+      expect(flowsAfter.some((el) => el.getAttribute("aria-label") === "$15.00")).toBe(true);
+      expect(flowsAfter.some((el) => el.getAttribute("aria-label") === "$30.00")).toBe(true);
     });
 
     it("expands trial features with Collapsible and wraps quote dialogs in AnimatedHeight", async () => {
@@ -770,7 +948,7 @@ describe("BillingTab (plans and trials)", () => {
       expect(mocks.checkout).toHaveBeenCalledWith(
         expect.objectContaining({
           plan: "business",
-          interval: "month",
+          interval: "year",
           triggerSource: "private_projects",
         }),
       );
@@ -875,15 +1053,22 @@ describe("BillingTab (plans and trials)", () => {
       );
     });
 
-    it("opens on Yearly when Scale is the recommended plan and the admin has not picked an interval", async () => {
+    it.each([
+      { members: 3, recommended: "business" },
+      { members: 10, recommended: "scale" },
+    ])("opens on Yearly with $members members, where $recommended is recommended", async ({ members, recommended }) => {
       const user = userEvent.setup();
       mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
-      mocks.summary.humanMembers = 10;
-      mocks.entitlements.seats = 10;
+      mocks.summary.humanMembers = members;
+      mocks.entitlements.seats = members;
 
-      renderWithI18n(<BillingTab />);
+      const { container } = renderWithI18n(<BillingTab />);
       const toggle = screen.getByRole("group", { name: "Billing interval" });
       expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
+      expect(container.querySelector(`[data-slot='billing-plan-card-${recommended}']`)).toHaveAttribute(
+        "data-recommended",
+        "true",
+      );
       expect(screen.getByText(byTextContent("$120.00 / month, billed yearly"))).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
@@ -897,39 +1082,8 @@ describe("BillingTab (plans and trials)", () => {
       );
     });
 
-    it("keeps Monthly while Business is recommended and lets an explicit interval win over the Scale default", async () => {
-      const user = userEvent.setup();
-      mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
-      mocks.summary.humanMembers = 3;
-      mocks.entitlements.seats = 3;
-
-      const { unmount } = renderWithI18n(<BillingTab />);
-      let toggle = screen.getByRole("group", { name: "Billing interval" });
-      expect(within(toggle).getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
-      unmount();
-
-      // A large team where Scale is recommended, but the admin picked Monthly.
-      mocks.summary.humanMembers = 10;
-      mocks.entitlements.seats = 10;
-      renderWithI18n(<BillingTab />);
-      toggle = screen.getByRole("group", { name: "Billing interval" });
-      expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
-      await user.click(within(toggle).getByRole("button", { name: "Monthly" }));
-      expect(within(toggle).getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
-
-      await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
-      const confirm = await screen.findByRole("alertdialog");
-      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
-      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
-      await waitFor(() =>
-        expect(mocks.checkout).toHaveBeenCalledWith(
-          expect.objectContaining({ plan: "scale", interval: "month" }),
-        ),
-      );
-    });
-
     // One live member invitation, enough to move a 5-member team past the point
-    // where Scale becomes the recommended plan.
+    // where Scale is the cheaper yearly total too.
     const lateInvitation = {
       id: "inv-late",
       workspace_id: "workspace-1",
@@ -943,44 +1097,10 @@ describe("BillingTab (plans and trials)", () => {
       expires_at: "2099-01-01T00:00:00Z",
     };
 
-    it("keeps the interval an open confirmation shows when invitations load late and move the default to Yearly", async () => {
-      const user = userEvent.setup();
-      mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
-      mocks.summary.humanMembers = 5;
-      mocks.entitlements.seats = 5;
-
-      const { rerender } = renderWithI18n(<BillingTab />);
-      await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
-      let confirm = await screen.findByRole("alertdialog");
-      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
-      expect(confirm).toHaveTextContent("$180.00 / month");
-
-      mocks.invitations = [lateInvitation];
-      rerender(<BillingTab />);
-      confirm = screen.getByRole("alertdialog");
-      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
-      expect(confirm).toHaveTextContent("$180.00 / month");
-
-      // Closing drops the held interval: the page follows the recommendation,
-      // and the next confirmation takes what the page shows.
-      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
-      const toggle = screen.getByRole("group", { name: "Billing interval" });
-      expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
-      await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
-      confirm = await screen.findByRole("alertdialog");
-      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
-      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
-      await waitFor(() =>
-        expect(mocks.checkout).toHaveBeenCalledWith(
-          expect.objectContaining({ plan: "scale", interval: "year" }),
-        ),
-      );
-    });
-
-    it("checks out the confirmed interval, including after switching to Scale inside the dialog", async () => {
+    it("checks out the interval the admin picked, including after switching to Scale inside the dialog", async () => {
       const user = userEvent.setup();
       // Scale is the cheaper monthly total at 5 members but not the cheaper
-      // yearly one, so the dialog offers it while the page stays on Monthly.
+      // yearly one, so the dialog offers it once the admin picks Monthly.
       mocks.prices = {
         ...mocks.prices!,
         scale: { ...scalePrices, month: { ...scalePrices.month, unitAmount: 14000 } },
@@ -990,6 +1110,7 @@ describe("BillingTab (plans and trials)", () => {
       mocks.entitlements.seats = 5;
 
       const { rerender } = renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Monthly" }));
       await user.click(screen.getByRole("button", { name: "Upgrade to Business" }));
       let confirm = await screen.findByRole("alertdialog");
       mocks.invitations = [lateInvitation];
@@ -1007,7 +1128,7 @@ describe("BillingTab (plans and trials)", () => {
       );
     });
 
-    it("opens the confirmation on the interval a link asks for, whatever the default is", async () => {
+    it("opens the confirmation on the interval a link asks for, over the Yearly default", async () => {
       const user = userEvent.setup();
       mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
       mocks.summary.humanMembers = 3;
@@ -1015,16 +1136,16 @@ describe("BillingTab (plans and trials)", () => {
 
       const { rerender } = renderWithI18n(<BillingTab />);
       const toggle = screen.getByRole("group", { name: "Billing interval" });
-      expect(within(toggle).getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
 
-      navigationState.search = "tab=billing&upgrade=scale&interval=year";
+      navigationState.search = "tab=billing&upgrade=scale&interval=month";
       rerender(<BillingTab />);
       const confirm = await screen.findByRole("alertdialog");
-      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
+      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
       await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
       await waitFor(() =>
         expect(mocks.checkout).toHaveBeenCalledWith(
-          expect.objectContaining({ plan: "scale", interval: "year" }),
+          expect.objectContaining({ plan: "scale", interval: "month" }),
         ),
       );
     });

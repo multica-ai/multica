@@ -12,6 +12,7 @@ import {
   SearchIndexEngine,
   toSearchIssueResult,
   toSearchProjectResult,
+  withIssuePrefix,
   type IssueSearchParams,
   type ProjectSearchParams,
   type SearchIssuesLiteResponse,
@@ -217,7 +218,7 @@ export class WorkspaceIndex {
       // Deleted between the scan and the read; the next search drops it too.
       if (!issue) continue;
       const comment = hit.snippetCommentId ? (comments.get(hit.snippetCommentId) ?? null) : null;
-      results.push(toSearchIssueResult(issue, hit, params.q, comment));
+      results.push(toSearchIssueResult(withIssuePrefix(issue, params.issue_prefix), hit, params.q, comment));
     }
     return { issues: results };
   }
@@ -247,10 +248,10 @@ export class WorkspaceIndex {
   }
 
   /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
-  async getIssue(id: string): Promise<SearchIndexIssue | null> {
+  async getIssue(id: string, issuePrefix?: string): Promise<SearchIndexIssue | null> {
     if (!this.isServing()) return null;
-    const found = await this.store.getIssues([id]);
-    return found.get(id) ?? null;
+    const issue = (await this.store.getIssues([id])).get(id);
+    return issue ? withIssuePrefix(issue, issuePrefix) : null;
   }
 
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */

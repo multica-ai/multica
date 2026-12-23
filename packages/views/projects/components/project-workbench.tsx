@@ -12,7 +12,6 @@ import { CHAT_MIN, PROJECT_MIN, useWorkbenchWidth, WorkbenchDetail, WorkbenchLay
 import { useDefaultLayout } from "react-resizable-panels";
 import {
   ArrowLeft,
-  ArrowUpRight,
   CheckCircle2,
   FileText,
   Filter,
@@ -34,8 +33,7 @@ import {
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
+import { issueListOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
   getIssueSurfaceViewStateRegistrySnapshot,
@@ -50,13 +48,12 @@ import {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
-import { sameFilterMeaning } from "@multica/core/issue-views/definition";
 import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
-import type { Issue, Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
+import type { Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { IssueDetail } from "../../issues/components/issue-detail";
-import { IssueFilterMenu } from "../../issues/components/issues-header";
+import { IssueDisplayControls, IssueFilterMenu } from "../../issues/components/issues-header";
 import {
   IssueSurface,
   IssueSurfaceWithStore,
@@ -74,18 +71,19 @@ import {
 } from "../../issues/surface/peek-context";
 import { IssueViewHeader } from "../../issue-views/view-header";
 import { PAGE_GUTTER } from "../../layout/page-header";
-import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
-import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
+  readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   readSavedWorkbenchTab,
+  saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
+  type WorkbenchIssueDisplayPrefs,
   type WorkbenchRightTab,
 } from "./workbench-storage";
 
@@ -95,10 +93,14 @@ const WORKBENCH_HIDDEN_FILTER_FIELDS: readonly NegatableFilterDimension[] = ["pr
 const WORKBENCH_ISSUE_BASELINE = baselineFromQuery({});
 const FULL_PROJECT_MODES = ["list", "board", "table", "swimlane", "gantt"] as const;
 
-function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
+function createWorkbenchIssueStore(
+  collapsedTerminalStatuses: string[],
+  savedDisplay: Partial<WorkbenchIssueDisplayPrefs> = {},
+) {
   return createScopedIssueViewStore({
     viewMode: "list",
     grouping: "status",
+    listGrouping: "status",
     statusFilters: [],
     priorityFilters: [],
     assigneeFilters: [],
@@ -118,6 +120,7 @@ function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
     showSubIssues: true,
     hiddenStatuses: [],
     listCollapsedStatuses: collapsedTerminalStatuses,
+    ...savedDisplay,
   });
 }
 
@@ -244,6 +247,14 @@ function WorkbenchIssuesToolbar({
           </button>
         }
       />
+
+      <IssueDisplayControls
+        scopedIssues={context.issues}
+        hideViewToggle
+        hideFilter
+        hideCardProperties
+        iconOnly
+      />
     </div>
   );
 }
@@ -268,7 +279,6 @@ export function ProjectWorkbench({
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
-  const wsPaths = useWorkspacePaths();
   const qc = useQueryClient();
   const overview = useMemo(() => createOverviewDraft(qc, wsId, project.id), [qc, wsId, project.id]);
   const openModal = useModalStore((s) => s.open);
@@ -296,7 +306,6 @@ export function ProjectWorkbench({
   const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
-  const previousQuery = useRef<{ search: string; filters: FilterSnapshot } | null>(null);
 
   const issueScope = useMemo(
     () => ({ type: "project" as const, projectId: project.id }),
@@ -304,48 +313,48 @@ export function ProjectWorkbench({
   );
   const fullScopeKey = useMemo(() => issueScopeKey(issueScope), [issueScope]);
 
-  // Per-project isolated compact list store: strictly List mode, Done & Cancelled start collapsed.
+  // Per-project isolated compact list store: strictly List mode, Done & Cancelled start collapsed,
+  // while display preferences (including No grouping) persist per project.
   const workbenchIssueStore = useMemo(() => {
     const terminalStatuses = statusCatalog.statuses
       .filter((entry) => entry.category === "done" || entry.category === "closed")
       .map((entry) => entry.key);
     return createWorkbenchIssueStore(
       terminalStatuses.length > 0 ? terminalStatuses : ["done", "cancelled"],
+      readSavedWorkbenchDisplay(project.id),
     );
     // Recreate only when switching projects (not on every catalog refresh).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
-  // A breakdown is a temporary query until the user edits it. Subscribe to
-  // the visible store only, so copying filters during resize/restore and
-  // changing the layout don't count as manual filter changes.
   useEffect(() => {
-    const active = expanded ? getIssueSurfaceViewStore(fullScopeKey) : workbenchIssueStore;
-    return active.subscribe((next, prev) => {
-      if (previousQuery.current && !sameFilterMeaning(extractFilterSnapshot(prev), extractFilterSnapshot(next))) {
-        previousQuery.current = null;
+    return workbenchIssueStore.subscribe((state, prev) => {
+      if (
+        state.listGrouping === prev.listGrouping &&
+        state.sortBy === prev.sortBy &&
+        state.sortDirection === prev.sortDirection &&
+        state.showSubIssues === prev.showSubIssues &&
+        state.hiddenStatuses === prev.hiddenStatuses
+      ) {
+        return;
       }
+      saveWorkbenchDisplay(project.id, {
+        listGrouping: state.listGrouping,
+        sortBy: state.sortBy,
+        sortDirection: state.sortDirection,
+        showSubIssues: state.showSubIssues,
+        hiddenStatuses: state.hiddenStatuses,
+      });
     });
-  }, [expanded, fullScopeKey, workbenchIssueStore]);
-
-  const changeSearch = useCallback((value: string) => {
-    previousQuery.current = null;
-    setIssueSearch(value);
-  }, []);
+  }, [project.id, workbenchIssueStore]);
 
   const handleSelectTab = useCallback(
     (tab: WorkbenchRightTab) => {
-      if (tab === "overview" && previousQuery.current) {
-        const { search, filters } = previousQuery.current;
-        previousQuery.current = null;
-        setIssueSearch(search);
-        workbenchIssueStore.setState(filters);
-      }
       setAnchor(null);
       setRightTab(tab);
       saveWorkbenchTab(project.id, tab);
     },
-    [project.id, workbenchIssueStore],
+    [project.id],
   );
 
   const toggleNarrow = (open: boolean) => {
@@ -360,10 +369,16 @@ export function ProjectWorkbench({
       getIssueSurfaceViewStateRegistrySnapshot()[fullScopeKey],
     );
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
-    const filters = extractFilterSnapshot(workbenchIssueStore.getState());
+    const wbState = workbenchIssueStore.getState();
+    const filters = extractFilterSnapshot(wbState);
     fullStore.setState(
-      hasPersistedSurface ? filters : { ...filters, viewMode: "list" },
+      hasPersistedSurface
+        ? filters
+        : { ...filters, viewMode: "list" },
     );
+    if (fullStore.getState().viewMode === "list") {
+      fullStore.getState().setListGrouping(wbState.listGrouping);
+    }
     const root = frame.current;
     const pane = rightRef.current;
     if (root && pane && root.clientWidth) {
@@ -379,37 +394,22 @@ export function ProjectWorkbench({
 
   const handleRestoreSplit = useCallback(() => {
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
-    setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(frame.current) : null);
+    const fullState = fullStore.getState();
+    setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
     // When adopting a legacy project from a non-list view, clicking "Open project chat"
     // on a compact/mobile viewport should land directly on Chat rather than Issues.
     setNarrowRight(!openChatHint);
     setOpenChatHint(false);
-    workbenchIssueStore.setState(extractFilterSnapshot(fullStore.getState()));
+    workbenchIssueStore.setState(extractFilterSnapshot(fullState));
+    if (fullState.viewMode === "list") {
+      workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
+    }
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
   }, [frame, fullScopeKey, openChatHint, project.id, workbenchIssueStore]);
-
-  const handleBreakdownFilter = useCallback(
-    (filter: BreakdownFilter) => {
-      const state = workbenchIssueStore.getState();
-      const previous = { search: issueSearch, filters: extractFilterSnapshot(state) };
-      setIssueSearch("");
-      state.clearFilters();
-      if (filter.kind === "assignee") {
-        workbenchIssueStore.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
-      } else if (filter.kind === "unassigned") {
-        workbenchIssueStore.setState({ includeNoAssignee: true });
-      } else {
-        workbenchIssueStore.setState({ labelFilters: [filter.id] });
-      }
-      previousQuery.current = previous;
-      handleSelectTab("issues");
-    },
-    [handleSelectTab, issueSearch, workbenchIssueStore],
-  );
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_WORKBENCH_LAYOUT_ID,
@@ -427,22 +427,6 @@ export function ProjectWorkbench({
   );
 
   const totalIssueCount = Math.max(projectIssues.length, project.issue_count ?? 0);
-
-  const selectedIssueFromList = useMemo<Issue | null>(
-    () =>
-      projectIssues.find((i) => i.id === selectedIssueId) ??
-      allIssues.find((i) => i.id === selectedIssueId) ??
-      null,
-    [allIssues, projectIssues, selectedIssueId],
-  );
-  // Reuse the detail cache already loaded by IssueDetail or the running-agents
-  // popover when the peeked issue is outside the first-page list cache so the
-  // "Open full page" link still renders with its canonical identifier.
-  const { data: selectedIssueDetail } = useQuery({
-    ...issueDetailOptions(wsId, selectedIssueId ?? ""),
-    enabled: false,
-  });
-  const selectedIssue = selectedIssueFromList ?? (selectedIssueId ? (selectedIssueDetail ?? null) : null);
 
   const showRightRef = useRef(showRight);
   showRightRef.current = showRight;
@@ -524,11 +508,11 @@ export function ProjectWorkbench({
     (context: IssueSurfaceRenderContext) => (
       <WorkbenchIssuesToolbar
         search={issueSearch}
-        onSearchChange={changeSearch}
+        onSearchChange={setIssueSearch}
         context={context}
       />
     ),
-    [changeSearch, issueSearch],
+    [issueSearch],
   );
 
   const renderIssuesEmpty = useCallback(
@@ -586,7 +570,7 @@ export function ProjectWorkbench({
         <button
           type="button"
           aria-label={t(($) => $.workbench.clear_search)}
-          onClick={() => changeSearch("")}
+          onClick={() => setIssueSearch("")}
           className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground cursor-pointer"
         >
           <X className="size-3" />
@@ -662,24 +646,6 @@ export function ProjectWorkbench({
                         : t(($) => $.workbench.tab_issues)}
                     </span>
                   </button>
-                }
-                trailingActions={
-                  selectedIssue ? (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <AppLink
-                            href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                            aria-label={t(($) => $.workbench.open_full_page)}
-                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                          >
-                            <ArrowUpRight className="size-3.5" />
-                          </AppLink>
-                        }
-                      />
-                      <TooltipContent side="bottom">{t(($) => $.workbench.open_full_page)}</TooltipContent>
-                    </Tooltip>
-                  ) : undefined
                 }
               />
             </IssuePeekAnchorContext.Provider>
@@ -788,7 +754,7 @@ export function ProjectWorkbench({
           </div>
         </header>
 
-        {/* TAB 1: OVERVIEW (Inline Core Properties + Living Markdown + Resources + Progress) */}
+        {/* TAB 1: OVERVIEW (Inline Core Properties + Living Markdown + Resources) */}
         {rightTab === "overview" && (
           <ProjectWorkbenchOverview
             project={project}
@@ -796,7 +762,6 @@ export function ProjectWorkbench({
             onUpdate={onUpdate}
             onStatusChange={onStatusChange}
             onOpenWorkflow={onOpenWorkflow}
-            onBreakdownFilter={handleBreakdownFilter}
           />
         )}
 

@@ -219,7 +219,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
 
     if (items.length === 0) {
       return (
-        <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
+        <div className="rounded-menu border border-floating-border bg-popover px-3 py-2 text-caption text-muted-foreground shadow-menu">
           {t(($) =>
             query.trim()
               ? $.slash_command.no_results
@@ -235,11 +235,11 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
       <div
         data-mc="editor-menu"
         data-kind="skill"
-        className="w-80 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover py-1 shadow-menu"
+        className="w-80 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-menu border border-floating-border bg-popover p-1 shadow-menu"
       >
         {sections.map((section) => (
           <div key={section.group} className="mb-1 last:mb-0">
-            <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
+            <div className="px-2 py-1 text-micro font-medium text-muted-foreground">
               {section.group === "agent"
                 ? t(($) => $.skill_picker.group_enabled)
                 : mode === "execute"
@@ -258,7 +258,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
                   type="button"
                   data-selected={isSelected || undefined}
                   className={cn(
-                    "flex w-full items-start gap-2 px-3 py-1.5 text-left text-caption transition-colors",
+                    "flex w-full items-start gap-2 rounded-menu-item px-2 py-1.5 text-left text-caption transition-colors",
                     isSelected ? "bg-accent" : "hover:bg-accent/50",
                   )}
                   onMouseDown={(e) => e.preventDefault()}
@@ -401,6 +401,9 @@ export function createSkillSuggestionExtension(
 
   return Extension.create({
     name: "skillSuggestion",
+    // Match @tiptap/extension-mention (101) so an open `$` skill picker gets
+    // first refusal on Enter before submitShortcut (100) and base editor keymaps.
+    priority: 101,
 
     addProseMirrorPlugins() {
       const suggestionOptions: SuggestionOptions<SkillPickerItem> = {

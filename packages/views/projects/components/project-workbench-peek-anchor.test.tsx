@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
+import { issueListOptions } from "@multica/core/issues/queries";
 import type { Issue, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import common from "../../locales/en/common.json";
@@ -88,10 +88,12 @@ vi.mock("../../issues/components/issue-chip", () => ({
 vi.mock("../../issues/components/issue-detail", () => ({
   IssueDetail: ({
     issueId,
+    variant,
     leadingAction,
     trailingActions,
   }: {
     issueId: string;
+    variant?: string;
     leadingAction?: ReactNode;
     trailingActions?: ReactNode;
   }) => {
@@ -99,7 +101,12 @@ vi.mock("../../issues/components/issue-detail", () => ({
       detailMounts(issueId);
     }, [issueId]);
     return (
-      <div data-testid="workbench-detail-body" data-issue-id={issueId}>
+      <div
+        data-testid="workbench-detail-body"
+        data-issue-id={issueId}
+        data-variant={variant}
+        data-has-trailing={trailingActions ? "true" : "false"}
+      >
         {leadingAction}
         {trailingActions}
         <CurrentIssueRenderContextProvider value={{ id: issueId, identifier: "DEV-26" }}>
@@ -406,24 +413,16 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 
-  it("renders the Open full page link from the issue detail cache when the peeked issue is outside the list cache", () => {
-    const { qc } = renderWorkbench();
-    // Clear the list cache so issue-26 is only present in the detail cache.
-    act(() => {
-      qc.setQueryData(issueListOptions("ws-1").queryKey, { byStatus: {} });
-      qc.setQueryData(issueDetailOptions("ws-1", "issue-26").queryKey, {
-        id: "issue-26",
-        identifier: "DEV-26",
-        title: "Uncached peek issue",
-        project_id: "proj-1",
-      } as unknown as Issue);
-    });
+  it("delegates opening the full issue page to IssueDetail's peek header instead of rendering a separate trailing icon button", () => {
+    renderWorkbench();
 
     const chatPane = screen.getByTestId("mock-chat-pane");
     const [chip1] = Array.from(chatPane.querySelectorAll("a.issue-mention"));
     fireEvent.click(chip1!);
 
-    const fullPageLink = screen.getByRole("link", { name: projects.workbench.open_full_page });
-    expect(fullPageLink).toHaveAttribute("href", "/dev/issues/DEV-26");
+    const detail = screen.getByTestId("workbench-detail-body");
+    expect(detail).toHaveAttribute("data-variant", "peek");
+    expect(detail).toHaveAttribute("data-has-trailing", "false");
+    expect(screen.queryByRole("link", { name: projects.workbench.open_full_page })).toBeNull();
   });
 });

@@ -160,12 +160,20 @@ Bare `@Name` in comment prose is plain text. The CLI warns on stderr without res
 
 For work delegated by another agent, `issue comment add` can return `no_agent_route: true` on the worker’s issue. The CLI also reports on stderr that no mention or squad rule triggered an agent. Check the link and existing wakeups only if someone still needs to act. Direct replies to human requests and self-scheduled wakeups stay quiet. Older servers omit this field.
 
-If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, you can safely repeat the same command. The CLI sends an idempotency key derived from the run, issue, parent comment, content, `--steer` and `--steer-active` settings, and attachment paths and contents. If the key matches, the server returns the saved comment. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
-
-When an agent needs a person's decision, it posts a question card with `issue question ask` instead of a plain comment. `--file` is a JSON file with the questions and their options (`multica issue question ask --help` shows the format), `--content-file` adds text above the card, and `--parent` works as in `issue comment add`. The question is the run's reply for that thread only: the agent replies to any other threads the run answers, then ends its turn, and the answer arrives as a reply that starts its next run. See [Answer an agent's question](/comments#answer-an-agents-question).
+Only an agent run can add [action buttons](/comments#reply-actions) to a comment. Repeat `--action` up to three times with distinct actions. For example, these buttons let a member mark the issue done or resolve the thread independently.
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**Supported formats** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
+
+If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, you can safely repeat the same command. The CLI sends an idempotency key derived from the run, issue, parent comment, content, `--steer` and `--steer-active` settings, resolved `--action` values, and attachment paths and contents. If the key matches, the server returns the saved comment. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
+
+When an agent needs a person's decision, it posts a question card with `issue question ask` instead of a plain comment. `--file` is a JSON file with the questions and their options (`multica issue question ask --help` shows the format), `--content-file` adds text above the card, `--attachment` adds images and files to that text, and `--parent` works as in `issue comment add`. The question is the run's reply for that thread only: the agent replies to any other threads the run answers, then ends its turn, and the answer arrives as a reply that starts its next run. See [Answer an agent's question](/comments#answer-an-agents-question).
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 If an open issue with the same title (case-insensitive, extra spaces ignored) already exists under the same project and parent, `issue create` refuses and points to that issue. To create another one anyway, add `--allow-duplicate`. To mark an issue as a duplicate of another, run `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -232,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 
-Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context.
+Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context. A list does not include descriptions: each row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get`.
 
 To list issues by their last update time, pass both `--updated-since` and `--updated-until` as RFC3339 timestamps. The server returns issues whose current `updated_at` is at or after `since` and before `until`: `[since, until)`. These flags work with existing filters, sorting, and pagination. Keep the same bounds across pages; concurrent updates can change the result set because pagination does not provide a snapshot.
 
@@ -532,9 +540,11 @@ CLI configuration files contain tokens that can access Multica as you. Don't com
 
 The tables below cover every current top-level command, grouped the way the CLI itself groups them. All commands accept the global flags `--server-url`, `--workspace-id`, `--profile`, and `--debug`. `--output` is registered per command, and the default format varies: `list` commands default to a table, while `get` and `create` commands mostly default to JSON. Full flags are defined by `multica <command> --help`.
 
+For HTTP 401, 403, or 5xx API errors, share only the diagnostic suffix if it appears, for example `(HTTP 401, request_id=…)`. A proxy may replace the ID generated by the CLI, so server logs may show a different ID. Keep `--debug` output private because it can include URL paths and response bodies.
+
 ### Issue attachments
 
-For `issue create`, `issue update`, and `issue comment add`, each `--attachment` takes one literal file path, including any commas or double quotes in the filename. Repeat the flag for multiple files: `--attachment 'report,final.csv' --attachment notes.txt`. Omitting the flag attaches no files; an explicitly empty path is an error. All local paths are checked before any file is uploaded.
+For `issue create`, `issue update`, `issue comment add`, and `issue question ask`, each `--attachment` takes one literal file path, including any commas or double quotes in the filename. Repeat the flag for multiple files: `--attachment 'report,final.csv' --attachment notes.txt`. Omitting the flag attaches no files; an explicitly empty path is an error. All local paths are checked before any file is uploaded.
 
 Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --attachment b` to attach two files. The former now selects a single file named `a,b`. Remove extra CSV quotes from the old workaround `--attachment '"report,final.csv"'`; use `--attachment 'report,final.csv'` unless the filename itself contains those double quotes.
 
@@ -559,8 +569,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `pull-requests <id>` | List linked PRs | |
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remove a linked PR and keep it removed | `<pr>` is the PR URL, its number, or its id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
-| | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
+| | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Manage subscribers | `--user`, `--user-id` (defaults to the current user) |

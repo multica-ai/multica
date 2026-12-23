@@ -1,6 +1,7 @@
-import { onlineManager, useMutation, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "../api";
 import { projectKeys } from "./queries";
+import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { useWorkspaceId } from "../hooks";
@@ -8,7 +9,7 @@ import { refreshFeaturesOnLockedError } from "../billing/paid-features";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store";
 import { issueScopeKey } from "../issues/surface/scope";
-import type { Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
+import type { ChatMessage, ChatMessagesPage, Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
 
 export function useCreateProject() {
   const qc = useQueryClient();
@@ -46,6 +47,54 @@ export function useRunProjectCheckin(id: string, sessionId: string) {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions }),
+    // Only the owner-only check-in status carries the text, not the project.
+    onSuccess: async (_project, instructions) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export function useCompactProjectChat(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.compactProjectChat(id),
+    // Explicit user action — never replay automatically on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: (res) => {
+      const notice = res.notice_message;
+      if (!notice || !sessionId) return;
+      qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => {
+        if (!old) return old;
+        if (old.some((m) => m.id === notice.id)) return old;
+        return [...old, notice];
+      });
+      qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId), (old) => {
+        if (!old || old.pages.length === 0) return old;
+        if (old.pages.some((p) => p.messages.some((m) => m.id === notice.id))) return old;
+        const nextPages = old.pages.slice();
+        const latest = nextPages[0]!;
+        nextPages[0] = { ...latest, messages: [...latest.messages, notice] };
+        return { ...old, pages: nextPages };
+      });
     },
   });
 }

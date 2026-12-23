@@ -52,8 +52,8 @@ Assinar o Pro, o Business ou o Scale encerra o teste na hora, e ele não volta s
 - **Primeira assinatura**: ao confirmar o primeiro pagamento, a contagem de execuções de automação e chamadas de aplicativos recomeça do zero para o restante do mês em UTC. Isso acontece uma única vez por espaço de trabalho; mudanças de plano posteriores, assentos adicionados ou uma nova assinatura após um cancelamento não zeram o uso.
 - **Cobrança anual**: novas assinaturas anuais do Pro, do Business e do Scale recebem um desconto de lançamento no primeiro ano até a data indicada na [página de preços](https://multica.ai/pricing).
 - **Upgrade** do Pro para o Business: entra em vigor imediatamente, e a diferença proporcional é cobrada na hora.
-- **Downgrade** do Business para o Pro: entra em vigor imediatamente, e a diferença não utilizada vira crédito na sua próxima fatura. Os recursos do Business seguem as [regras abaixo](#business-features).
-- **Mudança para o Scale ou a partir dele**: entra em vigor imediatamente. O preço do Scale não depende do tamanho da equipe, então a diferença proporcional é cobrada na hora ou vira crédito na sua próxima fatura. Ao mudar do Scale para o Pro ou o Business, você volta a pagar um assento para cada membro e cada convite pendente de membro ou administrador.
+- **Downgrade** do Scale para o Business ou o Pro, ou do Business para o Pro: entra em vigor no fim do período pago, na cobrança mensal ou anual. Você mantém o plano atual até lá, a próxima renovação é cobrada pelo novo plano, e não há reembolso nem crédito. A página de faturamento mostra a data, e até lá você pode optar por manter o plano atual. Depois da mudança, os recursos do Business seguem as [regras abaixo](#business-features).
+- **Mudança para o Scale ou a partir dele**: o preço do Scale não depende do tamanho da equipe. A mudança para o Scale entra em vigor imediatamente, e a diferença proporcional é cobrada na hora ou vira crédito na sua próxima fatura. Ao mudar do Scale para o Pro ou o Business, você volta a pagar um assento para cada membro e cada convite pendente de membro ou administrador, contados no dia em que o novo plano começa; a página de faturamento mostra o número e o valor atuais. Se o total ficar acima do preço do Scale, a mudança entra em vigor imediatamente e a diferença proporcional é cobrada na hora.
 - **Cancelamento** no portal de faturamento: o plano continua ativo até o fim do período pago, e então o espaço de trabalho passa para o Free.
 
 Os reembolsos seguem a política descrita nas [perguntas frequentes de preços](https://multica.ai/pricing).
@@ -107,13 +107,14 @@ Estes recursos estão disponíveis no Business e no Scale, e durante o teste do 
 - [Convidados](/members-roles#guests)
 - [Acesso de agentes para pessoas específicas](/agents#permissions-and-access)
 - [Compartilhamento de runtimes com membros específicos](/daemon-runtimes#private-and-public-runtimes)
+- [Acesso a skills para membros específicos](/skills#access)
 - Contas de aplicativos da equipe
 - [Detecção de segredos em comentários](/comments#publicar-comentários-e-respostas)
 
 Quando o plano do espaço de trabalho não os inclui, por exemplo após o fim de um teste ou um downgrade:
 
 - O que já está configurado continua funcionando.
-- Você ainda pode remover: tirar pessoas de uma lista, tornar um projeto ou runtime visível para todo o espaço de trabalho, ou excluí-lo.
+- Você ainda pode remover: tirar pessoas de uma lista, tornar um projeto, runtime ou skill visível para todo o espaço de trabalho, ou excluí-lo.
 - Você não pode adicionar: criar um novo projeto privado, adicionar pessoas a uma lista, convidar um convidado ou compartilhar mais projetos com um convidado.
 
 A detecção de segredos em comentários é a exceção: a verificação de comentários novos ou editados, incluindo a ocultação automática, fica pausada até o espaço de trabalho voltar ao Business ou ao Scale. As ocorrências existentes ainda podem ser ocultadas ou descartadas.

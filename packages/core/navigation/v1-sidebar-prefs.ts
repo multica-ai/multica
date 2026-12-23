@@ -1,0 +1,147 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  issueViewPreferenceOptions,
+  useUpdateIssueViewPreference,
+} from "../issue-views/preferences";
+import {
+  DEFAULT_V1_SIDEBAR_PREFS,
+  computeAddAgent,
+  computeAddProject,
+  computeRemoveAgent,
+  computeRemoveProject,
+  computeReorderAgents,
+  computeReorderProjects,
+  computeReorderSections,
+  computeResetSidebarLayout,
+  computeSectionCollapsed,
+  computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingOthersCollapsed,
+  computeSetInboxWorkingCompact,
+  computeSetInboxWorkingScope,
+  computeSetInboxWorkingShowInSidebar,
+  computeSetSectionVisible,
+  computeSetTopItemVisible,
+  v1SidebarPrefsFromDoc,
+  v1SidebarPrefsToDoc,
+  type V1AgentEntryKey,
+  type V1InboxWorkingScope,
+  type V1SidebarSectionKey,
+  type V1TopGlobalItemKey,
+  type V1WorkspaceSidebarPrefs,
+} from "./v1-sidebar-store";
+
+export const V1_SIDEBAR_PREFS_SCOPE = { scope_type: "v1_sidebar" } as const;
+
+/**
+ * Cross-device cloud-synced Multica 1.0 sidebar preferences.
+ * Single source of truth in React Query (`issue_view_preference`, `scope_type: "v1_sidebar"`):
+ * no device-local localStorage mirror, so switching accounts on a shared browser
+ * can never leak one user's sidebar state into another user's cloud document.
+ */
+export function useV1SidebarPrefs(
+  wsId: string,
+  options?: { enabled?: boolean },
+): V1WorkspaceSidebarPrefs & { loaded: boolean; loading: boolean } {
+  const enabled = (options?.enabled ?? true) && !!wsId;
+  const { data, isSuccess, isLoading } = useQuery({
+    ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
+    retry: false,
+  });
+  const saved = data?.updated_at ? data.prefs : null;
+  const prefs = useMemo(
+    () => (saved ? v1SidebarPrefsFromDoc(saved) : DEFAULT_V1_SIDEBAR_PREFS),
+    [saved],
+  );
+  return { ...prefs, loaded: isSuccess, loading: isLoading };
+}
+
+/**
+ * Mutations for Multica 1.0 sidebar preferences. Writes go directly through
+ * `useUpdateIssueViewPreference` (optimistic React Query patch + rollback on
+ * failure + real-time WebSocket sync via `issue_view_preference:changed`).
+ */
+export function useV1SidebarActions(
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  const enabled = (options?.enabled ?? true) && !!wsId;
+  const { data, isSuccess: loaded, dataUpdatedAt } = useQuery({
+    ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
+    retry: false,
+  });
+  const saved = data?.updated_at ? data.prefs : null;
+  const prefs = useMemo(
+    () => (saved ? v1SidebarPrefsFromDoc(saved) : DEFAULT_V1_SIDEBAR_PREFS),
+    [saved],
+  );
+  const saveRemote = useUpdateIssueViewPreference(wsId, V1_SIDEBAR_PREFS_SCOPE);
+
+  // Tracks the latest pending optimistic document within the active query
+  // generation so back-to-back clicks before React Query flushes compose
+  // cleanly and automatically reset on query cache clear / account switch.
+  const latestRef = useRef<{
+    wsId: string;
+    dataUpdatedAt: number;
+    prefs: V1WorkspaceSidebarPrefs;
+  }>({ wsId, dataUpdatedAt, prefs });
+
+  useEffect(() => {
+    latestRef.current = { wsId, dataUpdatedAt, prefs };
+  }, [wsId, dataUpdatedAt, prefs]);
+
+  const commit = useCallback(
+    (updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs) => {
+      if (!wsId || !loaded) return;
+      const base =
+        latestRef.current.wsId === wsId && latestRef.current.dataUpdatedAt === dataUpdatedAt
+          ? latestRef.current.prefs
+          : prefs;
+      const next = updater(base);
+      latestRef.current = { wsId, dataUpdatedAt, prefs: next };
+      saveRemote(v1SidebarPrefsToDoc(next));
+    },
+    [wsId, loaded, dataUpdatedAt, prefs, saveRemote],
+  );
+
+  return useMemo(
+    () => ({
+      addAgent: (key: V1AgentEntryKey, visibleKeys?: readonly V1AgentEntryKey[]) =>
+        commit((prev) => computeAddAgent(prev, key, visibleKeys)),
+      removeAgent: (key: V1AgentEntryKey, removedAt = Date.now()) =>
+        commit((prev) => computeRemoveAgent(prev, key, removedAt)),
+      reorderAgents: (orderedKeys: V1AgentEntryKey[]) =>
+        commit((prev) => computeReorderAgents(prev, orderedKeys)),
+      addProject: (projectId: string) =>
+        commit((prev) => computeAddProject(prev, projectId)),
+      removeProject: (projectId: string) =>
+        commit((prev) => computeRemoveProject(prev, projectId)),
+      reorderProjects: (orderedIds: string[]) =>
+        commit((prev) => computeReorderProjects(prev, orderedIds)),
+      setSectionCollapsed: (section: "agents" | "projects" | "issues", collapsed: boolean) =>
+        commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
+      setInboxWorkingCollapsed: (collapsed: boolean) =>
+        commit((prev) => computeSetInboxWorkingCollapsed(prev, collapsed)),
+      setInboxWorkingOthersCollapsed: (collapsed: boolean) =>
+        commit((prev) => computeSetInboxWorkingOthersCollapsed(prev, collapsed)),
+      setInboxWorkingCompact: (compact: boolean) =>
+        commit((prev) => computeSetInboxWorkingCompact(prev, compact)),
+      setInboxWorkingScope: (scope: V1InboxWorkingScope) =>
+        commit((prev) => computeSetInboxWorkingScope(prev, scope)),
+      setInboxWorkingShowInSidebar: (showInSidebar: boolean) =>
+        commit((prev) => computeSetInboxWorkingShowInSidebar(prev, showInSidebar)),
+      setTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) =>
+        commit((prev) => computeSetTopItemVisible(prev, item, visible)),
+      setSectionVisible: (section: V1SidebarSectionKey, visible: boolean) =>
+        commit((prev) => computeSetSectionVisible(prev, section, visible)),
+      reorderSections: (orderedSections: V1SidebarSectionKey[]) =>
+        commit((prev) => computeReorderSections(prev, orderedSections)),
+      resetSidebarLayout: () => commit((prev) => computeResetSidebarLayout(prev)),
+    }),
+    [commit],
+  );
+}

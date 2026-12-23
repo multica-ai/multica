@@ -48,7 +48,9 @@
     "copy_issue_link": "Copy issue link",
     "copy_identifier": "Copy identifier ({{identifier}})",
     "fold_all_comments": "Fold all comments",
-    "unfold_all_comments": "Unfold all comments"
+    "unfold_all_comments": "Unfold all comments",
+    "switch_to_classic_layout": "Switch to classic layout",
+    "switch_to_new_layout": "Switch to new layout"
   },
   "issue": {
     "change_status": "Change status...",

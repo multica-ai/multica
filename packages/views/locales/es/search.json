@@ -36,7 +36,9 @@
     "chat_with_agent": "Conversar con un agente",
     "change_theme": "Cambiar tema...",
     "cycle_page_width": "Cambiar ancho de página",
-    "send_feedback": "Enviar comentarios"
+    "send_feedback": "Enviar comentarios",
+    "switch_to_classic_layout": "Cambiar al diseño clásico",
+    "switch_to_new_layout": "Cambiar al nuevo diseño"
   },
   "toast": {
     "link_copied": "Enlace copiado",

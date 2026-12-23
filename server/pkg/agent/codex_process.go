@@ -46,7 +46,7 @@ type codexTurnHooks struct {
 	onToolActivity           func(callID string, started bool)
 	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
-	onReconnect              func(reason string)
+	onReconnect              func(reason string, counted bool)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()

@@ -62,7 +62,7 @@ func TestCreateSquad_OptionalInstructionsAndHandoffMode(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, resp.ID)
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, resp.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, resp.ID)
 	})
 	if resp.HandoffMode != "direct" {
 		t.Fatalf("expected handoff_mode=direct, got %q", resp.HandoffMode)

@@ -68,6 +68,15 @@ export interface InboxWorkspaceUnread {
   count: number;
 }
 
+/**
+ * Outcome of restoring a notification: `count` covers its issue's whole group,
+ * and is null when the server did not say.
+ */
+export interface InboxUnarchiveResult {
+  archived: boolean;
+  count: number | null;
+}
+
 export interface InboxItem {
   id: string;
   workspace_id: string;

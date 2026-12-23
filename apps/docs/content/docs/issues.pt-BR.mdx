@@ -44,6 +44,7 @@ Escolha um responsável em **Atribuir a** no topo — um **membro**, um **agente
 - **Título automático**: quando o título fica em branco, textos curtos de uma única linha (até 60 caracteres, sem links, menções, anexos ou contexto de comentário) viram diretamente o título. Descrições mais longas ou estruturadas são mantidas na íntegra enquanto o [LLM no servidor](/environment-variables#llm-no-servidor) resume um título conciso, recorrendo silenciosamente à primeira frase quando o LLM não está configurado ou expira.
 - **Barra de troca rápida mista**: até três membros, agentes e squads mais atribuídos aparecem como chips ao lado de **Atribuir a**; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para trocar, clique em **×** para deixar sem responsável ou abra a seta para buscar qualquer destino permitido.
 - **Todas as propriedades no mesmo lugar**: status, projeto, prioridade, etiquetas, datas de início e vencimento, tarefas pai/subtarefas, propriedades personalizadas, anexos, entrada por voz e **Criar outra** funcionam no mesmo diálogo sem trocar de modo. Escolha quais campos ficam visíveis na barra em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
+- Com **Criar outra**, a próxima tarefa mantém o projeto, o status e o responsável atuais. Você pode trocar ou remover o projeto na barra de ferramentas.
 - **Recuperação de notificações antigas**: notificações de falha de criação rápida em segundo plano geradas por clientes antigos continuam oferecendo **Editar no formulário** e **Enviar novamente**, reabrindo este diálogo em um rascunho isolado com o texto original, o responsável e os anexos disponíveis.
 
 ## Escolher um responsável
@@ -188,7 +189,7 @@ Clicar em um cartão ou linha de tarefa abre a página completa por padrão. Mud
 
 Uma menção de tarefa funciona do mesmo jeito: use Shift+Clique nela, ou passe o mouse sobre ela e escolha **Pré-visualizar** no cartão, na página da tarefa, na Caixa de entrada e na página **Chat**. Na página da tarefa e na Caixa de entrada, a pré-visualização compartilha o espaço à direita com a barra de propriedades e pré-visualizações de arquivos sem sobreposição, e `J` / `K` (ou as setas do cabeçalho) percorrem as tarefas mencionadas na tarefa ou na conversa atual.
 
-Com a pré-visualização aberta e mais de uma tarefa no contexto, `J` / `K` navegam para a próxima tarefa ou para a anterior (as setas ficam ocultas quando há apenas uma tarefa), `H` / `L` movem entre colunas adjacentes do quadro e `Esc` fecha o painel. **Abrir página completa** leva você à página da tarefa.
+Com a pré-visualização aberta e mais de uma tarefa no contexto, `J` / `K` navegam para a próxima tarefa ou para a anterior (as setas ficam ocultas quando há apenas uma tarefa), `H` / `L` movem entre colunas adjacentes do quadro e `Esc` fecha o painel. Clique no número da tarefa no cabeçalho da pré-visualização para abrir a página completa.
 
 ## Edições em lote
 

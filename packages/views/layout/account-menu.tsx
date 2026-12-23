@@ -9,6 +9,7 @@ import {
   History,
   Keyboard,
   Globe,
+  LayoutTemplate,
   LogOut,
   Monitor,
   Moon,
@@ -21,6 +22,7 @@ import { useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -41,6 +43,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { useLogout } from "../auth";
 import { docsLocalePrefix } from "../common/docs-locale";
@@ -49,6 +52,7 @@ import { useT } from "../i18n";
 import { AppLink } from "../navigation";
 import { isDesktopShell } from "../platform/local-directory";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
+import { useAppShell } from "./app-shell-context";
 import { DISCORD_URL, DiscordIcon } from "./discord";
 import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
 import { LanguageScene } from "./language-scene";
@@ -105,6 +109,12 @@ export function AccountMenu({
   const themeLabel = useThemeLabel();
   const language = useLanguageSwitch();
   const reducedMotion = useReducedMotion();
+  const shell = useAppShell();
+  const sidebar = useSidebarSafe();
+  const togglePreferClassic = useV1LayoutOverrideStore((s) => s.togglePreferClassic);
+  const userId = user?.id ?? null;
+  const canToggleLayout = Boolean(shell?.workspaceV1 && userId);
+  const v1Enabled = shell?.v1Enabled ?? false;
   const [languageOpen, setLanguageOpen] = useState(false);
   const [destination, setDestination] = useState<SupportedLocale | null>(null);
   const languageTrigger = useRef<HTMLDivElement>(null);
@@ -184,7 +194,7 @@ export function AccountMenu({
         sideOffset={8}
         className={cn("w-64", arriving && "account-language-arrival")}
       >
-        <div className="flex items-center gap-2.5 px-2 py-1.5">
+        <div className="flex items-center gap-2 px-2 py-1.5">
           {avatar("lg")}
           <div className="min-w-0 flex-1">
             <p className="truncate text-body font-medium leading-tight">{user?.name}</p>
@@ -284,6 +294,21 @@ export function AccountMenu({
             <Keyboard />
             <span>{t(($) => $.account.shortcuts)}</span>
           </DropdownMenuItem>
+          {canToggleLayout && userId ? (
+            <DropdownMenuItem
+              onClick={() => {
+                sidebar?.setOpenMobile(false);
+                togglePreferClassic(userId);
+              }}
+            >
+              <LayoutTemplate />
+              <span>
+                {v1Enabled
+                  ? t(($) => $.account.switch_to_classic_layout)
+                  : t(($) => $.account.switch_to_new_layout)}
+              </span>
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup className="relative">

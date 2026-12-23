@@ -31,7 +31,7 @@ const PR_NUMBER = "#284";
 const WAKE_AT = new Date(2026, 10, 5, 14, 0);
 const WEEKDAYS_AT_NINE = "0 9 * * 1-5";
 
-export function WakeupsIntro({ onCreate }: { onCreate: () => void }) {
+export function WakeupsIntro({ onCreate }: { onCreate?: () => void }) {
   const { t } = useT("autopilots");
 
   return (
@@ -50,10 +50,12 @@ export function WakeupsIntro({ onCreate }: { onCreate: () => void }) {
         t(($) => $.wakeups.enabled),
       ]}
       action={
-        <Button onClick={onCreate}>
-          <Plus aria-hidden="true" />
-          {t(($) => $.wakeups.create)}
-        </Button>
+        onCreate && (
+          <Button onClick={onCreate}>
+            <Plus aria-hidden="true" />
+            {t(($) => $.wakeups.create)}
+          </Button>
+        )
       }
     >
       <FeatureIntroCarousel

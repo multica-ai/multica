@@ -160,12 +160,20 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 다른 에이전트가 위임한 태스크에서 `issue comment add`를 실행하면 `no_agent_route: true`가 반환될 수 있습니다. CLI는 멘션이나 스쿼드 규칙으로 실행된 에이전트가 없다는 안내를 표준 오류에도 출력합니다. 작업을 넘기려던 경우에만 멘션 링크와 기존 깨우기 규칙을 확인하세요. 사람이 보낸 요청에 직접 답하거나 스스로 설정한 깨우기로 실행된 경우에는 이 안내가 표시되지 않습니다. 이전 버전의 서버는 이 필드를 생략합니다.
 
-`issue comment add`가 시간 초과되거나 연결이 끊겨도 댓글은 이미 저장되었을 수 있습니다. 에이전트 실행 안에서는 같은 명령을 그대로 다시 실행해도 안전합니다. CLI가 실행, 태스크, 상위 댓글, 내용, `--steer` 및 `--steer-active` 설정, 첨부 파일 경로와 내용으로 멱등 키를 만들고, 서버는 저장된 댓글을 돌려줄 뿐 다시 게시하지 않습니다. 그 밖의 경우에는 시도할 때마다 같은 `--idempotency-key <key>`를 넘기면 같은 보호를 받습니다. 이전 버전 서버는 이 키를 무시합니다.
-
-사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
+실행 중인 에이전트만 댓글에 [작업 버튼](/comments#reply-actions)을 추가할 수 있습니다. 서로 다른 작업에 `--action`을 최대 3번 지정하세요. 다음 예시에서는 멤버가 태스크 완료와 토론 해결을 따로 선택할 수 있습니다.
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**지원 형식** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
+
+`issue comment add`가 시간 초과되거나 연결이 끊겨도 댓글은 이미 저장되었을 수 있습니다. 에이전트 실행 안에서는 같은 명령을 그대로 다시 실행해도 안전합니다. CLI가 실행, 태스크, 상위 댓글, 내용, `--steer` 및 `--steer-active` 설정, 해석된 `--action` 값, 첨부 파일 경로와 내용으로 멱등 키를 만들고, 서버는 저장된 댓글을 돌려줄 뿐 다시 게시하지 않습니다. 그 밖의 경우에는 시도할 때마다 같은 `--idempotency-key <key>`를 넘기면 같은 보호를 받습니다. 이전 버전 서버는 이 키를 무시합니다.
+
+사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--attachment`는 설명에 첨부할 이미지와 파일, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 같은 프로젝트, 같은 상위 태스크 아래에 제목이 같은(대소문자와 여분의 공백은 구분하지 않음) 닫히지 않은 태스크가 이미 있으면 `issue create`는 생성을 거부하고 그 태스크를 알려 줍니다. 그래도 만들려면 `--allow-duplicate`를 붙이세요. 한 태스크를 다른 태스크의 중복으로 표시하려면 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`을 실행합니다.
@@ -232,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N`은 최근 활동이 있었던 스레드 N개를 모든 답글과 함께 반환하므로 답글이 많으면 출력이 길어집니다.
 - 해결된 스레드는 기본적으로 첫 댓글과 결론으로 접힙니다. 전체 내용이 필요하면 `--full`을 붙이세요.
 
-목록도 필요한 필드만 받을 수 있습니다: `multica issue list --output json --fields id,identifier,title,status`. 서버가 `fields` 파라미터를 지원하면 서버에서 응답을 투영하고, 구버전 서버에서는 CLI가 로컬에서 필터링합니다. 두 경우 모두 출력과 컨텍스트를 줄여 줍니다.
+목록도 필요한 필드만 받을 수 있습니다: `multica issue list --output json --fields id,identifier,title,status`. 서버가 `fields` 파라미터를 지원하면 서버에서 응답을 투영하고, 구버전 서버에서는 CLI가 로컬에서 필터링합니다. 두 경우 모두 출력과 컨텍스트를 줄여 줍니다. 목록에는 태스크 설명이 포함되지 않습니다. 각 행의 `description`은 `null`이며, 여기서는 `--fields`에도 지정할 수 없습니다. 태스크의 설명은 `multica issue get`으로 읽으세요.
 
 마지막 업데이트 시각으로 태스크를 필터링하려면 RFC3339 타임스탬프로 `--updated-since`와 `--updated-until`을 함께 지정하세요. 서버는 현재 `updated_at`이 `since` 이상, `until` 미만인 태스크를 반환합니다: `[since, until)`. 기존 필터, 정렬, 페이지네이션과 함께 사용할 수 있습니다. 페이지를 넘길 때 같은 범위를 유지하세요. 페이지네이션은 스냅샷을 제공하지 않으므로 동시에 업데이트가 발생하면 결과가 달라질 수 있습니다.
 
@@ -515,9 +523,11 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 다음 표는 현재의 모든 최상위 명령을 CLI 자체 그룹 순서로 정리합니다. 모든 명령은 전역 flag `--server-url`, `--workspace-id`, `--profile`, `--debug`를 허용합니다. `--output`은 명령별로 등록되는 flag이며 기본 형식은 명령에 따라 다릅니다. `list` 계열은 기본적으로 표를 사용하고 `get`, `create` 계열은 주로 JSON을 사용합니다. 전체 인수는 `multica <command> --help`를 기준으로 확인하세요.
 
+HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)` 같은 진단 정보가 표시되면 해당 부분만 공유하세요. 프록시가 CLI에서 생성한 요청 ID를 바꾸면 서버 로그의 ID와 다를 수 있습니다. `--debug` 출력에는 URL 경로와 응답 본문이 포함될 수 있으므로 공개하지 마세요.
+
 ### 태스크 첨부 파일
 
-`issue create`, `issue update`, `issue comment add`의 각 `--attachment`는 파일 이름에 쉼표나 큰따옴표가 들어 있어도 리터럴 파일 경로 하나로 받습니다. 여러 파일을 첨부하려면 `--attachment 'report,final.csv' --attachment notes.txt`처럼 flag를 반복합니다. flag를 생략하면 첨부하지 않으며, 빈 경로를 명시하면 오류가 발생합니다. 모든 로컬 경로를 확인한 뒤에 업로드를 시작합니다.
+`issue create`, `issue update`, `issue comment add`, `issue question ask`의 각 `--attachment`는 파일 이름에 쉼표나 큰따옴표가 들어 있어도 리터럴 파일 경로 하나로 받습니다. 여러 파일을 첨부하려면 `--attachment 'report,final.csv' --attachment notes.txt`처럼 flag를 반복합니다. flag를 생략하면 첨부하지 않으며, 빈 경로를 명시하면 오류가 발생합니다. 모든 로컬 경로를 확인한 뒤에 업로드를 시작합니다.
 
 이전 CSV 파싱 방식에서의 전환: 두 파일을 첨부할 때는 `--attachment a,b`를 `--attachment a --attachment b`로 바꾸세요. 앞의 표기는 이제 이름이 `a,b`인 단일 파일을 가리킵니다. 예전 우회 방식인 `--attachment '"report,final.csv"'`의 여분 CSV 큰따옴표도 제거하고, 파일 이름 자체에 큰따옴표가 들어 있는 경우가 아니라면 `--attachment 'report,final.csv'`를 사용하세요.
 
@@ -542,8 +552,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `pull-requests <id>` | 연결된 PR 목록 | |
 | | `pull-requests link <id> <pr-url>` | 제목과 브랜치에 태스크 키가 없는 동기화된 PR 연결 | `unlink`로 제거한 PR 복원에도 사용 |
 | | `pull-requests unlink <id> <pr>` | 연결된 PR을 제거하고 이후 자동으로 다시 연결하지 않음 | `<pr>`은 PR URL, 번호 또는 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
-| | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
+| | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | 활동 기록과 댓글을 시간순으로 표시 | `--action`(반복 가능), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 태스크 깨우기 관리. 자세한 내용은 [태스크 깨우기](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind`(`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` 조건, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`. `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | 구독자 관리 | `--user`, `--user-id`(생략하면 현재 사용자) |

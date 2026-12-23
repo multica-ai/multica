@@ -34,6 +34,8 @@ Changer de modèle ou modifier les instructions ne crée pas de nouvel agent, et
 
 Un runtime peut héberger plusieurs agents, et un agent peut mener à bien de nombreuses exécutions au fil du temps. Lorsque le runtime est hors ligne, l'identité et l'historique de l'agent sont conservés, mais les nouvelles exécutions attendent le retour du runtime.
 
+Les exécutions de suivi sur une même tâche tentent de poursuivre la session précédente de l'agent. Pour relancer une exécution sans cette session et savoir quels fichiers la nouvelle session peut lire, voir [Relancer avec une nouvelle session](/tasks#fresh-rerun).
+
 ## Comment un agent participe
 
 - **Prendre en charge une tâche** — définissez l'agent comme assigné ; il démarre dès que l'exécution est mise en file d'attente.

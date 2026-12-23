@@ -60,13 +60,30 @@
       "days": "{{count}} дн"
     },
     "archived_title": "Архив",
+    "waiting_title": "Ожидание",
     "snoozed_title": "Отложенные",
     "archived_empty": "Нет архивных уведомлений",
     "unarchive_tooltip": "Восстановить из архива",
     "actions_aria": "Действия с уведомлением",
     "load_more": "Загрузить ещё",
     "loading_more": "Загрузка…",
-    "retry": "Повторить"
+    "retry": "Повторить",
+    "needs_me_title": "Требует внимания",
+    "working_title": "В работе",
+    "needs_me_caught_up": "Нет задач, ожидающих вас",
+    "needs_me_caught_up_hint": "Задачи вернутся сюда, когда агенты завершат работу",
+    "working_display_settings": "Настройки отображения",
+    "working_settings_title": "Вид в работе",
+    "working_compact_label": "Компактный вид",
+    "working_compact_hint": "Одна строка на задачу для большего обзора",
+    "working_workspace_label": "Показать всё пространство",
+    "working_workspace_hint": "Включить активные задачи команды без подписки",
+    "working_sidebar_label": "Показывать счётчик в боковой панели",
+    "working_sidebar_hint": "Отображать число запущенных задач рядом со Входящими",
+    "working_scope_all_badge": "Все",
+    "working_workspace_others": "Остальные в пространстве",
+    "working_collapse_aria": "Свернуть раздел",
+    "working_expand_aria": "Развернуть раздел"
   },
   "detail": {
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",
@@ -191,6 +208,7 @@
     "unarchive_failed": "Не удалось восстановить из архива",
     "archived_load_failed": "Не удалось загрузить архивные уведомления",
     "load_failed": "Не удалось загрузить уведомления",
+    "waiting_load_failed": "Не удалось загрузить ожидающие задачи",
     "filters_load_failed": "Не удалось загрузить фильтры",
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
@@ -226,6 +244,11 @@
     "subtree_many": "Эта задача и {{count}} подзадач",
     "subtree_other": "Эта задача и {{count}} подзадачи",
     "subtree_unknown": "Эта задача и её подзадачи"
+  },
+  "waiting": {
+    "resumes_at": "Продолжится {{time}}",
+    "view_empty": "Нет ожидающих задач",
+    "view_empty_description": "Когда агент ждёт слияния PR, завершения CI или заданного времени, задача ждёт здесь."
   },
   "snooze": {
     "action": "Отложить",

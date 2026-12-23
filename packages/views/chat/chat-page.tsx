@@ -25,6 +25,7 @@ import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
 import { ChatConversationBody } from "./components/chat-conversation-body";
+import { V1ChatFollowupStrip } from "./components/chat-automation-button";
 import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
@@ -444,7 +445,11 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
         hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            {v1Enabled && c.activeSessionId ? (
+              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            ) : (
+              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            )}
           </CollapsibleSlot>
         }
         inputProjects={squadId ? undefined : c.projects}
