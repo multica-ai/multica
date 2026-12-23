@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { User, StorageAdapter, TwoFactorMethod } from "../types";
+import type { User, StorageAdapter, TwoFactorVerification } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
 import type { ApiClient, LoginResponse, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
@@ -56,7 +56,7 @@ export interface AuthState {
   verifyCode: (email: string, code: string) => Promise<User>;
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
   /** Answers the second step and signs in exactly as the first step would have. */
-  completeTwoFactor: (challenge: string, method: TwoFactorMethod, code: string) => Promise<User>;
+  completeTwoFactor: (challenge: string, proof: TwoFactorVerification) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -107,8 +107,8 @@ export function createAuthStore(options: AuthStoreOptions) {
     loginWithGoogle: async (code: string, redirectUri: string) =>
       startSession(await api.googleLogin(code, redirectUri)),
 
-    completeTwoFactor: async (challenge: string, method: TwoFactorMethod, code: string) =>
-      startSession(await api.verifyTwoFactorLogin({ challenge, method, code })),
+    completeTwoFactor: async (challenge: string, proof: TwoFactorVerification) =>
+      startSession(await api.verifyTwoFactorLogin({ challenge, ...proof })),
 
     loginWithToken: async (token: string) => {
       storage.setItem("multica_token", token);

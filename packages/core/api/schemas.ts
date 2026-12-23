@@ -3843,14 +3843,40 @@ export function parseAccountDeletionBlockers(body: unknown): AccountDeletionBloc
 // hidden; a sign-in, setup or recovery-code answer that fails to parse is an
 // error, never an empty session, QR code or code list.
 
+export const TwoFactorPasskeySchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().catch(""),
+    created_at: z.string().catch(""),
+    last_used_at: z.string().nullable().catch(null),
+  })
+  .loose();
+
+// A server from before passkeys says nothing about methods. What it does say
+// then covers the authenticator app, the only method it has: offered when the
+// feature is, and on when two-step verification is.
 export const TwoFactorStatusSchema = z
   .object({
     available: z.boolean(),
     enabled: z.boolean().default(false),
     enabled_at: z.string().nullable().default(null),
     recovery_codes_remaining: z.number().int().nonnegative().catch(0),
+    totp_available: z.boolean().optional(),
+    totp_enabled: z.boolean().optional(),
+    totp_enabled_at: z.string().nullable().optional(),
+    passkeys_available: z.boolean().catch(false).default(false),
+    // One unreadable passkey leaves the list empty rather than partly shown:
+    // which methods remain decides what may be removed.
+    passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
   })
-  .loose();
+  .loose()
+  .transform((status) => ({
+    ...status,
+    totp_available: status.totp_available ?? status.available,
+    totp_enabled: status.totp_enabled ?? status.enabled,
+    totp_enabled_at:
+      status.totp_enabled_at === undefined ? status.enabled_at : status.totp_enabled_at,
+  }));
 
 /** Feature off, or a server that does not have it: nothing is shown. */
 export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
@@ -3858,6 +3884,11 @@ export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
   enabled: false,
   enabled_at: null,
   recovery_codes_remaining: 0,
+  totp_available: false,
+  totp_enabled: false,
+  totp_enabled_at: null,
+  passkeys_available: false,
+  passkeys: [],
 };
 
 /** What a successful turn-off means, should its answer not parse. */
@@ -3866,6 +3897,11 @@ export const TWO_FACTOR_TURNED_OFF: TwoFactorStatus = {
   enabled: false,
   enabled_at: null,
   recovery_codes_remaining: 0,
+  totp_available: true,
+  totp_enabled: false,
+  totp_enabled_at: null,
+  passkeys_available: false,
+  passkeys: [],
 };
 
 export const TwoFactorTotpSetupSchema = z
@@ -3879,6 +3915,32 @@ export const TwoFactorTotpSetupSchema = z
 export const TwoFactorRecoveryCodesSchema = z
   .object({
     recovery_codes: z.array(z.string().min(1)).min(1),
+  })
+  .loose();
+
+// Adding a method answers with recovery codes only when that turned two-step
+// verification on, so an empty or missing list is a real answer here. A list
+// that is there but unreadable is still an error: its codes are shown once.
+export const TwoFactorNewRecoveryCodesSchema = z
+  .object({
+    recovery_codes: z.array(z.string().min(1)).default([]),
+  })
+  .loose();
+
+// `options` is the browser's WebAuthn input and is handed over as it is. It
+// only has to be an object that carries the challenge.
+export const PasskeyCeremonySchema = z
+  .object({
+    ceremony: z.string().min(1),
+    options: z.object({ challenge: z.string().min(1) }).loose(),
+    expires_in: z.number().positive().catch(300),
+  })
+  .loose();
+
+export const PasskeyRegistrationSchema = z
+  .object({
+    passkey: TwoFactorPasskeySchema,
+    recovery_codes: z.array(z.string().min(1)).default([]),
   })
   .loose();
 
@@ -3896,7 +3958,7 @@ const TwoFactorRequiredBodySchema = z
   .object({
     code: z.literal("two_factor_required"),
     challenge: z.string().min(1),
-    // A list that is missing or unreadable offers both known methods rather
+    // A list that is missing or unreadable offers the two code methods rather
     // than none. An empty or unknown-only list is kept as sent: the server
     // did say what it accepts, and this client cannot provide it.
     methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),

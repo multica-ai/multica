@@ -19,6 +19,7 @@ export function DesktopLoginPage() {
           // Initial workspace navigation happens in routes.tsx via IndexRedirect.
         }}
         onGoogleLogin={handleGoogleLogin}
+        onBrowserLogin={handleGoogleLogin}
       />
     </div>
   );

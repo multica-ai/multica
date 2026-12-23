@@ -22,6 +22,8 @@ const {
   mockListMyInvitations,
   mockSetQueryData,
   mockQueryClient,
+  mockPasskeysUsable,
+  mockGetPasskey,
 } = vi.hoisted(() => {
   const mockPush = vi.fn();
   const mockSetQueryData = vi.fn();
@@ -35,8 +37,20 @@ const {
     mockListMyInvitations: vi.fn(),
     mockSetQueryData,
     mockQueryClient: { setQueryData: mockSetQueryData },
+    mockPasskeysUsable: vi.fn(() => false),
+    mockGetPasskey: vi.fn(),
   };
 });
+
+// The browser's side of a passkey never runs here: the module that talks to
+// WebAuthn is replaced whole.
+vi.mock("@multica/views/auth/passkey", () => ({
+  passkeysUsable: mockPasskeysUsable,
+  getPasskey: mockGetPasskey,
+  createPasskey: vi.fn(),
+  isPasskeyPromptDismissed: (err: unknown) => err instanceof Error && err.name === "NotAllowedError",
+  isPasskeyAlreadyOnDevice: (err: unknown) => err instanceof Error && err.name === "InvalidStateError",
+}));
 
 vi.mock("@multica/core/logger", async () => {
   const actual =
@@ -116,6 +130,7 @@ vi.mock("@multica/core/api", async () => {
       listMyInvitations: mockListMyInvitations,
       googleLogin: vi.fn(),
       verifyTwoFactorLogin: vi.fn(),
+      beginTwoFactorLoginPasskey: vi.fn(),
     },
   };
 });
@@ -735,14 +750,19 @@ describe("CallbackPage", () => {
     // test's fire before the jsdom environment is torn down.
     afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
 
-    const twoFactorRequired = () =>
+    const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"]) =>
       new ApiError("two-step verification required", 403, "Forbidden", {
         error: "two-step verification required",
         code: "two_factor_required",
         challenge: "challenge-1",
-        methods: ["totp", "recovery_code"],
+        methods,
         expires_in: 600,
       });
+
+    beforeEach(() => {
+      mockPasskeysUsable.mockReturnValue(false);
+      mockGetPasskey.mockReset();
+    });
 
     // The Google exchange passed, and the account asks for its second step.
     async function enterAuthenticatorCode(code: string) {
@@ -789,7 +809,10 @@ describe("CallbackPage", () => {
       await enterAuthenticatorCode("654321");
 
       await waitFor(() => {
-        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", "totp", "654321");
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "totp",
+          code: "654321",
+        });
         expect(mockPush).toHaveBeenCalledWith("/invite/abc123");
       });
       expect(mockSetQueryData).toHaveBeenCalledWith(["workspaces"], []);
@@ -810,12 +833,82 @@ describe("CallbackPage", () => {
       await user.click(screen.getByRole("button", { name: "Verify" }));
 
       await waitFor(() => {
-        expect(mockCompleteTwoFactor).toHaveBeenCalledWith(
-          "challenge-1",
-          "recovery_code",
-          "abcd-efgh-jkmn-pqrs",
-        );
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "recovery_code",
+          code: "abcd-efgh-jkmn-pqrs",
+        });
         expect(mockPush).toHaveBeenCalledWith(paths.onboarding());
+      });
+    });
+
+    it("web sign-in answers the second step with a passkey", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockBeginPasskey = mockedApi.beginTwoFactorLoginPasskey as ReturnType<typeof vi.fn>;
+      const ceremony = { ceremony: "ceremony-1", options: { challenge: "abc" }, expires_in: 300 };
+      const credential = { id: "credential-1", type: "public-key" };
+      mockPasskeysUsable.mockReturnValue(true);
+      mockBeginPasskey.mockResolvedValue(ceremony);
+      mockGetPasskey.mockResolvedValue(credential);
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired(["passkey", "totp", "recovery_code"]));
+      mockCompleteTwoFactor.mockResolvedValue(makeUser());
+
+      renderCallback();
+
+      const button = await screen.findByRole("button", { name: "Continue with passkey" });
+      // Arriving on the step does not open the browser's prompt.
+      expect(mockBeginPasskey).not.toHaveBeenCalled();
+      expect(mockGetPasskey).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(button);
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "passkey",
+          ceremony: "ceremony-1",
+          credential,
+        });
+        expect(mockPush).toHaveBeenCalledWith(paths.onboarding());
+      });
+      expect(mockBeginPasskey).toHaveBeenCalledWith("challenge-1");
+      expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
+    });
+
+    it("Desktop sign-in hands the passkey's answer on and opens the app with the token", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+      const mockBeginPasskey = mockedApi.beginTwoFactorLoginPasskey as ReturnType<typeof vi.fn>;
+      const mockVerifyTwoFactorLogin = mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>;
+      const ceremony = { ceremony: "ceremony-1", options: { challenge: "abc" }, expires_in: 300 };
+      const credential = { id: "credential-1", type: "public-key" };
+
+      await withLocationSpy(async (hrefSetter) => {
+        seedOAuthState({ platform: "desktop", desktopNonce: "desktop-nonce-999" });
+        mockPasskeysUsable.mockReturnValue(true);
+        mockBeginPasskey.mockResolvedValue(ceremony);
+        mockGetPasskey.mockResolvedValue(credential);
+        mockGoogleLogin.mockRejectedValue(twoFactorRequired(["passkey", "recovery_code"]));
+        mockVerifyTwoFactorLogin.mockResolvedValue({
+          token: "two-factor-desktop-jwt",
+          user: makeUser(),
+        });
+
+        renderCallback();
+        await userEvent
+          .setup()
+          .click(await screen.findByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(hrefSetter).toHaveBeenCalledWith(
+            "multica://auth/callback?token=two-factor-desktop-jwt&nonce=desktop-nonce-999",
+          );
+        });
+        expect(mockVerifyTwoFactorLogin).toHaveBeenCalledWith({
+          challenge: "challenge-1",
+          method: "passkey",
+          ceremony: "ceremony-1",
+          credential,
+        });
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
       });
     });
 

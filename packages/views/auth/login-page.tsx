@@ -28,7 +28,7 @@ import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import { twoFactorChallengeFromError } from "@multica/core/two-factor";
-import type { TwoFactorChallenge, TwoFactorMethod, User } from "@multica/core/types";
+import type { TwoFactorChallenge, TwoFactorVerification, User } from "@multica/core/types";
 import { useT } from "../i18n";
 import {
   validateCliCallback,
@@ -79,6 +79,12 @@ interface LoginPageProps {
   onTokenObtained?: () => void;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
+  /**
+   * Opens sign-in in the browser. An app window that cannot use passkeys
+   * passes it, and the second step offers it to an account that signs in
+   * with one.
+   */
+  onBrowserLogin?: () => void;
   /** Slot rendered at the bottom of the sign-in card, below the
    *  Google button. The web shell uses it for a "Prefer the desktop
    *  app?" prompt; desktop omits it (a download prompt inside the app
@@ -95,6 +101,7 @@ export function LoginPage({
   cliCallback,
   onTokenObtained,
   onGoogleLogin,
+  onBrowserLogin,
   extra,
 }: LoginPageProps) {
   const { t } = useT("auth");
@@ -294,19 +301,24 @@ export function LoginPage({
   // The second step ends in the same place the email code would have: the
   // CLI confirmation when authorizing a CLI, otherwise a session in the store.
   const handleTwoFactorVerify = useCallback(
-    async (method: TwoFactorMethod, value: string) => {
+    async (proof: TwoFactorVerification) => {
       if (!twoFactor) return;
       if (cliCallback) {
         continueToCliConfirm(
-          await api.verifyTwoFactorLogin({ challenge: twoFactor.challenge, method, code: value }),
+          await api.verifyTwoFactorLogin({ challenge: twoFactor.challenge, ...proof }),
         );
         return;
       }
-      await useAuthStore.getState().completeTwoFactor(twoFactor.challenge, method, value);
+      await useAuthStore.getState().completeTwoFactor(twoFactor.challenge, proof);
       await continueSignedIn();
     },
     [twoFactor, cliCallback, continueToCliConfirm, continueSignedIn],
   );
+
+  const handleTwoFactorPasskeyBegin = useCallback(async () => {
+    if (!twoFactor) throw new Error("No sign-in is waiting for a second step");
+    return api.beginTwoFactorLoginPasskey(twoFactor.challenge);
+  }, [twoFactor]);
 
   const leaveTwoFactor = useCallback((message: string) => {
     setTwoFactor(null);
@@ -430,6 +442,8 @@ export function LoginPage({
                 logo={logo}
                 methods={twoFactor.methods}
                 onVerify={handleTwoFactorVerify}
+                onPasskeyBegin={handleTwoFactorPasskeyBegin}
+                onBrowserLogin={onBrowserLogin}
                 onExpired={() => leaveTwoFactor(t(($) => $.two_factor.expired))}
                 onBack={() => leaveTwoFactor("")}
               />

@@ -6,8 +6,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { ApiClient, ApiError } from "@multica/core/api/client";
-import type { TwoFactorStatus } from "@multica/core/types";
+import type { PasskeyCeremony, TwoFactorPasskey, TwoFactorStatus } from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
+import { createPasskey, getPasskey, passkeysUsable } from "../../auth/passkey";
 import { renderWithI18n } from "../../test/i18n";
 import { TwoFactorSection } from "./two-factor-section";
 
@@ -18,9 +19,25 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
     sendTwoFactorEmailCode: vi.fn(),
     setupTwoFactorTotp: vi.fn(),
     confirmTwoFactorTotp: vi.fn(),
+    removeTwoFactorTotp: vi.fn(),
+    beginTwoFactorPasskeyRegistration: vi.fn(),
+    finishTwoFactorPasskeyRegistration: vi.fn(),
+    beginTwoFactorPasskeyVerification: vi.fn(),
+    renameTwoFactorPasskey: vi.fn(),
+    removeTwoFactorPasskey: vi.fn(),
     regenerateTwoFactorRecoveryCodes: vi.fn(),
     disableTwoFactor: vi.fn(),
   },
+}));
+
+// The browser's side of a passkey never runs here: the module that talks to
+// WebAuthn is replaced whole.
+vi.mock("../../auth/passkey", () => ({
+  passkeysUsable: vi.fn(),
+  createPasskey: vi.fn(),
+  getPasskey: vi.fn(),
+  isPasskeyPromptDismissed: (err: unknown) => err instanceof Error && err.name === "NotAllowedError",
+  isPasskeyAlreadyOnDevice: (err: unknown) => err instanceof Error && err.name === "InvalidStateError",
 }));
 
 let reducedMotion = false;
@@ -82,13 +99,48 @@ const off: TwoFactorStatus = {
   enabled: false,
   enabled_at: null,
   recovery_codes_remaining: 0,
+  totp_available: true,
+  totp_enabled: false,
+  totp_enabled_at: null,
+  passkeys_available: false,
+  passkeys: [],
 };
+// On with an authenticator app, the only method before passkeys.
 const on: TwoFactorStatus = {
   available: true,
   enabled: true,
   enabled_at: "2026-05-01T12:00:00Z",
   recovery_codes_remaining: 8,
+  totp_available: true,
+  totp_enabled: true,
+  totp_enabled_at: "2026-05-01T12:00:00Z",
+  passkeys_available: false,
+  passkeys: [],
 };
+const laptop: TwoFactorPasskey = {
+  id: "passkey-laptop",
+  name: "Work laptop",
+  created_at: "2026-06-02T09:00:00Z",
+  last_used_at: "2026-06-20T18:30:00Z",
+};
+const phone: TwoFactorPasskey = {
+  id: "passkey-phone",
+  name: "Phone",
+  created_at: "2026-06-10T09:00:00Z",
+  last_used_at: null,
+};
+const CREATION: PasskeyCeremony = {
+  ceremony: "ceremony-create",
+  options: { challenge: "create-challenge", rp: { id: "example.test" } },
+  expires_in: 300,
+};
+const ASSERTION: PasskeyCeremony = {
+  ceremony: "ceremony-get",
+  options: { challenge: "get-challenge", rpId: "example.test" },
+  expires_in: 300,
+};
+const CREATED = { id: "credential-new", type: "public-key", response: { attestationObject: "AAAA" } };
+const ASSERTED = { id: "credential-laptop", type: "public-key", response: { signature: "BBBB" } };
 const SECRET = "JBSWY3DPEHPK3PXP";
 const OTPAUTH_URL = `otpauth://totp/Multica:a@example.com?secret=${SECRET}&issuer=Multica`;
 const CODES = Array.from({ length: 10 }, (_, i) => `AAAA-BBBB-CCCC-00${String(i).padStart(2, "0")}`);
@@ -106,6 +158,9 @@ function renderSection() {
 
 const dialog = () => within(screen.getByRole("dialog"));
 const invalidCode = () => new ApiError("invalid code", 400, "Bad Request", { code: "invalid_code" });
+const promptDismissed = () => Object.assign(new Error("dismissed"), { name: "NotAllowedError" });
+const mediumDate = (value: string) =>
+  new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(value));
 
 async function openSetup(user: UserEvent) {
   await user.click(await screen.findByRole("button", { name: "Turn on" }));
@@ -133,6 +188,18 @@ describe("TwoFactorSection", () => {
     vi.mocked(api.confirmTwoFactorTotp).mockResolvedValue(CODES);
     vi.mocked(api.regenerateTwoFactorRecoveryCodes).mockResolvedValue(NEW_CODES);
     vi.mocked(api.disableTwoFactor).mockResolvedValue(off);
+    vi.mocked(api.removeTwoFactorTotp).mockResolvedValue(null);
+    vi.mocked(api.removeTwoFactorPasskey).mockResolvedValue(null);
+    vi.mocked(api.beginTwoFactorPasskeyRegistration).mockResolvedValue(CREATION);
+    vi.mocked(api.finishTwoFactorPasskeyRegistration).mockResolvedValue({
+      passkey: phone,
+      recovery_codes: [],
+    });
+    vi.mocked(api.beginTwoFactorPasskeyVerification).mockResolvedValue(ASSERTION);
+    vi.mocked(api.renameTwoFactorPasskey).mockImplementation(async (id, name) => ({ ...phone, id, name }));
+    vi.mocked(passkeysUsable).mockReturnValue(false);
+    vi.mocked(createPasskey).mockReset().mockResolvedValue(CREATED);
+    vi.mocked(getPasskey).mockReset().mockResolvedValue(ASSERTED);
     vi.mocked(copyText).mockResolvedValue(true);
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -201,7 +268,7 @@ describe("TwoFactorSection", () => {
 
       // (b) The secret, as a QR code and as text to type or copy.
       expect(await dialog().findByTestId("qr-code")).toHaveAttribute("data-value", OTPAUTH_URL);
-      expect(api.setupTwoFactorTotp).toHaveBeenCalledWith("123456");
+      expect(api.setupTwoFactorTotp).toHaveBeenCalledWith({ emailCode: "123456" });
       expect(dialog().getByText(SECRET)).toBeInTheDocument();
       const copyKey = dialog().getByRole("button", { name: "Copy key" });
       await user.click(copyKey);
@@ -385,8 +452,11 @@ describe("TwoFactorSection", () => {
     it("shows since when and how many recovery codes are left", async () => {
       renderSection();
 
-      const since = new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(on.enabled_at!));
-      expect(await screen.findByText(`On since ${since}`)).toBeInTheDocument();
+      // Once for the authenticator app, once for two-step verification itself.
+      expect(await screen.findAllByText(`On since ${mediumDate(on.enabled_at!)}`)).toHaveLength(2);
+      expect(screen.queryByText("Passkeys")).not.toBeInTheDocument();
+      // The authenticator app is the only method, so it cannot be removed.
+      expect(screen.queryByRole("button", { name: "Remove authenticator app" })).not.toBeInTheDocument();
       expect(screen.getByText("8 unused")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
@@ -457,7 +527,7 @@ describe("TwoFactorSection", () => {
 
       await user.click(await screen.findByRole("button", { name: "Turn off" }));
       expect(dialog().getByText("Turn off two-step verification")).toBeInTheDocument();
-      expect(dialog().getByText("Signing in will no longer ask for a second code.")).toBeInTheDocument();
+      expect(dialog().getByText("Signing in will no longer ask for a second step.")).toBeInTheDocument();
       expect(api.disableTwoFactor).not.toHaveBeenCalled();
 
       await user.type(dialog().getByLabelText("Authenticator code"), "654321");
@@ -497,6 +567,421 @@ describe("TwoFactorSection", () => {
       await user.click(dialog().getByRole("button", { name: "Regenerate" }));
 
       expect(await dialog().findByRole("alert")).toHaveTextContent("Too many wrong codes. Try again later.");
+    });
+  });
+
+  describe("passkeys", () => {
+    const offWithPasskeys: TwoFactorStatus = { ...off, passkeys_available: true };
+    const onAuthenticatorOnly: TwoFactorStatus = { ...on, passkeys_available: true };
+    const onWithBoth: TwoFactorStatus = { ...on, passkeys_available: true, passkeys: [laptop, phone] };
+    const onPasskeyOnly: TwoFactorStatus = {
+      ...on,
+      totp_enabled: false,
+      totp_enabled_at: null,
+      passkeys_available: true,
+      passkeys: [laptop],
+    };
+    const passkeyProof = { method: "passkey", ceremony: "ceremony-get", credential: ASSERTED };
+
+    beforeEach(() => {
+      vi.mocked(passkeysUsable).mockReturnValue(true);
+    });
+
+    describe("rows", () => {
+      it("offers a passkey and an authenticator app while it is off", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(offWithPasskeys);
+        renderSection();
+
+        expect(await screen.findByRole("button", { name: "Add passkey" })).toBeInTheDocument();
+        expect(screen.getByText("Passkey")).toBeInTheDocument();
+        expect(
+          screen.getByText("Sign in with your fingerprint, face or screen lock."),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Authenticator app")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Turn on" })).toBeInTheDocument();
+        expect(screen.queryByText("Recovery codes")).not.toBeInTheDocument();
+      });
+
+      it("leaves passkeys out on a server that cannot use them", async () => {
+        renderSection();
+
+        expect(await screen.findByRole("button", { name: "Turn on" })).toBeInTheDocument();
+        expect(screen.queryByText("Passkey")).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
+      });
+
+      it("points to a browser where a passkey cannot be created", async () => {
+        vi.mocked(passkeysUsable).mockReturnValue(false);
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(offWithPasskeys);
+        renderSection();
+
+        expect(
+          await screen.findByText("To add a passkey, open settings in a browser that supports passkeys."),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Turn on" })).toBeInTheDocument();
+      });
+
+      it("lists each passkey with when it was added and last used", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        renderSection();
+
+        expect(await screen.findByText("Work laptop")).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            `Added ${mediumDate(laptop.created_at)} · Last used ${mediumDate(laptop.last_used_at!)}`,
+          ),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Phone")).toBeInTheDocument();
+        expect(
+          screen.getByText(`Added ${mediumDate(phone.created_at)} · Not used yet`),
+        ).toBeInTheDocument();
+        for (const name of [
+          "Add passkey",
+          "Rename Work laptop",
+          "Remove Work laptop",
+          "Rename Phone",
+          "Remove Phone",
+          "Remove authenticator app",
+          "Regenerate",
+          "Turn off",
+        ]) {
+          expect(screen.getByRole("button", { name })).toBeInTheDocument();
+        }
+      });
+
+      it("offers a passkey to an account that only has an authenticator app", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        renderSection();
+
+        expect(await screen.findByRole("button", { name: "Add passkey" })).toBeInTheDocument();
+        expect(screen.getByText("Passkeys")).toBeInTheDocument();
+        // The only method stays until another one is added.
+        expect(screen.queryByRole("button", { name: "Remove authenticator app" })).not.toBeInTheDocument();
+      });
+
+      it("keeps the only passkey and offers the authenticator app as a second method", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onPasskeyOnly);
+        renderSection();
+
+        expect(await screen.findByText("Work laptop")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Rename Work laptop" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Remove Work laptop" })).not.toBeInTheDocument();
+        expect(screen.getByText("Not set up")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Set up" })).toBeInTheDocument();
+        expect(screen.getAllByText(`On since ${mediumDate(on.enabled_at!)}`)).toHaveLength(1);
+      });
+
+      it("asks for a code where a passkey cannot be used", async () => {
+        vi.mocked(passkeysUsable).mockReturnValue(false);
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        const user = userEvent.setup();
+        renderSection();
+
+        expect(
+          await screen.findByText("To add a passkey, open settings in a browser that supports passkeys."),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole("button", { name: "Turn off" }));
+        expect(dialog().getByLabelText("Authenticator code")).toBeInTheDocument();
+        expect(dialog().queryByRole("button", { name: "Use a passkey" })).not.toBeInTheDocument();
+      });
+    });
+
+    describe("adding one", () => {
+      it("turns it on with a passkey: the emailed code, the browser's prompt, then recovery codes", async () => {
+        vi.mocked(api.getTwoFactorStatus)
+          .mockResolvedValueOnce(offWithPasskeys)
+          .mockResolvedValue({ ...onPasskeyOnly, passkeys: [phone], recovery_codes_remaining: 10 });
+        vi.mocked(api.finishTwoFactorPasskeyRegistration).mockResolvedValue({
+          passkey: phone,
+          recovery_codes: CODES,
+        });
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await dialog().findByText("We sent a verification code to a@example.com. Enter it to continue.");
+        expect(dialog().getByText("Add a passkey")).toBeInTheDocument();
+        expect(api.sendTwoFactorEmailCode).toHaveBeenCalledTimes(1);
+        expect(createPasskey).not.toHaveBeenCalled();
+
+        await user.type(dialog().getByLabelText("Verification code"), "123456");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByText(CODES[0]!)).toBeInTheDocument();
+        expect(api.beginTwoFactorPasskeyRegistration).toHaveBeenCalledWith({ emailCode: "123456" });
+        expect(createPasskey).toHaveBeenCalledWith(CREATION.options);
+        expect(api.finishTwoFactorPasskeyRegistration).toHaveBeenCalledWith({
+          ceremony: "ceremony-create",
+          credential: CREATED,
+        });
+        expect(dialog().getByText("Save your recovery codes")).toBeInTheDocument();
+
+        // The section behind already shows the account as protected.
+        expect(await screen.findByText("10 unused")).toBeInTheDocument();
+        expect(screen.getByText("Phone")).toBeInTheDocument();
+
+        // The codes hold the dialog open the way they do after an authenticator app.
+        expect(screen.getByRole("dialog").querySelector("[data-close-button]")).toHaveAttribute(
+          "data-close-button",
+          "false",
+        );
+        await user.click(dialog().getByRole("button", { name: "dismiss" }));
+        expect(dialog().getByText(CODES[0]!)).toBeInTheDocument();
+        await user.click(dialog().getByRole("button", { name: "I've saved these codes" }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      it("adds one to an account that has it on, after a second step, and names it", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        // No emailed code: the account proves itself with what it has.
+        expect(api.sendTwoFactorEmailCode).not.toHaveBeenCalled();
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByText("Passkey added")).toBeInTheDocument();
+        expect(api.beginTwoFactorPasskeyRegistration).toHaveBeenCalledWith({
+          method: "totp",
+          code: "654321",
+        });
+        expect(createPasskey).toHaveBeenCalledWith(CREATION.options);
+        expect(api.finishTwoFactorPasskeyRegistration).toHaveBeenCalledWith({
+          ceremony: "ceremony-create",
+          credential: CREATED,
+        });
+        expect(dialog().queryByText("Save your recovery codes")).not.toBeInTheDocument();
+
+        const name = dialog().getByLabelText("Passkey name");
+        expect(name).toHaveValue("Phone");
+        await user.clear(name);
+        await user.type(name, "Personal phone");
+        await user.click(dialog().getByRole("button", { name: "Done" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.renameTwoFactorPasskey).toHaveBeenCalledWith("passkey-phone", "Personal phone");
+      });
+
+      it("keeps the name the passkey got when it is left alone", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+        await dialog().findByText("Passkey added");
+        await user.click(dialog().getByRole("button", { name: "Done" }));
+
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(api.renameTwoFactorPasskey).not.toHaveBeenCalled();
+      });
+
+      it("asks the browser again with the same ceremony after its prompt was dismissed", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        vi.mocked(createPasskey).mockRejectedValueOnce(promptDismissed());
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(
+          await dialog().findByText("The passkey wasn't created. Try again when you're ready."),
+        ).toBeInTheDocument();
+        expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
+
+        await user.click(dialog().getByRole("button", { name: "Try again" }));
+
+        expect(await dialog().findByText("Passkey added")).toBeInTheDocument();
+        expect(api.beginTwoFactorPasskeyRegistration).toHaveBeenCalledTimes(1);
+        expect(createPasskey).toHaveBeenCalledTimes(2);
+        expect(createPasskey).toHaveBeenLastCalledWith(CREATION.options);
+      });
+
+      it("stops when this device already holds a passkey for the account", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        vi.mocked(createPasskey).mockRejectedValueOnce(
+          Object.assign(new Error("exists"), { name: "InvalidStateError" }),
+        );
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent(
+          "This passkey is already on your account.",
+        );
+        expect(dialog().queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+        expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
+        await user.click(dialog().getByRole("button", { name: "Close" }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      it("starts over with a new second step when the ceremony ran out", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        vi.mocked(api.finishTwoFactorPasskeyRegistration).mockRejectedValueOnce(
+          new ApiError("setup expired", 400, "Bad Request", { code: "two_factor_setup_expired" }),
+        );
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent("Setup timed out. Start again.");
+        const code = await dialog().findByLabelText("Authenticator code");
+        expect(code).toHaveValue("");
+        expect(code).toBeEnabled();
+        expect(dialog().queryByText("Passkey added")).not.toBeInTheDocument();
+      });
+    });
+
+    describe("proving a change with one", () => {
+      it("removes a passkey after the account's passkey confirms it", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        vi.mocked(api.removeTwoFactorPasskey).mockResolvedValue({ ...onWithBoth, passkeys: [laptop] });
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Remove Phone" }));
+        expect(dialog().getByText("Remove passkey")).toBeInTheDocument();
+        expect(dialog().getByText("Phone will stop working for sign-in.")).toBeInTheDocument();
+        expect(dialog().getByText("Confirm with your passkey to continue.")).toBeInTheDocument();
+        // Nothing prompts until the person asks for it.
+        expect(getPasskey).not.toHaveBeenCalled();
+
+        await user.click(dialog().getByRole("button", { name: "Remove" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.beginTwoFactorPasskeyVerification).toHaveBeenCalledTimes(1);
+        expect(getPasskey).toHaveBeenCalledWith(ASSERTION.options);
+        expect(api.removeTwoFactorPasskey).toHaveBeenCalledWith("passkey-phone", passkeyProof);
+        expect(toast.success).toHaveBeenCalledWith("Passkey removed");
+        expect(screen.queryByText("Phone")).not.toBeInTheDocument();
+        expect(screen.getByText("Work laptop")).toBeInTheDocument();
+      });
+
+      it("falls back to a code after the passkey prompt was dismissed", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        vi.mocked(getPasskey).mockRejectedValueOnce(promptDismissed());
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Turn off" }));
+        await user.click(dialog().getByRole("button", { name: "Turn off" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent(
+          "The passkey prompt was closed. Try again.",
+        );
+        expect(api.disableTwoFactor).not.toHaveBeenCalled();
+
+        await user.click(dialog().getByRole("button", { name: "Use your authenticator app" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Turn off" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.disableTwoFactor).toHaveBeenCalledWith({ method: "totp", code: "654321" });
+      });
+
+      it("asks for the passkey again, with a new ceremony, after the server turned it down", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        vi.mocked(api.removeTwoFactorTotp)
+          .mockRejectedValueOnce(
+            new ApiError("passkey failed", 400, "Bad Request", { code: "passkey_failed" }),
+          )
+          .mockResolvedValue({ ...onWithBoth, totp_enabled: false, totp_enabled_at: null });
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Remove authenticator app" }));
+        expect(
+          dialog().getByText("Codes from your authenticator app will stop working for sign-in."),
+        ).toBeInTheDocument();
+        await user.click(dialog().getByRole("button", { name: "Remove" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent(
+          "That passkey didn't work. Try again.",
+        );
+        expect(toast.success).not.toHaveBeenCalled();
+
+        await user.click(dialog().getByRole("button", { name: "Remove" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.beginTwoFactorPasskeyVerification).toHaveBeenCalledTimes(2);
+        expect(api.removeTwoFactorTotp).toHaveBeenLastCalledWith(passkeyProof);
+        expect(toast.success).toHaveBeenCalledWith("Authenticator app removed");
+        expect(await screen.findByText("Not set up")).toBeInTheDocument();
+      });
+
+      it("says why the last method cannot be removed", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+        vi.mocked(api.removeTwoFactorPasskey).mockRejectedValueOnce(
+          new ApiError("last method", 409, "Conflict", { code: "two_factor_last_method" }),
+        );
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Remove Phone" }));
+        await user.click(dialog().getByRole("button", { name: "Remove" }));
+
+        expect(await dialog().findByRole("alert")).toHaveTextContent(
+          "This is your only verification method. To stop using it, turn off two-step verification.",
+        );
+        expect(toast.success).not.toHaveBeenCalled();
+      });
+
+      it("sets up an authenticator app on an account that signs in with a passkey", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onPasskeyOnly);
+        // Adding a method to an account that has it on comes with no new codes.
+        vi.mocked(api.confirmTwoFactorTotp).mockResolvedValue([]);
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Set up" }));
+        expect(dialog().getByText("Set up authenticator app")).toBeInTheDocument();
+        expect(api.sendTwoFactorEmailCode).not.toHaveBeenCalled();
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByTestId("qr-code")).toHaveAttribute("data-value", OTPAUTH_URL);
+        expect(api.setupTwoFactorTotp).toHaveBeenCalledWith(passkeyProof);
+
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Set up" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.confirmTwoFactorTotp).toHaveBeenCalledWith("654321");
+        expect(toast.success).toHaveBeenCalledWith("Authenticator app added");
+        expect(screen.queryByText("Save your recovery codes")).not.toBeInTheDocument();
+      });
+    });
+
+    it("renames a passkey", async () => {
+      vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(await screen.findByRole("button", { name: "Rename Work laptop" }));
+      expect(dialog().getByText("Rename passkey")).toBeInTheDocument();
+      const name = dialog().getByLabelText("Passkey name");
+      expect(name).toHaveValue("Work laptop");
+      expect(dialog().getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await user.clear(name);
+      await user.type(name, "Office laptop");
+      await user.click(dialog().getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(api.renameTwoFactorPasskey).toHaveBeenCalledWith("passkey-laptop", "Office laptop");
     });
   });
 });

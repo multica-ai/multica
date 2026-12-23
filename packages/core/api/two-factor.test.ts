@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError } from "./client";
-import { parseTwoFactorRequired } from "./schemas";
+import { TWO_FACTOR_UNAVAILABLE, parseTwoFactorRequired } from "./schemas";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,6 +19,20 @@ function respond(body: unknown, status = 200, headers: Record<string, string> = 
 const client = () => new ApiClient("https://api.example.test");
 const user = { id: "user-1", name: "Ada", email: "ada@example.com" };
 const codes = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"];
+const passkey = {
+  id: "passkey-1",
+  name: "Laptop",
+  created_at: "2026-06-01T10:00:00Z",
+  last_used_at: null,
+};
+// What the browser hands back; passed on to the server untouched.
+const credential = { id: "credential-1", rawId: "credential-1", type: "public-key", response: { x: "y" } };
+const passkeyProof = { method: "passkey" as const, ceremony: "ceremony-1", credential };
+const ceremony = {
+  ceremony: "ceremony-1",
+  options: { challenge: "abc", rpId: "example.test", userVerification: "required" },
+  expires_in: 300,
+};
 
 describe("two-step verification sign-in", () => {
   it("reads the challenge a first step is refused with", async () => {
@@ -84,6 +98,45 @@ describe("two-step verification sign-in", () => {
     expect(session.user).toMatchObject(user);
   });
 
+  it("sends a passkey's answer with the ceremony it belongs to", async () => {
+    const fetchMock = respond({ token: "jwt-1", user });
+    await client().verifyTwoFactorLogin({ challenge: "challenge-1", ...passkeyProof });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/auth/two-factor");
+    expect(JSON.parse(init.body)).toEqual({
+      challenge: "challenge-1",
+      method: "passkey",
+      ceremony: "ceremony-1",
+      credential,
+    });
+  });
+
+  it("starts the passkey ceremony for a challenge and keeps its options as sent", async () => {
+    const fetchMock = respond(ceremony);
+    expect(await client().beginTwoFactorLoginPasskey("challenge-1")).toEqual(ceremony);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/auth/two-factor/passkey");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ challenge: "challenge-1" });
+  });
+
+  it.each([
+    ["no ceremony", { options: ceremony.options }],
+    ["no options", { ceremony: "ceremony-1" }],
+    ["options without a challenge", { ceremony: "ceremony-1", options: { rpId: "example.test" } }],
+    ["not an object", "ok"],
+  ])("fails on a passkey ceremony with %s instead of prompting with it", async (_name, body) => {
+    respond(body);
+    await expect(client().beginTwoFactorLoginPasskey("challenge-1")).rejects.toThrow(
+      "Invalid passkey response",
+    );
+  });
+
+  it("assumes the usual lifetime for a ceremony that does not say", async () => {
+    respond({ ceremony: "ceremony-1", options: ceremony.options, expires_in: "soon" });
+    expect((await client().beginTwoFactorLoginPasskey("challenge-1")).expires_in).toBe(300);
+  });
+
   it.each([
     ["no user", { token: "jwt-1" }],
     ["a user without an id", { token: "jwt-1", user: { id: "", email: "ada@example.com" } }],
@@ -124,6 +177,57 @@ describe("two-step verification settings", () => {
     });
   });
 
+  it("parses the methods and the passkeys", async () => {
+    respond({
+      available: true,
+      enabled: true,
+      enabled_at: "2026-05-01T10:00:00Z",
+      recovery_codes_remaining: 8,
+      totp_available: true,
+      totp_enabled: false,
+      totp_enabled_at: null,
+      passkeys_available: true,
+      passkeys: [passkey, { ...passkey, id: "passkey-2", last_used_at: "2026-06-03T08:00:00Z" }],
+    });
+    expect(await client().getTwoFactorStatus()).toMatchObject({
+      enabled: true,
+      totp_available: true,
+      totp_enabled: false,
+      totp_enabled_at: null,
+      passkeys_available: true,
+      passkeys: [passkey, { ...passkey, id: "passkey-2", last_used_at: "2026-06-03T08:00:00Z" }],
+    });
+  });
+
+  it("reads a status from before passkeys as an authenticator app and nothing else", async () => {
+    respond({
+      available: true,
+      enabled: true,
+      enabled_at: "2026-05-01T10:00:00Z",
+      recovery_codes_remaining: 8,
+    });
+    expect(await client().getTwoFactorStatus()).toMatchObject({
+      totp_available: true,
+      totp_enabled: true,
+      totp_enabled_at: "2026-05-01T10:00:00Z",
+      passkeys_available: false,
+      passkeys: [],
+    });
+  });
+
+  it.each([
+    ["not a list", "none"],
+    ["one without an id", [passkey, { name: "Phone" }]],
+  ])("shows no passkeys for a list that is %s", async (_name, passkeys) => {
+    respond({ available: true, enabled: true, passkeys_available: "yes", passkeys });
+    expect(await client().getTwoFactorStatus()).toMatchObject({
+      available: true,
+      enabled: true,
+      passkeys_available: false,
+      passkeys: [],
+    });
+  });
+
   it("fills in what an available-but-off status leaves out", async () => {
     respond({ available: true });
     expect(await client().getTwoFactorStatus()).toMatchObject({
@@ -131,17 +235,17 @@ describe("two-step verification settings", () => {
       enabled: false,
       enabled_at: null,
       recovery_codes_remaining: 0,
+      totp_available: true,
+      totp_enabled: false,
+      totp_enabled_at: null,
+      passkeys_available: false,
+      passkeys: [],
     });
   });
 
   it("reads a server without the feature as not available", async () => {
     respond({ error: "not found" }, 404);
-    expect(await client().getTwoFactorStatus()).toEqual({
-      available: false,
-      enabled: false,
-      enabled_at: null,
-      recovery_codes_remaining: 0,
-    });
+    expect(await client().getTwoFactorStatus()).toEqual(TWO_FACTOR_UNAVAILABLE);
   });
 
   it.each([
@@ -151,12 +255,8 @@ describe("two-step verification settings", () => {
     ["not an object", null],
   ])("falls back to not available on a status with %s", async (_name, body) => {
     respond(body);
-    expect(await client().getTwoFactorStatus()).toEqual({
-      available: false,
-      enabled: false,
-      enabled_at: null,
-      recovery_codes_remaining: 0,
-    });
+    expect(await client().getTwoFactorStatus()).toEqual(TWO_FACTOR_UNAVAILABLE);
+    expect(TWO_FACTOR_UNAVAILABLE).toMatchObject({ available: false, enabled: false, passkeys: [] });
   });
 
   it("still fails on errors that say nothing about availability", async () => {
@@ -179,7 +279,7 @@ describe("two-step verification settings", () => {
       otpauth_url: "otpauth://totp/Multica:ada@example.com?secret=JBSWY3DPEHPK3PXP",
       expires_in: 900,
     });
-    const setup = await client().setupTwoFactorTotp("123456");
+    const setup = await client().setupTwoFactorTotp({ emailCode: "123456" });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe("https://api.example.test/api/me/two-factor/totp/setup");
     expect(JSON.parse(init.body)).toEqual({ email_code: "123456" });
@@ -196,9 +296,21 @@ describe("two-step verification settings", () => {
     ["not an object", []],
   ])("fails on a setup answer with %s instead of showing an empty code", async (_name, body) => {
     respond(body);
-    await expect(client().setupTwoFactorTotp("123456")).rejects.toThrow(
+    await expect(client().setupTwoFactorTotp({ emailCode: "123456" })).rejects.toThrow(
       "Invalid two-step verification setup response",
     );
+  });
+
+  it("authorizes an authenticator app with a second step once it is on", async () => {
+    const fetchMock = respond({ secret: "JBSWY3DPEHPK3PXP", otpauth_url: "otpauth://totp/x" });
+    const api = client();
+    await api.setupTwoFactorTotp(passkeyProof);
+    await api.setupTwoFactorTotp({ method: "recovery_code", code: "AAAA-BBBB-CCCC-DDDD" });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual(passkeyProof);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({
+      method: "recovery_code",
+      code: "AAAA-BBBB-CCCC-DDDD",
+    });
   });
 
   it("returns the recovery codes when setup is confirmed or the codes are replaced", async () => {
@@ -218,14 +330,115 @@ describe("two-step verification settings", () => {
     ["no list", {}],
     ["an empty list", { recovery_codes: [] }],
     ["codes that are not text", { recovery_codes: [1, 2] }],
-  ])("fails on a recovery-code answer with %s instead of showing none", async (_name, body) => {
+  ])("fails on replaced recovery codes with %s instead of showing none", async (_name, body) => {
     respond(body);
-    await expect(client().confirmTwoFactorTotp("654321")).rejects.toThrow(
-      "Invalid recovery codes response",
-    );
     await expect(
       client().regenerateTwoFactorRecoveryCodes({ method: "totp", code: "654321" }),
     ).rejects.toThrow("Invalid recovery codes response");
+  });
+
+  it("reads no recovery codes as a method added to an account that already had it on", async () => {
+    respond({});
+    expect(await client().confirmTwoFactorTotp("654321")).toEqual([]);
+    respond({ recovery_codes: [] });
+    expect(await client().confirmTwoFactorTotp("654321")).toEqual([]);
+    // Codes that are there but unreadable are still an error: they are shown once.
+    respond({ recovery_codes: [1, 2] });
+    await expect(client().confirmTwoFactorTotp("654321")).rejects.toThrow(
+      "Invalid recovery codes response",
+    );
+  });
+
+  it("starts adding a passkey with the emailed code, or with a second step once it is on", async () => {
+    const fetchMock = respond(ceremony);
+    const api = client();
+    expect(await api.beginTwoFactorPasskeyRegistration({ emailCode: "123456" })).toEqual(ceremony);
+    await api.beginTwoFactorPasskeyRegistration({ method: "totp", code: "654321" });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/api/me/two-factor/passkeys/register/begin");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ email_code: "123456" });
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ method: "totp", code: "654321" });
+  });
+
+  it("stores the passkey the browser created and returns it with any new recovery codes", async () => {
+    const fetchMock = respond({ passkey, recovery_codes: codes });
+    const api = client();
+    expect(
+      await api.finishTwoFactorPasskeyRegistration({ ceremony: "ceremony-1", credential, name: "Laptop" }),
+    ).toMatchObject({ passkey, recovery_codes: codes });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/api/me/two-factor/passkeys/register/finish");
+    expect(JSON.parse(init.body)).toEqual({ ceremony: "ceremony-1", credential, name: "Laptop" });
+
+    // Added to an account that already had it on: no new codes.
+    respond({ passkey });
+    expect(
+      await api.finishTwoFactorPasskeyRegistration({ ceremony: "ceremony-1", credential }),
+    ).toMatchObject({ passkey, recovery_codes: [] });
+  });
+
+  it.each([
+    ["no passkey", { recovery_codes: codes }],
+    ["a passkey without an id", { passkey: { name: "Laptop" } }],
+    ["codes that are not text", { passkey, recovery_codes: [1, 2] }],
+  ])("fails on a stored-passkey answer with %s", async (_name, body) => {
+    respond(body);
+    await expect(
+      client().finishTwoFactorPasskeyRegistration({ ceremony: "ceremony-1", credential }),
+    ).rejects.toThrow("Invalid passkey response");
+  });
+
+  it("starts the passkey ceremony that proves a settings change, with no body", async () => {
+    const fetchMock = respond(ceremony);
+    expect(await client().beginTwoFactorPasskeyVerification()).toEqual(ceremony);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/api/me/two-factor/passkeys/verify/begin");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("renames a passkey", async () => {
+    const fetchMock = respond({ ...passkey, name: "Office" });
+    expect(await client().renameTwoFactorPasskey("passkey/1", "Office")).toMatchObject({
+      id: "passkey-1",
+      name: "Office",
+    });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/api/me/two-factor/passkeys/passkey%2F1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ name: "Office" });
+  });
+
+  it("removes a method with a second step and returns the status it leaves", async () => {
+    const left = { available: true, enabled: true, totp_enabled: false, passkeys: [passkey] };
+    const fetchMock = respond(left);
+    const api = client();
+    expect(await api.removeTwoFactorPasskey("passkey-2", passkeyProof)).toMatchObject(left);
+    expect(await api.removeTwoFactorTotp({ method: "totp", code: "654321" })).toMatchObject(left);
+    const [passkeyUrl, passkeyInit] = fetchMock.mock.calls[0]!;
+    const [totpUrl, totpInit] = fetchMock.mock.calls[1]!;
+    expect(String(passkeyUrl)).toBe(
+      "https://api.example.test/api/me/two-factor/passkeys/passkey-2/remove",
+    );
+    expect(passkeyInit.method).toBe("POST");
+    expect(JSON.parse(passkeyInit.body)).toEqual(passkeyProof);
+    expect(String(totpUrl)).toBe("https://api.example.test/api/me/two-factor/totp/remove");
+    expect(JSON.parse(totpInit.body)).toEqual({ method: "totp", code: "654321" });
+
+    // Removed, but the answer says nothing readable: the caller reads the status again.
+    respond("ok");
+    expect(await api.removeTwoFactorPasskey("passkey-2", passkeyProof)).toBeNull();
+    expect(await api.removeTwoFactorTotp(passkeyProof)).toBeNull();
+  });
+
+  it("keeps the last method's refusal as the server's error", async () => {
+    respond({ error: "last method", code: "two_factor_last_method" }, 409);
+    const err = await client()
+      .removeTwoFactorPasskey("passkey-1", passkeyProof)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(409);
   });
 
   it("turns it off and reads an unreadable answer as off", async () => {
@@ -245,11 +458,13 @@ describe("two-step verification settings", () => {
     expect(JSON.parse(init.body)).toEqual({ method: "recovery_code", code: "AAAA-BBBB-CCCC-DDDD" });
 
     respond("ok");
-    expect(await api.disableTwoFactor({ method: "totp", code: "654321" })).toEqual({
+    expect(await api.disableTwoFactor(passkeyProof)).toMatchObject({
       available: true,
       enabled: false,
       enabled_at: null,
       recovery_codes_remaining: 0,
+      totp_enabled: false,
+      passkeys: [],
     });
   });
 });

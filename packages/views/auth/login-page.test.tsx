@@ -33,6 +33,9 @@ const mockCompleteTwoFactor = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
 const mockApiVerifyTwoFactorLogin = vi.hoisted(() => vi.fn());
+const mockApiBeginTwoFactorLoginPasskey = vi.hoisted(() => vi.fn());
+const mockPasskeysUsable = vi.hoisted(() => vi.fn());
+const mockGetPasskey = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
 const mockApiGetMe = vi.hoisted(() => vi.fn());
 const mockApiIssueCliToken = vi.hoisted(() => vi.fn());
@@ -74,6 +77,7 @@ vi.mock("@multica/core/api", () => ({
     listWorkspaces: mockApiListWorkspaces,
     verifyCode: mockApiVerifyCode,
     verifyTwoFactorLogin: mockApiVerifyTwoFactorLogin,
+    beginTwoFactorLoginPasskey: mockApiBeginTwoFactorLoginPasskey,
     setToken: mockApiSetToken,
     getMe: mockApiGetMe,
     issueCliToken: mockApiIssueCliToken,
@@ -81,6 +85,16 @@ vi.mock("@multica/core/api", () => ({
 }));
 
 vi.mock("@multica/core/types", () => ({}));
+
+// The browser's side of a passkey never runs here: the module that talks to
+// WebAuthn is replaced whole.
+vi.mock("./passkey", () => ({
+  passkeysUsable: mockPasskeysUsable,
+  getPasskey: mockGetPasskey,
+  createPasskey: vi.fn(),
+  isPasskeyPromptDismissed: (err: unknown) => err instanceof Error && err.name === "NotAllowedError",
+  isPasskeyAlreadyOnDevice: (err: unknown) => err instanceof Error && err.name === "InvalidStateError",
+}));
 
 // ---------------------------------------------------------------------------
 // Import after mocks
@@ -116,6 +130,9 @@ describe("LoginPage", () => {
     mockAuthState.accessNotAllowed = false;
     // Default: no existing session (getMe rejects when no auth)
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
+    mockPasskeysUsable.mockReturnValue(false);
+    mockGetPasskey.mockReset();
+    mockApiBeginTwoFactorLoginPasskey.mockReset();
     localStorage.clear();
     sessionStorage.clear();
     mockNavigateExternal = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
@@ -925,7 +942,10 @@ describe("LoginPage", () => {
       await user.type(getOTPInput(), "654321");
 
       await waitFor(() => {
-        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", "totp", "654321");
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "totp",
+          code: "654321",
+        });
         expect(mockSetQueryData).toHaveBeenCalledWith(
           expect.arrayContaining(["workspaces", "list"]),
           [{ id: "ws-1" }],
@@ -954,11 +974,10 @@ describe("LoginPage", () => {
       await user.click(verify);
 
       await waitFor(() => {
-        expect(mockCompleteTwoFactor).toHaveBeenCalledWith(
-          "challenge-1",
-          "recovery_code",
-          "abcd-efgh-jkmn-pqrs",
-        );
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "recovery_code",
+          code: "abcd-efgh-jkmn-pqrs",
+        });
         expect(onSuccess).toHaveBeenCalled();
       });
 
@@ -990,7 +1009,10 @@ describe("LoginPage", () => {
       await user.type(getOTPInput(), "654321");
 
       await waitFor(() => {
-        expect(mockCompleteTwoFactor).toHaveBeenLastCalledWith("challenge-1", "totp", "654321");
+        expect(mockCompleteTwoFactor).toHaveBeenLastCalledWith("challenge-1", {
+          method: "totp",
+          code: "654321",
+        });
         expect(onSuccess).toHaveBeenCalled();
       });
     });
@@ -1063,7 +1085,7 @@ describe("LoginPage", () => {
     });
 
     it("says so when the account needs a method this client does not have", async () => {
-      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["passkey"]));
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["security_key_pin"]));
 
       renderWithI18n(<LoginPage onSuccess={onSuccess} />);
       const user = userEvent.setup();
@@ -1082,6 +1104,232 @@ describe("LoginPage", () => {
       await reachSecondStep(user);
 
       expect(screen.queryByRole("button", { name: /use a recovery code/i })).not.toBeInTheDocument();
+    });
+
+    describe("with a passkey", () => {
+      const ceremony = {
+        ceremony: "ceremony-1",
+        options: { challenge: "abc", rpId: "example.test" },
+        expires_in: 300,
+      };
+      const credential = { id: "credential-1", type: "public-key", response: { signature: "sig" } };
+      const passkeyProof = { method: "passkey", ceremony: "ceremony-1", credential };
+      const allMethods = ["passkey", "totp", "recovery_code"];
+      const promptDismissed = () => Object.assign(new Error("dismissed"), { name: "NotAllowedError" });
+
+      beforeEach(() => {
+        mockPasskeysUsable.mockReturnValue(true);
+        mockApiBeginTwoFactorLoginPasskey.mockResolvedValue(ceremony);
+        mockGetPasskey.mockResolvedValue(credential);
+      });
+
+      it("asks for the passkey first, only once the button is pressed, then finishes sign-in", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockCompleteTwoFactor.mockResolvedValueOnce({ id: "u-1" });
+        mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        expect(screen.getByText("Use your passkey to finish signing in.")).toBeInTheDocument();
+        expect(screen.queryByRole("textbox", { hidden: true })).not.toBeInTheDocument();
+        // Arriving on the step does not open the browser's prompt.
+        expect(mockApiBeginTwoFactorLoginPasskey).not.toHaveBeenCalled();
+        expect(mockGetPasskey).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", passkeyProof);
+          expect(onSuccess).toHaveBeenCalled();
+        });
+        expect(mockApiBeginTwoFactorLoginPasskey).toHaveBeenCalledWith("challenge-1");
+        expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
+      });
+
+      it("stays on the step when the browser's prompt is dismissed", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockGetPasskey.mockRejectedValueOnce(promptDismissed());
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(screen.getByRole("alert")).toHaveTextContent(
+            "The passkey prompt was closed. Try again.",
+          );
+        });
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+        expect(screen.getByRole("button", { name: "Continue with passkey" })).toBeEnabled();
+        expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+      });
+
+      it("starts a new ceremony after the server turns the passkey down", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockCompleteTwoFactor
+          .mockRejectedValueOnce(
+            new ApiError("passkey failed", 400, "Bad Request", { code: "passkey_failed" }),
+          )
+          .mockResolvedValueOnce({ id: "u-1" });
+        mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+        await waitFor(() => {
+          expect(screen.getByRole("alert")).toHaveTextContent("That passkey didn't work. Try again.");
+        });
+        expect(onSuccess).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(onSuccess).toHaveBeenCalled();
+        });
+        expect(mockApiBeginTwoFactorLoginPasskey).toHaveBeenCalledTimes(2);
+        expect(mockCompleteTwoFactor).toHaveBeenCalledTimes(2);
+      });
+
+      it("starts sign-in over when the challenge ran out before the passkey was asked for", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockApiBeginTwoFactorLoginPasskey.mockRejectedValueOnce(
+          new ApiError("challenge expired", 400, "Bad Request", {
+            code: "two_factor_challenge_expired",
+          }),
+        );
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
+        });
+        expect(screen.getByRole("alert")).toHaveTextContent(/verification timed out/i);
+        expect(mockGetPasskey).not.toHaveBeenCalled();
+      });
+
+      it("switches to a code and back", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockCompleteTwoFactor.mockResolvedValueOnce({ id: "u-1" });
+        mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        expect(screen.getByRole("button", { name: "Use a recovery code" })).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Use your authenticator app" }));
+        expect(screen.getByText(/code from your authenticator app/i)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Use a passkey" })).toBeInTheDocument();
+
+        await user.type(getOTPInput(), "654321");
+
+        await waitFor(() => {
+          expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+            method: "totp",
+            code: "654321",
+          });
+        });
+        expect(mockGetPasskey).not.toHaveBeenCalled();
+      });
+
+      it("asks for a code where this window cannot use a passkey", async () => {
+        mockPasskeysUsable.mockReturnValue(false);
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} onBrowserLogin={vi.fn()} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        expect(screen.getByText(/code from your authenticator app/i)).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Continue with passkey" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Use a passkey" })).not.toBeInTheDocument();
+        // The authenticator app gets this account in; no detour to offer.
+        expect(screen.queryByRole("button", { name: "Sign in from your browser" })).not.toBeInTheDocument();
+      });
+
+      it("points an account that only has a passkey to the browser, or a recovery code", async () => {
+        mockPasskeysUsable.mockReturnValue(false);
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["passkey", "recovery_code"]));
+        const onBrowserLogin = vi.fn();
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} onBrowserLogin={onBrowserLogin} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        expect(
+          screen.getByText(
+            "Your passkey can't be used here. Sign in from a browser that supports passkeys, or enter a recovery code.",
+          ),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText(/recovery code/i)).toBeInTheDocument();
+
+        await user.click(screen.getByRole("button", { name: "Sign in from your browser" }));
+        expect(onBrowserLogin).toHaveBeenCalledTimes(1);
+      });
+
+      it("offers no browser button where there is no other window to open", async () => {
+        mockPasskeysUsable.mockReturnValue(false);
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["passkey"]));
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        expect(
+          screen.getByText(
+            "Your passkey can't be used here. Sign in from a browser that supports passkeys.",
+          ),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Sign in from your browser" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("textbox", { hidden: true })).not.toBeInTheDocument();
+      });
+
+      it("CLI sign-in hands the passkey's answer to the same endpoint", async () => {
+        mockSendCode.mockResolvedValueOnce(undefined);
+        mockApiVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+        mockApiVerifyTwoFactorLogin.mockResolvedValueOnce({
+          token: "two-factor-jwt",
+          user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
+        });
+
+        renderWithI18n(
+          <LoginPage
+            onSuccess={onSuccess}
+            cliCallback={{ url: "http://localhost:9876/callback", state: "xyz" }}
+          />,
+        );
+        const user = userEvent.setup();
+        await user.type(screen.getByLabelText(/email/i), "cli@example.com");
+        await user.click(screen.getByRole("button", { name: /continue/i }));
+        await waitFor(() => {
+          expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+        });
+        await user.type(getOTPInput(), "123456");
+        await waitFor(() => {
+          expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+        });
+
+        await user.click(screen.getByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(mockApiVerifyTwoFactorLogin).toHaveBeenCalledWith({
+            challenge: "challenge-1",
+            ...passkeyProof,
+          });
+          expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
+        });
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+      });
     });
 
     it("CLI sign-in answers the second step, then still asks to confirm the callback host", async () => {

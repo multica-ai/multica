@@ -267,7 +267,7 @@ describe("authStore", () => {
       const store = createAuthStore({ api, storage, onLogin });
       store.setState({ isLoading: false, status: "unauthenticated", expired: true });
 
-      const user = await store.getState().completeTwoFactor("challenge-1", "totp", "123456");
+      const user = await store.getState().completeTwoFactor("challenge-1", { method: "totp", code: "123456" });
 
       expect(api.verifyTwoFactorLogin).toHaveBeenCalledWith({
         challenge: "challenge-1",
@@ -286,6 +286,27 @@ describe("authStore", () => {
       });
     });
 
+    it("answers the challenge with a passkey the same way", async () => {
+      const api = {
+        setToken: vi.fn(),
+        verifyTwoFactorLogin: vi.fn().mockResolvedValue({ token: "jwt-2fa", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage: makeStorage() });
+      const credential = { id: "credential-1", type: "public-key" };
+
+      await store
+        .getState()
+        .completeTwoFactor("challenge-1", { method: "passkey", ceremony: "ceremony-1", credential });
+
+      expect(api.verifyTwoFactorLogin).toHaveBeenCalledWith({
+        challenge: "challenge-1",
+        method: "passkey",
+        ceremony: "ceremony-1",
+        credential,
+      });
+      expect(store.getState().status).toBe("authenticated");
+    });
+
     it("keeps the token out of storage in cookie mode", async () => {
       const storage = makeStorage();
       const api = {
@@ -294,7 +315,7 @@ describe("authStore", () => {
       } as unknown as ApiClient;
       const store = createAuthStore({ api, storage, cookieAuth: true });
 
-      await store.getState().completeTwoFactor("challenge-1", "recovery_code", "AAAA-BBBB-CCCC-DDDD");
+      await store.getState().completeTwoFactor("challenge-1", { method: "recovery_code", code: "AAAA-BBBB-CCCC-DDDD" });
 
       expect(storage.snapshot().multica_token).toBeUndefined();
       expect(api.setToken).not.toHaveBeenCalled();
@@ -313,7 +334,7 @@ describe("authStore", () => {
       const store = createAuthStore({ api, storage, onLogin });
       store.setState({ isLoading: false, status: "unauthenticated" });
 
-      await expect(store.getState().completeTwoFactor("challenge-1", "totp", "000000")).rejects.toBeInstanceOf(
+      await expect(store.getState().completeTwoFactor("challenge-1", { method: "totp", code: "000000" })).rejects.toBeInstanceOf(
         ApiError,
       );
 

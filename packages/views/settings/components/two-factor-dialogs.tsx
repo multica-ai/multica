@@ -1,233 +1,173 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { useState } from "react";
 import { QRCode } from "react-qr-code";
 import { toast } from "sonner";
-import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import {
   classifyTwoFactorError,
   useConfirmTwoFactorTotp,
   useDisableTwoFactor,
   useRegenerateTwoFactorRecoveryCodes,
-  useSendTwoFactorEmailCode,
+  useRemoveTwoFactorPasskey,
+  useRemoveTwoFactorTotp,
   useSetupTwoFactorTotp,
+  type TwoFactorFailure,
 } from "@multica/core/two-factor";
-import type { TwoFactorMethod, TwoFactorTotpSetup } from "@multica/core/types";
+import type {
+  TwoFactorMethod,
+  TwoFactorPasskey,
+  TwoFactorTotpSetup,
+  TwoFactorVerification,
+} from "@multica/core/types";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
-import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui/input-otp";
-import { Download, Loader2 } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import {
-  TwoFactorCodeEntry,
-  isTwoFactorCodeComplete,
-  useTwoFactorFailureMessage,
-} from "../../auth/two-factor-code-entry";
+import { TwoFactorCodeEntry } from "../../auth/two-factor-code-entry";
+import { useTwoFactorProofEntry } from "../../auth/two-factor-proof";
 import { useT } from "../../i18n";
+import {
+  CODE_LENGTH,
+  FormError,
+  ProofFields,
+  RecoveryCodesBody,
+  RecoveryCodesFooter,
+  RecoveryCodesHeader,
+  SPINNER,
+  StepBody,
+  TwoFactorDialogShell,
+  useBeginPasskeyProof,
+  useCopied,
+  useDialogLock,
+  useSetupAuthorization,
+  useTwoFactorSettingsFailureMessage,
+} from "./two-factor-dialog-parts";
 
-const CODE_LENGTH = 6;
-const RESEND_SECONDS = 60;
-const EMAIL_FORM_ID = "two-factor-setup-email";
+const AUTHORIZE_FORM_ID = "two-factor-setup-authorize";
 const TOTP_FORM_ID = "two-factor-setup-totp";
 const CONFIRM_FORM_ID = "two-factor-confirm";
-const RECOVERY_CODES_FILE = "multica-recovery-codes.txt";
-const COPIED_MS = 2000;
 const TOTP_ONLY: readonly TwoFactorMethod[] = ["totp"];
 
-const SPINNER = (
-  <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-);
-
 /**
- * Turning two-step verification on: confirm the account email with a code
- * sent to it, scan the secret into an authenticator app and prove it with a
- * code, then save the recovery codes.
+ * Setting up an authenticator app: authorize it, scan the secret into the
+ * app and prove it with a code. For an account without two-step verification
+ * that turns it on, and the recovery codes come last; an account that already
+ * has it on adds the app as one more method.
  *
  * The recovery codes exist only in this dialog, so from the moment the last
  * request is sent it stays open until the person says they saved them.
- *
- * Mount a fresh instance per opening (`key`) so no input survives a close.
  */
 export function TwoFactorSetupDialog({
+  enabled,
+  proofMethods,
   open,
   onOpenChange,
 }: {
+  /** Whether two-step verification was on when the dialog opened. */
+  enabled: boolean;
+  /** The methods the account can prove itself with; used when `enabled`. */
+  proofMethods: readonly TwoFactorMethod[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const confirm = useConfirmTwoFactorTotp();
-  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const locked = confirm.isPending || recoveryCodes !== null;
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && locked) return;
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="sm:max-w-md" showCloseButton={!locked}>
-        {/* Mounted with the popup, so the email code is requested on opening. */}
+    <TwoFactorDialogShell open={open} onOpenChange={onOpenChange}>
+      {({ setLocked, close }) => (
         <SetupFlow
-          confirm={confirm}
-          recoveryCodes={recoveryCodes}
-          onRecoveryCodes={setRecoveryCodes}
-          onClose={() => onOpenChange(false)}
+          enabled={enabled}
+          proofMethods={proofMethods}
+          setLocked={setLocked}
+          onClose={close}
         />
-      </DialogContent>
-    </Dialog>
+      )}
+    </TwoFactorDialogShell>
   );
 }
 
 function SetupFlow({
-  confirm,
-  recoveryCodes,
-  onRecoveryCodes,
+  enabled,
+  proofMethods,
+  setLocked,
   onClose,
 }: {
-  confirm: ReturnType<typeof useConfirmTwoFactorTotp>;
-  recoveryCodes: string[] | null;
-  onRecoveryCodes: (codes: string[]) => void;
+  enabled: boolean;
+  proofMethods: readonly TwoFactorMethod[];
+  setLocked: (locked: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useT("settings");
-  const failureMessage = useTwoFactorFailureMessage();
+  const settingsFailureMessage = useTwoFactorSettingsFailureMessage();
   const userId = useAuthStore((s) => s.user?.id ?? "");
-  const email = useAuthStore((s) => s.user?.email ?? "");
-  const sendCode = useSendTwoFactorEmailCode();
   const setup = useSetupTwoFactorTotp();
+  const confirm = useConfirmTwoFactorTotp();
 
   const [totp, setTotp] = useState<TwoFactorTotpSetup | null>(null);
-  const [emailCode, setEmailCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [totpCode, setTotpCode] = useState("");
-  const [sendState, setSendState] = useState<"sending" | "sent" | "failed">("sending");
-  const [cooldown, setCooldown] = useState(0);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
-  const requestedRef = useRef(false);
   const [secretCopied, showSecretCopied] = useCopied();
 
-  const step = recoveryCodes ? "codes" : totp ? "totp" : "email";
+  // With two-step verification on, "already" is about the app, not the feature.
+  const failureMessage = (failure: TwoFactorFailure) =>
+    enabled && failure.kind === "already_enabled"
+      ? t(($) => $.account.two_factor.setup.already_added)
+      : settingsFailureMessage(failure);
 
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [cooldown]);
+  const authorization = useSetupAuthorization({
+    enabled,
+    proofMethods,
+    onAuthorize: (granted) =>
+      setup.mutateAsync({ userId, authorization: granted }).then((result) => setTotp(result)),
+    describeFailure: failureMessage,
+  });
 
-  // Whether a send is in flight is read from sendState, which the request's
-  // own promise settles. The first send starts in a mount effect, and React's
-  // development double-mount detaches the mutation observer in between, so its
-  // isPending would never clear.
-  const sending = useRef(false);
-  const requestEmailCode = () => {
-    if (!userId || sending.current) return;
-    sending.current = true;
-    setSendState("sending");
-    sendCode.mutateAsync({ userId }).then(
-      () => {
-        sending.current = false;
-        setSendState("sent");
-        setCooldown(RESEND_SECONDS);
-      },
-      (err: unknown) => {
-        sending.current = false;
-        const failure = classifyTwoFactorError(err);
-        if (failure.kind === "rate_limited") {
-          // Asked again within a minute (the dialog was reopened): the code
-          // sent before still works.
-          setSendState("sent");
-          setCooldown(Math.max(1, Math.ceil((failure.retryAfterMs ?? RESEND_SECONDS * 1000) / 1000)));
-          return;
-        }
-        setSendState("failed");
-        setFormError(
-          failure.kind === "already_enabled"
-            ? t(($) => $.account.two_factor.setup.already_enabled)
-            : ((failure.kind === "other" && failure.message) ||
-                t(($) => $.account.two_factor.setup.send_failed)),
-        );
-      },
-    );
-  };
+  useDialogLock(setLocked, confirm.isPending || recoveryCodes !== null);
 
-  // Opening the dialog asks for the code; there is nothing to click first.
-  useEffect(() => {
-    if (requestedRef.current || !userId) return;
-    requestedRef.current = true;
-    requestEmailCode();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
-  }, [userId]);
-
-  const handleFailure = (err: unknown, at: "email" | "totp") => {
-    const failure = classifyTwoFactorError(err);
-    const clearCode = () => {
-      if (at === "email") setEmailCode("");
-      else setTotpCode("");
-      setShakeKey((k) => k + 1);
-    };
-    switch (failure.kind) {
-      case "invalid_code":
-        clearCode();
-        setCodeError(
-          at === "email"
-            ? t(($) => $.account.two_factor.setup.email_code_invalid)
-            : failureMessage(failure),
-        );
-        return;
-      case "rate_limited":
-        clearCode();
-        setCodeError(failureMessage(failure));
-        return;
-      case "setup_expired":
-        // The secret is gone, and a new one takes a new emailed code.
-        setTotp(null);
-        setTotpCode("");
-        setEmailCode("");
-        setCodeError(null);
-        requestEmailCode();
-        setFormError(t(($) => $.account.two_factor.setup.expired));
-        return;
-      case "already_enabled":
-        setFormError(t(($) => $.account.two_factor.setup.already_enabled));
-        return;
-      default:
-        setFormError(
-          (failure.kind === "other" && failure.message) ||
-            t(($) => $.account.two_factor.setup.failed),
-        );
-    }
-  };
-
-  const submitEmailCode = () => {
-    if (emailCode.length !== CODE_LENGTH || setup.isPending) return;
-    setCodeError(null);
-    setFormError(null);
-    setup.mutateAsync({ userId, emailCode }).then(
-      (result) => setTotp(result),
-      (err: unknown) => handleFailure(err, "email"),
-    );
-  };
+  const step = recoveryCodes ? "codes" : totp ? "totp" : "authorize";
 
   const submitTotpCode = () => {
     if (totpCode.length !== CODE_LENGTH || confirm.isPending) return;
     setCodeError(null);
     setFormError(null);
-    confirm.mutateAsync({ userId, code: totpCode }).then(onRecoveryCodes, (err: unknown) =>
-      handleFailure(err, "totp"),
+    confirm.mutateAsync({ userId, code: totpCode }).then(
+      (codes) => {
+        // Codes come with turning two-step verification on, not with adding
+        // a method to an account that has it.
+        if (codes.length > 0) {
+          setRecoveryCodes(codes);
+          return;
+        }
+        toast.success(t(($) => $.account.two_factor.toast_totp_added));
+        onClose();
+      },
+      (err: unknown) => {
+        const failure = classifyTwoFactorError(err);
+        switch (failure.kind) {
+          case "invalid_code":
+          case "rate_limited":
+            setTotpCode("");
+            setShakeKey((k) => k + 1);
+            setCodeError(failureMessage(failure));
+            return;
+          case "setup_expired":
+            // The secret is gone, and a new one has to be authorized again.
+            setTotp(null);
+            setTotpCode("");
+            setCodeError(null);
+            authorization.restart(failureMessage(failure));
+            return;
+          default:
+            setFormError(failureMessage(failure));
+        }
+      },
     );
   };
 
@@ -249,21 +189,19 @@ function SetupFlow({
     );
   }
 
+  const description = totp
+    ? t(($) => $.account.two_factor.setup.scan_description)
+    : authorization.description;
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{t(($) => $.account.two_factor.setup.title)}</DialogTitle>
-        {totp ? (
-          <DialogDescription>
-            {t(($) => $.account.two_factor.setup.scan_description)}
-          </DialogDescription>
-        ) : sendState !== "failed" ? (
-          <DialogDescription aria-live="polite">
-            {sendState === "sent"
-              ? t(($) => $.account.two_factor.setup.email_description, { email })
-              : t(($) => $.account.two_factor.setup.email_sending, { email })}
-          </DialogDescription>
-        ) : null}
+        <DialogTitle>
+          {enabled
+            ? t(($) => $.account.two_factor.setup.add_title)
+            : t(($) => $.account.two_factor.setup.title)}
+        </DialogTitle>
+        {description ? <DialogDescription>{description}</DialogDescription> : null}
       </DialogHeader>
 
       <StepBody step={step}>
@@ -316,51 +254,14 @@ function SetupFlow({
           </form>
         ) : (
           <form
-            id={EMAIL_FORM_ID}
+            id={AUTHORIZE_FORM_ID}
             className="flex flex-col items-center gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              submitEmailCode();
+              authorization.submit();
             }}
           >
-            <InputOTP
-              autoFocus
-              maxLength={CODE_LENGTH}
-              value={emailCode}
-              onChange={(value) => {
-                setEmailCode(value.replace(/\D/g, ""));
-                setCodeError(null);
-              }}
-              disabled={setup.isPending}
-              aria-label={t(($) => $.account.two_factor.setup.email_code_label)}
-              aria-invalid={!!codeError}
-              invalidShakeKey={shakeKey}
-            >
-              <InputOTPGroup>
-                {Array.from({ length: CODE_LENGTH }, (_, index) => (
-                  <InputOTPSlot key={index} index={index} />
-                ))}
-              </InputOTPGroup>
-            </InputOTP>
-            {codeError ? <FormError>{codeError}</FormError> : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="tabular-nums"
-              onClick={() => {
-                setFormError(null);
-                requestEmailCode();
-              }}
-              disabled={sendState === "sending" || cooldown > 0 || setup.isPending}
-              aria-busy={sendState === "sending" || undefined}
-            >
-              {sendState === "sending" ? SPINNER : null}
-              {cooldown > 0
-                ? t(($) => $.account.two_factor.setup.resend_in, { seconds: cooldown })
-                : t(($) => $.account.two_factor.setup.resend_code)}
-            </Button>
-            {formError ? <FormError>{formError}</FormError> : null}
+            {authorization.fields}
           </form>
         )}
       </StepBody>
@@ -379,19 +280,21 @@ function SetupFlow({
             aria-busy={confirm.isPending || undefined}
           >
             {confirm.isPending ? SPINNER : null}
-            {confirm.isPending
-              ? t(($) => $.account.two_factor.setup.submitting)
-              : t(($) => $.account.two_factor.setup.submit)}
+            {enabled
+              ? t(($) => $.account.two_factor.set_up)
+              : confirm.isPending
+                ? t(($) => $.account.two_factor.setup.submitting)
+                : t(($) => $.account.two_factor.setup.submit)}
           </Button>
         ) : (
           <Button
             key="continue"
             type="submit"
-            form={EMAIL_FORM_ID}
-            disabled={emailCode.length !== CODE_LENGTH || setup.isPending}
-            aria-busy={setup.isPending || undefined}
+            form={AUTHORIZE_FORM_ID}
+            disabled={!authorization.canSubmit || authorization.busy}
+            aria-busy={authorization.busy || undefined}
           >
-            {setup.isPending ? SPINNER : null}
+            {authorization.busy ? SPINNER : null}
             {t(($) => $.account.two_factor.setup.continue)}
           </Button>
         )}
@@ -400,100 +303,98 @@ function SetupFlow({
   );
 }
 
-export type TwoFactorConfirmAction = "regenerate" | "disable";
+/** A change to two-step verification that the account has to prove first. */
+export type TwoFactorConfirmAction =
+  | { kind: "regenerate" }
+  | { kind: "disable" }
+  | { kind: "remove_totp" }
+  | { kind: "remove_passkey"; passkey: TwoFactorPasskey };
 
 /**
- * Replacing the recovery codes or turning two-step verification off. Both ask
- * for a current authenticator code or a recovery code first. New recovery
- * codes are shown the way setup shows them, and hold the dialog open the same
- * way.
- *
- * Mount a fresh instance per opening (`key`) so no input survives a close.
+ * Replacing the recovery codes, turning two-step verification off, or
+ * removing one of its methods. Each asks for a passkey, a current
+ * authenticator code or a recovery code first. New recovery codes are shown
+ * the way setup shows them, and hold the dialog open the same way.
  */
 export function TwoFactorConfirmDialog({
   action,
+  proofMethods,
   open,
   onOpenChange,
 }: {
   action: TwoFactorConfirmAction;
+  /** The methods the account can prove itself with. */
+  proofMethods: readonly TwoFactorMethod[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const regenerate = useRegenerateTwoFactorRecoveryCodes();
-  const disable = useDisableTwoFactor();
-  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const pending = regenerate.isPending || disable.isPending;
-  const locked = pending || recoveryCodes !== null;
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && locked) return;
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="sm:max-w-md" showCloseButton={!locked}>
+    <TwoFactorDialogShell open={open} onOpenChange={onOpenChange}>
+      {({ setLocked, close }) => (
         <ConfirmFlow
           action={action}
-          regenerate={regenerate}
-          disable={disable}
-          recoveryCodes={recoveryCodes}
-          onRecoveryCodes={setRecoveryCodes}
-          onClose={() => onOpenChange(false)}
+          proofMethods={proofMethods}
+          setLocked={setLocked}
+          onClose={close}
         />
-      </DialogContent>
-    </Dialog>
+      )}
+    </TwoFactorDialogShell>
   );
 }
 
 function ConfirmFlow({
   action,
-  regenerate,
-  disable,
-  recoveryCodes,
-  onRecoveryCodes,
+  proofMethods,
+  setLocked,
   onClose,
 }: {
   action: TwoFactorConfirmAction;
-  regenerate: ReturnType<typeof useRegenerateTwoFactorRecoveryCodes>;
-  disable: ReturnType<typeof useDisableTwoFactor>;
-  recoveryCodes: string[] | null;
-  onRecoveryCodes: (codes: string[]) => void;
+  proofMethods: readonly TwoFactorMethod[];
+  setLocked: (locked: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useT("settings");
-  const { t: tAuth } = useT("auth");
-  const failureMessage = useTwoFactorFailureMessage();
+  const failureMessage = useTwoFactorSettingsFailureMessage();
   const userId = useAuthStore((s) => s.user?.id ?? "");
-  const [method, setMethod] = useState<TwoFactorMethod>("totp");
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [shakeKey, setShakeKey] = useState(0);
-  const pending = regenerate.isPending || disable.isPending;
+  const regenerate = useRegenerateTwoFactorRecoveryCodes();
+  const disable = useDisableTwoFactor();
+  const removeTotp = useRemoveTwoFactorTotp();
+  const removePasskey = useRemoveTwoFactorPasskey();
+  const beginPasskey = useBeginPasskeyProof();
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
-  const submit = () => {
-    if (pending || !isTwoFactorCodeComplete(method, code)) return;
-    setError(null);
-    const proof = { userId, method, code: code.trim() };
-    const onError = (err: unknown) => {
-      const failure = classifyTwoFactorError(err);
-      setCode("");
-      setShakeKey((k) => k + 1);
-      setError(
-        failure.kind === "not_enabled"
-          ? t(($) => $.account.two_factor.confirm.not_enabled)
-          : failureMessage(failure),
-      );
-    };
-    if (action === "regenerate") {
-      regenerate.mutateAsync(proof).then(onRecoveryCodes, onError);
-      return;
-    }
-    disable.mutateAsync(proof).then(() => {
-      toast.success(t(($) => $.account.two_factor.toast_disabled));
-      onClose();
-    }, onError);
+  const done = (message: string) => {
+    toast.success(message);
+    onClose();
   };
+
+  const run = (proof: TwoFactorVerification): Promise<void> => {
+    switch (action.kind) {
+      case "regenerate":
+        return regenerate.mutateAsync({ userId, proof }).then(setRecoveryCodes);
+      case "disable":
+        return disable
+          .mutateAsync({ userId, proof })
+          .then(() => done(t(($) => $.account.two_factor.toast_disabled)));
+      case "remove_totp":
+        return removeTotp
+          .mutateAsync({ userId, proof })
+          .then(() => done(t(($) => $.account.two_factor.toast_totp_removed)));
+      case "remove_passkey":
+        return removePasskey
+          .mutateAsync({ userId, id: action.passkey.id, proof })
+          .then(() => done(t(($) => $.account.two_factor.toast_passkey_removed)));
+    }
+  };
+
+  const entry = useTwoFactorProofEntry({
+    methods: proofMethods,
+    beginPasskey,
+    onProof: run,
+    describeFailure: failureMessage,
+  });
+
+  useDialogLock(setLocked, entry.busy || recoveryCodes !== null);
 
   if (recoveryCodes) {
     return (
@@ -507,19 +408,42 @@ function ConfirmFlow({
     );
   }
 
+  const copy = (() => {
+    switch (action.kind) {
+      case "regenerate":
+        return {
+          title: t(($) => $.account.two_factor.confirm.regenerate_title),
+          description: t(($) => $.account.two_factor.confirm.regenerate_description),
+          submit: t(($) => $.account.two_factor.confirm.regenerate_submit),
+        };
+      case "disable":
+        return {
+          title: t(($) => $.account.two_factor.confirm.disable_title),
+          description: t(($) => $.account.two_factor.confirm.disable_description),
+          submit: t(($) => $.account.two_factor.confirm.disable_submit),
+        };
+      case "remove_totp":
+        return {
+          title: t(($) => $.account.two_factor.confirm.remove_totp_title),
+          description: t(($) => $.account.two_factor.confirm.remove_totp_description),
+          submit: t(($) => $.account.two_factor.remove),
+        };
+      case "remove_passkey":
+        return {
+          title: t(($) => $.account.two_factor.confirm.remove_passkey_title),
+          description: t(($) => $.account.two_factor.confirm.remove_passkey_description, {
+            name: action.passkey.name,
+          }),
+          submit: t(($) => $.account.two_factor.remove),
+        };
+    }
+  })();
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
-          {action === "regenerate"
-            ? t(($) => $.account.two_factor.confirm.regenerate_title)
-            : t(($) => $.account.two_factor.confirm.disable_title)}
-        </DialogTitle>
-        <DialogDescription>
-          {action === "regenerate"
-            ? t(($) => $.account.two_factor.confirm.regenerate_description)
-            : t(($) => $.account.two_factor.confirm.disable_description)}
-        </DialogDescription>
+        <DialogTitle>{copy.title}</DialogTitle>
+        <DialogDescription>{copy.description}</DialogDescription>
       </DialogHeader>
 
       <StepBody step="confirm">
@@ -528,183 +452,28 @@ function ConfirmFlow({
           className="flex flex-col items-center gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
+            entry.submit();
           }}
         >
-          <p className="text-center text-body text-muted-foreground">
-            {method === "totp"
-              ? tAuth(($) => $.two_factor.totp_description)
-              : tAuth(($) => $.two_factor.recovery_description)}
-          </p>
-          <TwoFactorCodeEntry
-            method={method}
-            onMethodChange={(next) => {
-              setMethod(next);
-              setCode("");
-              setError(null);
-            }}
-            code={code}
-            onCodeChange={(value) => {
-              setCode(value);
-              setError(null);
-            }}
-            disabled={pending}
-            error={error}
-            shakeKey={shakeKey}
-            autoFocus
-          />
+          <ProofFields entry={entry} />
         </form>
       </StepBody>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+        <Button type="button" variant="outline" onClick={onClose} disabled={entry.busy}>
           {t(($) => $.account.two_factor.confirm.cancel)}
         </Button>
         <Button
           type="submit"
           form={CONFIRM_FORM_ID}
-          variant={action === "disable" ? "destructive" : "default"}
-          disabled={pending || !isTwoFactorCodeComplete(method, code)}
-          aria-busy={pending || undefined}
+          variant={action.kind === "regenerate" ? "default" : "destructive"}
+          disabled={entry.busy || !entry.canSubmit}
+          aria-busy={entry.busy || undefined}
         >
-          {pending ? SPINNER : null}
-          {action === "regenerate"
-            ? t(($) => $.account.two_factor.confirm.regenerate_submit)
-            : t(($) => $.account.two_factor.confirm.disable_submit)}
+          {entry.busy ? SPINNER : null}
+          {copy.submit}
         </Button>
       </DialogFooter>
     </>
-  );
-}
-
-function FormError({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="text-center text-body text-destructive">
-      {children}
-    </p>
-  );
-}
-
-/**
- * The dialog body. Switching steps fades the old one out and the new one in,
- * and the body eases to each new height (a step switch, an inline error), so
- * the centered dialog never jumps.
- */
-function StepBody({ step, children }: { step: string; children: ReactNode }) {
-  const reduceMotion = useReducedMotion();
-  if (reduceMotion) return <div>{children}</div>;
-  return (
-    <AnimatedHeight>
-      <AnimatePresence mode="wait" initial={false}>
-        <StepPane key={step}>{children}</StepPane>
-      </AnimatePresence>
-    </AnimatedHeight>
-  );
-}
-
-function StepPane({ children }: { children: ReactNode }) {
-  // The step on its way out takes no clicks and no focus.
-  const isPresent = useIsPresent();
-  return (
-    <motion.div
-      inert={!isPresent}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1, transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
-      exit={{ opacity: 0, transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-/** `copied` turns on for a moment after `show()`, for the copy button's check mark. */
-function useCopied(): [copied: boolean, show: () => void] {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-  const show = () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    setCopied(true);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      setCopied(false);
-    }, COPIED_MS);
-  };
-  return [copied, show];
-}
-
-function RecoveryCodesHeader() {
-  const { t } = useT("settings");
-  return (
-    <DialogHeader>
-      <DialogTitle>{t(($) => $.account.two_factor.codes.title)}</DialogTitle>
-      <DialogDescription>{t(($) => $.account.two_factor.codes.description)}</DialogDescription>
-    </DialogHeader>
-  );
-}
-
-function RecoveryCodesBody({ codes }: { codes: string[] }) {
-  const { t } = useT("settings");
-  const [copied, showCopied] = useCopied();
-
-  const copy = async () => {
-    if (await copyText(codes.join("\n"))) showCopied();
-    else toast.error(t(($) => $.account.two_factor.copy_failed));
-  };
-
-  const download = () => {
-    const url = URL.createObjectURL(
-      new Blob([`${codes.join("\n")}\n`], { type: "text/plain;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = RECOVERY_CODES_FILE;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  return (
-    <div className="grid gap-3">
-      <ul
-        data-slot="recovery-codes"
-        className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-surface-border bg-muted/50 px-4 py-3 font-mono text-body sm:grid-cols-2"
-      >
-        {codes.map((code) => (
-          <li key={code} className="text-center select-all">
-            {code}
-          </li>
-        ))}
-      </ul>
-      <div className="flex justify-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
-          <CopyCheckIcon copied={copied} />
-          {t(($) => $.account.two_factor.codes.copy)}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={download}>
-          <Download aria-hidden="true" />
-          {t(($) => $.account.two_factor.codes.download)}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** The only way out of a dialog that is showing recovery codes. */
-function RecoveryCodesFooter({ onSaved }: { onSaved: () => void }) {
-  const { t } = useT("settings");
-  return (
-    <DialogFooter>
-      <Button type="button" onClick={onSaved}>
-        {t(($) => $.account.two_factor.codes.saved)}
-      </Button>
-    </DialogFooter>
   );
 }

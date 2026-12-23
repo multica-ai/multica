@@ -10,7 +10,7 @@ import { paths, resolvePostAuthDestination } from "@multica/core/paths";
 import { api } from "@multica/core/api";
 import { createLogger } from "@multica/core/logger";
 import { twoFactorChallengeFromError } from "@multica/core/two-factor";
-import type { TwoFactorChallenge, TwoFactorMethod, User } from "@multica/core/types";
+import type { TwoFactorChallenge, TwoFactorVerification, User } from "@multica/core/types";
 import {
   CliAuthorizeCard,
   TwoFactorStep,
@@ -268,19 +268,18 @@ function CallbackContent() {
   ]);
 
   // Answers the second step, then picks up where the exchange left off.
-  const handleTwoFactorVerify = async (method: TwoFactorMethod, code: string) => {
+  const handleTwoFactorVerify = async (proof: TwoFactorVerification) => {
     if (!twoFactor) return;
     const { challenge, flow } = twoFactor;
     if (flow.kind === "web") {
-      const loggedInUser = await completeTwoFactor(challenge.challenge, method, code);
+      const loggedInUser = await completeTwoFactor(challenge.challenge, proof);
       await continueWebLogin(loggedInUser, flow.nextUrl);
       return;
     }
     // CLI and desktop hand the token on instead of starting a web session.
     const { token, user } = await api.verifyTwoFactorLogin({
       challenge: challenge.challenge,
-      method,
-      code,
+      ...proof,
     });
     if (flow.kind === "cli") {
       setPendingCliAuth({
@@ -331,6 +330,7 @@ function CallbackContent() {
       <TwoFactorStep
         methods={twoFactor.challenge.methods}
         onVerify={handleTwoFactorVerify}
+        onPasskeyBegin={() => api.beginTwoFactorLoginPasskey(twoFactor.challenge.challenge)}
         onExpired={() => {
           setTwoFactor(null);
           setError({ kind: "two_factor_expired" });

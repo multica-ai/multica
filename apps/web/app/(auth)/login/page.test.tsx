@@ -288,11 +288,10 @@ describe("LoginPage", () => {
 
       await user.type(await screen.findByLabelText("Authenticator code"), "654321");
       await waitFor(() => {
-        expect(authStateRef.state.completeTwoFactor).toHaveBeenCalledWith(
-          "challenge-1",
-          "totp",
-          "654321",
-        );
+        expect(authStateRef.state.completeTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "totp",
+          code: "654321",
+        });
       });
       // Nothing is handed to Desktop before there is a session.
       expect(mockIssueCliToken).not.toHaveBeenCalled();

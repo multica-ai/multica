@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import { classifyTwoFactorError, twoFactorChallengeFromError } from "./errors";
+import { classifyTwoFactorError, isTwoFactorProofFailure, twoFactorChallengeFromError } from "./errors";
 
 function apiError(status: number, body: unknown, retryAfterMs?: number) {
   const message =
@@ -44,8 +44,33 @@ describe("classifyTwoFactorError", () => {
     ["two_factor_setup_expired", 400, { kind: "setup_expired" }],
     ["two_factor_already_enabled", 409, { kind: "already_enabled" }],
     ["two_factor_not_enabled", 409, { kind: "not_enabled" }],
+    ["two_factor_last_method", 409, { kind: "last_method" }],
+    ["passkey_failed", 400, { kind: "passkey_failed" }],
+    ["passkeys_not_available", 403, { kind: "passkeys_unavailable" }],
+    ["passkey_limit_reached", 409, { kind: "passkey_limit" }],
+    ["passkey_already_registered", 409, { kind: "passkey_exists" }],
+    ["passkey_not_registered", 409, { kind: "passkey_missing" }],
   ])("maps %s", (code, status, expected) => {
     expect(classifyTwoFactorError(apiError(status, { code, error: "nope" }))).toEqual(expected);
+  });
+
+  it("reads a 404 without a code it knows as something that is gone", () => {
+    expect(classifyTwoFactorError(apiError(404, { error: "passkey not found" }))).toEqual({
+      kind: "not_found",
+    });
+    // A code it knows still wins over the status.
+    expect(classifyTwoFactorError(apiError(404, { code: "passkey_failed" }))).toEqual({
+      kind: "passkey_failed",
+    });
+  });
+
+  it("tells a rejected second step from a status that is out of date", () => {
+    expect(isTwoFactorProofFailure({ kind: "invalid_code" })).toBe(true);
+    expect(isTwoFactorProofFailure({ kind: "passkey_failed" })).toBe(true);
+    expect(isTwoFactorProofFailure({ kind: "rate_limited", retryAfterMs: null })).toBe(true);
+    expect(isTwoFactorProofFailure({ kind: "last_method" })).toBe(false);
+    expect(isTwoFactorProofFailure({ kind: "not_enabled" })).toBe(false);
+    expect(isTwoFactorProofFailure({ kind: "other", message: null })).toBe(false);
   });
 
   it("carries how long a lockout or a resend wait lasts", () => {
