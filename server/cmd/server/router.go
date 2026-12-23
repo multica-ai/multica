@@ -2559,6 +2559,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/wakeups/{wakeupID}", h.CreateIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/disable", h.DisableIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/enable", h.EnableIssueWakeup)
+					r.Post("/wakeups/{wakeupID}/restore", h.RestoreIssueWakeup)
 					r.Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
 					r.Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)

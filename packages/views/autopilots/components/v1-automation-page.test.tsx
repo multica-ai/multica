@@ -35,6 +35,7 @@ vi.mock("@multica/core/api", () => ({
     listWorkspaceWakeups: vi.fn(),
     disableIssueWakeup: vi.fn(async () => {}),
     enableIssueWakeup: vi.fn(async () => {}),
+    restoreIssueWakeup: vi.fn(async () => {}),
     triggerIssueWakeup: vi.fn(async () => {}),
     updateIssueSystemWakeup: vi.fn(async () => {}),
     listWorkspaceSystemWakeups: vi.fn(),
@@ -391,7 +392,9 @@ describe("Follow-ups", () => {
 
     fireEvent.click(within(await row("DEV-7 Issue 7")).getByRole("button", { name: "Cancel follow-up" }));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(api.enableIssueWakeup).toHaveBeenCalledWith("issue-7", "7", { revision: 4 }));
+    await waitFor(() => expect(api.restoreIssueWakeup).toHaveBeenCalledWith("issue-7", "7", { revision: 4 }));
+    // Enabling would start the rule over as the person who clicked Undo.
+    expect(api.enableIssueWakeup).not.toHaveBeenCalled();
     expect(api.disableIssueWakeup).toHaveBeenCalledWith("issue-7", "7");
 
     const rule = within(await row("DEV-8 Issue 8"));

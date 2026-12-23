@@ -6,7 +6,7 @@ import { useCancelChatWakeup, useRestoreChatWakeup } from "@multica/core/chat/mu
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   useDisableIssueWakeup,
-  useEnableIssueWakeup,
+  useRestoreIssueWakeup,
   useUpdateIssueSystemWakeup,
 } from "@multica/core/issues/wakeups";
 import type { ChatWakeup, WorkspaceWakeup } from "@multica/core/types";
@@ -60,7 +60,7 @@ export function useCancelIssueFollowup(row: WorkspaceWakeup) {
   const wsId = useWorkspaceId();
   const cancelled = useCancelledToast();
   const disable = useDisableIssueWakeup(wsId, row.issue_id);
-  const enable = useEnableIssueWakeup(wsId, row.issue_id);
+  const restore = useRestoreIssueWakeup(wsId, row.issue_id);
   const rule = useUpdateIssueSystemWakeup(wsId, row.issue_id);
   const cancel = () => {
     const system = row.source === "system";
@@ -72,7 +72,7 @@ export function useCancelIssueFollowup(row: WorkspaceWakeup) {
         void cancelled(`${row.issue_identifier} ${row.issue_title}`, () =>
           system
             ? rule.mutateAsync({ rule: "child_done", enabled: true })
-            : enable.mutateAsync({ id: row.id, revision: row.revision ?? 0 }),
+            : restore.mutateAsync({ id: row.id, revision: row.revision ?? 0 }),
         ),
       () => void toast.error(t(($) => $.automation.followups.cancel_failed)),
     );
