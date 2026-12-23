@@ -121,8 +121,11 @@ export function ChatPage() {
     const current = searchParams.get("session") || null;
     if (live !== current) {
       const base = wsPaths.chat();
-      // Leaving a conversation opened from the compact list (archive, delete,
-      // new chat) returns to the list's own entry instead of overwriting the
+      // A new chat started inside a conversation takes over its entry, which
+      // keeps the way back to the list.
+      if (!live && composingNew && replaceReturnEntry?.(base)) return;
+      // Leaving a conversation opened from the compact list (archive, delete)
+      // returns to the list's own entry instead of overwriting the
       // conversation entry with a second copy of the list. The session is
       // still listed when the user leaves it; a session missing from the list
       // was cleared as dangling (e.g. Forward to a deleted chat), and its URL

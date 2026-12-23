@@ -19,7 +19,11 @@ import {
 const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
 
 const lastMessageListProps = vi.hoisted(() => ({
-  current: null as null | { revealKey?: string | null; enterTransition?: string | null },
+  current: null as null | {
+    revealKey?: string | null;
+    enterTransition?: string | null;
+    onNewChat?: () => void;
+  },
 }));
 const mockArchiveOutcome = vi.hoisted(() => ({
   current: { moved: false } as
@@ -47,11 +51,13 @@ vi.mock("./components/chat-message-list", () => ({
   ChatMessageList: ({
     revealKey,
     enterTransition,
+    onNewChat,
   }: {
     revealKey?: string | null;
     enterTransition?: string | null;
+    onNewChat?: () => void;
   }) => {
-    lastMessageListProps.current = { revealKey, enterTransition };
+    lastMessageListProps.current = { revealKey, enterTransition, onNewChat };
     return (
       <div
         data-testid="chat-message-list"
@@ -530,7 +536,7 @@ describe("ChatPage URL synchronization", () => {
     // consume it instead of replacing it with a second list entry.
     backToReturnPath.mockReturnValue(true);
 
-    // Archive, delete and new chat all leave the conversation by clearing it.
+    // Archive and delete leave the conversation by clearing it.
     act(() => mockSetActiveSession(null));
 
     expect(backToReturnPath).toHaveBeenCalledWith("/acme/chat");
@@ -678,6 +684,24 @@ describe("ChatPage URL synchronization", () => {
     returnEntryPath.mockReturnValue("/acme/chat");
     act(() => window.dispatchEvent(new PopStateEvent("popstate")));
     expect(row()).not.toBeInTheDocument();
+  });
+
+  it("keeps the way back to the list when a new chat starts inside a conversation", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockHasMessages.current = true;
+    mockSessions.current = [{ id: "session-1", agent_id: "agent-1" }];
+    mockStartNewChat.mockImplementationOnce(() => mockSetActiveSession(null));
+    const { backToReturnPath, replaceReturnEntry, replace } = renderPage("session=session-1");
+    backToReturnPath.mockReturnValue(true);
+    replaceReturnEntry.mockReturnValue(true);
+
+    // "Start new chat" on a failed reply.
+    act(() => lastMessageListProps.current?.onNewChat?.());
+
+    expect(replaceReturnEntry).toHaveBeenCalledExactlyOnceWith("/acme/chat");
+    expect(backToReturnPath).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "select-thread" })).not.toBeInTheDocument();
   });
 
   it("reopens a new chat when the page lands on its entry", () => {

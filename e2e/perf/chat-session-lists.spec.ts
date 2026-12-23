@@ -97,8 +97,9 @@ async function setup(page: Page, baseURL: string, withArchive: boolean, size = c
   const errors: string[] = [];
   const unexpected: string[] = [];
   page.on("pageerror", (error) => {
-    // WebKit reports fetches that a reload or traversal aborts as page errors.
-    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+    // WebKit reports fetches that a reload or traversal aborts as page errors,
+    // and the harmless ResizeObserver notice when a conversation opens.
+    if (!/due to access control checks|ResizeObserver loop/.test(error.message)) errors.push(error.message);
   });
   await page.context().addCookies([
     { name: "multica_logged_in", value: "1", url: origin },
@@ -553,6 +554,38 @@ test("compact new chat goes Back to the list", async ({ page, baseURL }) => {
   await backToList(page).click();
   await expect(sessionRow(page, 0)).toBeVisible();
 
+  await safariBack(page);
+  await expect(page).toHaveURL(/\/perf\/inbox$/);
+  expect(state.errors).toEqual([]);
+});
+
+test("compact new chat started from a failed reply goes Back to the list", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL!, false, 3, true);
+  await page.route(`**/api/chat/sessions/${sessionId(0)}/messages/page*`, (route) => route.fulfill({
+    json: {
+      messages: [{
+        id: "66666666-6666-4666-8666-666666666666", chat_session_id: sessionId(0),
+        role: "assistant", content: "prompt is too long", task_id: null, created_at: at,
+        failure_reason: "agent_error.context_overflow", elapsed_ms: 1000,
+      }],
+      limit: 50, has_more: false, next_cursor: null,
+    },
+  }));
+  await phone(page);
+  await page.goto("/perf/inbox");
+  await page.goto("/perf/chat");
+  await sessionRow(page, 0).click({ timeout: 15_000 });
+  await expect(page).toHaveURL(/session=aaaa0000/);
+
+  await page.getByRole("button", { name: "Start new chat", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Chat with Demo agent" })).toBeVisible();
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+  await page.waitForTimeout(300);
+  await expect(sessionRow(page, 0)).not.toBeVisible();
+
+  await safariBack(page);
+  await expect(page).toHaveURL(/\/perf\/chat$/);
+  await expect(sessionRow(page, 0)).toBeVisible();
   await safariBack(page);
   await expect(page).toHaveURL(/\/perf\/inbox$/);
   expect(state.errors).toEqual([]);
