@@ -2,7 +2,8 @@
 
 Replaces an integration's `MULTICA_*_SECRET_KEY` without breaking stored
 connections. Covers Feishu/Lark, Slack, DingTalk, WeCom, WeChat, Telegram,
-Connected Apps, and VCS. `MULTICA_PLUGIN_SECRET_KEY` is not covered.
+Connected Apps, VCS, and two-step verification authenticator secrets.
+`MULTICA_PLUGIN_SECRET_KEY` is not covered.
 
 1. Generate a new 32-byte key per integration (`openssl rand -base64 32`).
 2. Deploy every server with the new value in `MULTICA_<NAME>_SECRET_KEY` and
@@ -11,7 +12,7 @@ Connected Apps, and VCS. `MULTICA_PLUGIN_SECRET_KEY` is not covered.
 3. From `server/`, with the same key env and an explicit `DATABASE_URL` for
    the target deployment (the command has no default), report what is
    still under the old key, then re-seal it. `--integrations` names the
-   integrations being rotated (`lark,slack,dingtalk,wecom,weixin,telegram,apps,vcs`
+   integrations being rotated (`lark,slack,dingtalk,wecom,weixin,telegram,apps,vcs,two_factor`
    or `all`); each one's current key must be set, or the command fails before
    scanning.
 

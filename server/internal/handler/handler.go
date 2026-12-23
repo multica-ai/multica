@@ -486,6 +486,11 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// TwoFactorSecretBox seals the authenticator secrets of accounts with
+	// two-step verification. Nil when MULTICA_TWO_FACTOR_SECRET_KEY is not
+	// configured: nobody can then set two-step verification up, so no secret
+	// is ever stored in the clear.
+	TwoFactorSecretBox *secretbox.Box
 	// AgentSecrets seals agent custom_env / custom_args / mcp_config and
 	// workspace MCP server configs at rest. Nil when no key is configured,
 	// which keeps plaintext storage (see internal/agentsecret). Wired in
