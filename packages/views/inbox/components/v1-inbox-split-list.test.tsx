@@ -96,24 +96,6 @@ vi.mock("./inbox-list", () => ({
 
 vi.mock("./inbox-list-item", () => ({
   useTimeAgo: () => () => "just now",
-  InboxListItem: ({
-    item,
-    isSelected,
-    onClick,
-  }: {
-    item: InboxItem;
-    isSelected: boolean;
-    onClick: () => void;
-  }) => (
-    <button
-      type="button"
-      data-testid={`working-row-${item.id}`}
-      data-selected={isSelected ? "true" : "false"}
-      onClick={onClick}
-    >
-      {item.title}
-    </button>
-  ),
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
@@ -147,7 +129,13 @@ vi.mock("../../issues/utils/status-label", () => ({
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
-  ActorAvatar: () => <span data-testid="working-avatar" />,
+  ActorAvatar: ({ actorType, actorId }: { actorType: string; actorId: string }) => (
+    <span
+      data-testid="working-avatar"
+      data-actor-type={actorType}
+      data-actor-id={actorId}
+    />
+  ),
 }));
 
 const indicatorPropsSpy = vi.hoisted(() => vi.fn());
@@ -812,7 +800,13 @@ describe("V1InboxSplitList", () => {
   });
 
   it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
-    const workingItem = makeItem({ id: "wk-1", issue_id: "iss-1", title: "My live inbox task" });
+    const workingItem = makeItem({
+      id: "wk-1",
+      issue_id: "iss-1",
+      title: "My live inbox task",
+      actor_type: "member",
+      actor_id: "user-human",
+    });
     const workingEntries: V1InboxWorkingEntry[] = [
       { kind: "inbox", key: "iss-1", issueId: "iss-1", item: workingItem, agentId: "agent-1", status: "running" },
       {
@@ -883,7 +877,15 @@ describe("V1InboxSplitList", () => {
       ),
     );
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
-    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    const standardInboxRow = screen.getByTestId("working-row-iss-1");
+    expect(standardInboxRow).toBeTruthy();
+    // Standard mode renders the active agent's avatar (not the stale notification actor) and dedupes it.
+    const standardInboxAvatar = standardInboxRow.querySelector('[data-testid="working-avatar"]');
+    expect(standardInboxAvatar?.getAttribute("data-actor-type")).toBe("agent");
+    expect(standardInboxAvatar?.getAttribute("data-actor-id")).toBe("agent-1");
+    expect(indicatorPropsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ issueId: "iss-1", dedupeActorId: "agent-1", hoverCard: false }),
+    );
     expect(indicatorPropsSpy).toHaveBeenCalledWith(
       expect.objectContaining({ issueId: "iss-2", dedupeActorId: "agent-2", hoverCard: false }),
     );
@@ -946,6 +948,8 @@ describe("V1InboxSplitList", () => {
       issue_identifier: "MUL-11947",
       type: "agent_question",
       title: "Agent needs confirmation",
+      actor_type: "member",
+      actor_id: "user-human",
       details: null,
       read: false,
     });
@@ -1028,6 +1032,11 @@ describe("V1InboxSplitList", () => {
     ) as HTMLElement;
     expect(teamRow).not.toBeNull();
 
+    // Compact mode renders the active agent's avatar even when the underlying inbox item had a member actor.
+    const questionAvatar = questionRow.querySelector('[data-testid="working-avatar"]');
+    expect(questionAvatar?.getAttribute("data-actor-type")).toBe("agent");
+    expect(questionAvatar?.getAttribute("data-actor-id")).toBe("agent-1");
+
     // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
     expect(
       questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
@@ -1041,23 +1050,18 @@ describe("V1InboxSplitList", () => {
     expect(commentRow.getAttribute("title")).toBe("MUL-11948 · Ordinary running inbox item");
     expect(teamRow.getAttribute("title")).toBe("DEV-5 · Queued after auto-archive");
 
-    // 2. Inline Archive button & touch `⋯` menu appear on inbox rows only and never select the row.
-    const archiveButton = questionRow.querySelector('button[aria-label="Archive"]') as HTMLElement;
+    // 2. Working rows omit the misleading inline hover Archive button (archiving keeps a
+    //    subscribed running issue in Working), while keeping the touch `⋯` menu on inbox rows only.
+    expect(questionRow.querySelector('button[aria-label="Archive"]')).toBeNull();
+    expect(commentRow.querySelector('button[aria-label="Archive"]')).toBeNull();
     const menuTrigger = questionRow.querySelector(
       'button[aria-label="Notification actions"]',
     ) as HTMLElement;
-    expect(archiveButton).not.toBeNull();
     expect(menuTrigger).not.toBeNull();
 
     // Pure workspace-other issue rows must not render Archive or Notification actions controls.
     expect(teamRow.querySelector('button[aria-label="Archive"]')).toBeNull();
     expect(teamRow.querySelector('button[aria-label="Notification actions"]')).toBeNull();
-
-    // Clicking Archive fires onAction without selecting the row.
-    fireEvent.click(archiveButton);
-    expect(onAction).toHaveBeenCalledTimes(1);
-    expect(onAction).toHaveBeenCalledWith("wk-question");
-    expect(onSelect).not.toHaveBeenCalled();
 
     // Opening the touch `⋯` menu does not select the row.
     fireEvent.click(menuTrigger);

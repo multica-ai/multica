@@ -119,6 +119,9 @@ import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WorkingEntries,
   countV1NeedsMeUnread,
+  nextV1InboxRow,
+  nextV1WorkingInboxRow,
+  orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
@@ -782,9 +785,12 @@ export function InboxPage() {
       opensAnyLiveRow
         ? sectionList.rows
         : v1LiveSplit
-          ? [...v1LiveSplit.needsMe, ...v1LiveSplit.working]
+          ? [
+              ...v1LiveSplit.needsMe,
+              ...orderV1WorkingInboxItems(v1LiveSplit.working, activityByIssueId),
+            ]
           : selectionItems,
-    [opensAnyLiveRow, sectionList.rows, v1LiveSplit, selectionItems],
+    [opensAnyLiveRow, sectionList.rows, v1LiveSplit, activityByIssueId, selectionItems],
   );
   // Warm the next two rows around the active selection on Archived & compact
   // lists so unarchive/archive auto-advance renders from cache without flashing.
@@ -799,13 +805,23 @@ export function InboxPage() {
   const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
   // Moving the selection off a row (an Inbox action on it) lets it go rather
   // than keep it in place.
+  const nextSelectionRow = (
+    list: readonly InboxItem[],
+    key: string,
+    leaving?: (item: InboxItem) => boolean,
+  ): InboxItem | null => {
+    if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
+    return effectiveFilters.agent === "running"
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving)
+      : nextV1InboxRow(list, key, activeIssueIds, leaving);
+  };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
     const wasSelected = !!target && inboxRowKey(target) === selectedKey;
     if (!wasSelected) return;
     leaveRow(wsId, selectedKey);
     // Only clear the selection when nothing else is left.
-    const next = nextInboxRow(list, selectedKey);
+    const next = nextSelectionRow(list, selectedKey);
     if (!next && cleared) recordLastCleared(wsId, cleared);
     const nextKey = next ? inboxRowKey(next) : "";
     recordTransition(wsId, nextKey, "next");
@@ -826,7 +842,7 @@ export function InboxPage() {
     });
     if (!takesOpen) return;
     leaveRow(wsId, selectedKey);
-    const next = nextInboxRow(listedItems, selectedKey, archives);
+    const next = nextSelectionRow(listedItems, selectedKey, archives);
     if (!next && takenIds.length > 0) {
       recordLastCleared(wsId, {
         kind: "batch_archived",
@@ -1339,7 +1355,7 @@ export function InboxPage() {
         hint={keptStatus.hint}
         undoLabel={keptStatus.undo}
         onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
-        next={nextInboxRow(listedItems, settledNotice.key)}
+        next={nextSelectionRow(listedItems, settledNotice.key)}
         onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
       />
     ) : null;

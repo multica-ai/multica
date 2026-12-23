@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { Archive, Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
+import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,7 +37,6 @@ import type { InboxItem } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
@@ -48,7 +47,7 @@ import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
 import { InboxList, type InboxListLiveMotion } from "./inbox-list";
-import { InboxListItem, useTimeAgo } from "./inbox-list-item";
+import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
 import {
   V1AnimatedInboxRow,
@@ -186,15 +185,12 @@ function V1CompactWorkingRow({
   entry,
   isSelected,
   onSelect,
-  onAction,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
   onSelect: () => void;
-  onAction?: () => void;
 }) {
-  const { t } = useT("inbox");
   const { t: tIssues } = useT("issues");
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
@@ -218,7 +214,7 @@ function V1CompactWorkingRow({
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
   const identifier = isInbox
-    ? (entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
+    ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
   const actionRequiredLabel =
     isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
@@ -252,12 +248,11 @@ function V1CompactWorkingRow({
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
-  const archiveLabel = t(($) => $.list.archive_tooltip);
-  const canArchive = isInbox && Boolean(onAction);
 
   return (
     <div
       data-mc="inbox-item"
+      data-testid={`working-row-${entry.issueId}`}
       data-working-density="compact"
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
@@ -339,19 +334,8 @@ function V1CompactWorkingRow({
         </span>
       )}
       <div className="flex shrink-0 items-center gap-1">
-        <div
-          className={cn(
-            "relative flex shrink-0 items-center justify-end tabular-nums",
-            canArchive && "min-w-5",
-          )}
-        >
-          <span
-            className={cn(
-              "flex items-center",
-              canArchive &&
-                "transition-opacity duration-100 motion-reduce:transition-none [@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-0",
-            )}
-          >
+        <div className="relative flex shrink-0 items-center justify-end tabular-nums">
+          <span className="flex items-center">
             {isQueued ? (
               <span className="text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
@@ -360,25 +344,6 @@ function V1CompactWorkingRow({
               <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
             ) : null}
           </span>
-          {canArchive && onAction && (
-            <DeferredTooltip
-              content={archiveLabel}
-              trigger={
-                <button
-                  type="button"
-                  aria-label={archiveLabel}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onAction();
-                  }}
-                  className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
-                >
-                  <Archive className="h-3.5 w-3.5" />
-                </button>
-              }
-            />
-          )}
         </div>
         {isInbox && openContextMenu && navigation && (
           <InboxRowMenu item={entry.item} view="inbox" />
@@ -395,38 +360,73 @@ function V1WorkingIssueRow({
   onSelect,
 }: {
   wsId: string;
-  entry: Extract<V1InboxWorkingEntry, { kind: "issue" }>;
+  entry: V1InboxWorkingEntry;
   isSelected: boolean;
   onSelect: () => void;
 }) {
   const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
   const openIssueInTab = useOptionalIssueTabNavigate();
+  const isInbox = entry.kind === "inbox";
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
   // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
   // only fall back to `issueDetailOptions` if an older server omits them.
+  const needsIssueFallback =
+    !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
     ...issueDetailOptions(wsId, entry.issueId),
-    enabled: !entry.issueTitle && !!wsId && !!entry.issueId,
+    enabled: needsIssueFallback,
   });
-  const title = issue?.title ?? entry.issueTitle;
-  const identifier = issue?.identifier ?? entry.issueIdentifier;
+  const showUnread = isInbox && entry.item.read !== true;
+  const title = isInbox
+    ? isQuotaNotice(entry.item.type)
+      ? typeLabels[entry.item.type]
+      : getInboxDisplayTitle(entry.item)
+    : (issue?.title ?? entry.issueTitle);
+  const identifier = isInbox
+    ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
+    : (issue?.identifier ?? entry.issueIdentifier);
+  const actionRequiredLabel =
+    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
+      ? typeLabels[entry.item.type]
+      : null;
+  const createdAt = isInbox
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
   const issueHref = slug
     ? paths
         .workspace(slug)
-        .issueDetail(issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }))
+        .issueDetail(
+          isInbox
+            ? inboxIssueRef(entry.item, entry.issueId)
+            : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
+        )
     : null;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
-  const statusColor = issue?.status ? colorOf(issue.status) : null;
+  const issueStatus = issue?.status ?? (isInbox ? (entry.issueStatus ?? entry.item.issue_status) : null);
+  const statusColor = issueStatus ? colorOf(issueStatus) : null;
+  const actorType = entry.agentId
+    ? "agent"
+    : isInbox
+      ? (entry.item.actor_type ?? entry.item.recipient_type)
+      : null;
+  const actorId = entry.agentId
+    ? entry.agentId
+    : isInbox
+      ? (entry.item.actor_id ?? entry.item.recipient_id)
+      : null;
 
   return (
     <div
       data-mc="inbox-item"
+      data-testid={`working-row-${entry.issueId}`}
       data-working-density="standard"
-      data-working-scope={entry.scope ?? "mine"}
-      data-read="true"
+      data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
+      data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
@@ -446,26 +446,33 @@ function V1WorkingIssueRow({
         e.preventDefault();
         openIssueInTab(issueHref, "background-tab");
       }}
+      onContextMenu={
+        isInbox && openContextMenu
+          ? (e) => openContextMenu(entry.item, e)
+          : undefined
+      }
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
-        isSelected ? "bg-accent" : "hover:bg-accent/50",
+        isSelected
+          ? "bg-accent"
+          : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
       )}
     >
-      {entry.agentId ? (
+      {actorType && actorId ? (
         <ActorAvatar
-          actorType="agent"
-          actorId={entry.agentId}
+          actorType={actorType}
+          actorId={actorId}
           size="lg"
           enableHoverCard
         />
       ) : (
         <span className="flex size-7 shrink-0 items-center justify-center">
-          {issue?.status ? (
+          {issueStatus ? (
             <StatusIcon
-              status={issue.status}
-              category={categoryOf(issue.status)}
+              status={issueStatus}
+              category={categoryOf(issueStatus)}
               color={statusColor}
-              icon={iconOf(issue.status)}
+              icon={iconOf(issueStatus)}
               className="size-4"
             />
           ) : (
@@ -475,41 +482,69 @@ function V1WorkingIssueRow({
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          {title ? (
-            <span className="truncate text-body text-muted-foreground transition-colors">
-              {title}
-            </span>
-          ) : (
-            <Skeleton className="h-4 w-3/4" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            {showUnread && (
+              <span
+                data-mc="unread-dot"
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-brand"
+              />
+            )}
+            {title ? (
+              <span
+                className={cn(
+                  "truncate text-body transition-colors",
+                  showUnread ? "font-medium text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {title}
+              </span>
+            ) : (
+              <Skeleton className="h-4 w-3/4" />
+            )}
+          </div>
+          {isInbox && openContextMenu && navigation && (
+            <InboxRowMenu item={entry.item} view="inbox" />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-caption text-muted-foreground">
-            {identifier ?? ""}
-          </p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <p className="min-w-0 truncate text-caption text-muted-foreground">
+              {identifier ?? ""}
+            </p>
+            {actionRequiredLabel && (
+              <span
+                data-slot="v1-standard-action-required"
+                title={actionRequiredLabel}
+                className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
+              >
+                {actionRequiredLabel}
+              </span>
+            )}
+          </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <IssueAgentActivityIndicator
               issueId={entry.issueId}
               hoverCard={false}
-              dedupeActorId={entry.agentId}
+              dedupeActorId={entry.agentId ?? null}
             />
-            {issue?.status && (
+            {issueStatus && (
               <span
-                title={statusLabelOf(issue.status)}
+                title={statusLabelOf(issueStatus)}
                 className="flex shrink-0 items-center"
               >
                 <StatusIcon
-                  status={issue.status}
-                  category={categoryOf(issue.status)}
+                  status={issueStatus}
+                  category={categoryOf(issueStatus)}
                   color={statusColor}
-                  icon={iconOf(issue.status)}
+                  icon={iconOf(issueStatus)}
                   className="h-3.5 w-3.5 shrink-0"
                 />
               </span>
             )}
-            {entry.createdAt && (
+            {createdAt && (
               <span className="text-caption text-muted-foreground">
-                {timeAgo(entry.createdAt)}
+                {timeAgo(createdAt)}
               </span>
             )}
           </div>
@@ -806,15 +841,6 @@ export function V1InboxSplitList({
           entry={entry}
           isSelected={entry.key === selectedKey}
           onSelect={() => selectWorkingEntry(entry)}
-          onAction={entry.kind === "inbox" ? () => onAction(entry.item.id) : undefined}
-        />
-      ) : entry.kind === "inbox" ? (
-        <InboxListItem
-          item={entry.item}
-          view="inbox"
-          isSelected={entry.key === selectedKey}
-          onClick={() => selectWorkingEntry(entry)}
-          onAction={() => onAction(entry.item.id)}
         />
       ) : (
         <V1WorkingIssueRow

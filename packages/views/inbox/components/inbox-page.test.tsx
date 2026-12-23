@@ -1751,4 +1751,81 @@ describe("InboxPage", () => {
 
     listData.tasks = [];
   });
+
+  it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-needs");
+    listData.active = [
+      item({ id: "inbox-needs", issue_id: "issue-needs", title: "Needs me item", read: false }),
+      item({ id: "inbox-working", issue_id: "issue-working", title: "Unarchived working item", read: true }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-w1",
+        issue_id: "issue-working",
+        agent_id: "agent-1",
+        status: "running",
+        issue_title: "Unarchived working item",
+        issue_identifier: "DEV-9",
+      },
+    ] as AgentTask[];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    act(() => {
+      rowActions!.onAction("inbox-needs");
+    });
+
+    expect(archiveMutate).toHaveBeenCalledWith("inbox-needs", expect.any(Object));
+    expect(replace).toHaveBeenCalledWith("/acme/inbox");
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-working"));
+  });
+
+  it("advances in active-task order across actionable notifications when archiving from the V1 list menu under agent=running", () => {
+    reset();
+    layout.width = DESKTOP;
+    useInboxFilterStore.getState().setAgent("workspace-1", "running");
+    searchParams = new URLSearchParams("issue=issue-b");
+    // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
+    listData.active = [
+      item({ id: "inbox-a", issue_id: "issue-a", title: "Task A", created_at: "2026-12-22T09:00:00Z" }),
+      item({ id: "inbox-b", issue_id: "issue-b", title: "Task B", created_at: "2026-12-22T08:00:00Z" }),
+      item({ id: "inbox-c", issue_id: "issue-c", title: "Task C", created_at: "2026-12-22T07:00:00Z" }),
+    ];
+    listData.subscribed = ["issue-sub-only"];
+    listData.tasks = [
+      { id: "task-b", issue_id: "issue-b", agent_id: "agent-1", status: "running", started_at: "2026-12-22T10:30:00Z", issue_title: "Task B" } as AgentTask,
+      { id: "task-d", issue_id: "issue-sub-only", agent_id: "agent-4", status: "running", started_at: "2026-12-22T10:25:00Z", issue_title: "Subscribed only D" } as AgentTask,
+      { id: "task-a", issue_id: "issue-a", agent_id: "agent-2", status: "running", started_at: "2026-12-22T10:20:00Z", issue_title: "Task A" } as AgentTask,
+      { id: "task-c", issue_id: "issue-c", agent_id: "agent-3", status: "running", started_at: "2026-12-22T10:10:00Z", issue_title: "Task C" } as AgentTask,
+    ];
+
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    act(() => {
+      rowActions!.onAction("inbox-b");
+    });
+
+    expect(archiveMutate).toHaveBeenCalledWith("inbox-b", expect.any(Object));
+    // Must land on A (next on-screen actionable notification), never skipping A to C or selecting D.
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("issue=issue-a"));
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-c"));
+    expect(replace).not.toHaveBeenCalledWith(expect.stringContaining("issue=issue-sub-only"));
+
+    listData.subscribed = [];
+    listData.tasks = [];
+  });
 });

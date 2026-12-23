@@ -6,6 +6,9 @@ import {
   buildV1WorkingEntries,
   countV1InboxWorking,
   countV1NeedsMeUnread,
+  nextV1InboxRow,
+  nextV1WorkingInboxRow,
+  orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
 
@@ -127,12 +130,20 @@ describe("v1-inbox-sections", () => {
     });
 
     expect(entries).toHaveLength(2);
-    expect(entries[0]).toMatchObject({ kind: "inbox", issueId: "issue-running" });
-    expect(entries[1]).toMatchObject({
+    // Personal working items (live inbox + subscribed) sort uniformly by active task recency.
+    expect(entries[0]).toMatchObject({
       kind: "issue",
       issueId: "issue-queued-auto-archived",
       agentId: "agent-2",
       status: "queued",
+      createdAt: "2026-12-22T02:00:00Z",
+    });
+    expect(entries[1]).toMatchObject({
+      kind: "inbox",
+      issueId: "issue-running",
+      agentId: "agent-1",
+      status: "running",
+      taskCreatedAt: "2026-12-22T01:00:00Z",
     });
 
     // Sidebar working badge matches the exact Working shelf count
@@ -253,19 +264,20 @@ describe("v1-inbox-sections", () => {
       scope: "workspace",
     });
 
-    // Personal items always come first (inbox -> subscribed), then workspace others newest-first; snoozed stays excluded.
+    // Personal items always come first (sorted uniformly newest-first by active task time),
+    // then workspace others newest-first; snoozed stays excluded.
     expect(entries.map((e) => e.issueId)).toEqual([
-      "issue-mine-inbox",
       "issue-mine-sub",
+      "issue-mine-inbox",
       "issue-team-newer",
       "issue-team-older",
     ]);
-    expect(entries[0]).toMatchObject({
+    expect(entries[0]).toMatchObject({ kind: "issue", scope: "mine", status: "queued" });
+    expect(entries[1]).toMatchObject({
       kind: "inbox",
       agentId: "agent-1",
       status: "running",
     });
-    expect(entries[1]).toMatchObject({ kind: "issue", scope: "mine", status: "queued" });
     expect(entries[2]).toMatchObject({ kind: "issue", scope: "workspace", status: "running" });
     expect(entries[3]).toMatchObject({ kind: "issue", scope: "workspace", status: "running" });
 
@@ -305,5 +317,155 @@ describe("v1-inbox-sections", () => {
         scope: "workspace",
       }),
     ).toBe(4);
+  });
+
+  it("advances strictly within Needs me and never jumps into Working rows", () => {
+    const rows = [
+      makeItem({ id: "i1", issue_id: "needs-1" }),
+      makeItem({ id: "i2", issue_id: "working-1" }),
+      makeItem({ id: "i3", issue_id: "needs-2" }),
+      makeItem({ id: "i4", issue_id: "working-2" }),
+    ];
+    const active = new Set(["working-1", "working-2"]);
+
+    // Leaving needs-1 skips working-1 and lands on needs-2.
+    expect(nextV1InboxRow(rows, "needs-1", active)?.issue_id).toBe("needs-2");
+
+    // Leaving needs-2 (last below) falls back to needs-1 above, never working-2.
+    expect(nextV1InboxRow(rows, "needs-2", active)?.issue_id).toBe("needs-1");
+
+    // Leaving the sole Needs me row returns null even when Working rows remain.
+    expect(nextV1InboxRow([rows[1]!, rows[2]!, rows[3]!], "needs-2", active)).toBeNull();
+
+    // After triggering an agent on needs-1 (now settled & active), Next still skips working-1 and lands on needs-2.
+    expect(
+      nextV1InboxRow(rows, "needs-1", new Set(["needs-1", "working-1", "working-2"]))?.issue_id,
+    ).toBe("needs-2");
+
+    // Batch leaving combines the caller's predicate with activeIssueIds.
+    expect(
+      nextV1InboxRow(rows, "needs-1", active, (item) => item.issue_id === "needs-2"),
+    ).toBeNull();
+  });
+
+  it("sorts an older unarchived notification ahead of a subscribed issue when its active task is newer", () => {
+    const olderNotifNewerTask = makeItem({
+      id: "i-old-notif",
+      issue_id: "issue-unarchived",
+      issue_title: "Unarchived active issue",
+      issue_identifier: "DEV-11",
+      issue_status: "in_progress",
+      created_at: "2026-12-20T00:00:00Z",
+    });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-unarchived",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-newer",
+              issue_id: "issue-unarchived",
+              agent_id: "agent-active",
+              status: "running",
+              started_at: "2026-12-22T05:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-subscribed-older",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-older",
+              issue_id: "issue-subscribed-older",
+              agent_id: "agent-older",
+              status: "running",
+              started_at: "2026-12-22T03:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    const entries = buildV1WorkingEntries({
+      workingInboxItems: [olderNotifNewerTask],
+      activityByIssueId,
+      subscribedIssueIds: new Set(["issue-unarchived", "issue-subscribed-older"]),
+      snoozedIssueIds: new Set(),
+      includeSubscribedActive: true,
+    });
+
+    expect(entries.map((e) => e.issueId)).toEqual([
+      "issue-unarchived",
+      "issue-subscribed-older",
+    ]);
+    expect(entries[0]).toMatchObject({
+      kind: "inbox",
+      issueId: "issue-unarchived",
+      agentId: "agent-active",
+      issueTitle: "Unarchived active issue",
+      issueIdentifier: "DEV-11",
+      issueStatus: "in_progress",
+      status: "running",
+      taskCreatedAt: "2026-12-22T05:00:00Z",
+    });
+  });
+
+  it("advances running-only triage in on-screen active-task order across actionable notifications", () => {
+    // Notification order: A, B, C. Task start order (newest first): B, A, C.
+    const itemA = makeItem({ id: "i-a", issue_id: "issue-a", created_at: "2026-12-22T09:00:00Z" });
+    const itemB = makeItem({ id: "i-b", issue_id: "issue-b", created_at: "2026-12-22T08:00:00Z" });
+    const itemC = makeItem({ id: "i-c", issue_id: "issue-c", created_at: "2026-12-22T07:00:00Z" });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-b",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-b", issue_id: "issue-b", status: "running", started_at: "2026-12-22T10:30:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-a",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-a", issue_id: "issue-a", status: "running", started_at: "2026-12-22T10:20:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-c",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-c", issue_id: "issue-c", status: "running", started_at: "2026-12-22T10:10:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    expect(
+      orderV1WorkingInboxItems([itemA, itemB, itemC], activityByIssueId).map((i) => i.issue_id),
+    ).toEqual(["issue-b", "issue-a", "issue-c"]);
+
+    // Leaving top on-screen row B advances to A (not C).
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-b", activityByIssueId)?.issue_id).toBe(
+      "issue-a",
+    );
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-a", activityByIssueId)?.issue_id).toBe(
+      "issue-c",
+    );
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-c", activityByIssueId)?.issue_id).toBe(
+      "issue-a",
+    );
   });
 });
