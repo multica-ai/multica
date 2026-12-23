@@ -97,6 +97,9 @@ type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
 	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
+	// GetChatWakeupInputForTask finds the hidden input of a turn the agent was
+	// woken for; no row means someone in the chat asked.
+	GetChatWakeupInputForTask(ctx context.Context, taskID pgtype.UUID) (db.ChatMessage, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
@@ -469,6 +472,16 @@ func (o *Outbound) streamTarget(ctx context.Context, e events.Event) (*replyTarg
 		// Treating the task as its own turn here would open a second reply
 		// beside the one a previous attempt is still holding.
 		o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; reply turn unresolved", "error", err)
+		return nil, replyTurn{}, false
+	}
+	// Nobody in the chat is waiting on a run a wakeup started, and most of them
+	// end with nothing to say. Its answer is sent when there is one; a reply
+	// opened now would notify the chat about a message that is then deleted.
+	switch _, err := o.q.GetChatWakeupInputForTask(ctx, turn.id); {
+	case err == nil:
+		return nil, replyTurn{}, false
+	case !errors.Is(err, pgx.ErrNoRows):
+		o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; turn input unresolved", "error", err)
 		return nil, replyTurn{}, false
 	}
 	return target, turn, true
