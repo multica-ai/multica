@@ -814,6 +814,17 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 		fx.wantResults(t, "Ben at the end", ben, report)
 	})
 
+	t.Run("a mention that cannot be stored", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		restore := fx.failInbox(t, me)
+		report := fx.say(t, fx.workerA, runs[0], ask, memberMention(me)+" done")
+		restore()
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "at the end", me, report)
+	})
+
 	t.Run("left out live on someone else's issue", func(t *testing.T) {
 		fx := newRequestFixture(t, testutil.Cols{"assignee_type": "member", "assignee_id": testUserID})
 		me := follow(t, fx, "commenter")
@@ -1074,25 +1085,6 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 		})
 	}
 
-	// Its mentions reached and started nobody either, so the person who asked has
-	// to hear about it whatever it says.
-	for _, mention := range []string{"another agent", "the person who asked"} {
-		t.Run("written, mentioning "+mention, func(t *testing.T) {
-			fx := newRequestFixture(t, nil)
-			me := fx.member(t, "me", "manual")
-			_, runs := fx.ask(t, me, "", fx.workerA)
-			body := memberMention(me) + " done"
-			if mention == "another agent" {
-				body = "[@Reviewer](mention://agent/" + fx.workerB + ") please check"
-			}
-			silent(t, fx, runs[0], `{"output": "`+body+`"}`)
-			fx.age(t, "5 minutes")
-			sweepReports(t, fx.bus)
-			fx.wantResults(t, "after the sweep", me, reply(t, fx, runs[0]))
-			fx.wantUnread(t, "after the sweep", me)
-		})
-	}
-
 	// A run completes after a settlement read the reports and before it reads the
 	// runs. The settlement sees the reply reserved, and reserves no second one.
 	for name, during := range map[string]bool{"before the run": false, "during the run": true} {
@@ -1176,6 +1168,172 @@ func TestRequestReports_FinalReplyMissing(t *testing.T) {
 // Runs lost with their runtime are marked failed together, then handled one by
 // one. Handling the first does not take back what another has already reported:
 // that one is about to be retried.
+// The server that wrote a final reply is held up before it notifies anyone, and
+// the sweep takes over. Whichever of them is first does all of it.
+func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
+	// A run posts its final reply. announce lets its server go on.
+	write := func(t *testing.T, fx *requestFixture, run, output string) (reply string, announce func()) {
+		t.Helper()
+		var held []events.Event
+		bus := events.New()
+		bus.SubscribeAll(func(e events.Event) { held = append(held, e) })
+		result, err := json.Marshal(map[string]string{"output": output})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.NewTaskService(db.New(testPool), testPool, nil, bus).
+			CompleteTask(t.Context(), parseUUID(run), result, "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := testPool.QueryRow(t.Context(), `SELECT id FROM comment WHERE source_task_id = $1`, run).Scan(&reply); err != nil {
+			t.Fatalf("the final reply: %v", err)
+		}
+		return reply, func() {
+			for _, e := range held {
+				fx.bus.Publish(e)
+			}
+		}
+	}
+	names := []string{"me", "quiet", "follower", "outsider"}
+	wantInbox := func(t *testing.T, fx *requestFixture, when, reply string, want ...string) {
+		t.Helper()
+		rows, err := testPool.Query(t.Context(), `
+			SELECT u.name || ': ' || i.type FROM inbox_item i JOIN "user" u ON u.id = i.recipient_id
+			WHERE i.issue_id = $1 AND i.details->>'comment_id' = $2 AND u.name = ANY($3)`, fx.issueID, reply, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: inbox = %q, want %q", when, got, want)
+		}
+	}
+	type people struct{ me, quiet, follower, outsider string }
+	setup := func(t *testing.T) (*requestFixture, people) {
+		t.Helper()
+		fx := newRequestFixture(t, nil)
+		ids := map[string]string{}
+		for _, name := range names {
+			ids[name] = fx.member(t, name, "manual")
+			fx.f.Exec(t, `UPDATE "user" SET name = $2 WHERE id = $1`, ids[name], name)
+		}
+		p := people{ids["me"], ids["quiet"], ids["follower"], ids["outsider"]}
+		fx.f.Exec(t, `DELETE FROM issue_subscriber WHERE issue_id = $1 AND user_id = $2`, fx.issueID, p.outsider)
+		setNotificationPref(t, p.follower, inbox.SquadHandoffsPref, "all")
+		return fx, p
+	}
+
+	for name, tc := range map[string]struct {
+		output func(*requestFixture, people) string
+		want   []string
+	}{
+		"a plain answer": {
+			func(*requestFixture, people) string { return "Here is the answer." },
+			[]string{"me: new_comment", "quiet: new_comment", "follower: new_comment"},
+		},
+		"mentions people": {
+			func(_ *requestFixture, p people) string {
+				return memberMention(p.me) + " " + memberMention(p.outsider) + " here is the answer."
+			},
+			[]string{"me: mentioned", "outsider: mentioned", "follower: new_comment"},
+		},
+		"mentions someone else": {
+			func(_ *requestFixture, p people) string { return memberMention(p.outsider) + " here is the answer." },
+			[]string{"me: new_comment", "outsider: mentioned", "follower: new_comment"},
+		},
+		"mentions everyone": {
+			func(*requestFixture, people) string { return "[@all](mention://all/all) here is the answer." },
+			[]string{"me: mentioned", "quiet: mentioned", "follower: mentioned", "outsider: mentioned"},
+		},
+	} {
+		for _, first := range []string{"its server", "the sweep", "both at once"} {
+			t.Run(name+"/"+first, func(t *testing.T) {
+				fx, p := setup(t)
+				_, runs := fx.ask(t, p.me, "", fx.workerA)
+				reply, announce := write(t, fx, runs[0], tc.output(fx, p))
+				fx.age(t, "5 minutes")
+				switch first {
+				case "its server":
+					announce()
+					sweepReports(t, fx.bus)
+				case "the sweep":
+					sweepReports(t, fx.bus)
+					wantInbox(t, fx, "after the sweep", reply, tc.want...)
+					if _, ok := issueUnreadRows(t, fx.issueID)[p.me]; !ok {
+						t.Fatal("the issue is not marked unread")
+					}
+					// They read it before the server goes on.
+					fx.f.Exec(t, `DELETE FROM issue_unread WHERE issue_id = $1`, fx.issueID)
+					announce()
+					fx.wantUnread(t, "read already")
+				case "both at once":
+					done := make(chan struct{})
+					go func() { defer close(done); announce() }()
+					sweepReports(t, fx.bus)
+					<-done
+				}
+				sweepReports(t, fx.bus)
+				wantInbox(t, fx, "at the end", reply, tc.want...)
+				if got := pendingReports(t, fx.issueID); len(got) != 0 {
+					t.Fatalf("pending = %v, want none", got)
+				}
+			})
+		}
+	}
+
+	// Its server never went on, so the agent it hands over to was not started.
+	t.Run("hands over to another agent", func(t *testing.T) {
+		fx, p := setup(t)
+		_, runs := fx.ask(t, p.me, "", fx.workerA)
+		reply, _ := write(t, fx, runs[0], agentMention(fx.workerB)+" please check")
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		wantInbox(t, fx, "after the sweep", reply, "me: new_comment", "quiet: new_comment", "follower: new_comment")
+		fx.wantUnread(t, "after the sweep", p.me, p.quiet, p.follower)
+	})
+
+	// A later comment replaces the reply as the result, but not its mention.
+	for _, first := range []string{"its server", "the sweep"} {
+		t.Run("replaced meanwhile/"+first, func(t *testing.T) {
+			fx, p := setup(t)
+			ask, runs := fx.ask(t, p.me, "", fx.workerA)
+			helper := fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": runs[0]})
+			reply, announce := write(t, fx, runs[0], memberMention(p.outsider)+" please review")
+			last := fx.say(t, fx.workerB, helper, ask, "all done")
+			fx.complete(t, fx.workerB, helper)
+			fx.age(t, "5 minutes")
+			if first == "its server" {
+				announce()
+			}
+			sweepReports(t, fx.bus)
+			wantInbox(t, fx, "the reply", reply, "outsider: mentioned", "follower: new_comment")
+			fx.wantResults(t, "the result", p.me, last)
+			if n := fx.f.Count(t, `SELECT count(*) FROM issue_subscriber WHERE issue_id = $1 AND user_id = $2`, fx.issueID, p.outsider); n != 1 {
+				t.Fatal("the mentioned member does not follow the issue")
+			}
+		})
+	}
+
+	// Its server notifies nobody rather than some, or the sweep would tell them
+	// again.
+	t.Run("recording it failed", func(t *testing.T) {
+		fx, p := setup(t)
+		_, runs := fx.ask(t, p.me, "", fx.workerA)
+		reply, announce := write(t, fx, runs[0], memberMention(p.me)+" here is the answer.")
+		restore := fx.failWrites(t, "issue_pending_report", "TRUE")
+		announce()
+		restore()
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		wantInbox(t, fx, "after the sweep", reply, "me: mentioned", "follower: new_comment")
+	})
+}
+
 func TestRequestReports_FailedTogether(t *testing.T) {
 	fx := newRequestFixture(t, nil)
 	me := fx.member(t, "me", "manual")

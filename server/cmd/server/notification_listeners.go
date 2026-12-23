@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"maps"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -861,7 +860,7 @@ func notifyDelegatedIssueCreated(
 // path); it does not notify the squad's human members. Returns the members
 // that received a row.
 func notifyMentionedMembers(
-	bus *events.Bus,
+	pub inbox.Publisher,
 	queries *db.Queries,
 	e events.Event,
 	mentions []mention,
@@ -925,7 +924,7 @@ func notifyMentionedMembers(
 		if id == e.ActorID || skip[id] {
 			continue
 		}
-		_, inserted, err := inbox.Deliver(context.Background(), queries, bus, issueNotification(e, "member", id,
+		_, inserted, err := inbox.Deliver(context.Background(), queries, pub, issueNotification(e, "member", id,
 			e.WorkspaceID, issueID, issueStatus, "mentioned", "info", title, body,
 			withDetail(details, "mention_via", via[id]), mentionPrefs))
 		if err != nil {
@@ -1293,78 +1292,32 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		issueTitle, _ := payload["issue_title"].(string)
 		issueStatus, _ := payload["issue_status"].(string)
 
-		commentDetails := emptyDetails
-		if commentID != "" {
-			commentDetails, _ = json.Marshal(map[string]string{
-				"comment_id": commentID,
-			})
+		notice := commentNotice{
+			event:   e,
+			issueID: issueID, issueTitle: issueTitle, issueStatus: issueStatus,
+			commentID: commentID, content: commentContent, mentions: parseMentions(commentContent),
+			isQuestion: isQuestion,
 		}
-
-		// One comment is one notification per member: agent_question, else
-		// `mentioned`, else `new_comment`. notified collects who already has
-		// theirs. A member who muted mentions still gets the comment.
-		mentions := parseMentions(commentContent)
-		notified := map[string]bool{}
+		if authorType == "agent" {
+			notice.sourceTaskID = sourceTaskID
+		}
 
 		// An agent question (MUL-7067) goes to the people it is for as an
 		// action item. Keeping recipient identification separate from delivery
 		// success ensures a departed/ineligible recipient does not spill
 		// new_comment to quiet bystanders (MUL-11687). An answer retires those
 		// items.
-		var questionRecipients []string
 		if isQuestion && authorType == "agent" {
-			questionRecipients, notified = deliverAgentQuestion(ctx, pool, bus, e, issueID, issueTitle, issueStatus,
-				commentContent, commentDetails, targetedMemberIDs(mentions, e.ActorID), parentID, commentID, sourceTaskID)
-		}
-		if len(mentions) > 0 {
-			skip := maps.Clone(notified)
-			skip[e.ActorID] = true
-			maps.Copy(notified, notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
-				issueTitle, commentContent, skip, commentDetails))
+			notice.questionRecipients, notice.notified = deliverAgentQuestion(ctx, pool, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, notice.details(), targetedMemberIDs(notice.mentions, e.ActorID), parentID, commentID, sourceTaskID)
 		}
 		if answeredQuestionID != "" {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
-
-		// Quiet delivery (MUL-10815, MUL-11687, MUL-12028):
-		//   - Agent comments outside any task (source_task_id IS NULL) deliver
-		//     immediately because no task completion will ever settle them.
-		//   - A run's comment with @all, or a question nobody in particular is
-		//     asked, reaches every subscriber at once.
-		//   - A run's comment with a directed @member or an addressed question
-		//     reaches only the named recipients at once; quiet-mode subscribers
-		//     stay silent (squad_handoffs="all" subscribers see it live). An
-		//     @mentioned member who muted mentions still receives new_comment
-		//     via bypassHandoff.
-		//   - Any other comment of a run stays silent and waits as its
-		//     request's report until that request is finished. An explicit
-		//     @agent/@squad handoff is never a report.
-		newCommentDetails := commentDetails
-		var bypassHandoff map[string]bool
-		notifyLive := func(q *db.Queries, pub inbox.Publisher) {
-			notifySubscribersWithDetailsOverride(ctx, q, pub, issueID, issueStatus, e.WorkspaceID, e,
-				notified, "new_comment", "info",
-				issueTitle, commentContent,
-				newCommentDetails, bypassHandoff, commentDetails)
-		}
-		if authorType == "agent" && sourceTaskID != "" {
-			allMention := hasAllMention(mentions)
-			targeted := targetedMemberIDs(mentions, e.ActorID)
-			if !allMention && (!isQuestion || len(questionRecipients) > 0 || len(targeted) > 0) {
-				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
-				for id := range targeted {
-					if !notified[id] {
-						if bypassHandoff == nil {
-							bypassHandoff = map[string]bool{}
-						}
-						bypassHandoff[id] = true
-					}
-				}
-			}
-			trackReport(ctx, pool, queries, bus, issueID, commentID, sourceTaskID,
-				canBeReport(mentions, isQuestion), notifyLive)
+		if notice.sourceTaskID != "" {
+			trackReport(ctx, pool, queries, bus, notice, canBeReport(notice.mentions, isQuestion))
 		} else {
-			notifyLive(queries, bus)
+			notice.deliver(ctx, queries, bus)
 		}
 
 		// Auto-subscribe @mentioned members AFTER dispatching notifications for
@@ -1374,7 +1327,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if authorID == "" {
 			authorID = e.ActorID
 		}
-		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, mentions)
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, notice.mentions)
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.

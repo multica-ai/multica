@@ -104,7 +104,8 @@ WHERE id = ANY(@ids::uuid[])
 -- name: SupersedePendingReports :many
 -- A newer comment in a request replaces the report that was waiting, so a
 -- handoff chain delivers only its last word. One run answering two people's
--- comments (or two of one person's) separately keeps both answers. A final reply
+-- comments (or two of one person's) separately keeps both answers. A reply that
+-- nobody was told about yet stays: it may mention someone. A final reply
 -- the platform posts for a run that had already ended when the waiting comment
 -- was written is no newer than it, and keeps both too.
 -- @run_ids are the runs of the request to look at. Reading their comments,
@@ -114,6 +115,7 @@ DELETE FROM issue_pending_report r
 USING comment waiting
 WHERE r.issue_id = @issue_id::uuid
   AND r.request_task_id = @request_task_id::uuid
+  AND r.owed_by_task_id IS NULL
   AND waiting.id = r.comment_id
   AND EXISTS (
       SELECT 1 FROM comment later
@@ -164,6 +166,13 @@ WHERE issue_id = @issue_id
   AND owed_by_task_id IS NOT NULL
   AND NOT reply_posted
 RETURNING request_task_id;
+
+-- name: IsReplyOwed :one
+-- Whether a final reply is still to be posted, or to be handled once posted.
+SELECT EXISTS (
+    SELECT 1 FROM issue_pending_report
+    WHERE issue_id = @issue_id AND comment_id = @comment_id AND owed_by_task_id IS NOT NULL
+);
 
 -- name: ListOverdueReplies :many
 -- The server posts and handles a final reply right after the run is marked

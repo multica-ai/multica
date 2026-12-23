@@ -173,6 +173,26 @@ func (q *Queries) InsertPendingReport(ctx context.Context, arg InsertPendingRepo
 	return err
 }
 
+const isReplyOwed = `-- name: IsReplyOwed :one
+SELECT EXISTS (
+    SELECT 1 FROM issue_pending_report
+    WHERE issue_id = $1 AND comment_id = $2 AND owed_by_task_id IS NOT NULL
+)
+`
+
+type IsReplyOwedParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Whether a final reply is still to be posted, or to be handled once posted.
+func (q *Queries) IsReplyOwed(ctx context.Context, arg IsReplyOwedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isReplyOwed, arg.IssueID, arg.CommentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const latestLiveAgentCommentForTask = `-- name: LatestLiveAgentCommentForTask :one
 SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
 FROM comment
@@ -681,6 +701,7 @@ DELETE FROM issue_pending_report r
 USING comment waiting
 WHERE r.issue_id = $1::uuid
   AND r.request_task_id = $2::uuid
+  AND r.owed_by_task_id IS NULL
   AND waiting.id = r.comment_id
   AND EXISTS (
       SELECT 1 FROM comment later
@@ -713,7 +734,8 @@ type SupersedePendingReportsParams struct {
 
 // A newer comment in a request replaces the report that was waiting, so a
 // handoff chain delivers only its last word. One run answering two people's
-// comments (or two of one person's) separately keeps both answers. A final reply
+// comments (or two of one person's) separately keeps both answers. A reply that
+// nobody was told about yet stays: it may mention someone. A final reply
 // the platform posts for a run that had already ended when the waiting comment
 // was written is no newer than it, and keeps both too.
 // @run_ids are the runs of the request to look at. Reading their comments,

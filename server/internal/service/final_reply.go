@@ -93,9 +93,9 @@ func finalReplyFromOutput(task db.AgentTaskQueue) string {
 	return truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
 }
 
-// finalReplyID is the comment id of a run's final reply. Being derived from the
+// FinalReplyID is the comment id of a run's final reply. Being derived from the
 // run, it leaves no room for a second reservation or a second reply.
-func finalReplyID(taskID pgtype.UUID) pgtype.UUID {
+func FinalReplyID(taskID pgtype.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: uuid.NewSHA1(taskID.Bytes, []byte("final reply")), Valid: true}
 }
 
@@ -107,7 +107,7 @@ func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueu
 		return fmt.Errorf("find the run's request: %w", err)
 	}
 	if err := q.InsertOwedReply(ctx, db.InsertOwedReplyParams{
-		IssueID: task.IssueID, CommentID: finalReplyID(task.ID), RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
+		IssueID: task.IssueID, CommentID: FinalReplyID(task.ID), RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
 	}); err != nil {
 		return fmt.Errorf("reserve final reply: %w", err)
 	}
@@ -119,7 +119,7 @@ func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueu
 // for an assignment it is NULL and the reply is top-level.
 func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, content string) {
 	issue, comment, created := s.saveAgentComment(ctx, db.CreateCommentParams{
-		ID:           finalReplyID(task.ID),
+		ID:           FinalReplyID(task.ID),
 		IssueID:      task.IssueID,
 		AuthorID:     task.AgentID,
 		Content:      content,

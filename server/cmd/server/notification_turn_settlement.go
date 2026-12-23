@@ -94,20 +94,90 @@ func canBeReport(mentions []mention, isQuestion bool) bool {
 	return !isQuestion && !hasAllMention(mentions) && !hasAgentMention(mentions)
 }
 
+// commentNotice is a new comment and what notifying people of it takes.
+type commentNotice struct {
+	event                            events.Event
+	issueID, issueTitle, issueStatus string
+	commentID, content               string
+	mentions                         []mention
+	sourceTaskID                     string // The agent run that wrote it, if any.
+	isQuestion                       bool
+	questionRecipients               []string
+	notified                         map[string]bool // Has it as a question.
+}
+
+func (n commentNotice) details() []byte {
+	if n.commentID == "" {
+		return emptyDetails
+	}
+	details, _ := json.Marshal(map[string]string{"comment_id": n.commentID})
+	return details
+}
+
+// deliver notifies everyone the comment reaches right away. One comment is one
+// notification per member: agent_question, else `mentioned`, else `new_comment`.
+// A member who muted mentions still gets the comment.
+//
+// Quiet delivery (MUL-10815, MUL-11687, MUL-12028):
+//   - Agent comments outside any task (source_task_id IS NULL) deliver
+//     immediately because no task completion will ever settle them.
+//   - A run's comment with @all, or a question nobody in particular is
+//     asked, reaches every subscriber at once.
+//   - A run's comment with a directed @member or an addressed question
+//     reaches only the named recipients at once; quiet-mode subscribers
+//     stay silent (squad_handoffs="all" subscribers see it live). An
+//     @mentioned member who muted mentions still receives new_comment
+//     via bypassHandoff.
+//   - Any other comment of a run stays silent and waits as its
+//     request's report until that request is finished. An explicit
+//     @agent/@squad handoff is never a report.
+func (n commentNotice) deliver(ctx context.Context, q *db.Queries, pub inbox.Publisher) {
+	details := n.details()
+	notified := map[string]bool{}
+	maps.Copy(notified, n.notified)
+	if len(n.mentions) > 0 {
+		skip := maps.Clone(notified)
+		skip[n.event.ActorID] = true
+		maps.Copy(notified, notifyMentionedMembers(pub, q, n.event, n.mentions, n.issueID, n.issueTitle, n.issueStatus,
+			n.issueTitle, n.content, skip, details))
+	}
+
+	liveDetails := details
+	bypassHandoff := map[string]bool{}
+	if n.sourceTaskID != "" && !hasAllMention(n.mentions) {
+		targeted := targetedMemberIDs(n.mentions, n.event.ActorID)
+		if !n.isQuestion || len(n.questionRecipients) > 0 || len(targeted) > 0 {
+			liveDetails = withDetail(details, inbox.SquadHandoffDetail, "true")
+			for id := range targeted {
+				if !notified[id] {
+					bypassHandoff[id] = true
+				}
+			}
+		}
+	}
+	notifySubscribersWithDetailsOverride(ctx, q, pub, n.issueID, n.issueStatus, n.event.WorkspaceID, n.event,
+		notified, "new_comment", "info", n.issueTitle, n.content, liveDetails, bypassHandoff, details)
+}
+
 // trackReport records a run's comment as the latest word on its request and
-// tells the members who follow handoffs live about it. mayBeReport is false for
-// a comment that is never the request's result, such as an explicit @agent
-// handoff or a question: it still replaces the report that was waiting.
+// notifies the people it reaches right away. mayBeReport is false for a comment
+// that is never the request's result, such as an explicit @agent handoff or a
+// question: it still replaces the report that was waiting.
 //
 // Both happen in one transaction under the lock settlement takes, so a
 // settlement running meanwhile sees either none of the comment or all of it, and
 // never tells someone a second time.
-func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, issueID, commentID, sourceTaskID string, mayBeReport bool, notifyLive func(*db.Queries, inbox.Publisher)) {
-	issueUUID, taskUUID, commentUUID := optionalUUID(issueID), optionalUUID(sourceTaskID), optionalUUID(commentID)
+//
+// A run's final reply can be handled twice: by the server that wrote it, and by
+// the sweep when that server seems to have stopped. The reservation it clears
+// here decides, so the second one tells nobody.
+func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, n commentNotice, mayBeReport bool) {
+	issueUUID, taskUUID, commentUUID := optionalUUID(n.issueID), optionalUUID(n.sourceTaskID), optionalUUID(n.commentID)
 	if !issueUUID.Valid || !taskUUID.Valid || !commentUUID.Valid {
-		notifyLive(queries, bus)
+		n.deliver(ctx, queries, bus)
 		return
 	}
+	isFinalReply := commentUUID == service.FinalReplyID(taskUUID)
 	record := func(q *db.Queries) error {
 		comment, err := q.GetComment(ctx, commentUUID)
 		if err == nil {
@@ -123,10 +193,16 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 		if _, err := q.LockIssueForReports(ctx, issueUUID); err != nil {
 			return err
 		}
+		if isFinalReply {
+			owed, err := q.IsReplyOwed(ctx, db.IsReplyOwedParams{IssueID: issueUUID, CommentID: commentUUID})
+			if err != nil || !owed {
+				return err
+			}
+		}
 		if err := record(q); err != nil {
 			return err
 		}
-		notifyLive(q, &announcements)
+		n.deliver(ctx, q, &announcements)
 		return nil
 	})
 	if err == nil {
@@ -136,14 +212,21 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 	if errors.Is(err, pgx.ErrNoRows) {
 		return // The issue is gone.
 	}
+	if isFinalReply {
+		// The sweep still has the reservation. Notifying in steps could leave it
+		// half done, to be repeated.
+		slog.Warn("request report: track final reply failed; the issue notify sweep tries again",
+			"issue_id", n.issueID, "comment_id", n.commentID, "error", err)
+		return
+	}
 	// One failed row undoes everything, so give each member their own try. The
 	// report comes last: it is not settled before the live rows it has to see.
 	slog.Warn("request report: track comment failed; retrying in steps",
-		"issue_id", issueID, "comment_id", commentID, "error", err)
-	notifyLive(queries, bus)
+		"issue_id", n.issueID, "comment_id", n.commentID, "error", err)
+	n.deliver(ctx, queries, bus)
 	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, record); err != nil {
 		slog.Warn("request report: record comment failed",
-			"issue_id", issueID, "comment_id", commentID, "error", err)
+			"issue_id", n.issueID, "comment_id", n.commentID, "error", err)
 	}
 }
 
@@ -198,9 +281,9 @@ const oldServerDelivery = time.Minute
 type settlement struct {
 	delivered int
 	// For the request of the run whose end was handled: whether it is
-	// still being worked on, and whether it has a report, delivered now or kept
-	// for the sweeper, which marks the issue unread. Known on failure too, unless
-	// the pending reports could not be read.
+	// still being worked on, and whether it has a report, which marks the issue
+	// unread: delivered now or before, or kept for the sweeper. Known on failure
+	// too, unless the pending reports could not be read.
 	running, reported bool
 }
 
@@ -247,6 +330,14 @@ func settleReports(
 		}
 		request := runs.Request(handled)
 		result.running = request.Valid && runs.Running(request)
+		if handled.Valid && cursor.LastSettledCommentID.Valid {
+			// Its report may be out already, and read by now.
+			last, err := q.GetComment(ctx, cursor.LastSettledCommentID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			result.reported = last.SourceTaskID == handled
+		}
 		for _, report := range pending {
 			waiting = waiting || (request.Valid && report.RequestTaskID == request)
 		}
