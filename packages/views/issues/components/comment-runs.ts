@@ -290,12 +290,14 @@ function sameSteers(a: readonly DeliveredSteer[] = [], b: readonly DeliveredStee
  * Once a run publishes a reply, the reply's own time owns the slot (MUL-7211).
  * This keeps the card's timestamp in chronological order even after a long
  * queue wait or execution, and in a thread it lets two agents asked in a row
- * read in the order they replied (MUL-7628). A run that ended without a reply
- * sorts when it ended.
+ * read in the order they replied (MUL-7628). A run that failed or completed
+ * without a reply sorts when it ended.
  *
  * Until then, an active run keeps its enqueue-time slot (MUL-7632). Parking it
  * at the live end would insert every later comment above an already visible
- * assignment block, including a mention that starts another agent's run.
+ * assignment block, including a mention that starts another agent's run. A run
+ * cancelled before posting a reply keeps that same enqueue-time slot so
+ * cancelling it never drifts the block past later comments or queued runs.
  */
 function publishedReply(run: CommentRun, entryById: ReadonlyMap<string, TimelineEntry>): TimelineEntry | undefined {
   return run.hasReply && run.commentId ? entryById.get(run.commentId) : undefined;
@@ -304,7 +306,9 @@ function publishedReply(run: CommentRun, entryById: ReadonlyMap<string, Timeline
 function runSortTime(run: CommentRun, entryById: ReadonlyMap<string, TimelineEntry>): number {
   const reply = publishedReply(run, entryById);
   if (reply) return Date.parse(reply.created_at);
-  if (isActiveCommentRun(run.task)) return Date.parse(run.task.created_at);
+  if (isActiveCommentRun(run.task) || run.task.status === "cancelled") {
+    return Date.parse(run.task.created_at);
+  }
   return Date.parse(run.task.completed_at ?? run.task.created_at);
 }
 
@@ -328,12 +332,19 @@ export function orderTimelineWithRuns(
   // routinely share one. Break them on the row that OWNS the slot — the reply
   // for a run that published one, never the task behind it — so equal
   // timestamps keep the server's `created_at ASC, id ASC` order, the same
-  // invariant sortTimelineEntriesAsc holds for the flat cache.
+  // invariant sortTimelineEntriesAsc holds for the flat cache. Un-replied runs
+  // follow comments at the same second so a run never sorts ahead of the
+  // comment that triggered it.
+  const isUnrepliedRun = (item: TimelineEntry | CommentRun): boolean =>
+    "task" in item && !publishedReply(item, entryById);
   const slotRow = (item: TimelineEntry | CommentRun): { created_at: string; id: string } =>
     "task" in item ? publishedReply(item, entryById) ?? item.task : item;
   return [...entries.filter((entry) => !slotted.has(entry.id)), ...runs].sort((a, b) => {
     const left = sortTime(a), right = sortTime(b);
     if (left !== right) return left < right ? -1 : 1;
+    const leftRank = isUnrepliedRun(a) ? 1 : 0;
+    const rightRank = isUnrepliedRun(b) ? 1 : 0;
+    if (leftRank !== rightRank) return leftRank - rightRank;
     const leftRow = slotRow(a), rightRow = slotRow(b);
     return leftRow.created_at.localeCompare(rightRow.created_at) || leftRow.id.localeCompare(rightRow.id);
   });
@@ -391,12 +402,19 @@ export function orderThreadWithRuns(
   // ended, so it reads below it (MUL-7692).
   for (const run of working) {
     const enqueuedAt = Date.parse(run.task.created_at);
+    const startedAt = run.task.started_at ?? run.task.dispatched_at;
+    const startedAtMs = startedAt ? Date.parse(startedAt) : null;
     let index = rows.findIndex((item) => ("task" in item ? publishedReply(item, entryById)?.id : item.id) === run.anchorCommentId) + 1;
     while (index < rows.length) {
       const row = rows[index]!;
       const earlierRun = working.has(row as CommentRun) && (row as CommentRun).anchorCommentId === run.anchorCommentId;
-      const earlierRow = !working.has(row as CommentRun)
-        && ("task" in row ? runSortTime(row, entryById) : Date.parse(row.created_at)) <= enqueuedAt;
+      const rowTime = "task" in row ? runSortTime(row, entryById) : Date.parse(row.created_at);
+      const endedBeforeStart = "task" in row
+        && !working.has(row)
+        && !publishedReply(row, entryById)
+        && startedAtMs != null
+        && rowTime <= startedAtMs;
+      const earlierRow = !working.has(row as CommentRun) && (rowTime <= enqueuedAt || endedBeforeStart);
       if (!earlierRun && !earlierRow) break;
       index += 1;
     }
