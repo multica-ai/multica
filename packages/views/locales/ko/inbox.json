@@ -19,6 +19,7 @@
     "empty": "필터와 일치하는 알림이 없습니다",
     "section_notification": "알림",
     "section_issue": "태스크",
+    "sort_by_priority": "우선순위로 정렬",
     "type": "알림 유형",
     "received": "받은 시간",
     "type_mention": "멘션",

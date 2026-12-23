@@ -21,6 +21,7 @@
     "empty": "Aucune notification ne correspond à vos filtres",
     "section_notification": "Notification",
     "section_issue": "Tâche",
+    "sort_by_priority": "Trier par priorité",
     "type": "Type",
     "received": "Reçue",
     "type_mention": "Mentions",
