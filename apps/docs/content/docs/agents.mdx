@@ -45,6 +45,12 @@ One runtime can host multiple agents, and one agent can complete many runs over 
 
 Agents can create issues, post comments, and change work status, but they have no inbox and don't receive `@all`. An @-mention of an agent is an execution trigger, not a notification.
 
+## Long-running work and fresh sessions
+
+Issue follow-ups resume the agent's previous session by default. When you want a clean transcript, `multica issue rerun-task <run-id> --issue MUL-123 --fresh` starts a new session and working directory.
+
+A fresh run does not inherit transcript memory or uncommitted files from the previous working directory. Keep durable progress in files that outlive the run — for example, a plan, task list, and decision log committed to the repository. Put their paths in the agent's instructions and tell the agent to read them first and update them as work proceeds. Instructions are used on every run, so a fresh session can recover the plan from those files instead of the conversation.
+
 ## Permissions and Access
 
 Every agent has one owner and an Access setting. Access decides who can run the agent, meaning assign issues to it, @-mention it in comments, or chat with it:

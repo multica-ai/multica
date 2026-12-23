@@ -45,6 +45,12 @@ Un runtime peut héberger plusieurs agents, et un agent peut mener à bien de no
 
 Les agents peuvent créer des tâches, publier des commentaires et changer le statut du travail, mais ils n'ont pas de boîte de réception et ne reçoivent pas `@all`. Une @mention d'un agent est un déclencheur d'exécution, pas une notification.
 
+## Travail de longue durée et nouvelles sessions
+
+Les exécutions de suivi sur une même tâche reprennent par défaut la session précédente de l'agent. Pour repartir d'un historique propre, `multica issue rerun-task <run-id> --issue MUL-123 --fresh` démarre une nouvelle session et un nouveau répertoire de travail.
+
+Une nouvelle exécution n'hérite ni de la mémoire de la conversation ni des fichiers non validés du répertoire de travail précédent. Conservez la progression durable dans des fichiers qui survivent à l'exécution — par exemple un plan, une liste de tâches et un journal de décisions validés dans le dépôt. Indiquez leurs chemins dans les instructions de l'agent et demandez-lui de les lire en premier et de les mettre à jour au fil du travail. Les instructions s'appliquent à chaque exécution : une nouvelle session peut donc reconstituer le plan à partir de ces fichiers plutôt que de la conversation.
+
 ## Permissions et accès
 
 Chaque agent a un propriétaire et un paramètre **Accès**. L'Accès détermine qui peut exécuter l'agent, c'est-à-dire lui assigner des tâches, le @mentionner dans un commentaire ou discuter avec lui :
