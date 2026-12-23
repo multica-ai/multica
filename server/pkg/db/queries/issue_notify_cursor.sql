@@ -224,14 +224,32 @@ WHERE issue_id = @issue_id
   AND details->>'comment_id' = sqlc.arg('comment_id')::uuid::text;
 
 -- name: MarkHandoffAsResult :exec
--- Turns the live handoff rows of a comment into its request's result.
+-- Turns the live handoff rows of a comment into its request's result, with the
+-- details that result carries.
 UPDATE inbox_item
-SET details = (details - 'squad_handoff') || '{"squad_result": "true"}'::jsonb
+SET details = (details - 'squad_handoff') || @result_details::jsonb
 WHERE issue_id = @issue_id
   AND recipient_type = 'member'
   AND type = 'new_comment'
   AND details->>'comment_id' = sqlc.arg('comment_id')::uuid::text
   AND details->>'squad_handoff' = 'true';
+
+-- name: ListWaitingRuns :many
+-- The runs on the issue that left a wait which starts an agent again by itself:
+-- the same waits as ListWorkspaceSelfWaitingSummaryRows, set by an agent.
+SELECT DISTINCT w.source_task_id::uuid AS task_id
+FROM issue_wakeup w
+WHERE w.workspace_id = @workspace_id
+  AND w.issue_id = @issue_id
+  AND w.source_task_id IS NOT NULL
+  AND w.enabled
+  AND w.system_rule IS NULL
+  AND w.mode = 'once'
+  AND (
+      (w.expires_at IS NOT NULL AND w.expires_at > now())
+      OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+      OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL)
+  );
 
 -- name: ListIssuesWithPendingReports :many
 -- Keyset-paged scan for the self-healing sweeper, longest waiting first.

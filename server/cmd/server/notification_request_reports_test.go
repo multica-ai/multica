@@ -409,6 +409,128 @@ func TestRequestReports_WaitsDoNotHoldAReport(t *testing.T) {
 	}
 }
 
+// wakeup leaves a one-shot wait on the issue, created by run.
+func (fx *requestFixture) wakeup(t *testing.T, run string, over testutil.Cols) {
+	t.Helper()
+	cols := testutil.Cols{
+		"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": fx.issueID,
+		"agent_id": fx.workerA, "created_by": testUserID, "source_task_id": run,
+		"instruction": "check again", "kind": "event", "mode": "once", "enabled": true,
+		"condition": `{"type":"pull_request","event":"checks_finished"}`,
+	}
+	maps.Copy(cols, over)
+	fx.f.Insert(t, "issue_wakeup", cols)
+}
+
+// wantWaiting checks which of the member's results say that their request still
+// waits for something.
+func (fx *requestFixture) wantWaiting(t *testing.T, when, memberID string, want ...string) {
+	t.Helper()
+	rows, err := testPool.Query(context.Background(), `
+		SELECT details->>'comment_id' FROM inbox_item
+		WHERE recipient_id = $1 AND issue_id = $2 AND type = 'new_comment' AND details->>$3 = 'true'
+	`, memberID, fx.issueID, inbox.RequestWaitingDetail)
+	if err != nil {
+		t.Fatalf("list waiting results: %v", err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("scan waiting results: %v", err)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: waiting results = %v, want %v", when, got, want)
+	}
+}
+
+// A report says whether its own request still waits for something that will
+// start it again, such as CI. The Inbox then tells "approved, waiting for CI"
+// from a finished answer (MUL-12054).
+func TestRequestReports_MarksItsOwnWait(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait testutil.Cols
+		want bool
+	}{
+		"pull request":            {nil, true},
+		"set time":                {testutil.Cols{"kind": "at", "condition": nil, "next_fire_at": time.Now().Add(time.Hour)}, true},
+		"with a deadline":         {testutil.Cols{"expires_at": time.Now().Add(time.Hour)}, true},
+		"past its deadline":       {testutil.Cols{"expires_at": time.Now().Add(-time.Hour)}, false},
+		"turned off":              {testutil.Cols{"enabled": false}, false},
+		"a rule that keeps going": {testutil.Cols{"mode": "continuous"}, false},
+		"set by a person":         {testutil.Cols{"source_task_id": nil, "expires_at": time.Now().Add(time.Hour)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			ask, runs := fx.ask(t, me, "", fx.workerA)
+			report := fx.say(t, fx.workerA, runs[0], ask, "PR is up")
+			fx.wakeup(t, runs[0], tc.wait)
+			fx.complete(t, fx.workerA, runs[0])
+			fx.wantResults(t, "agent stopped", me, report)
+			if tc.want {
+				fx.wantWaiting(t, "agent stopped", me, report)
+			} else {
+				fx.wantWaiting(t, "agent stopped", me)
+			}
+		})
+	}
+
+	// "Approved, waiting for CI": the reviewer writes the report, and the leader
+	// it goes back to sets the wait without a word.
+	t.Run("set by another agent of the request", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		_, runs := fx.ask(t, me, "", fx.leaderID)
+		fx.complete(t, fx.leaderID, runs[0])
+		reviewer := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+		report := fx.say(t, fx.workerA, reviewer, "", "Approved. CI is still running.")
+		leader := fx.run(t, fx.leaderID, testutil.Cols{"delegated_from_task_id": reviewer})
+		fx.complete(t, fx.workerA, reviewer)
+		fx.wantResults(t, "leader still runs", me)
+		fx.wakeup(t, leader, testutil.Cols{"agent_id": fx.leaderID})
+		fx.complete(t, fx.leaderID, leader)
+		fx.wantWaiting(t, "leader waits for CI", me, report)
+
+		fx.f.Exec(t, `UPDATE issue_wakeup SET enabled = false WHERE issue_id = $1`, fx.issueID)
+		woken := fx.run(t, fx.leaderID, testutil.Cols{"delegated_from_task_id": leader})
+		final := fx.say(t, fx.leaderID, woken, "", "CI is green, ready to merge")
+		fx.complete(t, fx.leaderID, woken)
+		fx.wantResults(t, "CI finished", me, report, final)
+		fx.wantWaiting(t, "CI finished", me, report)
+	})
+
+	// One request waiting says nothing about the answer to another.
+	t.Run("another request waits", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		askA, runA := fx.ask(t, me, "", fx.workerA)
+		askB, runB := fx.ask(t, me, "", fx.workerB)
+		a := fx.say(t, fx.workerA, runA[0], askA, "PR is up")
+		fx.wakeup(t, runA[0], nil)
+		fx.complete(t, fx.workerA, runA[0])
+		b := fx.say(t, fx.workerB, runB[0], askB, "Here is the answer")
+		fx.complete(t, fx.workerB, runB[0])
+		fx.wantResults(t, "at the end", me, a, b)
+		fx.wantWaiting(t, "at the end", me, a)
+	})
+
+	// Someone who followed the work live has the comment already; that row
+	// becomes the result and says the same.
+	t.Run("followed live", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		setNotificationPref(t, me, inbox.SquadHandoffsPref, "all")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		report := fx.say(t, fx.workerA, runs[0], ask, "PR is up")
+		fx.wantResults(t, "while it runs", me, report)
+		fx.wakeup(t, runs[0], nil)
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "agent stopped", me, report)
+		fx.wantWaiting(t, "agent stopped", me, report)
+	})
+}
+
 // A report addressed to someone else reaches them when it is posted, and the
 // person who asked once the request is done. Nobody else hears about it.
 func TestRequestReports_DirectedAtSomeoneElse(t *testing.T) {
