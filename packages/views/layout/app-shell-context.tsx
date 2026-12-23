@@ -36,6 +36,8 @@ interface AppShellContextValue {
   space: AppSpaceId | null;
   /** True when the active workspace runs the Multica 1.0 single-sidebar shell. */
   v1Enabled: boolean;
+  /** True when the active workspace has `multica_v1` enabled (even if the user opted into classic layout). */
+  workspaceV1: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
   hasPanel: boolean;
   /**
@@ -88,6 +90,7 @@ function V1DocsTreeGuestProbe({
 export function AppShellProvider({
   renderedPathname,
   v1Enabled = false,
+  workspaceV1 = v1Enabled,
   children,
 }: {
   /**
@@ -98,6 +101,7 @@ export function AppShellProvider({
    */
   renderedPathname?: string | null;
   v1Enabled?: boolean;
+  workspaceV1?: boolean;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
@@ -193,6 +197,7 @@ export function AppShellProvider({
     () => ({
       space,
       v1Enabled,
+      workspaceV1,
       hasPanel,
       listCollapsed,
       setListCollapsed,
@@ -208,6 +213,7 @@ export function AppShellProvider({
     [
       space,
       v1Enabled,
+      workspaceV1,
       hasPanel,
       listCollapsed,
       toggleNav,

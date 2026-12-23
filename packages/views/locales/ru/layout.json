@@ -226,7 +226,9 @@
     "get_more_themes": "Найти больше тем...",
     "appearance_settings": "Настройки внешнего вида",
     "language": "Язык",
-    "shortcuts": "Сочетания клавиш"
+    "shortcuts": "Сочетания клавиш",
+    "switch_to_classic_layout": "Переключиться на классический вид",
+    "switch_to_new_layout": "Переключиться на новый вид"
   },
   "collection": {
     "filter": "Фильтр",

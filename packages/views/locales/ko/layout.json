@@ -243,7 +243,9 @@
     "get_more_themes": "더 많은 테마 찾기...",
     "appearance_settings": "모양 설정",
     "language": "언어",
-    "shortcuts": "키보드 단축키"
+    "shortcuts": "키보드 단축키",
+    "switch_to_classic_layout": "클래식 레이아웃으로 전환",
+    "switch_to_new_layout": "새 레이아웃으로 전환"
   },
   "collection": {
     "filter": "필터",

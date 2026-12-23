@@ -5,8 +5,8 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -698,7 +698,7 @@ export function DesktopShell() {
     ? (workspaces.find((w) => w.slug === currentSlug) ?? null)
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
-  const v1Enabled = activeWorkspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
 
   return (
@@ -734,7 +734,11 @@ export function DesktopShell() {
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
             <UpdatePromptProvider>
-              <AppShellProvider renderedPathname={renderedPathname} v1Enabled={v1Enabled}>
+              <AppShellProvider
+                renderedPathname={renderedPathname}
+                v1Enabled={v1Enabled}
+                workspaceV1={workspaceV1}
+              >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
                   {slug && (

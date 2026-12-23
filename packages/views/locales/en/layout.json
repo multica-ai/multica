@@ -252,7 +252,9 @@
     "get_more_themes": "Get more themes...",
     "appearance_settings": "Appearance settings",
     "language": "Language",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "switch_to_classic_layout": "Switch to classic layout",
+    "switch_to_new_layout": "Switch to new layout"
   },
   "collection": {
     "filter": "Filter",

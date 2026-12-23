@@ -252,7 +252,9 @@
     "get_more_themes": "Obter mais temas...",
     "appearance_settings": "Configurações de aparência",
     "language": "Idioma",
-    "shortcuts": "Atalhos de teclado"
+    "shortcuts": "Atalhos de teclado",
+    "switch_to_classic_layout": "Alternar para o layout clássico",
+    "switch_to_new_layout": "Alternar para o novo layout"
   },
   "collection": {
     "filter": "Filtrar",

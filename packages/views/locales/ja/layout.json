@@ -243,7 +243,9 @@
     "get_more_themes": "もっとテーマを探す...",
     "appearance_settings": "外観の設定",
     "language": "言語",
-    "shortcuts": "キーボードショートカット"
+    "shortcuts": "キーボードショートカット",
+    "switch_to_classic_layout": "クラシックレイアウトに切り替え",
+    "switch_to_new_layout": "新しいレイアウトに切り替え"
   },
   "collection": {
     "filter": "フィルター",

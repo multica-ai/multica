@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { createAuthStore, registerAuthStore, useAuthStore } from "@multica/core/auth";
+import type { ApiClient } from "@multica/core/api/client";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { RESOURCES } from "../../locales";
 import { useGlobalCommands } from "./global-commands";
 
@@ -72,6 +75,26 @@ describe("useGlobalCommands under Multica 1.0 outside AppShellProvider (Desktop 
     state.chat.activeSessionId = null;
     state.chat.setOpen.mockReset();
     state.push.mockReset();
+    useV1LayoutOverrideStore.setState({ classicByUserId: {} });
+    const store = createAuthStore({
+      api: {} as ApiClient,
+      storage: {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      },
+    });
+    registerAuthStore(store);
+    useAuthStore.setState({
+      user: {
+        id: "user-1",
+        name: "Jiayuan",
+        email: "jiayuan@example.com",
+        avatar_url: null,
+        created_at: "",
+        updated_at: "",
+      } as ReturnType<typeof useAuthStore.getState>["user"],
+    });
   });
 
   it("navigates straight to /chat?new=1 instead of opening the removed floating window even without AppShellProvider", () => {
@@ -106,5 +129,43 @@ describe("useGlobalCommands under Multica 1.0 outside AppShellProvider (Desktop 
 
     expect(state.chat.setOpen).not.toHaveBeenCalled();
     expect(state.push).toHaveBeenCalledWith("/acme/chat?session=sess-9");
+  });
+
+  it("exposes the layout toggle command under multica_v1 and restores floating chat when switched to classic", () => {
+    const { result } = renderHook(() => useGlobalCommands([]), {
+      wrapper: ({ children }) => (
+        <I18nProvider locale="en" resources={RESOURCES}>
+          {children}
+        </I18nProvider>
+      ),
+    });
+
+    const toggleCmd = result.current.find((c) => c.id === "toggle-v1-layout");
+    expect(toggleCmd?.label).toBe("Switch to classic layout");
+
+    act(() => {
+      toggleCmd!.run?.();
+    });
+
+    const toggledBackCmd = result.current.find((c) => c.id === "toggle-v1-layout");
+    expect(toggledBackCmd?.label).toBe("Switch to new layout");
+
+    const chatCmd = result.current.find((c) => c.id === "chat-with-agent");
+    chatCmd!.run?.();
+    expect(state.chat.setOpen).toHaveBeenCalledWith(true);
+    expect(state.push).not.toHaveBeenCalled();
+  });
+
+  it("hides the layout toggle command when multica_v1 is disabled on the workspace", () => {
+    state.v1Enabled = false;
+    const { result } = renderHook(() => useGlobalCommands([]), {
+      wrapper: ({ children }) => (
+        <I18nProvider locale="en" resources={RESOURCES}>
+          {children}
+        </I18nProvider>
+      ),
+    });
+
+    expect(result.current.find((c) => c.id === "toggle-v1-layout")).toBeUndefined();
   });
 });
