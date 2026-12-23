@@ -183,7 +183,7 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useMarkInboxRead: () => ({ mutate: markReadMutate }),
     useMarkInboxUnread: () => ({ mutate: markUnreadMutate }),
     useArchiveInbox: () => ({ mutate: archiveMutate, mutateAsync: settled(archiveMutate) }),
-    useUnarchiveInbox: () => ({ mutate: unarchiveMutate, mutateAsync: settled(unarchiveMutate) }),
+    useUnarchiveInbox: () => ({ mutate: unarchiveMutate, mutateAsync: (id: string) => settled(unarchiveMutate)(id).then(() => ({ archived: false, count: 1 })) }),
     useSnoozeInbox: mutation,
     useUnsnoozeInbox: mutation,
     cachedInboxSnoozedUntil: () => null,

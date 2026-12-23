@@ -31,7 +31,7 @@ import { IssueInboxBar, IssueInboxMoreMenuItems, IssueSnoozeBar } from "../issue
 
 const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
-  unarchiveInbox: vi.fn(() => Promise.resolve()),
+  unarchiveInbox: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
   markDoneArchive: vi.fn(),
   unsubscribeArchive: vi.fn(),
   isGuest: false,
@@ -801,7 +801,7 @@ describe("IssueInboxBar once an action is undone", () => {
       rows.splice(0);
       return { ...original, archived: true };
     });
-    state.unarchiveInbox.mockImplementation(async () => { rows.push(original); });
+    state.unarchiveInbox.mockImplementation(async () => { rows.push(original); return { archived: false, count: 1 }; });
     const nav = setup({ rows });
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());

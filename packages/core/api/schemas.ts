@@ -3910,6 +3910,16 @@ export const InboxDeleteSchema = z
   .object({ count: z.number().int().nonnegative() })
   .loose();
 
+// Restoring a notification (`/api/inbox/{id}/unarchive`): whether the item is
+// still archived and how many notifications of its issue came back. A closed
+// question stays archived; older servers send no count.
+export const InboxUnarchiveSchema = z
+  .object({
+    archived: z.boolean().catch(false),
+    count: z.number().int().nonnegative().nullable().catch(null),
+  })
+  .loose();
+
 // The viewer's subscribed issue ids (`/api/issues/subscribed` GET), behind the
 // "subscribed" relation filter on client-filtered surfaces. A non-string entry
 // is dropped; a body without the list has no safe fallback — an empty set

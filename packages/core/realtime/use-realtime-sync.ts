@@ -94,6 +94,7 @@ import {
   onInboxQuestionReopened,
   onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
@@ -1994,8 +1995,8 @@ export function useRealtimeSync(
       const wsId = getCurrentWsId();
       if (questionClosed && !hasPendingQuestionRequest(qc, comment.id)) {
         useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
-        if (wsId) {
-          onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id);
+        if (wsId && onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id)) {
+          void refreshInboxFromPrimary(qc, wsId);
         }
       } else if (comment.question && !questionClosed && wsId) {
         onInboxQuestionReopened(qc, wsId, comment.issue_id, comment.id);

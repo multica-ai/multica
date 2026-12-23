@@ -32,7 +32,7 @@ const spies = vi.hoisted(() => ({
   mutateCalls: [] as Array<Record<string, unknown>>,
   undoMarkDone: vi.fn((..._args: unknown[]) => Promise.resolve()),
   archiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
-  unarchiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  unarchiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve({ archived: false, count: 1 })),
   snoozeAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
   unsnoozeAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
   unsubCallbacks: null as {
@@ -213,7 +213,7 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
     spies.unsubCallbacks = null;
     spies.undoMarkDone.mockResolvedValue(undefined);
     spies.archiveAsync.mockResolvedValue(undefined);
-    spies.unarchiveAsync.mockResolvedValue(undefined);
+    spies.unarchiveAsync.mockResolvedValue({ archived: false, count: 1 });
     spies.snoozeAsync.mockResolvedValue(undefined);
     spies.unsnoozeAsync.mockResolvedValue(undefined);
     spies.undoUnsub.mockResolvedValue(undefined);

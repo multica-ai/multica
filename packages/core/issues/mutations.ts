@@ -21,10 +21,10 @@ import {
   isInboxListRequestInFlight,
   onInboxInvalidate,
   onInboxIssuesDeleted,
-  onInboxListsInvalidate,
   onInboxQuestionClosed,
   onInboxQuestionReopened,
   onInboxSummaryInvalidate,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import {
   applyIssueChange,
@@ -1365,7 +1365,10 @@ export function useDeleteComment(issueId: string) {
           ? deletedEntry.question_answer?.question_comment_id
           : undefined;
       if (wsId && reopenedQuestionId) {
+        // The server restored the reminder in the delete's own transaction.
+        // Re-read here rather than count on the `inbox:unarchived` echo.
         onInboxQuestionReopened(qc, wsId, issueId, reopenedQuestionId);
+        void refreshInboxFromPrimary(qc, wsId);
       }
       qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
         if (!old) return old;
@@ -1467,8 +1470,7 @@ function retireQuestionInbox(qc: QueryClient, wsId: string, issueId: string, com
   void qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
   void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
   onInboxQuestionClosed(qc, wsId, issueId, commentId);
-  void onInboxListsInvalidate(qc, wsId);
-  void onInboxSummaryInvalidate(qc);
+  void refreshInboxFromPrimary(qc, wsId);
 }
 
 /**

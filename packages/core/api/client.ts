@@ -90,6 +90,7 @@ import type {
   UpdateRuntimeProfileRequest,
   InboxItem,
   InboxWorkspaceUnread,
+  InboxUnarchiveResult,
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
@@ -596,6 +597,7 @@ import {
   InvolvedSquadIdsSchema,
   IssueInboxReadSchema,
   InboxDeleteSchema,
+  InboxUnarchiveSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
   SnoozeInboxIssueSchema,
@@ -4099,8 +4101,11 @@ export class ApiClient {
     return facets;
   }
 
-  async unarchiveInbox(id: string): Promise<InboxItem> {
-    return this.fetch(`/api/inbox/${id}/unarchive`, { method: "POST" });
+  async unarchiveInbox(id: string): Promise<InboxUnarchiveResult> {
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unarchive`, { method: "POST" });
+    return parseWithFallback<InboxUnarchiveResult>(raw, InboxUnarchiveSchema, { archived: false, count: null }, {
+      endpoint: "POST /api/inbox/{id}/unarchive",
+    });
   }
 
   // The viewer's snoozed issues, soonest back first (MUL-9333).

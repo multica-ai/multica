@@ -38,7 +38,7 @@ import {
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
 import { stableCommentKey, usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
-import { inboxKeys, inboxListOptions } from "../inbox/queries";
+import { inboxKeys, inboxListOptions, inboxUnreadSummaryOptions } from "../inbox/queries";
 import {
   onInboxInvalidate,
   onInboxIssueStatusChanged,
@@ -1383,6 +1383,32 @@ describe("comment mutations — owner revision and last activity", () => {
     qc.clear();
   });
 
+  it("refreshes the inbox after deleting an answer without a websocket echo", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    seed(qc);
+    const [root] = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))!;
+    qc.setQueryData(issueKeys.timeline(issueId), [
+      { ...root, question_answer_comment_id: "answer", question_answered_at: root!.created_at },
+      { ...root, id: "answer", parent_id: "comment-1",
+        question_answer: { question_comment_id: "comment-1", answers: [] } },
+    ]);
+    const reminder = makeInboxItem("card", issueId, {
+      type: "agent_question", details: { comment_id: "comment-1" },
+    });
+    qc.setQueryData(inboxKeys.list(WS_ID), []);
+    setApiInstance({
+      deleteComment: vi.fn().mockResolvedValue(undefined),
+      listInbox: vi.fn().mockResolvedValue([reminder]),
+    } as unknown as ApiClient);
+    const { result } = renderHook(() => {
+      useQuery(inboxListOptions(WS_ID));
+      return useDeleteComment(issueId);
+    }, { wrapper: createWrapper(qc) });
+    await act(async () => { await result.current.mutateAsync("answer"); });
+    await waitFor(() => expect(qc.getQueryData(inboxKeys.list(WS_ID))).toEqual([reminder]));
+    qc.clear();
+  });
+
   // #8296: deleting a comment keeps its replies. The outcome (tombstone or
   // removal) is applied only once the server confirms; the matrix itself lives
   // in comment-deletion.test.ts.
@@ -1665,11 +1691,15 @@ describe("useDismissCommentQuestion", () => {
     qc.setQueryData(inboxKeys.unreadSummary(), [{ workspace_id: WS_ID, count: 1 }]);
     const original = qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))!;
     const list = vi.fn(async () => original);
-    const summary = vi.fn(async () => [{ workspace_id: WS_ID, count: 1 }]);
+    // The replica still counts the question; only a primary read is current.
+    const getInboxUnreadSummary = vi.fn(async (_signal?: AbortSignal, options?: { fresh?: boolean }) =>
+      options?.fresh ? [] : [{ workspace_id: WS_ID, count: 1 }],
+    );
+    setApiInstance({ answerCommentQuestion, getInboxUnreadSummary } as unknown as ApiClient);
     renderHook(
       () => {
         useQuery({ queryKey: inboxKeys.list(WS_ID), queryFn: list, staleTime: Infinity });
-        useQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: summary, staleTime: Infinity });
+        useQuery({ ...inboxUnreadSummaryOptions(), enabled: true, staleTime: Infinity });
       },
       { wrapper: createWrapper(qc) },
     );
@@ -1685,6 +1715,7 @@ describe("useDismissCommentQuestion", () => {
     await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.list(WS_ID) })).toBe(0));
     await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.unreadSummary() })).toBe(0));
     expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+    expect(getInboxUnreadSummary).toHaveBeenCalled();
     expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual([]);
   });
 

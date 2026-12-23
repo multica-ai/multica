@@ -385,15 +385,27 @@ export function useArchiveInboxBatchWithUndo() {
 
 /**
  * Put an archived notification back in the Inbox. `quiet` skips the toast, for
- * an undo. Resolves whether it went back; a failure is already toasted.
+ * an undo. Resolves whether anything went back; a failure is already toasted.
+ *
+ * The server accepts the request for an answered or dismissed question but
+ * keeps it archived, so when none of its issue's other notifications came back
+ * either there is nothing to confirm or return to. Trying again would not
+ * change that, so the Inbox Zero undo offering it goes too.
  */
 export function useRestoreInbox() {
   const { t } = useT("inbox");
+  const wsId = useWorkspaceId();
   const { mutateAsync: unarchiveAsync } = useUnarchiveInbox();
   return useCallback(
     (id: string, { quiet = false }: { quiet?: boolean } = {}): Promise<boolean> =>
       unarchiveAsync(id).then(
-        () => {
+        ({ archived, count }) => {
+          if (archived && count === 0) {
+            const store = useInboxSelectionStore.getState();
+            const cleared = store.lastClearedByWorkspace[wsId];
+            if (cleared?.kind === "archived" && cleared.itemId === id) store.clearLastCleared(wsId);
+            return false;
+          }
           if (!quiet) toast.success(t(($) => $.toasts.unarchived));
           return true;
         },
@@ -402,6 +414,6 @@ export function useRestoreInbox() {
           return false;
         },
       ),
-    [unarchiveAsync, t],
+    [unarchiveAsync, t, wsId],
   );
 }

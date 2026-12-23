@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
   unread: 0,
   compact: false,
   archive: vi.fn(),
-  unarchive: vi.fn(() => Promise.resolve()),
+  unarchive: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
   unsubscribeArchive: vi.fn(),
   markAllRead: vi.fn(),
   archiveAll: vi.fn(),

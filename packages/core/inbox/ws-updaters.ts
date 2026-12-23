@@ -396,7 +396,6 @@ function patchUnreadSummaryDelta(
 }
 
 const CLOSED_QUESTION_GUARD_TTL_MS = 30_000;
-const INBOX_ACTIVE_LIMIT = 2_000;
 
 interface ClosedQuestionGuardState {
   byWorkspace: Map<string, Map<string, number>>;
@@ -447,35 +446,6 @@ function retireGuardedQuestionsInList(
   return { next: changed ? next : items, changed };
 }
 
-function clampUnreadSummaryToList(
-  qc: QueryClient,
-  wsId: string,
-  items: InboxItem[],
-): void {
-  if (items.length >= INBOX_ACTIVE_LIMIT) return;
-  const listUnread = countActiveUnreadGroups(items);
-  const summaryKey = inboxKeys.unreadSummary();
-  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(summaryKey);
-  if (!prevSummary) return;
-  const existing = prevSummary.find((entry) => entry.workspace_id === wsId);
-  if (!existing || existing.count <= listUnread) return;
-  const invalidated = qc.getQueryState(summaryKey)?.isInvalidated === true;
-  qc.setQueryData<InboxWorkspaceUnread[]>(summaryKey, (current) => {
-    if (!current) return undefined;
-    if (listUnread === 0) {
-      return current.filter((entry) => entry.workspace_id !== wsId);
-    }
-    return current.map((entry) =>
-      entry.workspace_id === wsId && entry.count > listUnread
-        ? { ...entry, count: listUnread }
-        : entry,
-    );
-  });
-  if (invalidated) {
-    void qc.invalidateQueries({ queryKey: summaryKey, exact: true, refetchType: "none" });
-  }
-}
-
 function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
   let state = closedQuestionGuardByClient.get(qc);
   if (state) return state;
@@ -486,9 +456,13 @@ function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
   closedQuestionGuardByClient.set(qc, state);
   const guard = state;
 
-  // Guard active inbox list & unread summary fetches against stale read-replica
-  // snapshots (or older servers) resurrecting a question this client already
-  // knows is answered or dismissed.
+  // Guard active inbox list fetches against stale read-replica snapshots (or
+  // older servers) resurrecting a question this client already knows is
+  // answered or dismissed.
+  //
+  // The unread summary is deliberately not reconciled against the list: the two
+  // are separate snapshots, so a gap between them can just as well be another
+  // issue's new notification. `refreshInboxFromPrimary` re-reads it instead.
   qc.getQueryCache().subscribe((event) => {
     if (guard.reconciling || guard.byWorkspace.size === 0) return;
     if (
@@ -499,63 +473,30 @@ function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
       return;
     }
     const queryKey = event.query.queryKey;
-    const now = Date.now();
-
     if (
-      queryKey.length === 3 &&
-      queryKey[0] === "inbox" &&
-      typeof queryKey[1] === "string" &&
-      queryKey[2] === "list"
+      queryKey.length !== 3 ||
+      queryKey[0] !== "inbox" ||
+      typeof queryKey[1] !== "string" ||
+      queryKey[2] !== "list"
     ) {
-      const wsId = queryKey[1];
-      const wsMap = pruneClosedQuestionsForWorkspace(guard, wsId, now);
-      if (!wsMap) return;
-      const items = event.query.state.data as InboxItem[] | undefined;
-      if (!Array.isArray(items)) return;
-      const { next, changed } = retireGuardedQuestionsInList(items, wsMap);
-      guard.reconciling = true;
-      try {
-        if (changed) {
-          const invalidated = event.query.state.isInvalidated === true;
-          qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), next);
-          if (invalidated) {
-            void qc.invalidateQueries({ queryKey: inboxKeys.list(wsId), exact: true, refetchType: "none" });
-          }
-        }
-        clampUnreadSummaryToList(qc, wsId, next);
-      } finally {
-        guard.reconciling = false;
-      }
       return;
     }
-
-    if (
-      queryKey.length === 2 &&
-      queryKey[0] === "inbox" &&
-      queryKey[1] === "unread-summary"
-    ) {
-      guard.reconciling = true;
-      try {
-        for (const wsId of [...guard.byWorkspace.keys()]) {
-          const wsMap = pruneClosedQuestionsForWorkspace(guard, wsId, now);
-          if (!wsMap) continue;
-          const listQuery = qc.getQueryCache().find<InboxItem[]>({
-            queryKey: inboxKeys.list(wsId),
-            exact: true,
-          });
-          if (
-            !listQuery ||
-            !Array.isArray(listQuery.state.data) ||
-            listQuery.state.isInvalidated ||
-            listQuery.state.fetchStatus !== "idle"
-          ) {
-            continue;
-          }
-          clampUnreadSummaryToList(qc, wsId, listQuery.state.data);
-        }
-      } finally {
-        guard.reconciling = false;
+    const wsId = queryKey[1];
+    const wsMap = pruneClosedQuestionsForWorkspace(guard, wsId);
+    if (!wsMap) return;
+    const items = event.query.state.data as InboxItem[] | undefined;
+    if (!Array.isArray(items)) return;
+    const { next, changed } = retireGuardedQuestionsInList(items, wsMap);
+    if (!changed) return;
+    guard.reconciling = true;
+    try {
+      const invalidated = event.query.state.isInvalidated === true;
+      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), next);
+      if (invalidated) {
+        void qc.invalidateQueries({ queryKey: inboxKeys.list(wsId), exact: true, refetchType: "none" });
       }
+    } finally {
+      guard.reconciling = false;
     }
   });
 
@@ -578,9 +519,23 @@ function recordClosedQuestionGuard(
 }
 
 /**
+ * Re-reads the inbox lists and the unread summary from the primary after a
+ * question closed or reopened. Cancels requests already out, which may predate
+ * the change. A client that only heard about the close needs it as well: its
+ * local unread delta can land on a summary that already counted the change.
+ */
+export async function refreshInboxFromPrimary(qc: QueryClient, wsId: string) {
+  markInboxReadFresh(qc, wsId);
+  await Promise.all([onInboxListsInvalidate(qc, wsId), onInboxSummaryInvalidate(qc)]);
+}
+
+/**
  * Clears the closed-question stale-refetch guard when an answered question is
  * reopened (e.g. its answer comment is deleted) and switches subsequent inbox
  * reads to primary consistency so the restored reminder is visible right away.
+ * Does not refetch: `comment:updated` reports an open question on any edit of
+ * it, and a real reopen is followed by its own `inbox:unarchived`. The client
+ * that caused the reopen calls `refreshInboxFromPrimary`.
  */
 export function onInboxQuestionReopened(
   qc: QueryClient,
@@ -604,7 +559,8 @@ export function onInboxQuestionReopened(
  * just been answered or dismissed. Mirrors the server's
  * `ArchiveInboxByIssueTypeAndComment` so the inbox list, V1 `Needs me`/`Working`
  * split, and unread badge update immediately and stay retired across lagging
- * read-replica refetches.
+ * read-replica refetches. Returns whether a loaded row was retired; the unread
+ * delta is then an estimate that `refreshInboxFromPrimary` must confirm.
  */
 export function onInboxQuestionClosed(
   qc: QueryClient,

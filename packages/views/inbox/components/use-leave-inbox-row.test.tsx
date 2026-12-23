@@ -8,18 +8,18 @@ import type { ApiClient } from "@multica/core/api/client";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, InboxUnarchiveResult } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { getTestResources } from "../../test/i18n";
 import { beginInboxUndoAction, dismissInboxUndo } from "./inbox-undo-toast";
-import { useArchiveInboxBatchWithUndo, useArchiveInboxWithUndo } from "./use-leave-inbox-row";
+import { useArchiveInboxBatchWithUndo, useArchiveInboxWithUndo, useRestoreInbox } from "./use-leave-inbox-row";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 
 const api = {
   archiveInbox: vi.fn(async (id: string) => ({ id })),
-  unarchiveInbox: vi.fn(async (id: string) => ({ id })),
+  unarchiveInbox: vi.fn(async (_id: string): Promise<InboxUnarchiveResult> => ({ archived: false, count: 1 })),
   listInbox: vi.fn(async (): Promise<InboxItem[]> => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
@@ -92,6 +92,33 @@ beforeEach(() => {
 afterEach(() => {
   dismissInboxUndo();
   cleanup();
+});
+
+it("does not report a successful restore for a closed question with no restored siblings", async () => {
+  const response = { ...item("card", { type: "agent_question", archived: true, issue_id: "a" }), count: 0 };
+  api.unarchiveInbox.mockResolvedValueOnce(response);
+  const { result } = setup(useRestoreInbox);
+  await act(async () => { await result.current("card"); });
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it("still confirms a closed question whose issue's other notifications came back", async () => {
+  api.unarchiveInbox.mockResolvedValueOnce({ archived: true, count: 2 });
+  const { result } = setup(useRestoreInbox);
+  await act(async () => { expect(await result.current("card")).toBe(true); });
+  expect(toast.success).toHaveBeenCalledTimes(1);
+});
+
+it("withdraws the Inbox Zero undo and stays put when nothing could be restored", async () => {
+  const { result: archive, nav } = setup(useArchiveInboxWithUndo);
+  await act(async () => { await archive.current("card", "issue-a", { returnHref: "/ws/inbox?issue=a" }); });
+  useInboxSelectionStore.getState().recordLastCleared("ws", {
+    kind: "archived", itemId: "card", key: "issue-a", label: "A", href: "/ws/inbox?issue=a", clearedAt: 0,
+  });
+  api.unarchiveInbox.mockResolvedValueOnce({ archived: true, count: 0 });
+  await act(async () => undoOf().onClick());
+  await waitFor(() => expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined());
+  expect(nav.push).not.toHaveBeenCalled();
 });
 
 describe("useArchiveInboxWithUndo", () => {
@@ -167,7 +194,7 @@ describe("useArchiveInboxWithUndo", () => {
   });
 
   it("does not yank focus back if a newer inbox action starts while undo is in flight", async () => {
-    let finishUnarchive!: (val: { id: string }) => void;
+    let finishUnarchive!: (val: InboxUnarchiveResult) => void;
     api.unarchiveInbox.mockImplementationOnce(() => new Promise((resolve) => (finishUnarchive = resolve)));
     const { result: archive, nav } = setup(useArchiveInboxWithUndo);
     await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
@@ -177,7 +204,7 @@ describe("useArchiveInboxWithUndo", () => {
     // User starts a newer inbox action before unarchive completes.
     beginInboxUndoAction();
     await act(async () => {
-      finishUnarchive({ id: "n-a" });
+      finishUnarchive({ archived: false, count: 1 });
     });
 
     expect(left()).toBeUndefined();
