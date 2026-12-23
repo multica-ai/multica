@@ -161,6 +161,56 @@ describe("two-step verification sign-in", () => {
   });
 });
 
+describe("signing in with a passkey alone", () => {
+  it("starts a ceremony that names no account", async () => {
+    const fetchMock = respond(ceremony);
+    expect(await client().beginPasskeyLogin()).toEqual(ceremony);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/auth/passkey/begin");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("fails on a ceremony it cannot read instead of prompting with it", async () => {
+    respond({ ceremony: "ceremony-1", options: { rpId: "example.test" } });
+    await expect(client().beginPasskeyLogin()).rejects.toThrow("Invalid passkey response");
+  });
+
+  it("sends the passkey's answer with its ceremony and gets the session back", async () => {
+    const fetchMock = respond({ token: "jwt-1", user });
+    const session = await client().completePasskeyLogin({ ceremony: "ceremony-1", credential });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.example.test/auth/passkey/finish");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ ceremony: "ceremony-1", credential });
+    expect(session.token).toBe("jwt-1");
+    expect(session.user).toMatchObject(user);
+  });
+
+  it.each([
+    ["no user", { token: "jwt-1" }],
+    ["a user without an id", { token: "jwt-1", user: { id: "", email: "ada@example.com" } }],
+    ["no token", { user }],
+    ["not an object", "ok"],
+  ])("signs nobody in on an answer with %s", async (_name, body) => {
+    respond(body);
+    await expect(
+      client().completePasskeyLogin({ ceremony: "ceremony-1", credential }),
+    ).rejects.toThrow("Invalid sign-in response");
+  });
+
+  it("reports a refused passkey as an error with its code, and ends no session over it", async () => {
+    const onUnauthorized = vi.fn();
+    respond({ error: "the passkey could not be verified", code: "passkey_failed" }, 400);
+    const err = await new ApiClient("https://api.example.test", { onUnauthorized })
+      .completePasskeyLogin({ ceremony: "ceremony-1", credential })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(400);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
 describe("two-step verification settings", () => {
   it("parses the status", async () => {
     respond({

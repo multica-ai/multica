@@ -344,4 +344,68 @@ describe("authStore", () => {
       expect(onLogin).not.toHaveBeenCalled();
     });
   });
+
+  describe("signing in with a passkey alone", () => {
+    const answer = { ceremony: "ceremony-1", credential: { id: "credential-1", type: "public-key" } };
+
+    it("starts the session from the passkey's answer, like any other sign-in", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi.fn().mockResolvedValue({ token: "jwt-passkey", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated", expired: true });
+
+      const user = await store.getState().loginWithPasskey(answer);
+
+      expect(api.completePasskeyLogin).toHaveBeenCalledWith(answer);
+      expect(user).toBe(fakeUser);
+      expect(storage.snapshot().multica_token).toBe("jwt-passkey");
+      expect(api.setToken).toHaveBeenCalledWith("jwt-passkey");
+      expect(onLogin).toHaveBeenCalledOnce();
+      expect(store.getState()).toMatchObject({
+        user: fakeUser,
+        status: "authenticated",
+        isLoading: false,
+        expired: false,
+      });
+    });
+
+    it("keeps the token out of storage in cookie mode", async () => {
+      const storage = makeStorage();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi.fn().mockResolvedValue({ token: "jwt-passkey", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, cookieAuth: true });
+
+      await store.getState().loginWithPasskey(answer);
+
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(api.setToken).not.toHaveBeenCalled();
+      expect(store.getState().status).toBe("authenticated");
+    });
+
+    it("stays signed out when the passkey is refused", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi
+          .fn()
+          .mockRejectedValue(new ApiError("passkey failed", 400, "", { code: "passkey_failed" })),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated" });
+
+      await expect(store.getState().loginWithPasskey(answer)).rejects.toBeInstanceOf(ApiError);
+
+      expect(store.getState().user).toBeNull();
+      expect(store.getState().status).toBe("unauthenticated");
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(onLogin).not.toHaveBeenCalled();
+    });
+  });
 });

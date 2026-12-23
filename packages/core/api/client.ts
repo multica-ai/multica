@@ -4,6 +4,7 @@ import type {
   PasskeyCeremony,
   PasskeyCredentialJSON,
   PasskeyRegistration,
+  PasskeySignInAnswer,
   TwoFactorPasskey,
   TwoFactorSetupAuthorization,
   TwoFactorStatus,
@@ -1609,11 +1610,40 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return this.parseSession(raw);
+  }
+
+  /** A sign-in answer that is not a session is an error: nobody is signed in as an empty user. */
+  private parseSession(raw: unknown): LoginResponse {
     const parsed = TwoFactorLoginResponseSchema.safeParse(raw);
     if (!parsed.success || !parsed.data.user.id) {
       throw new Error("Invalid sign-in response");
     }
     return parsed.data as LoginResponse;
+  }
+
+  /**
+   * Starts signing in with a passkey alone, from the sign-in page: no account
+   * is named, the browser offers the passkeys the device holds for this site.
+   * Offer it only when the server's config says `passkey_sign_in_available`.
+   * Rejects with 403 `passkeys_not_available`.
+   */
+  async beginPasskeyLogin(): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/auth/passkey/begin", { method: "POST" });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /**
+   * Signs in the account the answering passkey belongs to. There is no second
+   * step. Rejects with 400 `passkey_failed` whatever was wrong with the
+   * answer, including a passkey the server no longer knows.
+   */
+  async completePasskeyLogin(answer: PasskeySignInAnswer): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/passkey/finish", {
+      method: "POST",
+      body: JSON.stringify(answer),
+    });
+    return this.parseSession(raw);
   }
 
   /**

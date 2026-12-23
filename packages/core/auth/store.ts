@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { User, StorageAdapter, TwoFactorVerification } from "../types";
+import type { PasskeySignInAnswer, User, StorageAdapter, TwoFactorVerification } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
 import type { ApiClient, LoginResponse, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
@@ -57,6 +57,8 @@ export interface AuthState {
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
   /** Answers the second step and signs in exactly as the first step would have. */
   completeTwoFactor: (challenge: string, proof: TwoFactorVerification) => Promise<User>;
+  /** Signs in with a passkey's answer alone; it takes no second step. */
+  loginWithPasskey: (answer: PasskeySignInAnswer) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -109,6 +111,9 @@ export function createAuthStore(options: AuthStoreOptions) {
 
     completeTwoFactor: async (challenge: string, proof: TwoFactorVerification) =>
       startSession(await api.verifyTwoFactorLogin({ challenge, ...proof })),
+
+    loginWithPasskey: async (answer: PasskeySignInAnswer) =>
+      startSession(await api.completePasskeyLogin(answer)),
 
     loginWithToken: async (token: string) => {
       storage.setItem("multica_token", token);

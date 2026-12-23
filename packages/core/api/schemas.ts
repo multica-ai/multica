@@ -1178,6 +1178,10 @@ export interface AppConfigResponse {
    * /api/theme-store. Off when the operator turned it off, and absent on older
    * servers, so the app shows no Browse entry and makes no store requests. */
   theme_store_enabled?: boolean;
+  /** Whether the sign-in page can offer signing in with a passkey alone
+   * (POST /auth/passkey/*). Absent on older servers and when the server has it
+   * off, so the page offers nothing. */
+  passkey_sign_in_available?: boolean;
   server_version?: string;
 }
 
@@ -1577,6 +1581,7 @@ export const AppConfigSchema = z.object({
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
+  passkey_sign_in_available: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
 }).loose();
 
@@ -1606,6 +1611,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
   theme_store_enabled: false,
+  passkey_sign_in_available: false,
   feature_flags: {},
 };
 

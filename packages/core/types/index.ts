@@ -156,6 +156,7 @@ export type {
   PasskeyCeremony,
   PasskeyCredentialJSON,
   PasskeyRegistration,
+  PasskeySignInAnswer,
 } from "./two-factor";
 export type {
   PluginInstallation,

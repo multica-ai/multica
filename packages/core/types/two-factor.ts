@@ -1,5 +1,6 @@
 // Two-step verification (MUL-11964): the second step of sign-in
-// (POST /auth/two-factor) and its settings (/api/me/two-factor/*).
+// (POST /auth/two-factor), its settings (/api/me/two-factor/*), and signing
+// in with a passkey alone (POST /auth/passkey/*).
 
 /** How the second step is proven. */
 export type TwoFactorMethod = "passkey" | "totp" | "recovery_code";
@@ -33,6 +34,16 @@ export type PasskeyCredentialJSON = Record<string, unknown>;
 export type TwoFactorVerification =
   | { method: TwoFactorCodeMethod; code: string }
   | { method: "passkey"; ceremony: string; credential: PasskeyCredentialJSON };
+
+/**
+ * A passkey's answer to a ceremony started from the sign-in page. It signs in
+ * on its own: the passkey names the account, and the device verified its user
+ * before it signed.
+ */
+export interface PasskeySignInAnswer {
+  ceremony: string;
+  credential: PasskeyCredentialJSON;
+}
 
 /**
  * What allows adding a method: the emailed code while two-step verification

@@ -22,12 +22,14 @@ import {
   InputOTPGroup,
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
+import { KeyRound } from "@multica/ui/icons";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
-import { twoFactorChallengeFromError } from "@multica/core/two-factor";
+import { ApiError } from "@multica/core/api/errors";
+import { classifyTwoFactorError, twoFactorChallengeFromError } from "@multica/core/two-factor";
 import type { TwoFactorChallenge, TwoFactorVerification, User } from "@multica/core/types";
 import { useT } from "../i18n";
 import {
@@ -38,6 +40,8 @@ import {
 } from "./cli-callback";
 import { CliAuthorizeCard } from "./cli-authorize-card";
 import { TwoFactorStep } from "./two-factor-step";
+import { getPasskey, isPasskeyPromptDismissed } from "./passkey";
+import { usePasskeysUsable } from "./two-factor-proof";
 import {
   createGoogleOAuthState,
   type GoogleOAuthStateMetadata,
@@ -81,8 +85,8 @@ interface LoginPageProps {
   onGoogleLogin?: () => void;
   /**
    * Opens sign-in in the browser. An app window that cannot use passkeys
-   * passes it, and the second step offers it to an account that signs in
-   * with one.
+   * passes it: signing in with a passkey goes there, and the second step
+   * offers it to an account whose only method is one.
    */
   onBrowserLogin?: () => void;
   /** Slot rendered at the bottom of the sign-in card, below the
@@ -113,6 +117,8 @@ export function LoginPage({
   const [error, setError] = useState("");
   const [otpShakeKey, setOtpShakeKey] = useState(0);
   const [loading, setLoading] = useState(false);
+  // The browser is asking for a passkey, or its answer is being checked.
+  const [passkeyPending, setPasskeyPending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [existingUser, setExistingUser] = useState<User | null>(null);
   // Set while the account's second step is pending: the email code was
@@ -142,6 +148,11 @@ export function LoginPage({
   // The Terms of Service cover the hosted service only; a self-hosted
   // instance is governed by its operator, so it shows no consent line.
   const hostedService = useConfigStore((s) => s.daemonSetupTarget === "cloud");
+  // A passkey signs in on its own when the server says so. A window that
+  // cannot use passkeys sends the person to a browser that can.
+  const passkeySignInAvailable = useConfigStore((s) => s.passkeySignInAvailable);
+  const passkeysUsableHere = usePasskeysUsable();
+  const offerPasskey = passkeySignInAvailable && (passkeysUsableHere || Boolean(onBrowserLogin));
 
   // Check for existing session when CLI callback is present.
   // Prioritises cookie auth (= current browser session) to avoid authorising
@@ -314,6 +325,48 @@ export function LoginPage({
     },
     [twoFactor, cliCallback, continueToCliConfirm, continueSignedIn],
   );
+
+  // A passkey is both steps at once: the device is what the person has, and
+  // it signs only after checking who is holding it. So this ends where a
+  // finished sign-in does, never at the second step.
+  const handlePasskeyLogin = useCallback(async () => {
+    setPasskeyPending(true);
+    setError("");
+    try {
+      const ceremony = await api.beginPasskeyLogin();
+      let credential;
+      try {
+        credential = await getPasskey(ceremony.options);
+      } catch (err) {
+        setError(
+          isPasskeyPromptDismissed(err)
+            ? t(($) => $.two_factor.passkey_dismissed)
+            : t(($) => $.two_factor.passkey_failed),
+        );
+        setPasskeyPending(false);
+        return;
+      }
+      const answer = { ceremony: ceremony.ceremony, credential };
+      if (cliCallback) {
+        continueToCliConfirm(await api.completePasskeyLogin(answer));
+        setPasskeyPending(false);
+        return;
+      }
+      await useAuthStore.getState().loginWithPasskey(answer);
+      // Stays pending: the page is on its way out.
+      await continueSignedIn();
+    } catch (err) {
+      const failure = classifyTwoFactorError(err);
+      setError(
+        failure.kind === "passkeys_unavailable"
+          ? t(($) => $.two_factor.passkey_unavailable)
+          : failure.kind !== "passkey_failed" && err instanceof ApiError && err.message
+            ? err.message
+            : t(($) => $.two_factor.passkey_failed),
+      );
+      setPasskeyPending(false);
+    }
+  }, [cliCallback, continueToCliConfirm, continueSignedIn, t]);
 
   const handleTwoFactorPasskeyBegin = useCallback(async () => {
     if (!twoFactor) throw new Error("No sign-in is waiting for a second step");
@@ -565,7 +618,7 @@ export function LoginPage({
                     form="login-form"
                     className="w-full"
                     size="lg"
-                    disabled={!email || loading}
+                    disabled={!email || loading || passkeyPending}
                   >
                     {loading
                       ? t(($) => $.signin.sending)
@@ -578,7 +631,7 @@ export function LoginPage({
                       className="w-full"
                       size="lg"
                       onClick={handleGoogleLogin}
-                      disabled={loading}
+                      disabled={loading || passkeyPending}
                     >
                       <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
                         <path
@@ -599,6 +652,22 @@ export function LoginPage({
                         />
                       </svg>
                       {t(($) => $.signin.google)}
+                    </Button>
+                  )}
+                  {offerPasskey && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full"
+                      size="lg"
+                      onClick={passkeysUsableHere ? handlePasskeyLogin : onBrowserLogin}
+                      disabled={loading || passkeyPending}
+                      aria-busy={passkeyPending || undefined}
+                    >
+                      <KeyRound className="mr-2 h-4 w-4" />
+                      {passkeyPending
+                        ? t(($) => $.two_factor.passkey_waiting)
+                        : t(($) => $.signin.passkey)}
                     </Button>
                   )}
                   {extra && <div className="w-full pt-1 text-center">{extra}</div>}

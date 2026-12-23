@@ -34,6 +34,9 @@ const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
 const mockApiVerifyTwoFactorLogin = vi.hoisted(() => vi.fn());
 const mockApiBeginTwoFactorLoginPasskey = vi.hoisted(() => vi.fn());
+const mockLoginWithPasskey = vi.hoisted(() => vi.fn());
+const mockApiBeginPasskeyLogin = vi.hoisted(() => vi.fn());
+const mockApiCompletePasskeyLogin = vi.hoisted(() => vi.fn());
 const mockPasskeysUsable = vi.hoisted(() => vi.fn());
 const mockGetPasskey = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
@@ -67,6 +70,7 @@ vi.mock("@multica/core/auth", () => ({
         sendCode: mockSendCode,
         verifyCode: mockVerifyCode,
         completeTwoFactor: mockCompleteTwoFactor,
+        loginWithPasskey: mockLoginWithPasskey,
       }),
     },
   ),
@@ -78,6 +82,8 @@ vi.mock("@multica/core/api", () => ({
     verifyCode: mockApiVerifyCode,
     verifyTwoFactorLogin: mockApiVerifyTwoFactorLogin,
     beginTwoFactorLoginPasskey: mockApiBeginTwoFactorLoginPasskey,
+    beginPasskeyLogin: mockApiBeginPasskeyLogin,
+    completePasskeyLogin: mockApiCompletePasskeyLogin,
     setToken: mockApiSetToken,
     getMe: mockApiGetMe,
     issueCliToken: mockApiIssueCliToken,
@@ -133,6 +139,9 @@ describe("LoginPage", () => {
     mockPasskeysUsable.mockReturnValue(false);
     mockGetPasskey.mockReset();
     mockApiBeginTwoFactorLoginPasskey.mockReset();
+    mockApiBeginPasskeyLogin.mockReset();
+    mockApiCompletePasskeyLogin.mockReset();
+    mockLoginWithPasskey.mockReset();
     localStorage.clear();
     sessionStorage.clear();
     mockNavigateExternal = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
@@ -142,6 +151,7 @@ describe("LoginPage", () => {
     mockNavigateExternal.mockRestore();
     vi.useRealTimers();
     configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
+    configStore.getState().setPasskeySignInAvailable(false);
   });
 
   // -------------------------------------------------------------------------
@@ -1395,6 +1405,213 @@ describe("LoginPage", () => {
     });
   });
 
+
+  // -------------------------------------------------------------------------
+  // Signing in with a passkey alone
+  // -------------------------------------------------------------------------
+
+  describe("signing in with a passkey", () => {
+    const ceremony = {
+      ceremony: "ceremony-1",
+      options: { challenge: "abc", rpId: "example.test" },
+      expires_in: 300,
+    };
+    const credential = { id: "credential-1", type: "public-key", response: { signature: "sig" } };
+    const answer = { ceremony: "ceremony-1", credential };
+    const buttonName = "Sign in with a passkey";
+
+    beforeEach(() => {
+      configStore.getState().setPasskeySignInAvailable(true);
+      mockPasskeysUsable.mockReturnValue(true);
+      mockApiBeginPasskeyLogin.mockResolvedValue(ceremony);
+      mockGetPasskey.mockResolvedValue(credential);
+    });
+
+    it("signs in with the passkey's answer, with no email, code or second step", async () => {
+      mockLoginWithPasskey.mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+      const onTokenObtained = vi.fn();
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} onTokenObtained={onTokenObtained} />);
+      // Nothing is asked of the browser until the button is pressed.
+      expect(mockApiBeginPasskeyLogin).not.toHaveBeenCalled();
+      expect(mockGetPasskey).not.toHaveBeenCalled();
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(onSuccess).toHaveBeenCalled();
+      });
+      expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
+      expect(mockLoginWithPasskey).toHaveBeenCalledWith(answer);
+      expect(onTokenObtained).toHaveBeenCalled();
+      expect(mockSendCode).not.toHaveBeenCalled();
+      expect(screen.queryByText("Two-step verification")).not.toBeInTheDocument();
+    });
+
+    it("holds the other ways in while the browser asks for the passkey", async () => {
+      let answerPrompt: (value: unknown) => void = () => {};
+      mockGetPasskey.mockReturnValueOnce(new Promise((resolve) => (answerPrompt = resolve)));
+      mockLoginWithPasskey.mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+      renderWithI18n(
+        <LoginPage onSuccess={onSuccess} google={{ clientId: "client-id", redirectUri: "https://app.example.test/auth/callback" }} />,
+      );
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/email/i), "test@example.com");
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      const waiting = await screen.findByRole("button", { name: "Waiting for your passkey..." });
+      expect(waiting).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Continue with Google" })).toBeDisabled();
+
+      await act(async () => {
+        answerPrompt(credential);
+      });
+      await waitFor(() => {
+        expect(onSuccess).toHaveBeenCalled();
+      });
+    });
+
+    it("stays on the page when the browser's prompt is dismissed, and can be tried again", async () => {
+      mockGetPasskey.mockRejectedValueOnce(
+        Object.assign(new Error("dismissed"), { name: "NotAllowedError" }),
+      );
+      mockLoginWithPasskey.mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("The passkey prompt was closed. Try again.");
+      });
+      expect(mockLoginWithPasskey).not.toHaveBeenCalled();
+      expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: buttonName }));
+      await waitFor(() => {
+        expect(onSuccess).toHaveBeenCalled();
+      });
+      // A ceremony is answered once, so the second try started its own.
+      expect(mockApiBeginPasskeyLogin).toHaveBeenCalledTimes(2);
+    });
+
+    it("says the passkey didn't work when the server turns it down", async () => {
+      mockLoginWithPasskey.mockRejectedValueOnce(
+        new ApiError("the passkey could not be verified", 400, "Bad Request", { code: "passkey_failed" }),
+      );
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("That passkey didn't work. Try again.");
+      });
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: buttonName })).toBeEnabled();
+    });
+
+    it("passes on what the server says about an account it will not let in", async () => {
+      mockLoginWithPasskey.mockRejectedValueOnce(
+        new ApiError("email not allowed", 403, "Forbidden", { error: "email not allowed" }),
+      );
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("email not allowed");
+      });
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
+    it("says passkeys can't be used when the server switched them off after the page loaded", async () => {
+      mockApiBeginPasskeyLogin.mockRejectedValueOnce(
+        new ApiError("passkeys are not available on this server", 403, "Forbidden", {
+          code: "passkeys_not_available",
+        }),
+      );
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("Passkeys can't be used here. Try another method.");
+      });
+      expect(mockGetPasskey).not.toHaveBeenCalled();
+    });
+
+    it("offers nothing when the server does not sign in with passkeys", () => {
+      configStore.getState().setPasskeySignInAvailable(false);
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      expect(screen.queryByRole("button", { name: buttonName })).not.toBeInTheDocument();
+    });
+
+    it("offers nothing where this window cannot use a passkey and has no browser to open", () => {
+      mockPasskeysUsable.mockReturnValue(false);
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      expect(screen.queryByRole("button", { name: buttonName })).not.toBeInTheDocument();
+    });
+
+    it("opens sign-in in the browser from a window that cannot use a passkey", async () => {
+      mockPasskeysUsable.mockReturnValue(false);
+      const onBrowserLogin = vi.fn();
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} onBrowserLogin={onBrowserLogin} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      expect(onBrowserLogin).toHaveBeenCalledTimes(1);
+      expect(mockApiBeginPasskeyLogin).not.toHaveBeenCalled();
+    });
+
+    it("CLI sign-in takes the session from the passkey, then still asks to confirm the callback host", async () => {
+      mockApiCompletePasskeyLogin.mockResolvedValueOnce({
+        token: "passkey-jwt",
+        user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
+      });
+
+      renderWithI18n(
+        <LoginPage
+          onSuccess={onSuccess}
+          cliCallback={{ url: "http://localhost:9876/callback", state: "xyz" }}
+        />,
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: buttonName }));
+
+      await waitFor(() => {
+        expect(mockApiCompletePasskeyLogin).toHaveBeenCalledWith(answer);
+        expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
+      });
+      expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
+      expect(screen.getByTestId("cli-callback-host")).toHaveTextContent("localhost:9876");
+      // Nothing leaves for the callback before the person confirms it, and the
+      // CLI path never starts a session in the store.
+      expect(mockNavigateExternal).not.toHaveBeenCalled();
+      expect(mockLoginWithPasskey).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: /^authorize$/i }));
+
+      await waitFor(() => {
+        expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+          expect.stringContaining("http://localhost:9876/callback?token=passkey-jwt&state=xyz"),
+        );
+      });
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
