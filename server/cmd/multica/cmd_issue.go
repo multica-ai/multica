@@ -769,7 +769,7 @@ func init() {
 	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page. To place it inline instead, reference the same path in the description (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file")
-	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue (can be specified multiple times)")
+	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue; one the description does not reference is appended to it (can be specified multiple times)")
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
@@ -1799,7 +1799,7 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 		if descriptionReferencesAttachment(description, att) {
 			continue
 		}
-		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, att.MarkdownURL))
+		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, attachmentBodyURL(att)))
 	}
 	if len(snippets) == 0 {
 		return description
@@ -1812,21 +1812,35 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 }
 
 // descriptionReferencesAttachment reports whether a description body already
-// points at this attachment. It matches the durable `markdown_url` and the
-// `/api/attachments/<id>` path it is built from rather than the raw storage
-// `url`, which bodies never carry — the same rule the web composers use
-// (`contentReferencesAttachment`).
+// points at this attachment, by the rule the server uses to decide which files
+// are on an issue.
 func descriptionReferencesAttachment(description string, att cli.AttachmentResponse) bool {
-	if description == "" {
-		return false
+	return util.ContentReferencesAttachment(description, att.ID, att.MarkdownURL, att.URL)
+}
+
+// loadUnreferencedAttachments fetches the existing attachments a new issue's
+// description does not reference by id, so their references can be appended. An
+// attachment the server does not have (deleted, or not visible to the caller)
+// is skipped with a warning: a quick-create run gets its ids from the
+// environment and could never get past an error here.
+func loadUnreferencedAttachments(ctx context.Context, client *cli.APIClient, description string, ids []string) ([]cli.AttachmentResponse, error) {
+	var out []cli.AttachmentResponse
+	for _, id := range ids {
+		if util.ContentReferencesAttachment(description, id) {
+			continue
+		}
+		var att cli.AttachmentResponse
+		if err := client.GetJSON(ctx, "/api/attachments/"+url.PathEscape(id), &att); err != nil {
+			var httpErr *cli.HTTPError
+			if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+				fmt.Fprintf(os.Stderr, "Attachment %s was not found; the issue is created without it.\n", id)
+				continue
+			}
+			return nil, fmt.Errorf("load attachment %s (no issue created): %w", id, err)
+		}
+		out = append(out, att)
 	}
-	if att.MarkdownURL != "" && strings.Contains(description, att.MarkdownURL) {
-		return true
-	}
-	if att.ID != "" && strings.Contains(description, "/api/attachments/"+att.ID) {
-		return true
-	}
-	return false
+	return out, nil
 }
 
 func appendUniqueStrings(dst []string, values ...string) []string {
@@ -2041,6 +2055,12 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	// Loaded before the uploads so a failure leaves nothing uploaded.
+	referenced, err := loadUnreferencedAttachments(ctx, client, desc, attachmentIDs)
+	if err != nil {
+		return err
+	}
+
 	// Upload BEFORE creating the issue, and append each file's markdown to the
 	// description. A file is visible on an issue only when the description
 	// references it — every other writer honors that (the web create dialog and
@@ -2061,8 +2081,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
 	desc = applyAttachmentLinks(os.Stderr, desc, "issue description", pending, uploaded)
-	desc = appendAttachmentReferences(desc, uploaded)
-	if hasDesc || len(uploaded) > 0 {
+	referenced = append(referenced, uploaded...)
+	desc = appendAttachmentReferences(desc, referenced)
+	if hasDesc || len(referenced) > 0 {
 		body["description"] = desc
 	}
 	if len(attachmentIDs) > 0 {

@@ -1420,6 +1420,10 @@ func TestRunIssueCreateSendsExistingAttachmentIDs(t *testing.T) {
 // upload happens BEFORE the issue exists. uploadStatus != 200 fails every
 // upload.
 type issueCreateAttachmentServer struct {
+	// existing are the attachments GET /api/attachments/{id} serves; loadStatus
+	// overrides the answer when set.
+	existing     map[string]map[string]any
+	loadStatus   int
 	srv          *httptest.Server
 	uploadStatus int
 	calls        []string
@@ -1464,6 +1468,17 @@ func newIssueCreateAttachmentServer(t *testing.T) *issueCreateAttachmentServer {
 				"download_url": "/api/attachments/" + id + "/download",
 				"markdown_url": "https://api.example/api/attachments/" + id + "/download",
 			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/attachments/"):
+			s.calls = append(s.calls, "load")
+			att, ok := s.existing[strings.TrimPrefix(r.URL.Path, "/api/attachments/")]
+			switch {
+			case s.loadStatus != 0:
+				w.WriteHeader(s.loadStatus)
+			case !ok:
+				http.NotFound(w, r)
+			default:
+				_ = json.NewEncoder(w).Encode(att)
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues":
 			s.calls = append(s.calls, "create")
 			if err := json.NewDecoder(r.Body).Decode(&s.createBody); err != nil {
@@ -1578,6 +1593,91 @@ func TestRunIssueCreateDoesNotDuplicateReferencedAttachment(t *testing.T) {
 	ids, ok := srv.createBody["attachment_ids"].([]any)
 	if !ok || len(ids) != 1 || ids[0] != "att-1" {
 		t.Fatalf("attachment_ids = %#v, want [att-1] so the referenced file still binds", srv.createBody["attachment_ids"])
+	}
+}
+
+// An existing attachment bound by id shows on the issue only when the
+// description references it, so --attachment-id and the quick-create ids
+// append the references that are missing and leave the others alone.
+func TestRunIssueCreateReferencesExistingAttachments(t *testing.T) {
+	existing := map[string]map[string]any{
+		"att-shot": {
+			"id": "att-shot", "filename": "shot.png", "content_type": "image/png",
+			"url": "https://storage.example/shot", "markdown_url": "https://api.example/api/attachments/att-shot/download",
+		},
+		"att-log": {
+			"id": "att-log", "filename": "server.log", "content_type": "text/plain",
+			"url": "https://storage.example/log", "markdown_url": "https://api.example/api/attachments/att-log/download",
+		},
+	}
+	const (
+		shot = "![shot.png](https://api.example/api/attachments/att-shot/download)"
+		file = "!file[server.log](https://api.example/api/attachments/att-log/download)"
+	)
+	tests := []struct {
+		name        string
+		description string
+		flag, env   string
+		want        any
+		wantIDs     []any
+		wantCalls   []string
+	}{
+		{name: "flag", description: "Repro.", flag: "att-shot", want: "Repro.\n\n" + shot, wantIDs: []any{"att-shot"}, wantCalls: []string{"load", "create"}},
+		{name: "environment", description: "Repro.", env: `["att-log"]`, want: "Repro.\n\n" + file, wantIDs: []any{"att-log"}, wantCalls: []string{"load", "create"}},
+		{name: "both, listed twice", description: "Repro.", flag: "att-shot", env: `["att-shot","att-log"]`, want: "Repro.\n\n" + shot + "\n\n" + file, wantIDs: []any{"att-shot", "att-log"}, wantCalls: []string{"load", "load", "create"}},
+		{name: "no description", flag: "att-shot", want: shot, wantIDs: []any{"att-shot"}, wantCalls: []string{"load", "create"}},
+		{name: "referenced by download path", description: "Before\n\n" + shot, flag: "att-shot", want: "Before\n\n" + shot, wantIDs: []any{"att-shot"}, wantCalls: []string{"create"}},
+		{name: "referenced by storage address", description: "![shot](https://storage.example/shot)", env: `["att-shot"]`, want: "![shot](https://storage.example/shot)", wantIDs: []any{"att-shot"}, wantCalls: []string{"load", "create"}},
+		{name: "not found", description: "Repro.", env: `["att-gone"]`, want: "Repro.", wantIDs: []any{"att-gone"}, wantCalls: []string{"load", "create"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			srv := newIssueCreateAttachmentServer(t)
+			srv.existing = existing
+			t.Setenv("MULTICA_QUICK_CREATE_ATTACHMENT_IDS", tt.env)
+
+			cmd := newIssueCreateTestCmd()
+			_ = cmd.Flags().Set("title", "Existing attachments")
+			if tt.description != "" {
+				_ = cmd.Flags().Set("description", tt.description)
+			}
+			if tt.flag != "" {
+				_ = cmd.Flags().Set("attachment-id", tt.flag)
+			}
+			if err := runIssueCreate(cmd, nil); err != nil {
+				t.Fatalf("runIssueCreate: %v", err)
+			}
+			if got := srv.createBody["description"]; got != tt.want {
+				t.Errorf("description = %q, want %q", got, tt.want)
+			}
+			if got := srv.createBody["attachment_ids"]; !reflect.DeepEqual(got, tt.wantIDs) {
+				t.Errorf("attachment_ids = %v, want %v", got, tt.wantIDs)
+			}
+			if !slices.Equal(srv.calls, tt.wantCalls) {
+				t.Errorf("requests = %v, want %v", srv.calls, tt.wantCalls)
+			}
+		})
+	}
+}
+
+// A lookup that fails for any reason but a missing file stops before anything
+// is uploaded or created, so the caller can retry.
+func TestRunIssueCreateFailsBeforeCreateWhenAttachmentLookupFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	srv := newIssueCreateAttachmentServer(t)
+	srv.loadStatus = http.StatusBadRequest
+
+	cmd := newIssueCreateTestCmd()
+	_ = cmd.Flags().Set("title", "Lookup fails")
+	_ = cmd.Flags().Set("attachment-id", "att-shot")
+	_ = cmd.Flags().Set("attachment", writeIssueCreateAttachment(t, "shot.png"))
+	err := runIssueCreate(cmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "no issue created") {
+		t.Fatalf("error = %v, want one saying no issue was created", err)
+	}
+	if slices.Contains(srv.calls, "upload") || slices.Contains(srv.calls, "create") {
+		t.Fatalf("requests after a failed lookup = %v, want only the lookup", srv.calls)
 	}
 }
 
