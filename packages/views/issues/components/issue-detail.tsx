@@ -394,7 +394,7 @@ function SubscriberPopoverContent({
                     key={`member-${m.user_id}`}
                     onSelect={() => toggleSubscriber(m.user_id, "member", isSubbed)}
                     disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
+                    className="flex items-center gap-2"
                   >
                     <Checkbox checked={isSubbed} className="pointer-events-none" />
                     <ActorAvatar actorType="member" actorId={m.user_id} size="md" />
@@ -414,7 +414,7 @@ function SubscriberPopoverContent({
                     key={`agent-${a.id}`}
                     onSelect={() => toggleSubscriber(a.id, "agent", isSubbed)}
                     disabled={togglesDisabled}
-                    className="flex items-center gap-2.5"
+                    className="flex items-center gap-2"
                   >
                     <Checkbox checked={isSubbed} className="pointer-events-none" />
                     <ActorAvatar actorType="agent" actorId={a.id} size="md" showStatusDot />
@@ -670,7 +670,7 @@ function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
     <div data-slot="timeline-skeleton" className="mt-4 flex flex-col gap-3">
       {Array.from({ length: count }).map((_, i) => (
         <Card key={i} className="!py-0 !gap-0 overflow-clip">
-          <div className="flex items-center gap-2.5 px-4 pt-3 pb-2 max-md:px-3">
+          <div className="flex items-center gap-2 px-4 pt-3 pb-2 max-md:px-3">
             <Skeleton className="size-6 shrink-0 rounded-full" />
             <Skeleton className="h-4 w-24" />
             <Skeleton className="h-3.5 w-14" />
@@ -852,7 +852,7 @@ export const SubIssueRow = memo(function SubIssueRow({
     <IssueActionsContextMenu issue={child}>
       <div
         className={cn(
-          "flex items-center gap-2.5 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
+          "flex items-center gap-2 px-3 py-2 hover:bg-accent/50 transition-colors group/row",
           selected && "bg-accent/30",
         )}
       >
@@ -903,7 +903,7 @@ export const SubIssueRow = memo(function SubIssueRow({
         )}
         <AppLink
           href={paths.issueDetail(issueRouteRef(child))}
-          className="flex min-w-0 flex-1 items-center gap-2.5"
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
           <span className="text-caption text-muted-foreground tabular-nums shrink-0">
             {child.identifier}
@@ -1039,7 +1039,7 @@ function SubIssueDisplayPopover({
         <TooltipContent side="bottom">{t(($) => $.display.tooltip)}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" className="w-56 p-0">
-        <div className="px-3 py-2.5">
+        <div className="p-3">
           <div className="space-y-2">
             {SUB_ISSUE_ROW_PROPERTY_KEYS.map((key) => (
               <label
@@ -4233,7 +4233,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     <div className="col-span-2 mt-1">
       <Popover open={addPropPopoverOpen} onOpenChange={setAddPropPopoverOpen}>
         <PopoverTrigger
-          className="-mx-2 flex items-center gap-2.5 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
         >
           <Plus className="size-3.5 shrink-0" />
           <span>{t(($) => $.detail.add_property_action)}</span>
@@ -5619,14 +5619,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
                   <div
                     role="tablist"
                     aria-label={t(($) => $.timeline.filter_label)}
                     data-timeline-filter
-                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
                   >
                     {(
                       [
@@ -5644,7 +5644,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
                               ? "bg-surface text-foreground shadow-surface"
                               : "text-muted-foreground hover:text-foreground",
@@ -6125,13 +6125,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onResize={sidebarGuard ? undefined : handleDesktopSidebarResize}
         >
           {/* Sections inset their own bodies and rows, so the panel itself only
-              needs a narrow gutter. pt-2.5 centres the first 28px section
+              needs a narrow gutter. pt-3 centres the first 28px section
               header on the 48px page header beside it. */}
           <AnimatedRightSidebar
             open={desktopSidebarVisualOpen}
             motionEnabled={desktopSidebarMotionEnabled}
             className={sidebarOverridden ? "invisible" : undefined}
-            contentClassName="px-2 pt-2.5 pb-4"
+            contentClassName="px-2 pt-3 pb-4"
           >
             {sidebarContent}
           </AnimatedRightSidebar>

@@ -122,7 +122,7 @@ function WakeupPanel({
         ) : (
           <>
             <PopoverTitle className="sr-only">{t(($) => $.wakeup.title)}</PopoverTitle>
-            <section className="px-1.5 pt-3.5 pb-1.5">
+            <section className="px-1.5 pt-3 pb-1.5">
               <h3 className="px-2 pb-1 text-label font-medium text-foreground">
                 {t(($) => $.wakeup.conversation)}
               </h3>

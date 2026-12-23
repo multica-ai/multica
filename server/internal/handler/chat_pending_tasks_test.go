@@ -66,7 +66,7 @@ func insertPendingChatTask(t *testing.T, agentID, sessionID, status string) stri
 		t.Fatalf("insert pending chat task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }
@@ -1053,7 +1053,7 @@ func TestReorderQueuedChatTasks_GuardsHeadEqualTimestampAndPermissions(t *testin
 			t.Fatalf("insert guard task %s: %v", row.id, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, row.id)
+			testPool.Exec(context.Background(), testutil.DeleteTaskByID, row.id)
 		})
 	}
 
@@ -1322,7 +1322,7 @@ func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *test
 	sessionID := *proj.ChatSessionID
 
 	// Clear any kickoff task seeded by CreateProject so only our test tasks exist.
-	if _, err := testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID); err != nil {
 		t.Fatalf("clear kickoff tasks: %v", err)
 	}
 	activeID := insertPendingChatTask(t, agentID, sessionID, "running")

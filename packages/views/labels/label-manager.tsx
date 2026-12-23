@@ -343,7 +343,7 @@ function LabelEditorDialog({
                 <button
                   type="button"
                   aria-label={t(($) => $.labels.editor.color)}
-                  className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
+                  className="flex h-9 items-center gap-2 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
                 >
                   <span
                     className="size-5 rounded-full"

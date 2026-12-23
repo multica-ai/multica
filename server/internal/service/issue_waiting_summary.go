@@ -61,6 +61,7 @@ func ListWorkspaceWaitingSummaries(ctx context.Context, starter dbreader.TxStart
 			IssueID: rule.IssueID, ID: rule.ID, WaitingSource: rule.SystemRule, AgentID: rule.AgentID,
 			Kind: rule.Kind, Mode: rule.Mode, EventTypes: rule.EventTypes, Timezone: rule.Timezone,
 			Condition: rule.Condition, CreatedAt: rule.CreatedAt,
+			IssueTitle: rule.IssueTitle, IssueIdentifier: rule.IssueIdentifier, IssueStatus: rule.IssueStatus,
 		})
 	}
 	slices.SortFunc(rows, func(a, b db.ListWorkspaceSelfWaitingSummaryRowsRow) int {

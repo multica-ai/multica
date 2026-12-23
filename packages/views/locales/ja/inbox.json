@@ -71,6 +71,8 @@
     "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
     "working_workspace_hint": "未購読のチーム実行中タスクも含める",
+    "working_sidebar_label": "サイドバーに件数を表示",
+    "working_sidebar_hint": "サイドバーの受信トレイ横に実行中件数を表示",
     "working_scope_all_badge": "すべて",
     "working_workspace_others": "ワークスペースのその他",
     "working_collapse_aria": "セクションを折りたたむ",

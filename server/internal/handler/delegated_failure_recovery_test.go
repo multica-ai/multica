@@ -46,7 +46,7 @@ func TestUpdateComment_RequeuesDelegatedFailureRecoverySurvivor(t *testing.T) {
 		RETURNING id`, testWorkspaceID, testUserID).Scan(&workerIssueID); err != nil {
 		t.Fatalf("create worker issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, workerIssueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, workerIssueID) })
 
 	var sourceTaskID, failedTaskID string
 	if err := testPool.QueryRow(ctx, `

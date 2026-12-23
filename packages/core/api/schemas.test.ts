@@ -3250,10 +3250,16 @@ describe("IssueWaitingSummaryRowSchema", () => {
     const selfRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
       waiting_until: "2026-12-20T02:00:00Z",
+      issue_title: "Wait for CI",
+      issue_identifier: "MUL-42",
+      issue_status: "in_review",
     });
     expect(selfRow.waiting_source).toBe("self");
     expect(selfRow.agent_id).toBe("agent-1");
     expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+    expect(selfRow.issue_title).toBe("Wait for CI");
+    expect(selfRow.issue_identifier).toBe("MUL-42");
+    expect(selfRow.issue_status).toBe("in_review");
 
     const unboundedRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
@@ -3263,6 +3269,9 @@ describe("IssueWaitingSummaryRowSchema", () => {
 
     const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
     expect(legacyRow.waiting_until).toBeUndefined();
+    expect(legacyRow.issue_title).toBeUndefined();
+    expect(legacyRow.issue_identifier).toBeUndefined();
+    expect(legacyRow.issue_status).toBeUndefined();
 
     const childRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,

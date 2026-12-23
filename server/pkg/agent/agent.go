@@ -88,6 +88,11 @@ type ExecOptions struct {
 	// HandshakeTimeout; when both are zero Codex uses separate built-in defaults.
 	ThreadHandshakeTimeout time.Duration
 	ResumeSessionID        string // if non-empty, resume a previous agent session
+	// ConversationKey is the same for every run that may resume one
+	// conversation, including its first, and different for any other
+	// conversation, agent or daemon profile. Empty when nothing will resume the
+	// run. Currently used by the antigravity backend.
+	ConversationKey string
 	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
 	// prepared local worktree before resuming. Other runtimes ignore it.
 	RelocatePiSessionCwd bool

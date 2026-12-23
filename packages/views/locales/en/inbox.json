@@ -73,6 +73,8 @@
     "working_compact_hint": "Single-line rows to fit more tasks",
     "working_workspace_label": "Show all workspace",
     "working_workspace_hint": "Include unsubscribed active team issues",
+    "working_sidebar_label": "Show count in sidebar",
+    "working_sidebar_hint": "Display running count beside Inbox",
     "working_scope_all_badge": "All",
     "working_workspace_others": "Workspace others",
     "working_collapse_aria": "Collapse section",

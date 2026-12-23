@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Backs issue #3563 / MUL-2847: ListIssues must validate and clamp the `limit`
@@ -36,7 +38,7 @@ func TestListIssues_LimitValidation(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -157,7 +159,7 @@ func TestListIssues_LimitClamp(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 

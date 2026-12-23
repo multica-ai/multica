@@ -36,7 +36,7 @@ export interface InboxListLiveMotion {
 // Sizing only (like the board's card estimate): the seed's trailing spacer
 // and Virtuoso's defaultItemHeight share this value so the scroller's height
 // is truthful from the first frame and a restored offset sticks. A row is
-// two text lines (body + caption) plus py-2.5.
+// two text lines (body + caption) plus py-2.
 const INBOX_ROW_ESTIMATED_HEIGHT = 58;
 
 /**
@@ -294,7 +294,7 @@ export function InboxList({
           emptyContent ? (
             <div className="flex flex-1 min-h-0 flex-col">{emptyContent}</div>
           ) : !onLoadMore ? (
-            <div className="px-5 pt-2.5 pb-1.5 text-caption text-muted-foreground">
+            <div className="px-5 pt-3 pb-1.5 text-caption text-muted-foreground">
               <p>{emptyLabel ?? t(($) => $.list.empty)}</p>
               {emptyAction && <div className="mt-3">{emptyAction}</div>}
             </div>
@@ -316,7 +316,7 @@ export function InboxList({
       <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
         {/* On the column title's edge, like Chat's empty list. The detail
             pane beside it carries the large empty state. */}
-        {!onLoadMore && <div className="px-5 pt-2.5 pb-1.5 text-caption text-muted-foreground">
+        {!onLoadMore && <div className="px-5 pt-3 pb-1.5 text-caption text-muted-foreground">
           <p>
             {emptyLabel ??
               (isArchivedView

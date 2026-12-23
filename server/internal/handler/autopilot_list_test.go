@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -27,7 +28,7 @@ func insertListTestAutopilot(t *testing.T, agentID, title string) string {
 		t.Fatalf("failed to insert test autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, id)
 	})
 	return id
 }

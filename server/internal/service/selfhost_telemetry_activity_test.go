@@ -200,9 +200,9 @@ func TestSelfHostTelemetryCreateAssignedIssueMarksToday(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.Cleanup(t, "DELETE FROM issue WHERE id=$1", result.Issue.ID)
+			f.Cleanup(t, testutil.DeleteIssueByID, result.Issue.ID)
 			f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", result.Issue.ID)
-			f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", result.Issue.ID)
+			f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), result.Issue.ID)
 			if !result.AssignedTaskID.Valid {
 				t.Fatal("no assigned run was created")
 			}

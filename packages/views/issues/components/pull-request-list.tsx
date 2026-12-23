@@ -344,7 +344,7 @@ function AutoCompleteLine({
   return (
     <p
       data-testid="pr-auto-complete-line"
-      className="flex items-start gap-2.5 px-2 py-2 text-caption text-muted-foreground [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0"
+      className="flex items-start gap-2 px-2 py-2 text-caption text-muted-foreground [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0"
     >
       {icon}
       <span className="min-w-0">{body}</span>
@@ -442,7 +442,7 @@ function PullRequestRow({
               href={pr.html_url}
               target="_blank"
               rel="noreferrer noopener"
-              className="flex items-start gap-2.5 rounded-md px-2 py-2"
+              className="flex items-start gap-2 rounded-md px-2 py-2"
             />
           }
         >

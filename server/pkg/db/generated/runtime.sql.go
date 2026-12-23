@@ -411,7 +411,7 @@ SELECT count(*) FROM agent_task_queue WHERE runtime_id = $1
 `
 
 // Final fail-closed assertion after UnbindTasksFromRuntime. A non-zero result
-// aborts the transaction instead of relying on the legacy ON DELETE CASCADE.
+// aborts the transaction rather than delete a runtime that tasks still name.
 func (q *Queries) CountTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countTasksByRuntime, runtimeID)
 	var count int64
@@ -1640,7 +1640,7 @@ SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device
 `
 
 // Binding and visibility writers share this lock and recheck access under it.
-// NO KEY UPDATE deliberately permits legacy FK KEY SHARE locks: a chat enqueue
+// NO KEY UPDATE deliberately permits the KEY SHARE lock_task_owner_rows takes: a chat enqueue
 // holding session/agent locks must not wait here while revocation locks them.
 func (q *Queries) LockAgentRuntimeForAccessChange(ctx context.Context, id pgtype.UUID) (AgentRuntime, error) {
 	row := q.db.QueryRow(ctx, lockAgentRuntimeForAccessChange, id)
@@ -1679,7 +1679,7 @@ FOR NO KEY UPDATE
 // visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
 // the row, so a re-registration or visibility flip waits for the gate to
 // commit. Unlike FOR UPDATE it does not block FOR KEY SHARE, which every task
-// insert takes on its runtime (lock_task_owner_rows and the foreign key) while
+// insert takes on its runtime (lock_task_owner_rows) while
 // already holding the agent row. The gate takes the agent row after this one,
 // so FOR UPDATE here deadlocked a chat send racing a delivery (MUL-9501).
 func (q *Queries) LockAgentRuntimeForClaimDelivery(ctx context.Context, id pgtype.UUID) (AgentRuntime, error) {
@@ -2240,14 +2240,13 @@ type ReassignTasksToRuntimeRow struct {
 // a task in a workspace that has just been deleted (MUL-5999).
 // Re-points every queued/running/completed task referencing old_runtime_id.
 // Required before deleting the old runtime row: service.DeleteAgentRuntime
-// refuses while a task names it, and the legacy ON DELETE CASCADE FK on
-// agent_task_queue would otherwise drop historical tasks.
+// refuses while a task names it.
 //
 // Returns the fence verdict separately from the row count on purpose. "0 rows"
 // is ambiguous — it means either "the old runtime had no tasks" or "the fence
 // refused" — and a caller that cannot tell them apart would go on to delete the
-// old runtime, letting that same ON DELETE CASCADE drop the very history this
-// statement exists to preserve. FenceOk = false must abort the merge.
+// old runtime while tasks still name it, the history this statement exists to
+// preserve. FenceOk = false must abort the merge.
 func (q *Queries) ReassignTasksToRuntime(ctx context.Context, arg ReassignTasksToRuntimeParams) (ReassignTasksToRuntimeRow, error) {
 	row := q.db.QueryRow(ctx, reassignTasksToRuntime, arg.NewRuntimeID, arg.OldRuntimeID)
 	var i ReassignTasksToRuntimeRow
@@ -2500,9 +2499,10 @@ SET runtime_id = NULL
 WHERE runtime_id = $1 AND completed_at IS NOT NULL
 `
 
-// Detaches this runtime's task history so deleting the runtime row cannot
-// cascade it away (agent_task_queue.runtime_id is ON DELETE CASCADE, and
-// task_message / task_usage / task_token cascade from the task in turn).
+// Detaches this runtime's task history so the runtime row can be deleted
+// while the history stays: the delete refuses while a task names the runtime
+// (PrepareAgentRuntimeDelete). Before MUL-11577 the runtime_id foreign key
+// would have cascaded the tasks, and their transcripts, away.
 // Restricted to terminal rows: an active task must keep its runtime, per
 // agent_task_queue_active_requires_runtime. The caller runs
 // CancelAgentTasksByRuntimeOrAgent +

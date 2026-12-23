@@ -1,13 +1,20 @@
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { isInboxItemSnoozed } from "@multica/core/inbox/snooze";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
-import type { AppRequest, InboxItem, IssueStatus } from "@multica/core/types";
+import type {
+  AppRequest,
+  InboxItem,
+  IssueStatus,
+  IssueWaitingSummaryRow,
+} from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 
+export type V1InboxWorkingStatus = "running" | "queued" | "waiting";
+
 export interface V1InboxPartition {
-  /** All user-configured notifications not currently backed by a running/queued issue. */
+  /** All user-configured notifications not currently backed by an in-flight working/waiting issue. */
   needsMe: InboxItem[];
-  /** Issue-backed notifications whose issue currently has an active agent run. */
+  /** Issue-backed notifications whose issue currently has an active agent run or continuation wait. */
   working: InboxItem[];
 }
 
@@ -21,8 +28,9 @@ export type V1InboxWorkingEntry =
       issueTitle?: string;
       issueIdentifier?: string;
       issueStatus?: IssueStatus | null;
-      status?: "running" | "queued";
+      status?: V1InboxWorkingStatus;
       taskCreatedAt?: string;
+      waitingWakeup?: IssueWaitingSummaryRow | null;
     }
   | {
       kind: "issue";
@@ -31,8 +39,10 @@ export type V1InboxWorkingEntry =
       agentId: string | null;
       issueTitle?: string;
       issueIdentifier?: string;
-      status: "running" | "queued";
+      issueStatus?: IssueStatus | null;
+      status: V1InboxWorkingStatus;
       createdAt: string;
+      waitingWakeup?: IssueWaitingSummaryRow | null;
       /** `"mine"` for subscribed issues; `"workspace"` for unsubscribed team issues when workspace scope is enabled. */
       scope?: V1InboxWorkingScope;
     };
@@ -65,6 +75,82 @@ export function isV1ActionRequiredInboxItem(
   item: Pick<InboxItem, "type">,
 ): boolean {
   return V1_ACTION_REQUIRED_INBOX_TYPES.has(item.type);
+}
+
+/**
+ * Direct human-attention notifications that must stay in `Needs me` when an
+ * issue is only passively waiting on a continuation wakeup (no running/queued
+ * task), so a teammate's comment or explicit `@mention` is never swallowed by
+ * a background PR/timer wait. Independent of `read` state so clicking the row
+ * to read it never teleports it into `Working`.
+ */
+export function isV1WaitingHeldInboxItem(
+  item: Pick<InboxItem, "type" | "actor_type">,
+): boolean {
+  return (
+    item.type === "mentioned" ||
+    (item.actor_type === "member" && item.type === "new_comment")
+  );
+}
+
+/**
+ * Collects issue IDs that are waiting-only (in `waitingIssueIds` and NOT in
+ * `activeIssueIds`) and currently hold a live (unarchived, non-snoozed)
+ * mention or member comment, keeping them in `Needs me` instead of `Working`.
+ */
+export function collectV1WaitingHeldIssueIds(
+  items: readonly Pick<
+    InboxItem,
+    "issue_id" | "type" | "actor_type" | "archived" | "snoozed_until"
+  >[],
+  activeIssueIds: ReadonlySet<string>,
+  waitingIssueIds?: ReadonlySet<string>,
+  now = Date.now(),
+): Set<string> {
+  const ids = new Set<string>();
+  if (!waitingIssueIds || waitingIssueIds.size === 0) return ids;
+  for (const item of items) {
+    if (!item.issue_id || item.archived) continue;
+    if (activeIssueIds.has(item.issue_id)) continue;
+    if (!waitingIssueIds.has(item.issue_id)) continue;
+    if (isInboxItemSnoozed(item, now)) continue;
+    if (isV1WaitingHeldInboxItem(item)) {
+      ids.add(item.issue_id);
+    }
+  }
+  return ids;
+}
+
+/** Combines actively running/queued issue IDs with active continuation-waiting issue IDs. */
+export function combineV1WorkingIssueIds(
+  activeIssueIds: ReadonlySet<string>,
+  waitingIssueIds?: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (!waitingIssueIds || waitingIssueIds.size === 0) return activeIssueIds;
+  if (activeIssueIds.size === 0) return waitingIssueIds;
+  const combined = new Set<string>(activeIssueIds);
+  for (const issueId of waitingIssueIds) {
+    combined.add(issueId);
+  }
+  return combined;
+}
+
+/** Combines action-required issue IDs with waiting-only human-held issue IDs. */
+export function combineV1NeedsMeHeldIssueIds(
+  actionRequiredIssueIds?: ReadonlySet<string>,
+  waitingHeldIssueIds?: ReadonlySet<string>,
+): ReadonlySet<string> | undefined {
+  if (!waitingHeldIssueIds || waitingHeldIssueIds.size === 0) {
+    return actionRequiredIssueIds;
+  }
+  if (!actionRequiredIssueIds || actionRequiredIssueIds.size === 0) {
+    return waitingHeldIssueIds;
+  }
+  const combined = new Set<string>(actionRequiredIssueIds);
+  for (const issueId of waitingHeldIssueIds) {
+    combined.add(issueId);
+  }
+  return combined;
 }
 
 export interface CollectV1ActionRequiredOptions {
@@ -220,10 +306,16 @@ function entrySortTime(entry: V1InboxWorkingEntry): number {
   return parseTimestampMs(raw);
 }
 
+function entryTier(entry: V1InboxWorkingEntry): number {
+  return entry.status === "waiting" ? 1 : 0;
+}
+
 function compareWorkingEntriesNewestFirst(
   a: V1InboxWorkingEntry,
   b: V1InboxWorkingEntry,
 ): number {
+  const tierDiff = entryTier(a) - entryTier(b);
+  if (tierDiff !== 0) return tierDiff;
   const diff = entrySortTime(b) - entrySortTime(a);
   if (diff !== 0) return diff;
   return a.issueId.localeCompare(b.issueId);
@@ -303,6 +395,7 @@ export function nextV1WorkingInboxRow(
 export function buildV1WorkingEntries(input: {
   workingInboxItems: readonly InboxItem[];
   activityByIssueId: ReadonlyMap<string, IssueActivityState>;
+  waitingByIssueId?: ReadonlyMap<string, IssueWaitingSummaryRow>;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
   excludedIssueIds?: ReadonlySet<string>;
@@ -312,6 +405,7 @@ export function buildV1WorkingEntries(input: {
   const {
     workingInboxItems,
     activityByIssueId,
+    waitingByIssueId,
     subscribedIssueIds,
     snoozedIssueIds,
     excludedIssueIds,
@@ -333,20 +427,35 @@ export function buildV1WorkingEntries(input: {
     seenIssueIds.add(item.issue_id);
     const activity = activityByIssueId.get(item.issue_id);
     const primaryTask = primaryTaskOf(activity);
+    const waitingWakeup = activity ? null : (waitingByIssueId?.get(item.issue_id) ?? null);
     mineEntries.push({
       kind: "inbox",
       key: item.issue_id,
       issueId: item.issue_id,
       item,
-      agentId: primaryTask?.agent_id ?? null,
-      issueTitle: item.issue_title ?? primaryTask?.issue_title ?? item.title,
+      agentId: primaryTask?.agent_id ?? (waitingWakeup?.agent_id || null),
+      issueTitle:
+        item.issue_title ??
+        primaryTask?.issue_title ??
+        waitingWakeup?.issue_title ??
+        item.title,
       issueIdentifier:
         item.issue_identifier ??
         item.details?.issue_identifier ??
-        primaryTask?.issue_identifier,
-      issueStatus: item.issue_status ?? null,
-      status: activity ? (activity.isWorking ? "running" : "queued") : undefined,
-      taskCreatedAt: taskTimestampOf(activity) || undefined,
+        primaryTask?.issue_identifier ??
+        waitingWakeup?.issue_identifier ??
+        undefined,
+      issueStatus: item.issue_status ?? waitingWakeup?.issue_status ?? null,
+      status: activity
+        ? activity.isWorking
+          ? "running"
+          : "queued"
+        : waitingWakeup
+          ? "waiting"
+          : undefined,
+      taskCreatedAt:
+        taskTimestampOf(activity) || waitingWakeup?.created_at || undefined,
+      waitingWakeup,
     });
   }
 
@@ -359,6 +468,7 @@ export function buildV1WorkingEntries(input: {
       if (snoozedIssueIds.has(issueId)) continue;
       const isSubscribed = subscribedIssueIds.has(issueId);
       if (!isSubscribed && scope !== "workspace") continue;
+      seenIssueIds.add(issueId);
       const primaryTask = primaryTaskOf(activity);
       const entry: Extract<V1InboxWorkingEntry, { kind: "issue" }> = {
         kind: "issue",
@@ -375,6 +485,35 @@ export function buildV1WorkingEntries(input: {
         mineEntries.push(entry);
       } else {
         workspaceExtraIssues.push(entry);
+      }
+    }
+
+    if (waitingByIssueId && waitingByIssueId.size > 0) {
+      for (const [issueId, waitingWakeup] of waitingByIssueId) {
+        if (seenIssueIds.has(issueId)) continue;
+        if (excluded.has(issueId)) continue;
+        if (snoozedIssueIds.has(issueId)) continue;
+        const isSubscribed = subscribedIssueIds.has(issueId);
+        if (!isSubscribed && scope !== "workspace") continue;
+        seenIssueIds.add(issueId);
+        const entry: Extract<V1InboxWorkingEntry, { kind: "issue" }> = {
+          kind: "issue",
+          key: issueId,
+          issueId,
+          agentId: waitingWakeup.agent_id || null,
+          issueTitle: waitingWakeup.issue_title ?? undefined,
+          issueIdentifier: waitingWakeup.issue_identifier ?? undefined,
+          issueStatus: waitingWakeup.issue_status ?? null,
+          status: "waiting",
+          createdAt: waitingWakeup.created_at ?? "",
+          waitingWakeup,
+          scope: isSubscribed ? "mine" : "workspace",
+        };
+        if (isSubscribed) {
+          mineEntries.push(entry);
+        } else {
+          workspaceExtraIssues.push(entry);
+        }
       }
     }
   }
@@ -403,52 +542,100 @@ export function countV1NeedsMeUnread(
   return count;
 }
 
+export interface V1InboxWorkingBreakdown {
+  total: number;
+  running: number;
+  waiting: number;
+}
+
 /**
- * Counts total active issues shown in the Multica 1.0 Inbox `Working` shelf
- * (live active non-action-required inbox items + subscribed or workspace-wide
- * active non-snoozed issues matching the user's `inboxWorkingScope`, excluding
- * issues held in `Needs me` for action-required prompts), keeping the outer
- * sidebar badge in exact sync with the Inbox Working shelf.
+ * Counts active running/queued and waiting-only continuation issues shown in
+ * the Multica 1.0 Inbox `Working` shelf, keeping the outer sidebar badge and
+ * breakdown tooltip in exact sync with the Inbox Working shelf.
  */
-export function countV1InboxWorking(input: {
+export function countV1InboxWorkingBreakdown(input: {
   inboxItems: readonly InboxItem[];
   activeIssueIds: ReadonlySet<string>;
+  waitingIssueIds?: ReadonlySet<string>;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
   actionRequiredIssueIds?: ReadonlySet<string>;
   scope?: V1InboxWorkingScope;
-}): number {
+}): V1InboxWorkingBreakdown {
   const {
     inboxItems,
     activeIssueIds,
+    waitingIssueIds,
     subscribedIssueIds,
     snoozedIssueIds,
     actionRequiredIssueIds,
     scope = "mine",
   } = input;
-  if (activeIssueIds.size === 0) return 0;
+  const hasWaiting = Boolean(waitingIssueIds && waitingIssueIds.size > 0);
+  if (activeIssueIds.size === 0 && !hasWaiting) {
+    return { total: 0, running: 0, waiting: 0 };
+  }
   const heldInNeedsMe = new Set(actionRequiredIssueIds);
-  const seen = new Set<string>();
+  const runningSeen = new Set<string>();
+  const waitingSeen = new Set<string>();
   for (const item of inboxItems) {
     if (!item.issue_id) continue;
     const held =
       actionRequiredIssueIds !== undefined
         ? heldInNeedsMe.has(item.issue_id)
-        : isV1ActionRequiredInboxItem(item);
+        : isV1ActionRequiredInboxItem(item) ||
+          (!activeIssueIds.has(item.issue_id) &&
+            Boolean(waitingIssueIds?.has(item.issue_id)) &&
+            isV1WaitingHeldInboxItem(item));
     if (held) {
       heldInNeedsMe.add(item.issue_id);
       continue;
     }
     if (activeIssueIds.has(item.issue_id)) {
-      seen.add(item.issue_id);
+      runningSeen.add(item.issue_id);
+    } else if (waitingIssueIds?.has(item.issue_id)) {
+      waitingSeen.add(item.issue_id);
     }
   }
   for (const issueId of activeIssueIds) {
     if (heldInNeedsMe.has(issueId)) continue;
     if (snoozedIssueIds.has(issueId)) continue;
     if (scope === "workspace" || subscribedIssueIds.has(issueId)) {
-      seen.add(issueId);
+      runningSeen.add(issueId);
+      waitingSeen.delete(issueId);
     }
   }
-  return seen.size;
+  if (waitingIssueIds) {
+    for (const issueId of waitingIssueIds) {
+      if (runningSeen.has(issueId)) continue;
+      if (heldInNeedsMe.has(issueId)) continue;
+      if (snoozedIssueIds.has(issueId)) continue;
+      if (scope === "workspace" || subscribedIssueIds.has(issueId)) {
+        waitingSeen.add(issueId);
+      }
+    }
+  }
+  return {
+    total: runningSeen.size + waitingSeen.size,
+    running: runningSeen.size,
+    waiting: waitingSeen.size,
+  };
+}
+
+/**
+ * Counts total active issues shown in the Multica 1.0 Inbox `Working` shelf
+ * (live active/waiting non-held inbox items + subscribed or workspace-wide
+ * active/waiting non-snoozed issues matching the user's `inboxWorkingScope`),
+ * keeping the outer sidebar badge in exact sync with the Inbox Working shelf.
+ */
+export function countV1InboxWorking(input: {
+  inboxItems: readonly InboxItem[];
+  activeIssueIds: ReadonlySet<string>;
+  waitingIssueIds?: ReadonlySet<string>;
+  subscribedIssueIds: ReadonlySet<string>;
+  snoozedIssueIds: ReadonlySet<string>;
+  actionRequiredIssueIds?: ReadonlySet<string>;
+  scope?: V1InboxWorkingScope;
+}): number {
+  return countV1InboxWorkingBreakdown(input).total;
 }

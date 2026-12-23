@@ -246,16 +246,19 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", testRuntimeID)
 
 	type waitingRow struct {
-		IssueID        string          `json:"issue_id"`
-		ID             string          `json:"id"`
-		WaitingSource  string          `json:"waiting_source"`
-		Kind           string          `json:"kind"`
-		Mode           string          `json:"mode"`
-		Condition      json.RawMessage `json:"condition"`
-		CreatedByAgent bool            `json:"created_by_agent"`
-		FilterAgent    *string         `json:"filter_agent_name"`
-		FilterTaskID   *string         `json:"filter_task_id"`
-		WaitingUntil   *string         `json:"waiting_until"`
+		IssueID         string          `json:"issue_id"`
+		ID              string          `json:"id"`
+		WaitingSource   string          `json:"waiting_source"`
+		Kind            string          `json:"kind"`
+		Mode            string          `json:"mode"`
+		Condition       json.RawMessage `json:"condition"`
+		CreatedByAgent  bool            `json:"created_by_agent"`
+		FilterAgent     *string         `json:"filter_agent_name"`
+		FilterTaskID    *string         `json:"filter_task_id"`
+		WaitingUntil    *string         `json:"waiting_until"`
+		IssueTitle      string          `json:"issue_title"`
+		IssueIdentifier string          `json:"issue_identifier"`
+		IssueStatus     string          `json:"issue_status"`
 	}
 	readWaiting := func(req *http.Request) map[string]waitingRow {
 		t.Helper()
@@ -336,14 +339,20 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	got := readWaiting(newRequest("GET", "/api/issue-waiting-summaries", nil))
 	if row, ok := got[fourthIssue]; !ok || row.WaitingSource != "self" || row.ID != fourthCondID {
 		t.Fatalf("expected 4th continuation wakeup for %s, got %+v", fourthIssue, got[fourthIssue])
+	} else if row.IssueTitle != "fourth wakeup waiting" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on self waiting row, got %+v", row)
 	}
 	if row, ok := got[parentIssue]; !ok || row.WaitingSource != "child_done" {
 		t.Fatalf("expected child_done waiting row for %s, got %+v", parentIssue, got[parentIssue])
+	} else if row.IssueTitle != "parent waiting on child" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on child_done waiting row, got %+v", row)
 	}
 	if row, ok := got[blockedIssue]; !ok || row.WaitingSource != "blockers_done" {
 		t.Fatalf("expected blockers_done waiting row for %s, got %+v", blockedIssue, got[blockedIssue])
 	} else if strings.Contains(string(row.Condition), "SECRET-1") {
 		t.Fatalf("blockers_done waiting row leaked raw blocker metadata: %s", string(row.Condition))
+	} else if row.IssueTitle != "blocked issue waiting" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on blockers_done waiting row, got %+v", row)
 	}
 
 	// Private filter_agent_name / filter_task_id are redacted for members without access to the private agent.

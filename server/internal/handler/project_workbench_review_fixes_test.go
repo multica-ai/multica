@@ -58,7 +58,7 @@ func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string
 			testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, *chatSessionID)
+			testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), *chatSessionID)
 			testPool.Exec(ctx, testutil.DeleteChatSessionByID, *chatSessionID)
 		}
 		testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1`, projectID)
@@ -440,7 +440,7 @@ func TestProjectWorkbench_CheckinMessageMaskAndAutopilotValidation(t *testing.T)
 	}), testUserID)).Want(http.StatusCreated).JSON(&apResp)
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM autopilot_rule_version WHERE autopilot_id = $1`, apResp.ID)
-		testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, apResp.ID)
+		testPool.Exec(ctx, testutil.DeleteAutopilotByID, apResp.ID)
 	})
 	if apResp.TargetChatSessionID == nil || *apResp.TargetChatSessionID != *proj.ChatSessionID {
 		t.Fatalf("created chat_turn autopilot target_chat_session_id = %v, want %s", apResp.TargetChatSessionID, *proj.ChatSessionID)

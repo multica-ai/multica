@@ -26,7 +26,7 @@ func seedRunningChatTask(t *testing.T, agentID, sessionID string) string {
 		t.Fatalf("seed running chat task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

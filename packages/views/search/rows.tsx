@@ -19,7 +19,7 @@ export const GROUP_CLASS =
   "px-1.5 py-0.5 not-first:mt-1.5 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:min-w-0 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:gap-1.5 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-1 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5";
 
 export const ROW_CLASS =
-  "group/row flex min-h-[var(--issue-row-height)] cursor-default select-none items-center gap-2.5 rounded-menu-item px-2.5 py-1 text-body outline-none transition-[background-color,color,opacity] duration-100 motion-reduce:transition-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected data-selected:[&_svg_.icon-body]:fill-current";
+  "group/row flex min-h-[var(--issue-row-height)] cursor-default select-none items-center gap-2 rounded-menu-item px-2.5 py-1 text-body outline-none transition-[background-color,color,opacity] duration-100 motion-reduce:transition-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected data-selected:[&_svg_.icon-body]:fill-current";
 
 export const ROW_ICON_CLASS =
   "size-4 shrink-0 text-muted-foreground transition-colors group-data-selected/row:text-foreground";

@@ -124,7 +124,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
   const items = wakeup.progress?.items;
   return (
     <>
-      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border px-3.5">
+      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border px-3">
         <Button size="xs" variant="ghost" className="-ml-2 gap-1 px-1.5 font-normal text-muted-foreground" onClick={onBack}>
           <ChevronLeft aria-hidden className="size-3.5" />
           {t(($) => $.wakeup.title)}
@@ -133,7 +133,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
           {condition ? t(($) => $.wakeup.conditional) : t(($) => $.wakeup.timed)}
         </span>
       </div>
-      <section className="p-3.5 pb-3">
+      <section className="p-3">
         <div className="flex items-center justify-between gap-2">
           <PopoverTitle className="min-w-0 text-label font-medium text-foreground [overflow-wrap:anywhere]">
             {wakeup.title}
@@ -155,7 +155,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
         {editing ? (
           <WakeupTimingEditor wakeup={wakeup} sessionId={sessionId} onClose={() => setEditing(false)} />
         ) : (
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-2.5">
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-3">
             {condition && (
               <Button
                 variant="ghost"

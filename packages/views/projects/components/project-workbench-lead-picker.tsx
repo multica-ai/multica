@@ -144,7 +144,7 @@ export function ProjectWorkbenchLeadPicker({
                     data-testid="adopt-select-agent-row"
                     aria-expanded={adoptDropdownOpen}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
+                      "flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
                       adoptDropdownOpen && "border-foreground/25 bg-surface-hover",
                     )}
                   >

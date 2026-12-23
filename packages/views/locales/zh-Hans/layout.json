@@ -215,6 +215,8 @@
       "show_more_agents": "再显示 {{count}} 项...",
       "show_fewer_agents": "收起",
       "running_tasks_other": "{{count}} 个运行中",
+      "waiting_tasks_other": "{{count}} 个等待续跑",
+      "running_and_waiting_tasks": "{{running}} 个运行中 · {{waiting}} 个等待续跑",
       "all_agents": "全部智能体",
       "my_agents": "我的智能体",
       "squads_and_members": "小队与成员",

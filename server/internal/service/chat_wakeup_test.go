@@ -52,7 +52,7 @@ func newChatWakeupFixture(t *testing.T) *chatWakeupFixture {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		pool.Exec(ctx, "DELETE FROM chat_message WHERE chat_session_id = $1", session)
-		pool.Exec(ctx, "DELETE FROM agent_task_queue WHERE chat_session_id = $1", session)
+		pool.Exec(ctx, testutil.DeleteTasksWhere("chat_session_id = $1"), session)
 		pool.Exec(ctx, "DELETE FROM chat_wakeup WHERE chat_session_id = $1", session)
 	})
 

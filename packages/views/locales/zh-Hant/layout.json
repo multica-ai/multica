@@ -215,6 +215,8 @@
       "show_more_agents": "再顯示 {{count}} 項...",
       "show_fewer_agents": "收起",
       "running_tasks_other": "{{count}} 次執行進行中",
+      "waiting_tasks_other": "{{count}} 個等待續跑",
+      "running_and_waiting_tasks": "{{running}} 個執行中 · {{waiting}} 個等待續跑",
       "all_agents": "全部 AI 代理",
       "my_agents": "我的 AI 代理",
       "squads_and_members": "小隊與成員",

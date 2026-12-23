@@ -1068,7 +1068,7 @@ function CommentRow({
           row box, so a LONG reply keeps its author + actions visible while you
           scroll its body, then releases once this reply ends. */}
       <StickyHeaderShell
-        className={cn("flex items-center gap-2.5 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
+        className={cn("flex items-center gap-2 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -1876,7 +1876,7 @@ function CommentCardImpl({
           type="button"
           onClick={onCollapseResolved}
           data-thread-sticky-bar
-          className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-b border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
+          className={cn("sticky top-0 z-20 flex w-full items-center gap-2 border-b border-border/50 bg-muted py-2 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
           aria-label={t(($) => $.comment.resolve.collapse)}
         >
           <ListChevronsDownUp className="h-3.5 w-3.5" />
@@ -1916,7 +1916,7 @@ function CommentCardImpl({
                   : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
             )}
           >
-            <div className="flex min-h-7 items-center gap-2.5">
+            <div className="flex min-h-7 items-center gap-2">
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">
@@ -2230,11 +2230,11 @@ function CommentCardImpl({
             data-testid="pending-reply-placeholder"
             aria-hidden="true"
             className={cn(
-              "pointer-events-none select-none border-t border-border/50 py-2.5 opacity-50",
+              "pointer-events-none select-none border-t border-border/50 py-2 opacity-50",
               COMMENT_CARD_PX,
             )}
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex items-start gap-2">
               <ActorAvatar
                 actorType="member"
                 actorId={currentUserId ?? ""}
@@ -2261,7 +2261,7 @@ function CommentCardImpl({
             <>
               {/* reply-mode folded: other replies behind a bar, resolution pinned below */}
               {foldedReplies.length > 0 && (
-                <div className={cn("border-t border-border/50 py-2.5", COMMENT_CARD_PX)}>
+                <div className={cn("border-t border-border/50 py-2", COMMENT_CARD_PX)}>
                   <CommentsFoldBar
                     replies={foldedReplies}
                     onExpand={() => {
@@ -2281,7 +2281,7 @@ function CommentCardImpl({
                   type="button"
                   onClick={() => onResolvedExpandChange(entry.id, false)}
                   data-thread-sticky-bar
-                  className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-t border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
+                  className={cn("sticky top-0 z-20 flex w-full items-center gap-2 border-t border-border/50 bg-muted py-2 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
                   aria-label={t(($) => $.comment.resolve.collapse)}
                 >
                   <ListChevronsDownUp className="h-3.5 w-3.5" />
@@ -2292,7 +2292,7 @@ function CommentCardImpl({
               {renderRows()}
 
               {/* Reply input */}
-              <div className={cn("border-t border-border/50 py-2.5", COMMENT_CARD_PX)}>
+              <div className={cn("border-t border-border/50 py-2", COMMENT_CARD_PX)}>
                 <ReplyInput
                   handleRef={replyBoxRef}
                   issueId={issueId}

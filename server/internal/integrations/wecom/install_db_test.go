@@ -61,7 +61,7 @@ func setupScanDB(t *testing.T, agents int) (context.Context, *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM wecom_install_session WHERE workspace_id = $1`, wcScanWS)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE workspace_id = $1`, wcScanWS)
 		_, _ = pool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1"), wcScanWS)
-		_, _ = pool.Exec(ctx, `DELETE FROM agent_runtime WHERE workspace_id = $1`, wcScanWS)
+		_, _ = pool.Exec(ctx, testutil.DeleteRuntimesWhere(`workspace_id = $1`), wcScanWS)
 		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wcScanWS)
 	}
 	cleanScan()

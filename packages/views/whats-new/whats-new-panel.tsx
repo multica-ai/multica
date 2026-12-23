@@ -67,7 +67,7 @@ export function WhatsNewPanel({
                   </span>
                 )}
               </div>
-              <ul className="flex flex-col gap-3.5">
+              <ul className="flex flex-col gap-3">
                 {release.highlights.map((highlight) => {
                   const Icon = highlight.icon;
                   const copy = highlightCopy(highlight, i18n.language);
@@ -95,7 +95,7 @@ export function WhatsNewPanel({
                 href={releaseAnchor(release.version)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-3.5 inline-flex items-center gap-0.5 text-caption font-medium text-muted-foreground hover:text-foreground"
+                className="mt-3 inline-flex items-center gap-0.5 text-caption font-medium text-muted-foreground hover:text-foreground"
               >
                 {t(($) => $.whats_new.panel.release_notes, { version: release.version })}
                 <ArrowUpRight className="size-3 text-faint-foreground" />
