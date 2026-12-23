@@ -3916,10 +3916,15 @@ func (q *Queries) LockChatSessionForAppend(ctx context.Context, id pgtype.UUID) 
 }
 
 const lockChatSessionForDelete = `-- name: LockChatSessionForDelete :one
-SELECT id FROM chat_session
+SELECT id, is_project_channel FROM chat_session
 WHERE id = $1
 FOR UPDATE
 `
+
+type LockChatSessionForDeleteRow struct {
+	ID               pgtype.UUID `json:"id"`
+	IsProjectChannel bool        `json:"is_project_channel"`
+}
 
 // Acquires an exclusive (FOR UPDATE) row lock on chat_session(id). Used by
 // the delete path so that a concurrent SendChatMessage cannot enqueue a new
@@ -3929,11 +3934,11 @@ FOR UPDATE
 // LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 // with FOR UPDATE: a concurrent write blocks here and then writes no row once
 // the delete commits (MUL-11572; the foreign keys used to do this).
-func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) (LockChatSessionForDeleteRow, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForDelete, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i LockChatSessionForDeleteRow
+	err := row.Scan(&i.ID, &i.IsProjectChannel)
+	return i, err
 }
 
 const lockChatSessionForDraftWrite = `-- name: LockChatSessionForDraftWrite :one
@@ -4099,12 +4104,17 @@ func (q *Queries) LockChatSessionForRuntimeBind(ctx context.Context, id pgtype.U
 
 const lockChatSessionForTask = `-- name: LockChatSessionForTask :one
 
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1
 FOR UPDATE OF cs
 `
+
+type LockChatSessionForTaskRow struct {
+	ID               pgtype.UUID `json:"id"`
+	IsProjectChannel bool        `json:"is_project_channel"`
+}
 
 // The chat_session row lock is the mutual-exclusion protocol between the
 // draft-restore writer (FinalizeDeferredCancelledChat) and every deleter of a
@@ -4132,11 +4142,11 @@ FOR UPDATE OF cs
 // The finalizer's half of the protocol. No rows means the session is already
 // gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 // nothing to lock and nothing to restore into.
-func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (LockChatSessionForTaskRow, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForTask, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i LockChatSessionForTaskRow
+	err := row.Scan(&i.ID, &i.IsProjectChannel)
+	return i, err
 }
 
 const lockChatSessionsBySystemRuntimeAgents = `-- name: LockChatSessionsBySystemRuntimeAgents :many

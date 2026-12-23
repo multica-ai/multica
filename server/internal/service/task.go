@@ -3539,7 +3539,8 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			return nil, errors.New("queue action must be edit or remove")
 		}
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
-			if _, err := qtx.LockChatSessionForTask(ctx, taskID); err != nil {
+			session, err := qtx.LockChatSessionForTask(ctx, taskID)
+			if err != nil {
 				return fmt.Errorf("lock queued chat session: %w", err)
 			}
 			task, err = qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
@@ -3555,9 +3556,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
 			}
-			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
-			if err != nil {
-				return err
+			if !session.IsProjectChannel {
+				cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
+				if err != nil {
+					return err
+				}
 			}
 			return SettleAutopilotRunsForTerminalTasks(ctx, qtx, task)
 		})
@@ -3660,7 +3663,8 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		deletedURLs []string
 	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if _, err := qtx.LockChatSessionForDelete(ctx, sessionID); err != nil {
+		session, err := qtx.LockChatSessionForDelete(ctx, sessionID)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -3669,13 +3673,15 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		if _, err := qtx.GetAgentForClaimUpdate(ctx, agentID); err != nil {
 			return fmt.Errorf("lock chat agent: %w", err)
 		}
-		var err error
 		tasks, err = qtx.CancelQueuedAgentTasksForSession(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("cancel queued chat tasks: %w", err)
 		}
 		if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
 			return err
+		}
+		if session.IsProjectChannel {
+			return nil
 		}
 		for _, task := range tasks {
 			cancelled, err := s.settleQueuedChatInput(ctx, qtx, task, "remove")
@@ -3888,8 +3894,17 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		// Same protocol as every other terminal path: this transaction marks the
 		// task row and then writes chat_message rows, whose FK takes a KEY SHARE
 		// lock on the session — two rows again, so it takes the session first.
-		if err := lockChatSessionForTaskWrite(ctx, qtx, task.ID); err != nil {
-			return err
+		session, err := qtx.LockChatSessionForTask(ctx, task.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock chat session for cancellation: %w", err)
+		}
+		// The shared post resolves its status through the original input.
+		// Keep that link and let the status replace a synthetic "Stopped." reply.
+		if session.IsProjectChannel {
+			return nil
 		}
 		if exists, err := qtx.HasChatTaskAssistantOutcome(ctx, task.ID); err != nil {
 			return err
@@ -4094,7 +4109,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		// into. Locking the session BEFORE the task claim also fixes the global
 		// lock order (chat_session -> agent_task_queue) that keeps this from
 		// deadlocking against the deleters' cascade.
-		_, err := qtx.LockChatSessionForTask(ctx, taskID)
+		session, err := qtx.LockChatSessionForTask(ctx, taskID)
 		sessionGone := errors.Is(err, pgx.ErrNoRows)
 		if err != nil && !sessionGone {
 			return fmt.Errorf("lock chat session for deferred finalize: %w", err)
@@ -4127,6 +4142,11 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		chatSupplements, err = s.requeueChatTaskSupplements(ctx, qtx, claimed, pgtype.UUID{}, false)
 		if err != nil {
 			return err
+		}
+		// An in-flight supplement can defer settlement even for a shared
+		// turn. Resolve its delivery above, but never restore the public input.
+		if session.IsProjectChannel {
+			return nil
 		}
 		// A client requiring a synchronous Stop outcome may already have
 		// finalized the transcript while injection was still in flight.

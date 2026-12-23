@@ -696,7 +696,7 @@ DO UPDATE SET
 -- LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
 -- with FOR UPDATE: a concurrent write blocks here and then writes no row once
 -- the delete commits (MUL-11572; the foreign keys used to do this).
-SELECT id FROM chat_session
+SELECT id, is_project_channel FROM chat_session
 WHERE id = $1
 FOR UPDATE;
 
@@ -2353,7 +2353,7 @@ WHERE chat_session_id = $1;
 -- The finalizer's half of the protocol. No rows means the session is already
 -- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 -- nothing to lock and nothing to restore into.
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1
