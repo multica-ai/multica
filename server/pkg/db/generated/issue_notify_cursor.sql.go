@@ -619,6 +619,49 @@ func (q *Queries) ListRequestRuns(ctx context.Context, arg ListRequestRunsParams
 	return items, nil
 }
 
+const listWaitingRuns = `-- name: ListWaitingRuns :many
+SELECT DISTINCT w.source_task_id::uuid AS task_id
+FROM issue_wakeup w
+WHERE w.workspace_id = $1
+  AND w.issue_id = $2
+  AND w.source_task_id IS NOT NULL
+  AND w.enabled
+  AND w.system_rule IS NULL
+  AND w.mode = 'once'
+  AND (
+      (w.expires_at IS NOT NULL AND w.expires_at > now())
+      OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+      OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL)
+  )
+`
+
+type ListWaitingRunsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// The runs on the issue that left a wait which starts an agent again by itself:
+// the same waits as ListWorkspaceSelfWaitingSummaryRows, set by an agent.
+func (q *Queries) ListWaitingRuns(ctx context.Context, arg ListWaitingRunsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listWaitingRuns, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var task_id pgtype.UUID
+		if err := rows.Scan(&task_id); err != nil {
+			return nil, err
+		}
+		items = append(items, task_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockIssueForReports = `-- name: LockIssueForReports :one
 SELECT title, status FROM issue
 WHERE issue.id = $1::uuid
@@ -655,22 +698,24 @@ func (q *Queries) LockIssueNotifyCursor(ctx context.Context, issueID pgtype.UUID
 
 const markHandoffAsResult = `-- name: MarkHandoffAsResult :exec
 UPDATE inbox_item
-SET details = (details - 'squad_handoff') || '{"squad_result": "true"}'::jsonb
-WHERE issue_id = $1
+SET details = (details - 'squad_handoff') || $1::jsonb
+WHERE issue_id = $2
   AND recipient_type = 'member'
   AND type = 'new_comment'
-  AND details->>'comment_id' = $2::uuid::text
+  AND details->>'comment_id' = $3::uuid::text
   AND details->>'squad_handoff' = 'true'
 `
 
 type MarkHandoffAsResultParams struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	CommentID pgtype.UUID `json:"comment_id"`
+	ResultDetails []byte      `json:"result_details"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+	CommentID     pgtype.UUID `json:"comment_id"`
 }
 
-// Turns the live handoff rows of a comment into its request's result.
+// Turns the live handoff rows of a comment into its request's result, with the
+// details that result carries.
 func (q *Queries) MarkHandoffAsResult(ctx context.Context, arg MarkHandoffAsResultParams) error {
-	_, err := q.db.Exec(ctx, markHandoffAsResult, arg.IssueID, arg.CommentID)
+	_, err := q.db.Exec(ctx, markHandoffAsResult, arg.ResultDetails, arg.IssueID, arg.CommentID)
 	return err
 }
 

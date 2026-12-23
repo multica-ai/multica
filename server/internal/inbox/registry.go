@@ -154,6 +154,12 @@ const ClosedByAnswerDetail = "closed_by_answer"
 // row then becomes the result instead of a second one (MUL-12028).
 const SquadResultDetail = "squad_result"
 
+// RequestWaitingDetail is the new_comment details key, set to "true" next to
+// SquadResultDetail, when an agent of the request stopped to wait for something
+// that will start the work again, such as CI. The Multica 1.0 Inbox shows such a
+// report with the wait instead of announcing it as finished (MUL-12054).
+const RequestWaitingDetail = "request_waiting"
+
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
 // intermediate handoff row: it is dropped unless the member opted into "all".
 func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {

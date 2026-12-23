@@ -4,17 +4,16 @@ import { deduplicateInboxItems } from "@multica/core/inbox/queries";
 import type { AgentTask, AppRequest, InboxItem, IssueWaitingSummaryRow } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 import {
+  buildV1InboxPlacement,
   buildV1WaitingEntries,
   buildV1WorkingEntries,
-  collectV1ActionRequiredIssueIds,
-  collectV1ResultIssueIds,
-  combineV1WorkingIssueIds,
+  countV1InboxUnread,
   countV1InboxWorking,
-  countV1NeedsMeUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
+  type V1InboxPlacementInput,
 } from "./v1-inbox-sections";
 
 function makeItem(overrides: Partial<InboxItem>): InboxItem {
@@ -25,7 +24,7 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
     recipient_id: "user-1",
     actor_type: null,
     actor_id: null,
-    type: "issue_assigned",
+    type: "status_changed",
     severity: "info",
     issue_id: "issue-1",
     title: "Test issue",
@@ -57,19 +56,33 @@ function makeTask(overrides: Partial<AgentTask>): AgentTask {
   };
 }
 
+const QUIET: IssueActivityState = { isWorking: true, isQueued: false, runningTasks: [], queuedTasks: [] };
+
+function place(
+  items: readonly InboxItem[],
+  { active, ...input }: { active?: Iterable<string> } & Partial<Omit<V1InboxPlacementInput, "items">> = {},
+) {
+  return buildV1InboxPlacement({
+    items,
+    activityByIssueId: new Map([...(active ?? [])].map((id) => [id, QUIET])),
+    ...input,
+  });
+}
+
+const issuesOf = (items: readonly InboxItem[]) => items.map((item) => item.issue_id);
+
 describe("v1-inbox-sections", () => {
-  it("moves issue-backed active items into working and keeps idle + non-issue items in needsMe", () => {
+  it("moves issue-backed active items into working and keeps idle + non-issue news in updates", () => {
     const items = [
       makeItem({ id: "i1", issue_id: "issue-running", read: false }),
       makeItem({ id: "i2", issue_id: "issue-idle", read: false }),
       makeItem({ id: "i3", issue_id: null, type: "doc_comment", read: false }),
       makeItem({ id: "i4", issue_id: "issue-queued", read: true }),
     ];
-    const activeIssueIds = new Set(["issue-running", "issue-queued"]);
+    const result = partitionV1InboxItems(items, place(items, { active: ["issue-running", "issue-queued"] }));
 
-    const result = partitionV1InboxItems(items, activeIssueIds);
-
-    expect(result.needsMe.map((i) => i.id)).toEqual(["i2", "i3"]);
+    expect(result.needsMe).toEqual([]);
+    expect(result.updates.map((i) => i.id)).toEqual(["i2", "i3"]);
     expect(result.working.map((i) => i.id)).toEqual(["i1", "i4"]);
   });
 
@@ -155,7 +168,7 @@ describe("v1-inbox-sections", () => {
     expect(
       countV1InboxWorking({
         inboxItems: [liveWorkingItem],
-        activeIssueIds: new Set(activityByIssueId.keys()),
+        placement: place([liveWorkingItem], { activityByIssueId }),
         subscribedIssueIds: new Set([
           "issue-running",
           "issue-queued-auto-archived",
@@ -166,16 +179,19 @@ describe("v1-inbox-sections", () => {
     ).toBe(2);
   });
 
-  it("counts only unread needsMe items (excluding working issues)", () => {
+  it("counts unread needsMe and updates rows apart, excluding working issues", () => {
     const items = [
       makeItem({ id: "i1", issue_id: "issue-running", read: false }),
-      makeItem({ id: "i2", issue_id: "issue-idle-unread", read: false }),
-      makeItem({ id: "i3", issue_id: "issue-idle-read", read: true }),
+      makeItem({ id: "i2", issue_id: "issue-idle-unread", type: "mentioned", read: false }),
+      makeItem({ id: "i3", issue_id: "issue-idle-read", type: "mentioned", read: true }),
       makeItem({ id: "i4", issue_id: null, type: "doc_comment", read: false }),
+      makeItem({ id: "i5", issue_id: "issue-idle-news", read: false }),
     ];
-    const activeIssueIds = new Set(["issue-running"]);
 
-    expect(countV1NeedsMeUnread(items, activeIssueIds)).toBe(2);
+    expect(countV1InboxUnread(items, place(items, { active: ["issue-running"] }))).toEqual({
+      needsMe: 1,
+      updates: 2,
+    });
   });
 
   it("includes unsubscribed workspace active issues after personal items when scope is workspace and keeps count in sync", () => {
@@ -303,11 +319,11 @@ describe("v1-inbox-sections", () => {
     ]);
 
     // Sidebar working badge count stays in exact sync for both scopes.
-    const activeIds = new Set(activityByIssueId.keys());
+    const placement = place([liveWorkingItem], { activityByIssueId });
     expect(
       countV1InboxWorking({
         inboxItems: [liveWorkingItem],
-        activeIssueIds: activeIds,
+        placement,
         subscribedIssueIds: new Set(["issue-mine-sub"]),
         snoozedIssueIds: new Set(["issue-snoozed"]),
         scope: "mine",
@@ -316,7 +332,7 @@ describe("v1-inbox-sections", () => {
     expect(
       countV1InboxWorking({
         inboxItems: [liveWorkingItem],
-        activeIssueIds: activeIds,
+        placement,
         subscribedIssueIds: new Set(["issue-mine-sub"]),
         snoozedIssueIds: new Set(["issue-snoozed"]),
         scope: "workspace",
@@ -324,33 +340,39 @@ describe("v1-inbox-sections", () => {
     ).toBe(4);
   });
 
-  it("advances strictly within Needs me and never jumps into Working rows", () => {
+  it("advances within the section first, then into the other, and never into Working rows", () => {
     const rows = [
-      makeItem({ id: "i1", issue_id: "needs-1" }),
+      makeItem({ id: "i1", issue_id: "needs-1", type: "mentioned" }),
       makeItem({ id: "i2", issue_id: "working-1" }),
-      makeItem({ id: "i3", issue_id: "needs-2" }),
-      makeItem({ id: "i4", issue_id: "working-2" }),
+      makeItem({ id: "i3", issue_id: "news-1" }),
+      makeItem({ id: "i4", issue_id: "needs-2", type: "mentioned" }),
+      makeItem({ id: "i5", issue_id: "news-2" }),
+      makeItem({ id: "i6", issue_id: "working-2" }),
     ];
-    const active = new Set(["working-1", "working-2"]);
+    const active = ["working-1", "working-2"];
+    const next = (key: string, from = rows, leaving?: (item: InboxItem) => boolean) =>
+      nextV1InboxRow(from, key, place(from, { active }), leaving)?.issue_id;
 
-    // Leaving needs-1 skips working-1 and lands on needs-2.
-    expect(nextV1InboxRow(rows, "needs-1", active)?.issue_id).toBe("needs-2");
+    // The next one below in Needs me, else the one above; the news between waits.
+    expect(next("needs-1")).toBe("needs-2");
+    expect(next("needs-2")).toBe("needs-1");
+    expect(next("news-1")).toBe("news-2");
+    expect(next("news-2")).toBe("news-1");
 
-    // Leaving needs-2 (last below) falls back to needs-1 above, never working-2.
-    expect(nextV1InboxRow(rows, "needs-2", active)?.issue_id).toBe("needs-1");
+    // Needs me is done: on to the news, and the other way round.
+    expect(next("needs-2", rows.slice(1))).toBe("news-2");
+    expect(next("news-1", rows.slice(0, 3))).toBe("needs-1");
 
-    // Leaving the sole Needs me row returns null even when Working rows remain.
-    expect(nextV1InboxRow([rows[1]!, rows[2]!, rows[3]!], "needs-2", active)).toBeNull();
+    // Only Working rows are left.
+    expect(next("news-2", [rows[1]!, rows[4]!, rows[5]!])).toBeUndefined();
 
-    // After triggering an agent on needs-1 (now settled & active), Next still skips working-1 and lands on needs-2.
-    expect(
-      nextV1InboxRow(rows, "needs-1", new Set(["needs-1", "working-1", "working-2"]))?.issue_id,
-    ).toBe("needs-2");
+    // A batch takes other rows along.
+    expect(next("needs-1", rows, (item) => item.issue_id !== "news-2")).toBe("news-2");
 
-    // Batch leaving combines the caller's predicate with activeIssueIds.
-    expect(
-      nextV1InboxRow(rows, "needs-1", active, (item) => item.issue_id === "needs-2"),
-    ).toBeNull();
+    // An agent started on needs-1, which archived its notification: the row is
+    // kept as Working, and moving on still goes to Needs me.
+    const kept = rows.map((row) => (row.issue_id === "needs-1" ? { ...row, archived: true } : row));
+    expect(nextV1InboxRow(kept, "needs-1", place(kept, { active: ["needs-1", ...active] }))?.issue_id).toBe("needs-2");
   });
 
   it("sorts an older unarchived notification ahead of a subscribed issue when its active task is newer", () => {
@@ -463,64 +485,16 @@ describe("v1-inbox-sections", () => {
     ).toEqual(["issue-b", "issue-a", "issue-c"]);
 
     // Leaving top on-screen row B advances to A (not C).
-    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-b", activityByIssueId)?.issue_id).toBe(
+    const placement = place([itemA, itemB, itemC], { activityByIssueId });
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-b", activityByIssueId, placement)?.issue_id).toBe(
       "issue-a",
     );
-    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-a", activityByIssueId)?.issue_id).toBe(
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-a", activityByIssueId, placement)?.issue_id).toBe(
       "issue-c",
     );
-    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-c", activityByIssueId)?.issue_id).toBe(
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-c", activityByIssueId, placement)?.issue_id).toBe(
       "issue-a",
     );
-  });
-
-  it("keeps a result in Needs me while other work runs or waits on the issue", () => {
-    const active = (overrides: Partial<AgentTask> = {}) =>
-      new Map<string, IssueActivityState>([
-        [
-          "issue-1",
-          {
-            isWorking: true,
-            isQueued: false,
-            runningTasks: [makeTask({ status: "running", ...overrides })],
-            queuedTasks: [],
-          },
-        ],
-      ]);
-    const askedBy = (id: string): AgentTask["attribution"] => ({
-      source: "direct_human",
-      precise: true,
-      originator: { id, name: "Someone" },
-    });
-    const shelf = (item: Partial<InboxItem>, activity: ReadonlyMap<string, IssueActivityState>) => {
-      const row = makeItem(item);
-      const held = collectV1ResultIssueIds([row], activity);
-      return partitionV1InboxItems([row], new Set(["issue-1"]), held).needsMe.length === 1
-        ? "Needs me"
-        : "Working";
-    };
-
-    // Another request is running, or nothing runs and the agent only waits.
-    for (const activity of [active(), new Map<string, IssueActivityState>()]) {
-      expect(shelf({ type: "new_comment", actor_type: "agent" }, activity)).toBe("Needs me");
-      expect(shelf({ type: "new_comment", actor_type: "member" }, activity)).toBe("Needs me");
-      expect(shelf({ type: "mentioned", actor_type: "agent" }, activity)).toBe("Needs me");
-      expect(shelf({ type: "task_failed", actor_type: "agent" }, activity)).toBe("Needs me");
-      // Reading it does not move it; archiving, snoozing or a live handoff does.
-      expect(shelf({ type: "new_comment", read: true }, activity)).toBe("Needs me");
-      expect(shelf({ type: "new_comment", archived: true }, activity)).toBe("Working");
-      expect(shelf({ type: "new_comment", snoozed_until: "2999-01-01T00:00:00Z" }, activity)).toBe("Working");
-      expect(shelf({ type: "new_comment", details: { squad_handoff: "true" } }, activity)).toBe("Working");
-      expect(shelf({ type: "status_changed" }, activity)).toBe("Working");
-    }
-
-    // Asking for more work after the result settles it, unless someone else asked.
-    const result = { type: "new_comment", created_at: "2026-12-22T01:00:00Z" } as const;
-    const later = "2026-12-22T02:00:00Z";
-    const earlier = "2026-12-22T00:30:00Z";
-    expect(shelf(result, active({ created_at: later, attribution: askedBy("user-1") }))).toBe("Working");
-    expect(shelf(result, active({ created_at: earlier, attribution: askedBy("user-1") }))).toBe("Needs me");
-    expect(shelf(result, active({ created_at: later, attribution: askedBy("user-2") }))).toBe("Needs me");
   });
 
   it("keeps action-required notifications in Needs me even while an agent task is active, without duplicating into Working or desyncing counts", () => {
@@ -635,7 +609,7 @@ describe("v1-inbox-sections", () => {
         },
       ],
     ]);
-    const activeIssueIds = new Set(activityByIssueId.keys());
+    const placement = place(items, { activityByIssueId });
     const subscribedIssueIds = new Set([
       "issue-question",
       "issue-app-action",
@@ -646,7 +620,7 @@ describe("v1-inbox-sections", () => {
     ]);
 
     // 1. All 4 action-required types stay in Needs me; only ordinary active item goes to Working.
-    const partitioned = partitionV1InboxItems(items, activeIssueIds);
+    const partitioned = partitionV1InboxItems(items, placement);
     expect(partitioned.needsMe.map((i) => i.issue_id)).toEqual([
       "issue-question",
       "issue-app-action",
@@ -684,11 +658,11 @@ describe("v1-inbox-sections", () => {
 
     // 3. Unread Needs me count includes unread action-required items (question, app-action, app-connect, idle = 4),
     //    and Working count excludes them in both scopes (ordinary + sub-working = 2).
-    expect(countV1NeedsMeUnread(items, activeIssueIds)).toBe(4);
+    expect(countV1InboxUnread(items, placement)).toEqual({ needsMe: 4, updates: 0 });
     expect(
       countV1InboxWorking({
         inboxItems: items,
-        activeIssueIds,
+        placement,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
         scope: "mine",
@@ -697,7 +671,7 @@ describe("v1-inbox-sections", () => {
     expect(
       countV1InboxWorking({
         inboxItems: items,
-        activeIssueIds,
+        placement,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
         scope: "workspace",
@@ -706,10 +680,10 @@ describe("v1-inbox-sections", () => {
 
     // 4. Needs me triage advances into active action-required rows and skips ordinary Working rows.
     expect(
-      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-idle", activeIssueIds)?.issue_id,
+      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-idle", placement)?.issue_id,
     ).toBe("issue-question");
     expect(
-      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-question", activeIssueIds)?.issue_id,
+      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-question", placement)?.issue_id,
     ).toBe("issue-idle");
 
     // 5. Running-only triage advances through active Needs me action-required rows before Working rows.
@@ -718,11 +692,12 @@ describe("v1-inbox-sections", () => {
         [ordinaryActiveItem, questionItem],
         "issue-question",
         activityByIssueId,
+        placement,
       )?.issue_id,
     ).toBe("issue-ordinary");
   });
 
-  it("preserves Needs me across question -> newer comment -> restores Working after question is archived", () => {
+  it("moves an issue from Needs me to Updates to Working as its question is answered and its result read", () => {
     const idleItem = makeItem({
       id: "i-idle",
       issue_id: "issue-idle",
@@ -735,143 +710,77 @@ describe("v1-inbox-sections", () => {
       issue_id: "issue-q",
       type: "agent_question",
       severity: "action_required",
-      read: false,
-      archived: false,
       created_at: "2026-12-22T10:00:00Z",
     });
     const newerCommentItem = makeItem({
       id: "i-comment",
       issue_id: "issue-q",
       type: "new_comment",
-      read: false,
-      archived: false,
       created_at: "2026-12-22T10:02:00Z",
     });
     const activityByIssueId = new Map<string, IssueActivityState>([
-      [
-        "issue-q",
-        {
-          isWorking: true,
-          isQueued: false,
-          runningTasks: [
-            makeTask({
-              id: "t-q",
-              issue_id: "issue-q",
-              status: "running",
-              started_at: "2026-12-22T09:59:00Z",
-            }),
-          ],
-          queuedTasks: [],
-        },
-      ],
+      ["issue-q", { ...QUIET, runningTasks: [makeTask({ issue_id: "issue-q", status: "running" })] }],
     ]);
-    const activeIssueIds = new Set(activityByIssueId.keys());
-    const subscribedIssueIds = new Set(["issue-q"]);
+    const look = (raw: InboxItem[]) => {
+      const rows = deduplicateInboxItems(raw);
+      const placement = place(raw, { activityByIssueId });
+      const split = partitionV1InboxItems(rows, placement);
+      const upper = [...split.needsMe, ...split.updates];
+      return {
+        needsMe: issuesOf(split.needsMe),
+        updates: issuesOf(split.updates),
+        working: buildV1WorkingEntries({
+          workingInboxItems: split.working,
+          activityByIssueId,
+          subscribedIssueIds: new Set(["issue-q"]),
+          snoozedIssueIds: new Set(),
+          excludedIssueIds: new Set(upper.map((item) => item.issue_id!)),
+          includeSubscribedActive: true,
+          scope: "workspace",
+        }).map((entry) => entry.issueId),
+        workingCount: countV1InboxWorking({
+          inboxItems: rows,
+          placement,
+          subscribedIssueIds: new Set(["issue-q"]),
+          snoozedIssueIds: new Set(),
+          scope: "workspace",
+        }),
+        unread: countV1InboxUnread(rows, placement),
+        next: nextV1InboxRow(rows, "issue-idle", placement)?.issue_id,
+      };
+    };
 
-    // Step 1: Unanswered question + newer comment on the same active issue.
-    // Real deduplication collapses the issue to `newerCommentItem` (type: "new_comment").
-    const rawWithOpenQuestion = [idleItem, questionItem, newerCommentItem];
-    const dedupedWithOpenQuestion = deduplicateInboxItems(rawWithOpenQuestion);
-    expect(dedupedWithOpenQuestion.find((i) => i.issue_id === "issue-q")?.type).toBe("new_comment");
+    // The row shows the newer comment, but the question behind it is still open.
+    expect(deduplicateInboxItems([questionItem, newerCommentItem])[0]?.type).toBe("new_comment");
+    expect(look([idleItem, questionItem, newerCommentItem])).toEqual({
+      needsMe: ["issue-idle", "issue-q"],
+      updates: [],
+      working: [],
+      workingCount: 0,
+      unread: { needsMe: 1, updates: 0 },
+      next: "issue-q",
+    });
 
-    const actionRequiredOpen = collectV1ActionRequiredIssueIds(rawWithOpenQuestion);
-    expect(actionRequiredOpen.has("issue-q")).toBe(true);
+    // Answered: the comment is still unread, so it is not lost behind the run.
+    const answered = { ...questionItem, archived: true };
+    expect(look([idleItem, answered, newerCommentItem])).toEqual({
+      needsMe: ["issue-idle"],
+      updates: ["issue-q"],
+      working: [],
+      workingCount: 0,
+      unread: { needsMe: 0, updates: 1 },
+      next: "issue-q",
+    });
 
-    const splitOpen = partitionV1InboxItems(
-      dedupedWithOpenQuestion,
-      activeIssueIds,
-      actionRequiredOpen,
-    );
-    expect(splitOpen.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle", "issue-q"]);
-    expect(splitOpen.working).toEqual([]);
-    expect(
-      buildV1WorkingEntries({
-        workingInboxItems: splitOpen.working,
-        activityByIssueId,
-        subscribedIssueIds,
-        snoozedIssueIds: new Set(),
-        excludedIssueIds: new Set(splitOpen.needsMe.flatMap((i) => (i.issue_id ? [i.issue_id] : []))),
-        includeSubscribedActive: true,
-        scope: "workspace",
-      }),
-    ).toEqual([]);
-    expect(
-      countV1NeedsMeUnread(dedupedWithOpenQuestion, activeIssueIds, actionRequiredOpen),
-    ).toBe(1);
-    expect(
-      countV1InboxWorking({
-        inboxItems: dedupedWithOpenQuestion,
-        activeIssueIds,
-        subscribedIssueIds,
-        snoozedIssueIds: new Set(),
-        heldIssueIds: actionRequiredOpen,
-        scope: "workspace",
-      }),
-    ).toBe(0);
-    // "Next" from issue-idle lands on issue-q instead of skipping it.
-    expect(
-      nextV1InboxRow(
-        dedupedWithOpenQuestion,
-        "issue-idle",
-        activeIssueIds,
-        undefined,
-        actionRequiredOpen,
-      )?.issue_id,
-    ).toBe("issue-q");
-
-    // Step 2: Question is archived (answered/dismissed), newer comment remains unarchived while run is still active.
-    const rawAfterQuestionArchived = [
-      idleItem,
-      { ...questionItem, archived: true },
-      newerCommentItem,
-    ];
-    const dedupedAfterArchive = deduplicateInboxItems(rawAfterQuestionArchived);
-    const actionRequiredAfterArchive = collectV1ActionRequiredIssueIds(rawAfterQuestionArchived);
-    expect(actionRequiredAfterArchive.has("issue-q")).toBe(false);
-
-    const splitAfterArchive = partitionV1InboxItems(
-      dedupedAfterArchive,
-      activeIssueIds,
-      actionRequiredAfterArchive,
-    );
-    expect(splitAfterArchive.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle"]);
-    expect(splitAfterArchive.working.map((i) => i.issue_id)).toEqual(["issue-q"]);
-    expect(
-      buildV1WorkingEntries({
-        workingInboxItems: splitAfterArchive.working,
-        activityByIssueId,
-        subscribedIssueIds,
-        snoozedIssueIds: new Set(),
-        excludedIssueIds: new Set(
-          splitAfterArchive.needsMe.flatMap((i) => (i.issue_id ? [i.issue_id] : [])),
-        ),
-        includeSubscribedActive: true,
-        scope: "workspace",
-      }).map((e) => e.issueId),
-    ).toEqual(["issue-q"]);
-    expect(
-      countV1NeedsMeUnread(dedupedAfterArchive, activeIssueIds, actionRequiredAfterArchive),
-    ).toBe(0);
-    expect(
-      countV1InboxWorking({
-        inboxItems: dedupedAfterArchive,
-        activeIssueIds,
-        subscribedIssueIds,
-        snoozedIssueIds: new Set(),
-        heldIssueIds: actionRequiredAfterArchive,
-        scope: "workspace",
-      }),
-    ).toBe(1);
-    // Now "Next" from issue-idle skips issue-q (which is back in Working).
-    expect(
-      nextV1InboxRow(
-        dedupedAfterArchive,
-        "issue-idle",
-        activeIssueIds,
-        undefined,
-        actionRequiredAfterArchive,
-      ),
-    ).toBeNull();
+    // Read: only the run is left.
+    expect(look([idleItem, answered, { ...newerCommentItem, read: true }])).toEqual({
+      needsMe: ["issue-idle"],
+      updates: [],
+      working: ["issue-q"],
+      workingCount: 1,
+      unread: { needsMe: 0, updates: 0 },
+      next: undefined,
+    });
   });
 
   it("checks pending app requests so multi-request issues return to Working only after the last request is decided even when old notifications stay unarchived", () => {
@@ -920,7 +829,6 @@ describe("v1-inbox-sections", () => {
         },
       ],
     ]);
-    const activeIssueIds = new Set(activityByIssueId.keys());
     const subscribedIssueIds = new Set(["issue-app"]);
     const rawItems = [idleItem, appReqNotif1, appReqNotif2];
     const deduped = deduplicateInboxItems(rawItems);
@@ -933,43 +841,45 @@ describe("v1-inbox-sections", () => {
     });
 
     // Step 1: 2 pending requests -> stays in Needs me (unread=1, Working=0, Next lands on issue-app).
-    const twoPending = collectV1ActionRequiredIssueIds(rawItems, {
+    const twoPending = place(rawItems, {
+      activityByIssueId,
       pendingAppRequests: [makePending({}), makePending({})],
     });
-    expect(twoPending.has("issue-app")).toBe(true);
-    expect(partitionV1InboxItems(deduped, activeIssueIds, twoPending).needsMe.map((i) => i.issue_id)).toEqual([
+    expect(twoPending.needsMeIssueIds.has("issue-app")).toBe(true);
+    expect(partitionV1InboxItems(deduped, twoPending).needsMe.map((i) => i.issue_id)).toEqual([
       "issue-idle",
       "issue-app",
     ]);
-    expect(countV1NeedsMeUnread(deduped, activeIssueIds, twoPending)).toBe(1);
+    expect(countV1InboxUnread(deduped, twoPending).needsMe).toBe(1);
     expect(
       countV1InboxWorking({
         inboxItems: deduped,
-        activeIssueIds,
+        placement: twoPending,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        heldIssueIds: twoPending,
         scope: "workspace",
       }),
     ).toBe(0);
 
     // Step 2: First request decided, 1 still pending -> STILL in Needs me.
-    const onePending = collectV1ActionRequiredIssueIds(rawItems, {
+    const onePending = place(rawItems, {
+      activityByIssueId,
       pendingAppRequests: [makePending({})],
     });
-    expect(onePending.has("issue-app")).toBe(true);
-    expect(partitionV1InboxItems(deduped, activeIssueIds, onePending).working).toEqual([]);
-    expect(nextV1InboxRow(deduped, "issue-idle", activeIssueIds, undefined, onePending)?.issue_id).toBe(
+    expect(onePending.needsMeIssueIds.has("issue-app")).toBe(true);
+    expect(partitionV1InboxItems(deduped, onePending).working).toEqual([]);
+    expect(nextV1InboxRow(deduped, "issue-idle", onePending)?.issue_id).toBe(
       "issue-app",
     );
 
     // Step 3: Last request decided -> pending list is empty while BOTH old app notifications remain unarchived.
     // Issue must return to Working across partition, buildV1WorkingEntries, counts, and Next.
-    const zeroPending = collectV1ActionRequiredIssueIds(rawItems, {
+    const zeroPending = place(rawItems, {
+      activityByIssueId,
       pendingAppRequests: [],
     });
-    expect(zeroPending.has("issue-app")).toBe(false);
-    const splitAfterAllDecided = partitionV1InboxItems(deduped, activeIssueIds, zeroPending);
+    expect(zeroPending.needsMeIssueIds.has("issue-app")).toBe(false);
+    const splitAfterAllDecided = partitionV1InboxItems(deduped, zeroPending);
     expect(splitAfterAllDecided.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle"]);
     expect(splitAfterAllDecided.working.map((i) => i.issue_id)).toEqual(["issue-app"]);
     expect(
@@ -983,24 +893,24 @@ describe("v1-inbox-sections", () => {
         scope: "workspace",
       }).map((e) => e.issueId),
     ).toEqual(["issue-app"]);
-    expect(countV1NeedsMeUnread(deduped, activeIssueIds, zeroPending)).toBe(0);
+    expect(countV1InboxUnread(deduped, zeroPending).needsMe).toBe(0);
     expect(
       countV1InboxWorking({
         inboxItems: deduped,
-        activeIssueIds,
+        placement: zeroPending,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        heldIssueIds: zeroPending,
         scope: "workspace",
       }),
     ).toBe(1);
-    expect(nextV1InboxRow(deduped, "issue-idle", activeIssueIds, undefined, zeroPending)).toBeNull();
+    expect(nextV1InboxRow(deduped, "issue-idle", zeroPending)).toBeNull();
 
     // Non-decidable team connect request (can_decide: false) does not hold the issue in Needs me.
-    const nonDecidable = collectV1ActionRequiredIssueIds(rawItems, {
+    const nonDecidable = place(rawItems, {
+      activityByIssueId,
       pendingAppRequests: [makePending({ can_decide: false })],
     });
-    expect(nonDecidable.has("issue-app")).toBe(false);
+    expect(nonDecidable.needsMeIssueIds.has("issue-app")).toBe(false);
 
     // Mixed: an unarchived agent_question still holds the issue in Needs me after all app requests are decided,
     // and once the question is archived it returns to Working even with old app notifications still unarchived.
@@ -1013,25 +923,26 @@ describe("v1-inbox-sections", () => {
       archived: false,
       created_at: "2026-12-22T10:01:00Z",
     });
-    const mixedOpen = collectV1ActionRequiredIssueIds([...rawItems, questionNotif], {
+    const mixedOpen = place([...rawItems, questionNotif], {
+      activityByIssueId,
       pendingAppRequests: [],
     });
-    expect(mixedOpen.has("issue-app")).toBe(true);
-    const mixedClosed = collectV1ActionRequiredIssueIds(
+    expect(mixedOpen.needsMeIssueIds.has("issue-app")).toBe(true);
+    const mixedClosed = place(
       [...rawItems, { ...questionNotif, archived: true }],
-      { pendingAppRequests: [] },
+      { activityByIssueId, pendingAppRequests: [] },
     );
-    expect(mixedClosed.has("issue-app")).toBe(false);
+    expect(mixedClosed.needsMeIssueIds.has("issue-app")).toBe(false);
 
     // Archived notifications are excluded from liveIssueIds so pendingAppRequests never desyncs sidebar counts.
-    const archivedAll = collectV1ActionRequiredIssueIds(
+    const archivedAll = place(
       rawItems.map((i) => ({ ...i, archived: true })),
-      { pendingAppRequests: [makePending({})] },
+      { activityByIssueId, pendingAppRequests: [makePending({})] },
     );
-    expect(archivedAll.has("issue-app")).toBe(false);
+    expect(archivedAll.needsMeIssueIds.has("issue-app")).toBe(false);
   });
 
-  it("lists waiting issues apart from Working while holding mentions and member comments in Needs me", () => {
+  it("lists waiting issues apart from Working while holding mentions and unread comments out of both", () => {
     const makeWaiting = (
       overrides: Partial<IssueWaitingSummaryRow> & { issue_id: string },
     ): IssueWaitingSummaryRow => ({
@@ -1112,9 +1023,9 @@ describe("v1-inbox-sections", () => {
       ["iss-pr-wait", makeWaiting({ issue_id: "iss-pr-wait", created_at: "2026-12-23T10:15:00Z" })],
       // Waiting-only issue with an ordinary unarchived notification -> moves into Waiting.
       ["iss-wait-inbox", makeWaiting({ issue_id: "iss-wait-inbox", created_at: "2026-12-23T10:12:00Z" })],
-      // Waiting-only issue with a live @mention -> MUST stay in Needs me, excluded from Waiting.
+      // Waiting-only issue with a live @mention -> stays in Needs me, excluded from Waiting.
       ["iss-wait-mention", makeWaiting({ issue_id: "iss-wait-mention", created_at: "2026-12-23T10:18:00Z" })],
-      // Waiting-only issue with a teammate's new_comment -> MUST stay in Needs me, excluded from Waiting.
+      // Waiting-only issue with a teammate's unread comment -> Updates, excluded from Waiting.
       ["iss-wait-member-comment", makeWaiting({ issue_id: "iss-wait-member-comment", created_at: "2026-12-23T10:17:00Z" })],
       // Waiting-only issue that the user explicitly snoozed -> stays on Snoozed.
       ["iss-wait-snoozed", makeWaiting({ issue_id: "iss-wait-snoozed", created_at: "2026-12-23T10:16:00Z" })],
@@ -1128,10 +1039,6 @@ describe("v1-inbox-sections", () => {
         }),
       ],
     ]);
-
-    const activeIssueIds = new Set(activityByIssueId.keys());
-    const waitingIssueIds = new Set(waitingByIssueId.keys());
-    const inFlightIssueIds = combineV1WorkingIssueIds(activeIssueIds, waitingIssueIds);
 
     const rawItems: InboxItem[] = [
       makeItem({
@@ -1164,28 +1071,18 @@ describe("v1-inbox-sections", () => {
       }),
     ];
 
-    const heldInNeedsMe = collectV1ResultIssueIds(rawItems, activityByIssueId);
-    expect([...heldInNeedsMe].sort()).toEqual([
-      "iss-idle",
-      "iss-wait-member-comment",
-      "iss-wait-mention",
-    ]);
-
-    const split = partitionV1InboxItems(rawItems, activeIssueIds, heldInNeedsMe, waitingIssueIds);
-    expect(split.needsMe.map((i) => i.issue_id)).toEqual([
-      "iss-idle",
-      "iss-wait-mention",
-      "iss-wait-member-comment",
-    ]);
+    const placement = place(rawItems, {
+      activityByIssueId,
+      waitingIssueIds: new Set(waitingByIssueId.keys()),
+    });
+    const split = partitionV1InboxItems(rawItems, placement);
+    expect(issuesOf(split.needsMe)).toEqual(["iss-wait-mention"]);
+    expect(issuesOf(split.updates)).toEqual(["iss-idle", "iss-wait-member-comment"]);
     expect(split.working).toEqual([]);
 
-    // Unread count excludes iss-wait-inbox (in Waiting) and keeps iss-idle + iss-wait-member-comment.
-    expect(countV1NeedsMeUnread(rawItems, inFlightIssueIds, heldInNeedsMe)).toBe(2);
-
-    // Triage advancement inside Needs me skips iss-wait-inbox (in Waiting) and visits mention + member comment.
-    expect(nextV1InboxRow(rawItems, "iss-idle", inFlightIssueIds, undefined, heldInNeedsMe)?.issue_id).toBe(
-      "iss-wait-mention",
-    );
+    // iss-wait-inbox is unread too, but it is on the Waiting tab.
+    expect(countV1InboxUnread(rawItems, placement)).toEqual({ needsMe: 0, updates: 2 });
+    expect(nextV1InboxRow(rawItems, "iss-idle", placement)?.issue_id).toBe("iss-wait-member-comment");
 
     const subscribedIssueIds = new Set([
       "iss-running",
@@ -1196,7 +1093,7 @@ describe("v1-inbox-sections", () => {
       "iss-wait-snoozed",
     ]);
     const snoozedIssueIds = new Set(["iss-wait-snoozed"]);
-    const needsMeIssueIds = new Set(split.needsMe.map((i) => i.issue_id!));
+    const listedAbove = new Set([...split.needsMe, ...split.updates].map((i) => i.issue_id!));
 
     const lists = (scope: "mine" | "workspace") => ({
       working: buildV1WorkingEntries({
@@ -1204,24 +1101,22 @@ describe("v1-inbox-sections", () => {
         activityByIssueId,
         subscribedIssueIds,
         snoozedIssueIds,
-        excludedIssueIds: needsMeIssueIds,
+        excludedIssueIds: listedAbove,
         includeSubscribedActive: true,
         scope,
       }),
       waiting: buildV1WaitingEntries({
         waitingByIssueId,
         inboxItems: rawItems,
-        activeIssueIds,
+        placement,
         subscribedIssueIds,
         snoozedIssueIds,
-        heldIssueIds: heldInNeedsMe,
       }),
       sidebarCount: countV1InboxWorking({
         inboxItems: rawItems,
-        activeIssueIds,
+        placement,
         subscribedIssueIds,
         snoozedIssueIds,
-        heldIssueIds: heldInNeedsMe,
         scope,
       }),
     });
@@ -1240,7 +1135,7 @@ describe("v1-inbox-sections", () => {
 
     // No issue is in two lists.
     const listed = [
-      ...needsMeIssueIds,
+      ...listedAbove,
       ...workspace.working.map((e) => e.issueId),
       ...workspace.waiting.map((e) => e.issue_id),
     ];
@@ -1250,22 +1145,21 @@ describe("v1-inbox-sections", () => {
   it("moves an issue back to Working the moment its wait ends in a queued run", () => {
     const wait = { issue_id: "iss-1", created_at: "2026-12-23T10:00:00Z" } as IssueWaitingSummaryRow;
     const item = makeItem({ id: "n-1", issue_id: "iss-1", type: "status_changed", actor_type: "agent" });
-    const waitingIssueIds = new Set(["iss-1"]);
-    const waiting = (activeIssueIds: Set<string>) =>
+    const at = (active: string[]) => place([item], { active, waitingIssueIds: new Set(["iss-1"]) });
+    const waiting = (active: string[]) =>
       buildV1WaitingEntries({
         waitingByIssueId: new Map([["iss-1", wait]]),
         inboxItems: [item],
-        activeIssueIds,
+        placement: at(active),
         subscribedIssueIds: new Set(),
         snoozedIssueIds: new Set(),
       }).map((e) => e.issue_id);
 
-    expect(waiting(new Set())).toEqual(["iss-1"]);
-    expect(partitionV1InboxItems([item], new Set(), undefined, waitingIssueIds)).toEqual({ needsMe: [], working: [] });
+    expect(waiting([])).toEqual(["iss-1"]);
+    expect(partitionV1InboxItems([item], at([]))).toEqual({ needsMe: [], updates: [], working: [] });
 
     // The wait can outlive the run it started; the run still wins.
-    const active = new Set(["iss-1"]);
-    expect(waiting(active)).toEqual([]);
-    expect(partitionV1InboxItems([item], active, undefined, waitingIssueIds)).toEqual({ needsMe: [], working: [item] });
+    expect(waiting(["iss-1"])).toEqual([]);
+    expect(partitionV1InboxItems([item], at(["iss-1"]))).toEqual({ needsMe: [], updates: [], working: [item] });
   });
 });

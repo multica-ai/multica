@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { chatKeys } from "../chat/queries";
+import { useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
 import { inboxKeys } from "../inbox/queries";
 import { issueKeys } from "../issues/queries";
 import { notificationPreferenceKeys } from "../notification-preferences/queries";
@@ -896,6 +897,28 @@ describe("handleInboxNew", () => {
       inboxItem({ type: "status_changed", details: { from: "in_progress", to: "in_review" } }),
     );
     expect(showNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the banner for a report whose request still waits, but only where the Inbox lists waits", async () => {
+    const waiting = inboxItem({ type: "new_comment", details: { squad_result: "true", request_waiting: "true" } });
+    const shown = async (v1: boolean, item: InboxItem) => {
+      const qc = createQueryClient();
+      qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace({ feature_flags: { multica_v1: v1 } })]);
+      qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
+        preferences: { system_notifications: "all" },
+      });
+      const showNotification = stubDesktopAPI();
+      await handleInboxNew(qc, item);
+      return showNotification.mock.calls.length;
+    };
+
+    expect(await shown(true, waiting)).toBe(0);
+    expect(await shown(true, inboxItem({ type: "new_comment", details: { squad_result: "true" } }))).toBe(1);
+    expect(await shown(false, waiting)).toBe(1);
+    // Someone who went back to the classic layout has no Waiting tab either.
+    useV1LayoutOverrideStore.getState().setPreferClassic("member-1", true);
+    expect(await shown(true, waiting)).toBe(1);
+    useV1LayoutOverrideStore.getState().setPreferClassic("member-1", false);
   });
 
   // The tests below exercise the COLD-cache mute path (source preference not

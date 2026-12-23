@@ -57,6 +57,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    section,
     onSelect,
     emptyLabel,
     emptyAction,
@@ -64,6 +65,7 @@ vi.mock("./inbox-list", () => ({
     virtuosoRef,
   }: {
     items: InboxItem[];
+    section?: { at: number; header: ReactNode };
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
@@ -88,10 +90,13 @@ vi.mock("./inbox-list", () => ({
     }
     return (
       <div data-testid="mock-needs-me-list">
-        {items.map((item) => (
-          <button key={item.id} type="button" onClick={() => onSelect(item)}>
-            {item.title}
-          </button>
+        {items.map((item, index) => (
+          <div key={item.id}>
+            {index === section?.at && section.header}
+            <button type="button" onClick={() => onSelect(item)}>
+              {item.title}
+            </button>
+          </div>
         ))}
       </div>
     );
@@ -477,6 +482,44 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
+  it("lists updates below Needs me under their own heading, and arrow keys run through both", () => {
+    const onSelect = vi.fn();
+    const mention = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Please merge" });
+    const news = makeItem({ id: "up-1", issue_id: "iss-2", title: "Finished answer" });
+    const readNews = makeItem({ id: "up-2", issue_id: "iss-3", title: "Read answer", read: true });
+    const list = (needsMeItems: InboxItem[]) =>
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMeItems}
+          updateItems={[news, readNews]}
+          workingEntries={[]}
+          selectedKey="iss-1"
+          onSelect={onSelect}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      );
+    const { container, rerender } = render(list([mention]));
+
+    const heading = container.querySelector('[data-slot="v1-inbox-updates"]') as HTMLElement;
+    // Only the unread one counts.
+    expect(heading.textContent).toMatch(/^Updates.*1$/);
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(screen.getByText("Please merge"), heading)).toBe(true);
+    expect(follows(heading, screen.getByText("Finished answer"))).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+
+    fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenLastCalledWith(news);
+
+    // Nothing to do: one quiet line says so, above the news.
+    rerender(list([]));
+    expect(
+      follows(screen.getByText("Nothing waiting on you"), container.querySelector('[data-slot="v1-inbox-updates"]')!),
+    ).toBe(true);
+  });
+
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
     const workingEntries: V1InboxWorkingEntry[] = [
       {
@@ -511,7 +554,7 @@ describe("V1InboxSplitList", () => {
     expect(workingPresence.className).toContain("shrink-0");
     expect(workingPresence.className).not.toContain("flex-1");
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
-    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+    expect(screen.getByText("Questions, mentions and failures show up here")).toBeTruthy();
 
     // Explicit running-only filter hides Needs me and lets Working fill the list.
     rerender(
