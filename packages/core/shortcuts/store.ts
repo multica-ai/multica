@@ -9,6 +9,7 @@ import {
   SHORTCUT_ACTION_BY_ID,
   isShortcutAllowedForAction,
   parseLegacyShortcut,
+  shortcutActionsShareKey,
   shortcutChordEquals,
   shortcutFirstStep,
   shortcutMatchesEvent,
@@ -189,7 +190,7 @@ export function findShortcutConflict(
   event?: KeyboardEvent,
 ): ShortcutConflictId | null {
   for (const action of SHORTCUT_ACTIONS) {
-    if (action.id === actionId) continue;
+    if (action.id === actionId || shortcutActionsShareKey(action.id, actionId)) continue;
     const existing = getShortcut(action.id);
     if (!existing) continue;
     if (

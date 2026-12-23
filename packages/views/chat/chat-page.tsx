@@ -11,6 +11,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
+import { sortChatSessions } from "@multica/core/chat/queries";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
@@ -31,7 +32,9 @@ import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
+import { useComposerFocusRequest } from "./components/use-chat-input-focus";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
+import { stepChat, useChatSwitchShortcuts } from "./components/use-chat-switch-shortcuts";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
@@ -71,6 +74,17 @@ export function ChatPage() {
     isActive: isSurfaceActive,
   });
   const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
+  // A switch to a chat (this page's list, the command palette, the sidebar's
+  // Chat peek) leaves a composer focus request for this page; it is taken
+  // once the chat shows here with its draft loaded. A page load, a reload,
+  // Back/Forward or a `?session=` link leaves none.
+  const composerFocus = useComposerFocusRequest({
+    surface: "page",
+    isActive: isSurfaceActive,
+    sessionId: c.activeSessionId,
+    ready: !!c.currentSession && c.agentsSettled,
+    disabled: c.conversation.inputDisabled,
+  });
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -154,6 +168,24 @@ export function ChatPage() {
     c.handleSelectSession(session);
     setComposingNew(false);
   };
+
+  // Previous / Next chat: the chat above or below the open one in the list,
+  // archived chats left out as the list leaves them out. The pane glides the
+  // way the list moved, as it does when archiving advances.
+  useChatSwitchShortcuts({
+    scope: "page",
+    enabled: isSurfaceActive,
+    onStep: (step) => {
+      const ordered = sortChatSessions(c.sessions.filter((s) => s.status !== "archived"));
+      const targetId = stepChat(ordered.map((s) => s.id), c.activeSessionId, step);
+      const target = ordered.find((s) => s.id === targetId);
+      if (!target) return;
+      supersedeAgentIntent();
+      setSessionTransition({ sessionId: target.id, direction: step === "next" ? "next" : "prev" });
+      c.handleSelectSessionFromKeyboard(target);
+      setComposingNew(false);
+    },
+  });
 
   const handleArchive = (session: ChatSession) => {
     supersedeAgentIntent();
@@ -359,6 +391,10 @@ export function ChatPage() {
         allowBodyFocusRedirect
         onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
+        extraFocusRequest={composerFocus.focusRequest}
+        appliedFocusRequest={composerFocus.appliedFocusRequest}
+        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+        onComposerDraftLoaded={composerFocus.onDraftLoaded}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}

@@ -27,6 +27,38 @@ CHAT_LIST_BASELINE=1 PLAYWRIGHT_BASE_URL=http://localhost:3001 pnpm exec playwri
 its report format and comparisons are unchanged. Session data is still fetched
 in full: these checks measure rendering, not API pagination or network savings.
 
+## Chat compose focus
+
+`chat-compose-focus.spec.ts` checks where the cursor lands after each way of
+switching to a chat: a Chat list row (click and Enter), a new chat, the command
+palette (search and Recent), the sidebar's Chat peek, and the floating window's
+history, bottom-bar chips, bottom-bar history and Ask Multica. In each case
+`document.activeElement` must be the compose editor, and typing must land in it.
+A page load, a reload and Back/Forward must leave focus alone, and so must a
+switch on a touch screen (`hasTouch`, `pointer: coarse`), where focusing would
+raise the keyboard over the conversation. Same synthetic boundaries as the
+chat session lists; only unanswered chat calls fail it.
+
+```bash
+PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test --config=playwright.perf.config.ts chat-compose-focus.spec.ts
+```
+
+## Chat keyboard navigation
+
+`chat-keyboard-nav.spec.ts` checks Previous chat and Next chat (`⌘[` / `⌘]`
+on macOS, `Ctrl+[` / `Ctrl+]` on Windows and Linux; the spec sets the browser's
+platform for each). On the Chat page they step through the list from the
+compose box, skip the archived chat and stop at either end; in the floating
+window they step through the bottom bar's chips; from the sidebar's Chat list
+they open the next chat in Chat. After every step `document.activeElement` must
+be the compose editor. Caret and selection keys in the compose box must still
+edit the text, and outside a chat the keys must stay Go back and Go forward.
+Same synthetic boundaries as the chat session lists.
+
+```bash
+PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test --config=playwright.perf.config.ts chat-keyboard-nav.spec.ts
+```
+
 ## Agent recent work
 
 `agent-recent-work.spec.ts` opens the real agent detail page, reveals 1,000

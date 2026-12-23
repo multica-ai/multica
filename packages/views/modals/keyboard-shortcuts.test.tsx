@@ -14,6 +14,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
     myIssues: () => "/w/my-issues",
     views: () => "/w/views",
     projects: () => "/w/projects",
+    chat: () => "/w/chat",
     settings: () => "/w/settings",
   }),
 }));
@@ -61,6 +62,7 @@ describe("KeyboardShortcutsModal", () => {
     expect(headings()).toEqual([
       "Inbox · current page",
       "Issue · current page",
+      "Chat",
       "Navigation",
       "General",
       "Lists and boards",
@@ -71,6 +73,16 @@ describe("KeyboardShortcutsModal", () => {
   it("leads with the list keys on an issue list", () => {
     renderSheet("/w/projects/p-1");
     expect(headings().slice(0, 2)).toEqual(["Lists and boards · current page", "Issue · current page"]);
+  });
+
+  it("leads with Previous / Next chat on the Chat page", () => {
+    renderSheet("/w/chat");
+    expect(headings()[0]).toBe("Chat · current page");
+    const chat = group("Chat");
+    expect(within(chat).getByText("Previous chat")).toBeTruthy();
+    expect(within(chat).getByText("Next chat")).toBeTruthy();
+    expect(chat.textContent).toContain("[");
+    expect(chat.textContent).toContain("]");
   });
 
   it("marks nothing as current elsewhere", () => {

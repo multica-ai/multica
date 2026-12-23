@@ -41,14 +41,15 @@ import {
 import { useUpdateChatSession } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
-import { useChatInputFocus } from "./use-chat-input-focus";
+import { useChatInputFocus, useComposerFocusRequest } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatConversationBody } from "./chat-conversation-body";
 import { ChatWakeupStrip } from "./chat-wakeups";
 import { EmptyState } from "./chat-empty-state";
 import { SessionRenameInput } from "./session-rename-input";
 import { SessionHistoryList } from "./session-history-list";
-import { chatActivity } from "./chat-bar-sessions";
+import { chatActivity, chatBarOrder } from "./chat-bar-sessions";
+import { stepChat, useChatSwitchShortcuts } from "./use-chat-switch-shortcuts";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
 import { useChatSessionPrefetch } from "./use-chat-session-prefetch";
@@ -76,14 +77,54 @@ export function ChatWindow() {
   // `ChatConversationBody`. `isOpen` gates everything that assumes the user is
   // looking, while `ChatWindowMessages` inside `ChatConversationBody` owns the
   // sole `messagesPage` query observer and drops it cleanly when closed.
-  const c = useChatWorkspaceController({ isActive: isOpen });
+  const c = useChatWorkspaceController({ isActive: isOpen, focusSurface: "window" });
   const { wsId, activeSessionId, currentSession, activeAgent, pendingTaskId } = c;
 
   // The window adds its own focus moments — opening it, and Ask Multica starting
-  // a new chat — on top of the controller's new-chat nonce.
+  // a new chat — on top of the controller's new-chat nonce. An open that comes
+  // with a chat pick leaves focus to that pick's request alone.
   const windowRef = useRef<HTMLDivElement>(null);
   const newChatRequest = useChatStore((s) => s.newChatRequest);
-  const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
+  const windowFocusRequestPending = useChatStore((s) => s.composerFocusRequest?.surface === "window");
+  const { focusRequest: openFocusRequest } = useChatInputFocus(
+    isOpen,
+    windowRef,
+    newChatRequest,
+    windowFocusRequestPending,
+  );
+  // A switch to a chat in the window (its history menu, a bottom-bar chip)
+  // leaves a composer focus request for the window; it is taken once the
+  // window shows that chat with its draft loaded.
+  const composerFocus = useComposerFocusRequest({
+    surface: "window",
+    isActive: isOpen,
+    sessionId: activeSessionId,
+    ready: !!currentSession && c.agentsSettled,
+    disabled: c.conversation.inputDisabled,
+  });
+
+  // Previous / Next chat: the chips in the bottom bar, in their order, the
+  // overflow included. Only while the window is open and has focus.
+  const chatBarKept = useChatStore((s) => s.chatBarKept);
+  const chatBarDismissed = useChatStore((s) => s.chatBarDismissed);
+  const { data: pendingTasks } = useQuery(pendingChatTasksOptions(wsId));
+  useChatSwitchShortcuts({
+    scope: "window",
+    enabled: isOpen,
+    rootRef: windowRef,
+    onStep: (step) => {
+      const order = chatBarOrder({
+        sessions: c.sessions,
+        runningSessionIds: new Set((pendingTasks?.tasks ?? []).map((task) => task.chat_session_id)),
+        openSessionId: activeSessionId,
+        kept: chatBarKept,
+        dismissed: chatBarDismissed,
+      });
+      const targetId = stepChat(order.map((session) => session.id), activeSessionId, step);
+      const target = order.find((session) => session.id === targetId);
+      if (target) c.handleSelectSessionFromKeyboard(target);
+    },
+  });
 
   // Mount / unmount logging. ChatWindow lives in DashboardLayout, so this
   // fires on layout mount (login / workspace switch / fresh page load).
@@ -230,6 +271,7 @@ export function ChatWindow() {
   return (
     <motion.div
       data-mc="chat-window"
+      data-chat-switch-scope="window"
       ref={windowRef}
       inert={!isOpen}
       aria-hidden={!isOpen}
@@ -347,7 +389,10 @@ export function ChatWindow() {
         showMinimap={false}
         onNewChat={c.handleNewChat}
         onMessagesReady={markContentReady}
-        extraFocusRequest={openFocusRequest}
+        extraFocusRequest={openFocusRequest + composerFocus.focusRequest}
+        appliedFocusRequest={composerFocus.appliedFocusRequest}
+        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+        onComposerDraftLoaded={composerFocus.onDraftLoaded}
         inputHidden={!isOpen}
         emptyState={
           <EmptyState

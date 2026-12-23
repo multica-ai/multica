@@ -462,6 +462,14 @@
         "label": "Multica에 묻기",
         "description": "플로팅 채팅 창에서 새 채팅을 시작합니다."
       },
+      "previousChat": {
+        "label": "이전 채팅",
+        "description": "채팅 페이지, 채팅 창, 사이드바의 채팅 목록에서 목록상 현재 채팅 위에 있는 채팅을 엽니다."
+      },
+      "nextChat": {
+        "label": "다음 채팅",
+        "description": "채팅 페이지, 채팅 창, 사이드바의 채팅 목록에서 목록상 현재 채팅 아래에 있는 채팅을 엽니다."
+      },
       "findInIssue": {
         "label": "태스크에서 찾기",
         "description": "열린 태스크 상세 내용에서 검색합니다."
@@ -630,6 +638,7 @@
         "issue": "태스크",
         "navigation": "탐색",
         "general": "일반",
+        "chat": "채팅",
         "list": "목록과 보드",
         "editor": "편집기"
       },
