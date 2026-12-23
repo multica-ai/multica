@@ -19,13 +19,14 @@ import {
 import { IssueDetail } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 import { useIssuePeekActions } from "../surface/peek-context";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue, Label } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
@@ -893,12 +894,21 @@ describe("IssueDetail (shared)", () => {
     });
   });
 
+  // PanelDisclosure tests cover the exit animation. Here the closed notice
+  // should unmount without waiting for jsdom to deliver animation frames.
+  function skipNoticeAnimation() {
+    const { reduceMotion } = useAppearanceStore.getState();
+    onTestFinished(() => { useAppearanceStore.setState({ reduceMotion }); });
+    useAppearanceStore.setState({ reduceMotion: true });
+  }
+
   // Descriptions are last-write-wins (MUL-6971). The baseline still ships as
   // channel-media merge metadata, but a rejected save no longer opens a compare
   // panel — that panel fired on the editor's own autosave and wedged the
   // session, and the title/comment editors keep the compare flow they can
   // actually satisfy.
   it("keeps editing after a failed description save without a compare panel", async () => {
+    skipNoticeAnimation();
     mockApiObj.updateIssue.mockRejectedValueOnce({
       body: { code: "revision_conflict" },
     });
@@ -929,7 +939,7 @@ describe("IssueDetail (shared)", () => {
     expect(await screen.findByTestId("issue-description-unsaved")).toHaveTextContent("Description not saved");
 
     // The save gate reopened: the next edit still reaches the server.
-    mockApiObj.updateIssue.mockResolvedValueOnce({ ...mockIssue, description: "My next description" });
+    mockApiObj.updateIssue.mockResolvedValueOnce({ ...mockIssue, description: "My next description", revision: 4 });
     fireEvent.change(editor, { target: { value: "My next description" } });
     await waitFor(() =>
       expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
@@ -938,9 +948,11 @@ describe("IssueDetail (shared)", () => {
       ),
     );
     await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
+    expect(screen.getByDisplayValue("My next description")).toBeVisible();
   });
 
   it("shows a description that failed to save again on the next visit, until it is discarded", async () => {
+    skipNoticeAnimation();
     mockApiObj.updateIssue.mockRejectedValueOnce(new Error("raw server text"));
     const { unmount } = renderIssueDetail();
     fireEvent.change(await screen.findByDisplayValue("Add JWT auth to the backend"), { target: { value: "My local description" } });
