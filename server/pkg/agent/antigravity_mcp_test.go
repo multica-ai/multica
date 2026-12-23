@@ -237,7 +237,7 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 		t.Skip("POSIX permission bits")
 	}
 
-	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}})
+	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +266,42 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 	removeAntigravityMcpDir(dir)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("run directory survived removal: %v", err)
+	}
+}
+
+// Resuming a conversation has to pass the same --add-dir path again, or the
+// provider's prompt cache misses (MUL-11997). Overlapping runs in one working
+// directory still get a directory each.
+func TestAntigravityMcpDirNameRepeatsPerWorkingDirectory(t *testing.T) {
+	setTestTempDir(t, t.TempDir())
+	cwd := t.TempDir()
+	write := func(cwd, token string) string {
+		t.Helper()
+		dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"url": token}}, cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	first := write(cwd, "first-run")
+	overlapping := write(cwd, "overlapping-run")
+	other := write(t.TempDir(), "other-cwd")
+	if overlapping == first || other == first {
+		t.Fatalf("live runs share a directory: %q, %q, %q", first, overlapping, other)
+	}
+	removeAntigravityMcpDir(overlapping)
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(first)); err != nil || !strings.Contains(string(raw), "first-run") {
+		t.Fatalf("overlapping run disturbed the first one's config: %s, %v", raw, err)
+	}
+
+	removeAntigravityMcpDir(first)
+	resumed := write(cwd, "second-run")
+	if resumed != first {
+		t.Fatalf("resumed run got %q, want the first run's %q", resumed, first)
+	}
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(resumed)); err != nil || !strings.Contains(string(raw), "second-run") {
+		t.Fatalf("resumed run's config = %s, %v", raw, err)
 	}
 }
 
