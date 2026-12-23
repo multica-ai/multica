@@ -987,6 +987,8 @@ const NON_RUN_COUNT_TASK_EVENTS = new Set([
   "task:coalesced",
 ]);
 
+// Events that finish no run. The 30-day activity series and an agent's run
+// history read finished runs only, so neither refreshes on these.
 const NON_ACTIVITY_TASK_EVENTS = new Set([
   "task:queued",
   "task:dispatch",
@@ -1423,16 +1425,18 @@ export function useRealtimeSync(
         const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
         const chatSessionId = typeof payload?.chat_session_id === "string" && payload.chat_session_id ? payload.chat_session_id : null;
         const wsId = getCurrentWsId();
-        // Per-agent run history (Activity tab "Recent work") follows the run's
-        // lifecycle. It shows no usage, so task:usage skips it, and a run only
+        // Per-agent run history (Activity tab "Recent work") lists finished
+        // runs, so like the 30-day activity series only a run reaching a
+        // terminal state changes it; a run being queued, claimed or started
+        // moves nothing it shows. It shows no usage either, and a run only
         // changes its own agent's history. An event without an agent id still
-        // refreshes every agent's.
-        if (wsId && msg.type !== "task:usage") {
-          debouncedRefresh(`agent-tasks:${agentId ?? "all"}`, () => {
-            qc.invalidateQueries({
-              queryKey: agentId ? agentTasksKeys.detail(wsId, agentId) : agentTasksKeys.all(wsId),
-            });
-          });
+        // refreshes every agent's. An agent page left open in a hidden tab
+        // receives every one of these events, so the history takes the
+        // coalesced refresh: none while hidden, one when shown (MUL-11987).
+        if (wsId && msg.type !== "task:usage" && !NON_ACTIVITY_TASK_EVENTS.has(msg.type)) {
+          markForCoalescedRefresh(qc, wsId, [
+            { queryKey: agentId ? agentTasksKeys.detail(wsId, agentId) : agentTasksKeys.all(wsId) },
+          ]);
         }
         // A doc discussion run only changes that doc's run status.
         if (docId) {

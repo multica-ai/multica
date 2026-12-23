@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, useQuery, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver, useQuery, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -1003,6 +1003,7 @@ describe("useRealtimeSync — live usage", () => {
 describe("useRealtimeSync — agent run history", () => {
   afterEach(() => {
     cleanup();
+    focusManager.setFocused(undefined);
     vi.useRealTimers();
   });
 
@@ -1040,6 +1041,61 @@ describe("useRealtimeSync — agent run history", () => {
 
     expect(invalidated(history("agent-1"))).toBe(true);
     expect(invalidated(history("agent-2"))).toBe(true);
+  });
+
+  it.each(["task:completed", "task:failed", "task:cancelled"])("refreshes the history when a run ends with %s", async (type) => {
+    const { onAny, history, invalidated } = mountRealtime();
+
+    onAny({ type, payload: { task_id: "task-1", agent_id: "agent-1", issue_id: "issue-1" } } as never);
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+    expect(invalidated(history("agent-1"))).toBe(true);
+  });
+
+  // The history lists finished runs only (MUL-11987).
+  it.each(["task:queued", "task:coalesced", "task:dispatch", "task:running", "task:waiting_local_directory"])(
+    "leaves the history alone on %s, which finishes no run",
+    async (type) => {
+      const { onAny, history, invalidated } = mountRealtime();
+
+      onAny({ type, payload: { task_id: "task-1", agent_id: "agent-1", issue_id: "issue-1" } } as never);
+      onAny({ type, payload: { task_id: "task-2", issue_id: "issue-1" } } as never);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(invalidated(history("agent-1"))).toBe(false);
+      expect(invalidated(history("agent-2"))).toBe(false);
+    },
+  );
+
+  it("requests nothing while the page is hidden and the history once when it is shown", async () => {
+    const { qc, onAny, history } = mountRealtime();
+    // The agent page keeps its history mounted for as long as it is open.
+    const fetchPage = vi.fn(async () => ({ tasks: [], nextCursor: null }));
+    qc.setQueryData(history("agent-1"), { pages: [{ tasks: [], nextCursor: null }], pageParams: [undefined] });
+    const unsubscribe = new InfiniteQueryObserver(qc, {
+      ...agentTasksOptions("ws-1", "agent-1"),
+      queryFn: fetchPage,
+    }).subscribe(() => {});
+
+    await act(async () => {
+      focusManager.setFocused(false);
+    });
+    // Longer than the history's stale time, so showing the page also makes
+    // its window-focus refetch; the two must not become two requests.
+    for (let i = 0; i < 40; i++) {
+      onAny({ type: "task:completed", payload: { task_id: `task-${i}`, agent_id: "agent-1" } } as never);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(fetchPage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      focusManager.setFocused(true);
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 
   it("refreshes neither history nor lifecycle aggregates on run progress", async () => {
