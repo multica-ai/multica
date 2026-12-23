@@ -16,6 +16,7 @@ import { AutopilotsPage } from "./autopilots-page";
 vi.mock("@multica/core/api", () => ({ api: { listAutopilots: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => undefined,
   useWorkspacePaths: () => ({
     autopilots: () => "/ws/autopilots",
     autopilotDetail: (id: string) => `/ws/autopilots/${id}`,

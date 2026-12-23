@@ -618,5 +618,75 @@
     "title": "エージェントが時間どおりに自分で動き出す",
     "description": "スケジュールか Webhook を設定すると、起動のたびにタスクを作ってエージェントに渡すか、エージェントを直接実行します。テンプレートを選んで調整するだけです。",
     "templates": "テンプレートから始める"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "Routines",
+      "followups": "Follow-ups"
+    },
+    "carriers": {
+      "all": "All",
+      "project": "Projects",
+      "agent": "Agents",
+      "workspace": "Workspace",
+      "project_chat": "Project chat",
+      "agent_chat": "Agent chat"
+    },
+    "quiet": {
+      "column": "Quiet hours",
+      "header_badge": "Quiet {{window}}",
+      "inherited_short": "Default {{window}}",
+      "custom_short": "Custom {{window}}",
+      "always_on": "Always on",
+      "use_default": "Use default",
+      "customize": "Customize"
+    },
+    "routines": {
+      "new_routine": "New routine",
+      "project_checkin_title": "Periodic check-in",
+      "project_checkins_heading": "Project check-ins ({{count}})",
+      "project_checkins_hint": "Managed together with workspace routines and quiet hours",
+      "guardrails_bar": "Zero-token precheck and Inbox deduplication are active across routines"
+    },
+    "followups": {
+      "filters": {
+        "all": "All",
+        "conversations": "Chats & projects",
+        "issues": "Issues"
+      },
+      "conversations_heading": "Conversation & project follow-ups ({{count}})",
+      "conversations_hint": "One-off reminders and waits across agent and project chats",
+      "conversations_empty": "No active conversation follow-ups. Ask any agent in chat to follow up when something finishes.",
+      "silent_heading": "Recently dismissed silently",
+      "silent_hint": "Handled without posting duplicate echo messages",
+      "silent_default_note": "Closed quietly after verification",
+      "checkin_no_change_note": "No new changes; skipped without calling the model"
+    },
+    "popover": {
+      "inbox_dedupe_active": "Skips pending items already in Inbox",
+      "all_automation": "All automation",
+      "agent_routines": "Agent routines",
+      "agent_routines_empty": "No routines assigned to this agent yet."
+    },
+    "silence": {
+      "button": "Quiet & silence rules",
+      "title": "Workspace quiet & silence rules",
+      "subtitle": "Configure once to apply across all projects, agents, and routines.",
+      "quiet_title": "Default quiet hours",
+      "quiet_description": "Scheduled routines landing in this window defer until it ends. Individual routines can override; manual runs are unaffected.",
+      "cross_entry_title": "Cross-entry silence & deduplication",
+      "self_handled_title": "Wake with self-handled context & silent exit",
+      "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",
+      "inbox_dedupe_title": "Skip pending Inbox items during check-ins",
+      "inbox_dedupe_description": "Periodic check-ins avoid repeating cards already in Inbox (Needs me) and focus on new blockers or stalled work.",
+      "external_channel_title": "Sync external channel handled state",
+      "external_channel_description": "When you reply or approve in connected external channels, sync unread and silence signals back to Multica.",
+      "guardrails_title": "Built-in cost & silence guardrails",
+      "guardrail_precheck": "Zero-token precheck skips scheduled checks when nothing changed",
+      "guardrail_silent": "Silent check-in closes quietly with no unread indicator",
+      "guardrail_circuit": "Auto-pauses after 5 idle days or repeated failures",
+      "done": "Done",
+      "save_error": "Could not save workspace automation settings"
+    }
   }
 }

@@ -306,7 +306,7 @@ export function ChatSessionHeader({
         leaf={leaf}
         actions={
           <div className="flex items-center gap-0.5">
-          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

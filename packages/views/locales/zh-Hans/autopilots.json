@@ -618,5 +618,75 @@
     "title": "让智能体自主开工",
     "description": "设好时间表或 Webhook，每次触发都会自动建任务交给智能体，也可以直接运行。挑一个模板，改改就能用。",
     "templates": "从模板开始"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "例行推进",
+      "followups": "进行中跟进"
+    },
+    "carriers": {
+      "all": "全部",
+      "project": "项目",
+      "agent": "智能体",
+      "workspace": "工作区",
+      "project_chat": "项目主聊",
+      "agent_chat": "智能体私聊"
+    },
+    "quiet": {
+      "column": "免打扰",
+      "header_badge": "免打扰 {{window}}",
+      "inherited_short": "默认 {{window}}",
+      "custom_short": "自定义 {{window}}",
+      "always_on": "全天响应",
+      "use_default": "恢复默认",
+      "customize": "覆盖"
+    },
+    "routines": {
+      "new_routine": "新建例行推进",
+      "project_checkin_title": "定期巡检",
+      "project_checkins_heading": "项目例行巡检（{{count}}）",
+      "project_checkins_hint": "与工作区例行推进共用免打扰时段与去重护栏",
+      "guardrails_bar": "已启用\"无变化零调用跳过\"与\"收件箱已有待办去重\"护栏"
+    },
+    "followups": {
+      "filters": {
+        "all": "全部",
+        "conversations": "对话与项目",
+        "issues": "任务级"
+      },
+      "conversations_heading": "对话与项目跟进（{{count}}）",
+      "conversations_hint": "聚合智能体私聊与项目主聊中的一次性盯事与定时提醒",
+      "conversations_empty": "暂无进行中的对话跟进。在任意对话中直接说\"等某事完成后告诉我\"即可安排。",
+      "silent_heading": "最近已静默消解（不打扰记录）",
+      "silent_hint": "核实无需打扰后静默结案，零主聊回声、零未读红点",
+      "silent_default_note": "智能体核实无需打扰，已静默销账",
+      "checkin_no_change_note": "无新增改动，零模型调用跳过"
+    },
+    "popover": {
+      "inbox_dedupe_active": "已自动避开收件箱\"需要我\"已有条目",
+      "all_automation": "全部自动化",
+      "agent_routines": "智能体例行推进",
+      "agent_routines_empty": "该智能体暂未配置例行推进。"
+    },
+    "silence": {
+      "button": "静默与消音规则",
+      "title": "工作区静默与消音规则",
+      "subtitle": "一次配置，统一作用于所有项目、智能体与任务自动化。",
+      "quiet_title": "默认免打扰时段",
+      "quiet_description": "定时例行推进落入该时段时自动顺延至结束时刻，夜间零空转；单条例行可单独覆盖，手动运行不受限制。",
+      "cross_entry_title": "跨入口静默与去重",
+      "self_handled_title": "唤醒时注入已自理上下文并允许静默退出",
+      "self_handled_description": "始终先唤醒智能体核实；若你已在收件箱或任务页亲手办结且无新增汇总，智能体可直接静默销账，不发重复回声。",
+      "inbox_dedupe_title": "例行巡检避开收件箱已有待办",
+      "inbox_dedupe_description": "已在收件箱\"需要我\"提醒过的待拍板项，巡检不重复播报，仅上报跨单卡点或超期搁置。",
+      "external_channel_title": "外部渠道已处理同步消未读",
+      "external_channel_description": "在飞书等已连接渠道回复或处理完的事项，同步清除站内未读提示与冗余提醒。",
+      "guardrails_title": "内置静默与成本护栏",
+      "guardrail_precheck": "廉价预检：无新增改动时零模型调用直接跳过",
+      "guardrail_silent": "无变化静默签退：核实无需打扰时不留未读消息",
+      "guardrail_circuit": "防空转熔断：连续 5 天无活动或异常高频失败自动暂停",
+      "done": "完成",
+      "save_error": "无法保存工作区自动化规则"
+    }
   }
 }

@@ -3,16 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlarmClock, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X } from "@multica/ui/icons";
+import { AlarmClock, ArrowRight, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X, Zap } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
+import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { ChatMessage, ChatWakeup } from "@multica/core/types";
+import { useAppShell } from "../../layout/app-shell-context";
+import { AppLink } from "../../navigation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useLocale, useT } from "../../i18n";
@@ -96,6 +100,7 @@ function useWakeupText() {
   return {
     t,
     status: (w: ChatWakeup) => {
+      if (w.end_reason === "silent_dismissed") return t(($) => $.wakeup.status.silent_dismissed);
       const report = wakeupReportState(w);
       return report ? t(($) => $.wakeup.report[report]) : t(($) => $.wakeup.status[w.status]);
     },
@@ -341,10 +346,14 @@ function WakeupRow({
       className={cn("rounded-md px-2 py-1.5 transition-colors", isEditing && "bg-surface-hover")}
     >
       <div className="flex min-w-0 items-start gap-2">
-        <AlarmClock
-          aria-hidden
-          className={cn("mt-0.5 size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")}
-        />
+        {wakeup.end_reason === "silent_dismissed" ? (
+          <BellOff aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
+        ) : (
+          <AlarmClock
+            aria-hidden
+            className={cn("mt-0.5 size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")}
+          />
+        )}
         <div className="min-w-0 flex-1">
           <div className={cn("truncate text-body", !active && "text-muted-foreground")}>{wakeup.title}</div>
           <div
@@ -356,9 +365,11 @@ function WakeupRow({
           >
             {active ? details.join(" · ") : text.status(wakeup)}
           </div>
-          {wakeup.last_check_note && active && (
+          {wakeup.last_check_note && (active || wakeup.end_reason === "silent_dismissed") && (
             <div className="truncate text-caption text-muted-foreground">
-              {text.t(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
+              {wakeup.end_reason === "silent_dismissed"
+                ? wakeup.last_check_note
+                : text.t(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
             </div>
           )}
           {failure && <div className="truncate text-caption text-destructive">{failure}</div>}
@@ -612,12 +623,41 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
   );
 }
 
-/** Header entry to the conversation's wakeups; hidden when it has none. */
-export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: string; wakeups: ChatWakeup[] }) {
+/** Header entry to the conversation's follow-ups (and Agent routines under Multica 1.0). */
+export function ChatWakeupHeaderButton({
+  sessionId,
+  wakeups,
+  agentId,
+}: {
+  sessionId: string;
+  wakeups: ChatWakeup[];
+  agentId?: string;
+}) {
   const { t } = useT("chat");
+  const { t: tAutopilots } = useT("autopilots");
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const wsId = useWorkspaceId();
+  const wsSlug = useWorkspaceSlug();
+  const wsPaths = wsSlug ? paths.workspace(wsSlug) : null;
   const [open, setOpen] = useState(false);
-  if (wakeups.length === 0) return null;
+  const { data: autopilots = [] } = useQuery({
+    ...autopilotListOptions(wsId),
+    enabled: v1Enabled && !!wsId && !!agentId,
+  });
+  const agentRoutines = useMemo(
+    () =>
+      agentId
+        ? autopilots.filter(
+            (a) => a.status !== "archived" && a.assignee_type === "agent" && a.assignee_id === agentId,
+          )
+        : [],
+    [autopilots, agentId],
+  );
+
+  if (wakeups.length === 0 && (!v1Enabled || agentRoutines.length === 0)) return null;
   const activeCount = wakeups.filter((w) => w.status === "active").length;
+  const activeRoutineCount = agentRoutines.filter((a) => a.status === "active").length;
   const label = t(($) => $.wakeup.panel_title);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -625,11 +665,60 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
         aria-label={label}
         className="flex h-7 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent data-[popup-open]:bg-accent focus-visible:ring-1 focus-visible:ring-brand"
       >
-        <AlarmClock aria-hidden className={cn("size-3.5", activeCount > 0 && "text-brand")} />
-        {activeCount > 0 && <span>{activeCount}</span>}
+        <AlarmClock
+          aria-hidden
+          className={cn("size-3.5", (activeCount > 0 || activeRoutineCount > 0) && "text-brand")}
+        />
+        {activeCount > 0 && <span className="tabular-nums">{activeCount}</span>}
       </PopoverTrigger>
       <PopoverContent align="end" side="bottom" sideOffset={6} aria-label={label} className={PANEL_CLASS}>
         <WakeupPanel wakeups={wakeups} sessionId={sessionId} />
+        {v1Enabled && agentId && wsPaths && (
+          <div className="mt-1 border-t border-surface-border px-2 pt-2 pb-1.5">
+            <div className="flex items-center justify-between gap-2 pb-1">
+              <span className="inline-flex items-center gap-1 text-caption font-medium text-foreground">
+                <Zap aria-hidden className="size-3 text-brand" />
+                <span>{tAutopilots(($) => $.automation.popover.agent_routines)}</span>
+              </span>
+              <AppLink
+                href={wsPaths.autopilots()}
+                onClick={() => setOpen(false)}
+                className="inline-flex items-center gap-0.5 text-micro text-muted-foreground hover:text-foreground"
+              >
+                <span>{tAutopilots(($) => $.automation.popover.all_automation)}</span>
+                <ArrowRight aria-hidden className="size-3" />
+              </AppLink>
+            </div>
+            {agentRoutines.length === 0 ? (
+              <p className="text-micro text-muted-foreground">
+                {tAutopilots(($) => $.automation.popover.agent_routines_empty)}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-0.5">
+                {agentRoutines.slice(0, 4).map((routine) => (
+                  <AppLink
+                    key={routine.id}
+                    href={wsPaths.autopilotDetail(routine.id)}
+                    onClick={() => setOpen(false)}
+                    className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-caption transition-colors hover:bg-surface-hover"
+                  >
+                    <span className="min-w-0 truncate text-foreground">{routine.title}</span>
+                    <span
+                      className={cn(
+                        "shrink-0 text-micro",
+                        routine.status === "paused" ? "text-warning" : "text-muted-foreground",
+                      )}
+                    >
+                      {routine.status === "paused"
+                        ? tAutopilots(($) => $.status.paused)
+                        : tAutopilots(($) => $.status.active)}
+                    </span>
+                  </AppLink>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

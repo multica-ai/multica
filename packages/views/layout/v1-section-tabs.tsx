@@ -1,7 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { myChatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { projectListOptions } from "@multica/core/projects/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { isWakeupsTab, wakeupCountsOptions, wakeupsHref } from "../autopilots/components/wakeups-tab";
 import { useT } from "../i18n";
@@ -92,21 +95,41 @@ function V1AutomationTabsInner() {
     ...wakeupCountsOptions(wsId),
     enabled: !!wsId,
   });
+  const { data: chatWakeups = [] } = useQuery({
+    ...myChatWakeupsOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: autopilots = [] } = useQuery({
+    ...autopilotListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: projects = [] } = useQuery({
+    ...projectListOptions(wsId),
+    enabled: !!wsId,
+  });
 
   const onAutopilots = pathname === p.autopilots();
   const onWakeups = onAutopilots && isWakeupsTab(searchParams);
 
+  const activeAutopilots = autopilots.filter((a) => a.status === "active").length;
+  const activeProjectCheckins = projects.filter(
+    (proj) => !proj.archived_at && proj.checkin_enabled,
+  ).length;
+  const activeChatFollowups = chatWakeups.filter((w) => w.status === "active").length;
+  const activeIssueFollowups = wakeups?.counts.active ?? 0;
+
   const items: TabItem[] = [
     {
-      label: t(($) => $.panels.autopilots.list),
+      label: tAutopilots(($) => $.automation.tabs.routines),
       href: p.autopilots(),
       active: isPathWithin(pathname, p.autopilots()) && !onWakeups,
+      count: activeAutopilots + activeProjectCheckins,
     },
     {
-      label: tAutopilots(($) => $.wakeups.title),
+      label: tAutopilots(($) => $.automation.tabs.followups),
       href: wakeupsHref(p.autopilots()),
       active: onWakeups,
-      count: wakeups?.counts.active ?? 0,
+      count: activeChatFollowups + activeIssueFollowups,
     },
   ];
 
