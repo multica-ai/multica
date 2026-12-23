@@ -429,10 +429,14 @@ export function RichTableFrame({
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const rowSlotRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    return () => clearTimeout(copyTimerRef.current);
+  }, []);
   const hasActions = rowAction !== undefined || columnAction !== undefined;
   const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
   // While a menu is open, or a handle has focus, its cell stays the target
@@ -682,7 +686,8 @@ export function RichTableFrame({
   const copyMarkdown = async () => {
     if (await copyText(getMarkdown())) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 

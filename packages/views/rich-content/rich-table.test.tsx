@@ -438,6 +438,22 @@ describe("RichTable", () => {
     );
   });
 
+  it("clears copy feedback timers on repeated copies and unmount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { unmount } = renderTable();
+      const button = screen.getByRole("button", { name: "Copy as Markdown" });
+      const copy = () => act(async () => { fireEvent.click(button); });
+      await copy();
+      await copy();
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("copies code, explicit links and quoted tables unchanged", async () => {
     const table = [
       "| Code | Link |",
