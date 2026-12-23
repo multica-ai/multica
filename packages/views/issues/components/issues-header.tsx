@@ -1930,12 +1930,15 @@ export function IssueDisplayControls({
   onTableFacetChange,
   viewBaseline,
   hideFilter = false,
+  hideCardProperties = false,
   iconOnly = false,
 }: {
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
   /** The host renders its own filter trigger (the view header's chip row). */
   hideFilter?: boolean;
+  /** Hide card-property toggles on compact surfaces whose rows fix their slots. */
+  hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
   dateFilter?: IssueDateFilter | null;
@@ -2086,7 +2089,9 @@ export function IssueDisplayControls({
     childProgress: "card_child_progress",
     pullRequests: "card_pull_requests",
   };
-  const availableCardPropertyOptions = cardPropertyOptionsForView(viewMode);
+  const availableCardPropertyOptions = hideCardProperties
+    ? []
+    : cardPropertyOptionsForView(viewMode);
   const availableSortOptions = sortOptionsForView(viewMode, grouping, listGrouping);
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const groupingPropertyId = propertyIdFromViewKey(grouping);
