@@ -55,9 +55,10 @@ export function AppShellCard({
     () => (outerTitleBar ? { leadingInset: null } : null),
     [outerTitleBar],
   );
-  const content = (
-    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
-  );
+  // Keep a single WindowTitleBarProvider wrapper across v1 <-> classic switches
+  // (including when the docked V1 Docs tree mounts/unmounts) so `{children}`
+  // never remounts and drops unsaved in-page edits.
+  const titleBarValue = v1 && docsTreeVisible ? contentTitleBar : outerTitleBar;
 
   return (
     <main
@@ -77,11 +78,9 @@ export function AppShellCard({
       ) : (
         <SpacePanel />
       )}
-      {v1 && docsTreeVisible ? (
-        <WindowTitleBarProvider value={contentTitleBar}>{content}</WindowTitleBarProvider>
-      ) : (
-        content
-      )}
+      <WindowTitleBarProvider value={titleBarValue}>
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      </WindowTitleBarProvider>
     </main>
   );
 }
