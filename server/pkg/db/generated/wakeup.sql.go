@@ -2457,14 +2457,27 @@ func (q *Queries) TaskHoldsPendingWakeupReceipt(ctx context.Context, arg TaskHol
 	return exists, err
 }
 
-const touchWakeupDispatch = `-- name: TouchWakeupDispatch :exec
-UPDATE issue_wakeup SET updated_at=clock_timestamp() WHERE id= $1
+const touchWakeupDispatches = `-- name: TouchWakeupDispatches :exec
+WITH batch AS MATERIALIZED (
+ SELECT w.id FROM issue_wakeup w
+ WHERE w.id=ANY($1::uuid[]) AND w.updated_at < $2
+ FOR NO KEY UPDATE SKIP LOCKED
+)
+UPDATE issue_wakeup w SET updated_at=clock_timestamp() FROM batch WHERE w.id=batch.id
 `
 
-// Move blocked configurations to the back of the scan so one noisy issue
-// cannot monopolize the bounded batch.
-func (q *Queries) TouchWakeupDispatch(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, touchWakeupDispatch, id)
+type TouchWakeupDispatchesParams struct {
+	Ids           []pgtype.UUID      `json:"ids"`
+	PassStartedAt pgtype.Timestamptz `json:"pass_started_at"`
+}
+
+// Move the rules a pass visited to the back of the scan so one noisy issue
+// cannot monopolize the bounded batches. Most dispatches already set
+// updated_at with their outcome; only rules left unwritten since the pass
+// started are written here. A row someone else holds is skipped, not waited
+// for: it keeps its place until a later pass.
+func (q *Queries) TouchWakeupDispatches(ctx context.Context, arg TouchWakeupDispatchesParams) error {
+	_, err := q.db.Exec(ctx, touchWakeupDispatches, arg.Ids, arg.PassStartedAt)
 	return err
 }
 

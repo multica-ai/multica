@@ -399,10 +399,18 @@ SELECT * FROM issue_wakeup WHERE id= @id;
 UPDATE agent_task_queue SET handoff_note=sqlc.narg(handoff_note), context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('wakeup_evidence', @wakeup_evidence::jsonb) WHERE id= @id AND status='queued' RETURNING *;
 -- name: NoteWakeupFailure :exec
 UPDATE issue_wakeup SET last_error=sqlc.narg(last_error),updated_at=clock_timestamp() WHERE id= @id;
--- name: TouchWakeupDispatch :exec
--- Move blocked configurations to the back of the scan so one noisy issue
--- cannot monopolize the bounded batch.
-UPDATE issue_wakeup SET updated_at=clock_timestamp() WHERE id= @id;
+-- name: TouchWakeupDispatches :exec
+-- Move the rules a pass visited to the back of the scan so one noisy issue
+-- cannot monopolize the bounded batches. Most dispatches already set
+-- updated_at with their outcome; only rules left unwritten since the pass
+-- started are written here. A row someone else holds is skipped, not waited
+-- for: it keeps its place until a later pass.
+WITH batch AS MATERIALIZED (
+ SELECT w.id FROM issue_wakeup w
+ WHERE w.id=ANY(@ids::uuid[]) AND w.updated_at < @pass_started_at
+ FOR NO KEY UPDATE SKIP LOCKED
+)
+UPDATE issue_wakeup w SET updated_at=clock_timestamp() FROM batch WHERE w.id=batch.id;
 
 -- name: MarkWakeupTimedOut :exec
 -- The deadline ended the rule. disabled_at stays NULL: a timeout run created in
