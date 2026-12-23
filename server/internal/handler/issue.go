@@ -4383,6 +4383,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		blockers.appliedAdded = nil
 		blockers.appliedRemoved = nil
 		for _, blocker := range blockers.remove {
+			// A guarded remove followed by re-adding the same edge has no net
+			// effect. Keep the existing edge instead of consuming a revision.
+			if params.ExpectedRevision.Valid && slices.Contains(blockers.add, blocker) {
+				continue
+			}
 			if err = qtx.RemoveIssueBlocker(ctx, db.RemoveIssueBlockerParams{WorkspaceID: workspaceID, IssueID: issue.ID, BlockerIssueID: blocker}); err != nil {
 				return db.Issue{}, current, false, err
 			}
@@ -4404,12 +4409,15 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 				blockers.appliedAdded = append(blockers.appliedAdded, uuidToString(blocker))
 			}
 		}
-		if _, err = tx.Exec(ctx, "UPDATE issue SET revision=revision+1,updated_at=clock_timestamp(),last_activity_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2", issue.ID, workspaceID); err != nil {
-			return db.Issue{}, current, false, err
-		}
-		issue, err = qtx.GetIssue(ctx, issue.ID)
-		if err != nil {
-			return db.Issue{}, current, false, err
+		blockersChanged := len(blockers.appliedAdded)+len(blockers.appliedRemoved) > 0
+		if !params.ExpectedRevision.Valid || (blockersChanged && issue.Revision == current.Revision) {
+			if _, err = tx.Exec(ctx, "UPDATE issue SET revision=revision+1,updated_at=clock_timestamp(),last_activity_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2", issue.ID, workspaceID); err != nil {
+				return db.Issue{}, current, false, err
+			}
+			issue, err = qtx.GetIssue(ctx, issue.ID)
+			if err != nil {
+				return db.Issue{}, current, false, err
+			}
 		}
 	}
 	attachmentsChanged := false
@@ -4439,6 +4447,22 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
 	return issue, current, attachmentsChanged, nil
+}
+
+// UpdateIssue can match no row even when the revision matches: the target
+// project may have been deleted since validation (MUL-11572).
+func (h *Handler) writeDeletedProjectError(w http.ResponseWriter, r *http.Request, prev db.Issue, projectID pgtype.UUID) bool {
+	if !projectID.Valid || projectID == prev.ProjectID {
+		return false
+	}
+	_, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+		ID: projectID, WorkspaceID: prev.WorkspaceID,
+	})
+	if !isNotFound(err) {
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "project not found in this workspace")
+	return true
 }
 
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
@@ -4472,6 +4496,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	req.DescriptionBase = sanitizeNullBytesPtr(req.DescriptionBase)
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+
+	queryRevision, ok := parseIssueExpectedRevision(w, r)
+	if !ok {
+		return
+	}
+	if queryRevision.Valid && (req.ExpectedRevision == nil || *req.ExpectedRevision != queryRevision.Int64) {
+		writeError(w, http.StatusBadRequest, "expected_revision in query and body must match")
 		return
 	}
 
@@ -4809,15 +4842,8 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, errIssueParentGone.Error())
 			return
 		}
-		// UpdateIssue writes nothing when the project it moves the issue to
-		// was deleted after the check above (MUL-11572).
-		if errors.Is(err, pgx.ErrNoRows) && params.ProjectID.Valid && params.ProjectID != prevIssue.ProjectID {
-			if _, getErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
-				ID: params.ProjectID, WorkspaceID: prevIssue.WorkspaceID,
-			}); isNotFound(getErr) {
-				writeError(w, http.StatusBadRequest, "project not found in this workspace")
-				return
-			}
+		if errors.Is(err, pgx.ErrNoRows) && h.writeDeletedProjectError(w, r, prevIssue, params.ProjectID) {
+			return
 		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
@@ -5447,6 +5473,15 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	expectedRevision, ok := parseIssueExpectedRevision(w, r)
+	if !ok {
+		return
+	}
+	if expectedRevision.Valid && len(req.IssueIDs) != 1 {
+		writeError(w, http.StatusBadRequest, "expected_revision requires exactly one issue")
+		return
+	}
+
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -5619,6 +5654,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			skip(issueID, "", "not_found", "issue not found in this workspace")
 			continue
 		}
+		if expectedRevision.Valid && prevIssue.Revision != expectedRevision.Int64 {
+			writeRevisionConflict(w, "issue", prevIssue.ID, expectedRevision.Int64, prevIssue.Revision)
+			return
+		}
+
 		identifier := identifierOf(prevIssue)
 		issueID = uuidToString(prevIssue.ID)
 
@@ -5633,6 +5673,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			ProjectID:     prevIssue.ProjectID,
 			Stage:         prevIssue.Stage,
 		}
+
+		params.ExpectedRevision = expectedRevision
 
 		if req.Updates.Title != nil {
 			params.Title = pgtype.Text{String: *req.Updates.Title, Valid: true}
@@ -5823,7 +5865,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			var fieldParams *db.UpdateIssueParams
-			if hasFieldUpdate {
+			if hasFieldUpdate || expectedRevision.Valid {
 				fieldParams = &params
 			} else {
 				issueStatusGuard = ""
@@ -5837,6 +5879,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			if expectedRevision.Valid && errors.Is(err, pgx.ErrNoRows) {
+				if h.writeDeletedProjectError(w, r, prevIssue, params.ProjectID) {
+					return
+				}
+				h.writeCurrentIssueRevisionConflict(w, r, prevIssue, expectedRevision.Int64)
+				return
+			}
+
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue
@@ -6005,7 +6055,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if issue.Revision == prevIssue.Revision {
 			outcome = batchOutcomeUnchanged
 		}
-		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome})
+		result := batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome}
+		if expectedRevision.Valid {
+			result.IssueRevision = issue.Revision
+		}
+		results = append(results, result)
 		updated++
 	}
 

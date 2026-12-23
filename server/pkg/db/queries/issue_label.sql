@@ -120,20 +120,15 @@ WHERE EXISTS (SELECT 1 FROM touched_issue)
 ON CONFLICT DO NOTHING;
 
 -- name: AttachLabelToIssue :one
--- Locks the issue and then the label FOR KEY SHARE: the locks the issue_id and
--- label_id foreign keys take, in the order they take them. The issue lock
--- fences the write against an issue delete (MUL-11573): a label attached while
--- the issue is being deleted waits for the delete and then attaches nothing.
--- The label lock fences it against DeleteLabel. The order matters to workspace
--- teardown, which holds every issue FOR UPDATE before it deletes the labels:
--- an attach waiting on its issue holds nothing teardown needs, while one
--- holding its label would deadlock with it. target_label cannot lock its row
--- before target_issue has returned.
-WITH target_issue AS (
-    SELECT i.id FROM issue i
+-- Serialize revision checks and label changes on the issue. Lock the issue
+-- before the label so a writer waiting on workspace teardown holds no label
+-- lock that teardown needs. The label lock fences the insert against DeleteLabel.
+WITH target_issue AS MATERIALIZED (
+    SELECT i.id, i.revision FROM issue i
     WHERE i.id = sqlc.arg('issue_id')::uuid
       AND i.workspace_id = sqlc.arg('workspace_id')::uuid
-    FOR KEY SHARE
+      AND (sqlc.narg('expected_revision')::bigint IS NULL OR i.revision = sqlc.narg('expected_revision')::bigint)
+    FOR NO KEY UPDATE
 ), target_label AS (
     SELECT l.id FROM issue_label l
     WHERE l.id = sqlc.arg('label_id')::uuid
@@ -151,33 +146,38 @@ WITH target_issue AS (
     SET revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE id IN (SELECT issue_id FROM inserted)
+      AND NOT sqlc.arg('defer_revision_bump')::bool
     RETURNING revision
 )
 SELECT EXISTS(SELECT 1 FROM inserted) AS changed,
-       COALESCE((SELECT revision FROM bumped), 0)::bigint AS issue_revision;
+       COALESCE((SELECT revision FROM bumped), CASE WHEN sqlc.narg('expected_revision')::bigint IS NOT NULL THEN (SELECT revision FROM target_issue) ELSE 0 END)::bigint AS issue_revision
+WHERE sqlc.narg('expected_revision')::bigint IS NULL OR EXISTS (SELECT 1 FROM target_issue);
 
 -- name: DetachLabelFromIssue :one
--- Workspace-guarded DELETE: only deletes if the issue is in the given
--- workspace. Mirror of the attach query.
-WITH deleted AS (
+-- Workspace-guarded DELETE, serialized with every issue revision writer.
+WITH locked_issue AS MATERIALIZED (
+    SELECT id, revision FROM issue
+    WHERE id = sqlc.arg('issue_id')::uuid
+      AND workspace_id = sqlc.arg('workspace_id')::uuid
+      AND (sqlc.narg('expected_revision')::bigint IS NULL OR revision = sqlc.narg('expected_revision')::bigint)
+    FOR NO KEY UPDATE
+), deleted AS (
     DELETE FROM issue_to_label
     WHERE issue_id = sqlc.arg('issue_id')::uuid
       AND label_id = sqlc.arg('label_id')::uuid
-      AND EXISTS (
-          SELECT 1 FROM issue i
-          WHERE i.id = sqlc.arg('issue_id')::uuid
-            AND i.workspace_id = sqlc.arg('workspace_id')::uuid
-      )
+      AND EXISTS (SELECT 1 FROM locked_issue)
     RETURNING issue_id
 ), bumped AS (
     UPDATE issue
     SET revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE id IN (SELECT issue_id FROM deleted)
+      AND NOT sqlc.arg('defer_revision_bump')::bool
     RETURNING revision
 )
 SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
-       COALESCE((SELECT revision FROM bumped), 0)::bigint AS issue_revision;
+       COALESCE((SELECT revision FROM bumped), CASE WHEN sqlc.narg('expected_revision')::bigint IS NOT NULL THEN (SELECT revision FROM locked_issue) ELSE 0 END)::bigint AS issue_revision
+WHERE sqlc.narg('expected_revision')::bigint IS NULL OR EXISTS (SELECT 1 FROM locked_issue);
 
 -- name: ListLabelsByIssue :many
 -- Workspace filter at the SQL layer (mirrors GetProjectInWorkspace). Any caller

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,11 +48,12 @@ const (
 )
 
 type batchIssueResult struct {
-	IssueID    string `json:"issue_id"`
-	Identifier string `json:"identifier,omitempty"`
-	Outcome    string `json:"outcome"`
-	Code       string `json:"code,omitempty"`
-	Message    string `json:"message,omitempty"`
+	IssueRevision int64  `json:"issue_revision,omitempty"`
+	IssueID       string `json:"issue_id"`
+	Identifier    string `json:"identifier,omitempty"`
+	Outcome       string `json:"outcome"`
+	Code          string `json:"code,omitempty"`
+	Message       string `json:"message,omitempty"`
 	// RunOutcome is set on an updated item whose write could have started a
 	// run; see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
@@ -286,6 +288,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		return out, err
 	}
 
+	conditional := params != nil && params.ExpectedRevision.Valid
 	var cancelled []db.AgentTaskQueue
 	if params != nil {
 		out.prev, err = lockIssueForFieldUpdate(ctx, q, workspaceID, params, rawFields, workflowAssignee)
@@ -298,16 +301,22 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		}
 	}
 	if labels != nil {
-		if out.labelsChanged, out.addedLabels, out.removedLabels, err = applyBatchLabelPlan(ctx, q, prev, labels); err != nil {
+		if out.labelsChanged, out.addedLabels, out.removedLabels, err = applyBatchLabelPlan(ctx, q, prev, labels, conditional); err != nil {
 			return out, err
 		}
 	}
 	if properties != nil {
-		if out.propertiesChanged, out.propertyChanges, err = applyBatchPropertyPlan(ctx, q, prev, properties); err != nil {
+		if out.propertiesChanged, out.propertyChanges, err = applyBatchPropertyPlan(ctx, q, prev, properties, conditional); err != nil {
 			return out, err
 		}
 	}
 	if out.labelsChanged || out.propertiesChanged {
+		if conditional && out.issue.Revision == prev.Revision {
+			out.issue, err = q.AdvanceConditionalBatchRevision(ctx, db.AdvanceConditionalBatchRevisionParams{ID: prev.ID, WorkspaceID: workspaceID, ExpectedRevision: params.ExpectedRevision.Int64})
+			if err != nil {
+				return out, err
+			}
+		}
 		if out.issue, err = q.GetIssue(ctx, prev.ID); err != nil {
 			return out, err
 		}
@@ -319,7 +328,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	return out, nil
 }
 
-func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchLabelPlan) (bool, []db.IssueLabel, []db.IssueLabel, error) {
+func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchLabelPlan, deferRevision bool) (bool, []db.IssueLabel, []db.IssueLabel, error) {
 	remove := plan.remove
 	labelByID := make(map[pgtype.UUID]db.IssueLabel, len(plan.byID))
 	for k, v := range plan.byID {
@@ -345,7 +354,7 @@ func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, pla
 	changed := false
 	var added, removed []db.IssueLabel
 	for _, id := range remove {
-		row, err := q.DetachLabelFromIssue(ctx, db.DetachLabelFromIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID})
+		row, err := q.DetachLabelFromIssue(ctx, db.DetachLabelFromIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID, DeferRevisionBump: deferRevision})
 		if err != nil {
 			return false, nil, nil, err
 		}
@@ -357,7 +366,7 @@ func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, pla
 		}
 	}
 	for _, id := range plan.add {
-		row, err := q.AttachLabelToIssue(ctx, db.AttachLabelToIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID})
+		row, err := q.AttachLabelToIssue(ctx, db.AttachLabelToIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID, DeferRevisionBump: deferRevision})
 		if err != nil {
 			return false, nil, nil, err
 		}
@@ -371,21 +380,21 @@ func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, pla
 	return changed, added, removed, nil
 }
 
-func applyBatchPropertyPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchPropertyPlan) (bool, []batchPropertyChange, error) {
+func applyBatchPropertyPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchPropertyPlan, deferRevision bool) (bool, []batchPropertyChange, error) {
 	// Value writes bump the revision only when the stored value changes.
 	current, err := q.GetIssue(ctx, issue.ID)
 	if err != nil {
 		return false, nil, err
 	}
-	revision := current.Revision
+	properties := current.Properties
 	changed := false
 	var changes []batchPropertyChange
 	note := func(updated db.Issue) bool {
-		didChange := updated.Revision != revision
+		didChange := !bytes.Equal(updated.Properties, properties)
 		if didChange {
 			changed = true
 		}
-		revision = updated.Revision
+		properties = updated.Properties
 		return didChange
 	}
 
@@ -405,10 +414,11 @@ func applyBatchPropertyPlan(ctx context.Context, q *db.Queries, issue db.Issue, 
 			return false, nil, &batchSkipError{code: "invalid_value", message: fmt.Sprintf("property %q: %s", def.Name, err.Error())}
 		}
 		updated, err := q.SetIssuePropertyValue(ctx, db.SetIssuePropertyValueParams{
-			ID:          issue.ID,
-			WorkspaceID: issue.WorkspaceID,
-			Key:         uuidToString(def.ID),
-			Value:       value,
+			ID:                issue.ID,
+			WorkspaceID:       issue.WorkspaceID,
+			Key:               uuidToString(def.ID),
+			Value:             value,
+			DeferRevisionBump: deferRevision,
 		})
 		if err != nil {
 			if isCheckViolation(err) {
@@ -422,9 +432,10 @@ func applyBatchPropertyPlan(ctx context.Context, q *db.Queries, issue db.Issue, 
 	}
 	for _, id := range plan.unset {
 		updated, err := q.DeleteIssuePropertyValue(ctx, db.DeleteIssuePropertyValueParams{
-			ID:          issue.ID,
-			WorkspaceID: issue.WorkspaceID,
-			Key:         uuidToString(id),
+			ID:                issue.ID,
+			WorkspaceID:       issue.WorkspaceID,
+			Key:               uuidToString(id),
+			DeferRevisionBump: deferRevision,
 		})
 		if err != nil {
 			return false, nil, err

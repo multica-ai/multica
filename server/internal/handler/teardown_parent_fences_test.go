@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -267,14 +268,21 @@ func TestDeleteLabel_WaitsForAttachInFlight(t *testing.T) {
 // order against workspace teardown, which holds every issue of the workspace
 // FOR UPDATE and later deletes its labels. The attach must park on the issue
 // without holding its label, or teardown's label delete would deadlock with it.
-// Once the label is gone, the attach writes nothing.
+// Once the label is gone, even a matching revision must remain unconsumed.
 func TestAttachLabelToIssue_WaitsOnIssueBeforeLockingLabel(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
+	t.Run("unguarded", func(t *testing.T) { checkAttachLabelLockOrder(t, false) })
+	t.Run("matching revision", func(t *testing.T) { checkAttachLabelLockOrder(t, true) })
+}
+
+func checkAttachLabelLockOrder(t *testing.T, guarded bool) {
+	ctx := t.Context()
 	f := newWorkspaceDeletePathFixture(t, "labelorder")
 	label := insertFenceLabel(t, f.victimID, "issue")
+	var before int64
+	dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id = $1`, f.victimIssue).Scan(&before)
 
 	holder, err := testPool.Begin(ctx)
 	if err != nil {
@@ -286,12 +294,13 @@ func TestAttachLabelToIssue_WaitsOnIssueBeforeLockingLabel(t *testing.T) {
 		t.Fatalf("lock issues: %v", err)
 	}
 
-	var changed bool
+	var result db.AttachLabelToIssueRow
 	pid, done := startFencedWriter(t, ctx, func(q *db.Queries) error {
 		row, err := q.AttachLabelToIssue(ctx, db.AttachLabelToIssueParams{
 			IssueID: parseUUID(f.victimIssue), LabelID: parseUUID(label), WorkspaceID: parseUUID(f.victimID),
+			ExpectedRevision: pgtype.Int8{Int64: before, Valid: guarded},
 		})
-		changed = row.Changed
+		result = row
 		return err
 	})
 	waitForBlockedWriter(t, ctx, pid)
@@ -310,8 +319,16 @@ func TestAttachLabelToIssue_WaitsOnIssueBeforeLockingLabel(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("attach after its label was deleted = %v, want no row and no error", err)
 	}
-	if changed {
-		t.Fatal("attach reported a new assignment for a deleted label")
+	if result.Changed {
+		t.Error("attach reported a new assignment for a deleted label")
+	}
+	if guarded && result.IssueRevision != before {
+		t.Errorf("attach returned revision %d, want %d", result.IssueRevision, before)
+	}
+	var after int64
+	dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id = $1`, f.victimIssue).Scan(&after)
+	if after != before {
+		t.Errorf("deleting the label advanced the issue revision from %d to %d", before, after)
 	}
 	if n := countRows(t, `SELECT count(*) FROM issue_to_label WHERE label_id = $1`, label); n != 0 {
 		t.Fatalf("%d assignments name the deleted label", n)
