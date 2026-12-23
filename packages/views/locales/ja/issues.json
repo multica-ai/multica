@@ -1070,7 +1070,6 @@
     "is_working": "{{name}} が作業中",
     "is_working_round": "{{label}} · {{round}} 往復目",
     "is_queued": "{{name}} が待機中",
-    "is_finished": "{{name}} が完了",
     "round_badge": "{{round}} 往復目",
     "running_and_queued": "{{running}} 件実行中 · {{queued}} 件待機",
     "full_log_short": "完全なログ",

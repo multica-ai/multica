@@ -1219,7 +1219,6 @@
     "is_working": "{{name}} работает",
     "is_working_round": "{{label}} · раунд {{round}}",
     "is_queued": "{{name}} в очереди",
-    "is_finished": "{{name}} завершил работу",
     "round_badge": "Раунд {{round}}",
     "running_and_queued": "{{running}} в работе · {{queued}} в очереди",
     "full_log_short": "Лог",

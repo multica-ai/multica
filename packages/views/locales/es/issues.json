@@ -1098,7 +1098,6 @@
     "is_working": "{{name}} está trabajando",
     "is_working_round": "{{label}} · ronda {{round}}",
     "is_queued": "{{name}} está en cola",
-    "is_finished": "{{name}} finalizó",
     "round_badge": "Ronda {{round}}",
     "running_and_queued": "{{running}} en curso · {{queued}} en cola",
     "full_log_short": "Registro",

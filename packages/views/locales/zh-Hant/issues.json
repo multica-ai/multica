@@ -1070,7 +1070,6 @@
     "is_working": "{{name}} 在工作",
     "is_working_round": "{{label}} · 第 {{round}} 輪",
     "is_queued": "{{name}} 排隊中",
-    "is_finished": "{{name}} 已完成",
     "round_badge": "第 {{round}} 輪",
     "running_and_queued": "{{running}} 個執行中 · {{queued}} 個排隊",
     "full_log_short": "完整日誌",

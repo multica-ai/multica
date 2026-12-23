@@ -1070,7 +1070,6 @@
     "is_working": "{{name}} 작업 중",
     "is_working_round": "{{label}} · {{round}}회차",
     "is_queued": "{{name}} 대기 중",
-    "is_finished": "{{name}} 완료됨",
     "round_badge": "{{round}}회차",
     "running_and_queued": "{{running}}개 실행 중 · {{queued}}개 대기",
     "full_log_short": "전체 로그",

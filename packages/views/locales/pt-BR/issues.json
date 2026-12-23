@@ -1120,7 +1120,6 @@
     "is_working": "{{name}} está trabalhando",
     "is_working_round": "{{label}} · rodada {{round}}",
     "is_queued": "{{name}} está na fila",
-    "is_finished": "{{name}} concluiu",
     "round_badge": "Rodada {{round}}",
     "running_and_queued": "{{running}} em execução · {{queued}} na fila",
     "full_log_short": "Log completo",
