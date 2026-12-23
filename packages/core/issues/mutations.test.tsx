@@ -6,12 +6,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { setApiInstance } from "../api";
+import { ApiError, setApiInstance } from "../api";
 import { EMPTY_COMMENT } from "../api/schemas";
 import { configStore } from "../config";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
 import {
+  useAnswerCommentQuestion,
   useBatchDeleteIssues,
   useBatchUpdateIssues,
   useCreateComment,
@@ -1522,7 +1523,100 @@ describe("useDismissCommentQuestion", () => {
 
     expect(cached()).toMatchObject({ id: "q-1", question_dismissed: true, actor_name: "Elon" });
     expect(cached()?.question_answered_at).toBe("2026-12-16T08:01:00Z");
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.unreadSummary() }),
+    );
+  });
+
+  it("retires the matching agent_question inbox item immediately on dismiss and on 409 already-closed conflict", async () => {
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
+      {
+        id: "inbox-q1",
+        workspace_id: WS_ID,
+        recipient_type: "member",
+        recipient_id: "user-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "agent_question",
+        severity: "action_required",
+        issue_id: ISSUE_ID,
+        title: "Question",
+        body: null,
+        issue_status: "in_progress",
+        read: false,
+        archived: false,
+        created_at: "2026-12-16T08:00:00Z",
+        details: { comment_id: "q-1" },
+      },
+    ]);
+    dismiss.mockRejectedValue(
+      new ApiError("already answered", 409, "Conflict", {
+        question: { id: "q-1", question_answered_at: "2026-12-16T08:01:00Z" },
+      }),
+    );
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1").catch(() => {});
+    });
+
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+  });
+
+  it("retires the matching agent_question inbox item immediately when answering a question", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
+      {
+        id: "inbox-q1",
+        workspace_id: WS_ID,
+        recipient_type: "member",
+        recipient_id: "user-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "agent_question",
+        severity: "action_required",
+        issue_id: ISSUE_ID,
+        title: "Question",
+        body: null,
+        issue_status: "in_progress",
+        read: false,
+        archived: false,
+        created_at: "2026-12-16T08:00:00Z",
+        details: { comment_id: "q-1" },
+      },
+    ]);
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
   });
 
   it("refetches the timeline when the response could not be read", async () => {

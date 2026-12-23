@@ -13,7 +13,7 @@ import { type InboxBarAction, noteInboxAutoArchive, noteInboxBarAction } from "@
 import { useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import { inboxListOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
-import { childIssuesOptions, issueDetailOptions, issueSubscribersOptions } from "@multica/core/issues/queries";
+import { childIssuesOptions, issueDetailOptions, issueSubscribersOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Agent, AgentTask, AppRequest, InboxItem, Issue, SnoozedInboxIssue } from "@multica/core/types";
 import {
@@ -1163,6 +1163,59 @@ describe("IssueInboxBar once an action is undone", () => {
     } finally {
       configStore.setState({ featureFlags: prevFlags });
     }
+  });
+  it("omits Undo archive when a settled agent_question has already been answered in the timeline", async () => {
+    const questionItem = item({
+      id: "n-q",
+      issue_id: "issue-q",
+      type: "agent_question",
+      severity: "action_required",
+      details: { comment_id: "c-q1" },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    qc.setQueryData(inboxListOptions("ws").queryKey, [questionItem]);
+    qc.setQueryData(snoozedInboxOptions("ws").queryKey, []);
+    qc.setQueryData(issueTimelineOptions("issue-q").queryKey, [
+      {
+        type: "comment",
+        id: "c-q1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        content: "Question",
+        parent_id: null,
+        comment_type: "comment",
+        reactions: [],
+        attachments: [],
+        created_at: "2026-11-12T08:00:00Z",
+        updated_at: "2026-11-12T08:01:00Z",
+        question_answered_at: "2026-11-12T08:01:00Z",
+      },
+    ]);
+    const nav: NavigationAdapter = {
+      push: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      pathname: "/acme/inbox",
+      searchParams: new URLSearchParams({ issue: "issue-q" }),
+      hash: "",
+      getShareableUrl: (path) => path,
+    };
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>
+          <AppShellProvider v1Enabled>
+            <IssueInboxBar issueId="issue-q" />
+          </AppShellProvider>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+    // Question is answered and its inbox row is archived.
+    act(() => {
+      qc.setQueryData(inboxListOptions("ws").queryKey, []);
+    });
+
+    await waitFor(() => expect(screen.getByText("Archived")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Undo archive" })).toBeNull();
   });
 });
 

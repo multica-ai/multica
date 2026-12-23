@@ -17,7 +17,7 @@ import {
 import type { InboxItem, Issue } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -315,6 +315,21 @@ export function IssueInboxBar({
   const keptText = useKeptInboxRowText(wsId);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const { cause, reason: archiveReason } = useAutoArchiveCause(settled);
+  const settledQuestionCommentId =
+    settled?.reason === "archived" && settled.item.type === "agent_question"
+      ? settled.item.details?.comment_id
+      : undefined;
+  const { data: settledQuestionClosed = false } = useQuery({
+    ...issueTimelineOptions(issueId),
+    enabled: false,
+    select: (entries) => {
+      if (!settledQuestionCommentId) return false;
+      const entry = entries.find(
+        (candidate) => candidate.type === "comment" && candidate.id === settledQuestionCommentId,
+      );
+      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
+    },
+  });
 
   // Archived already, E moves on (to the next notification or Inbox Zero).
   useInboxShortcut("archiveInboxItem", item ? archiveItem : settled ? moveOn : null);
@@ -367,13 +382,20 @@ export function IssueInboxBar({
       return null;
     }
     // An agent at work says so in the header (`IssueAgentHeaderChip`), not here.
+    // Once a question is answered or dismissed, restoring its `agent_question`
+    // row would resurrect a stale "Waiting for your answer" prompt, so omit
+    // Undo archive for closed questions.
     const status = keptText.status(settled, cause, archiveReason === "agent_triggered");
     return (
       <InboxKeptActions
         label={status.label}
         hint={status.hint}
         undoLabel={status.undo}
-        onUndo={() => restore(settled.item.id, { quiet: true })}
+        onUndo={
+          settledQuestionClosed
+            ? undefined
+            : () => restore(settled.item.id, { quiet: true })
+        }
         next={next}
         onNext={moveOn}
       />

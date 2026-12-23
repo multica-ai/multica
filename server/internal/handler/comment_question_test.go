@@ -735,3 +735,41 @@ func TestAgentQuestionAnswerWithSupplementalNote(t *testing.T) {
 		t.Fatalf("rendered answer content missing note suffix %q:\n%s", wantSuffix, answered.Answer.Content)
 	}
 }
+
+// Unarchiving a sibling notification on an issue must not resurrect an
+// already-answered or dismissed agent_question row, while still restoring a
+// still-open agent_question sibling.
+func TestUnarchiveInboxByIssueSkipsClosedAgentQuestions(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	closedQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	openQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dismissQuestion(t, closedQuestion.ID).Want(http.StatusOK)
+
+	closedInboxID := uuidToString(dbid.NewV7())
+	openInboxID := uuidToString(dbid.NewV7())
+	commentInboxID := uuidToString(dbid.NewV7())
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES
+		  ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'closed q', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true),
+		  ($7, $2, 'member', $3, 'agent_question', 'action_required', $4, 'open q', 'body', 'agent', $5, jsonb_build_object('comment_id', $8::text), true),
+		  ($9, $2, 'member', $3, 'new_comment', 'info', $4, 'comment', 'hello', 'agent', $5, '{}'::jsonb, true)
+	`, closedInboxID, testWorkspaceID, testUserID, f.issueID, f.agentID, closedQuestion.ID, openInboxID, openQuestion.ID, commentInboxID)
+
+	req := newRequest(http.MethodPost, "/api/inbox/"+commentInboxID+"/unarchive", nil)
+	testutil.Call(t, testHandler.UnarchiveInboxItem, withURLParam(req, "id", commentInboxID)).Want(http.StatusOK)
+
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND archived`, closedInboxID); n != 1 {
+		t.Fatal("unarchiving a sibling must keep a closed agent_question archived")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, openInboxID); n != 1 {
+		t.Fatal("unarchiving a sibling must still restore an open agent_question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, commentInboxID); n != 1 {
+		t.Fatal("target notification must be restored")
+	}
+}

@@ -10,8 +10,9 @@ import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
 import { useAnswerCommentQuestion } from "../issues/mutations";
 import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
+import { inboxKeys } from "../inbox/queries";
 import { issueKeys, type IssueSortParam } from "../issues/queries";
-import type { Issue, ListIssuesCache } from "../types";
+import type { InboxItem, Issue, ListIssuesCache } from "../types";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -148,6 +149,42 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
 
     expect(useQuestionDraftStore.getState().cards).toEqual({ [open]: draft });
     useQuestionDraftStore.setState({ cards: {} });
+  });
+
+  it("retires cached agent_question inbox items when comment:updated marks a question closed", () => {
+    const qInbox = (id: string, commentId: string): InboxItem => ({
+      id,
+      workspace_id: "ws-1",
+      recipient_type: "member",
+      recipient_id: "u1",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      type: "agent_question",
+      severity: "action_required",
+      issue_id: "issue-1",
+      title: "Question",
+      body: null,
+      issue_status: "in_progress",
+      read: false,
+      archived: false,
+      created_at: "2026-12-16T08:00:00Z",
+      details: { comment_id: commentId },
+    });
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), [
+      qInbox("n-answered", "q-answered"),
+      qInbox("n-open", "q-open"),
+    ]);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+
+    handlers["comment:updated"]?.({
+      comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+
+    const after = qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))!;
+    expect(after.find((item) => item.id === "n-answered")?.archived).toBe(true);
+    expect(after.find((item) => item.id === "n-open")?.archived).toBe(false);
   });
 
   it("keeps an unsent question answer when a comment update shows it closed during our own request", async () => {

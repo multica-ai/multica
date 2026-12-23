@@ -47,7 +47,7 @@ import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
-import { InboxList, type InboxListLiveMotion } from "./inbox-list";
+import { InboxList, type InboxListKeptRow, type InboxListLiveMotion } from "./inbox-list";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
 import {
@@ -237,11 +237,13 @@ function V1CompactWorkingRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
   const { t: tIssues } = useT("issues");
@@ -261,7 +263,7 @@ function V1CompactWorkingRow({
   });
 
   const isInbox = entry.kind === "inbox";
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -336,7 +338,7 @@ function V1CompactWorkingRow({
         openIssueInTab(issueHref, "background-tab");
       }}
       onContextMenu={
-        isInbox && openContextMenu
+        isInbox && !isSettled && openContextMenu
           ? (e) => openContextMenu(entry.item, e)
           : undefined
       }
@@ -407,15 +409,15 @@ function V1CompactWorkingRow({
                 maxWidthClass="max-w-28"
               />
             ) : isQueued ? (
-              <span className="text-micro text-faint-foreground">
+              <span className="whitespace-nowrap text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
               </span>
             ) : createdAt ? (
-              <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
+              <span className="whitespace-nowrap text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
             ) : null}
           </span>
         </div>
-        {isInbox && openContextMenu && navigation && (
+        {isInbox && !isSettled && openContextMenu && navigation && (
           <InboxRowMenu item={entry.item} view="inbox" />
         )}
       </div>
@@ -427,11 +429,13 @@ function V1WorkingIssueRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
   const timeAgo = useTimeAgo();
@@ -455,7 +459,7 @@ function V1WorkingIssueRow({
     ...issueDetailOptions(wsId, entry.issueId),
     enabled: needsIssueFallback,
   });
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -522,7 +526,7 @@ function V1WorkingIssueRow({
         openIssueInTab(issueHref, "background-tab");
       }}
       onContextMenu={
-        isInbox && openContextMenu
+        isInbox && !isSettled && openContextMenu
           ? (e) => openContextMenu(entry.item, e)
           : undefined
       }
@@ -586,12 +590,12 @@ function V1WorkingIssueRow({
               <Skeleton className="h-4 w-3/4" />
             )}
           </div>
-          {isInbox && openContextMenu && navigation && (
+          {isInbox && !isSettled && openContextMenu && navigation && (
             <InboxRowMenu item={entry.item} view="inbox" />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="shrink-0 text-caption text-muted-foreground">
+          <p className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
             {identifier ?? ""}
           </p>
           <div className="flex min-w-0 items-center justify-end gap-1.5">
@@ -623,7 +627,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+              <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
                 {timeAgo(createdAt)}
               </span>
             )}
@@ -711,6 +715,7 @@ export function V1InboxSplitList({
   needsMeItems,
   workingEntries,
   selectedKey,
+  keptRow,
   onSelect,
   onSelectIssue,
   onAction,
@@ -727,6 +732,8 @@ export function V1InboxSplitList({
   needsMeItems: InboxItem[];
   workingEntries: readonly V1InboxWorkingEntry[];
   selectedKey: string;
+  /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
+  keptRow?: InboxListKeptRow | null;
   onSelect: (item: InboxItem) => void;
   onSelectIssue: (issueId: string) => void;
   onAction: (id: string) => void;
@@ -1004,39 +1011,45 @@ export function V1InboxSplitList({
     }
   };
 
-  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => (
-    <V1AnimatedInboxRow
-      key={entry.key}
-      enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
-      allowExitRef={allowExitRef}
-      enterSlideY={-4}
-      exitSlideY={-4}
-      rowRef={(el) => {
-        if (el) workingRowRefs.current.set(entry.key, el);
-        else workingRowRefs.current.delete(entry.key);
-      }}
-    >
-      {workingCompact ? (
-        <V1CompactWorkingRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
+  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => {
+    const isSettled =
+      entry.kind === "inbox" && keptRow?.itemId === entry.item.id && keptRow.settled;
+    return (
+      <V1AnimatedInboxRow
+        key={entry.key}
+        enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
+        allowExitRef={allowExitRef}
+        enterSlideY={-4}
+        exitSlideY={-4}
+        rowRef={(el) => {
+          if (el) workingRowRefs.current.set(entry.key, el);
+          else workingRowRefs.current.delete(entry.key);
+        }}
+      >
+        {workingCompact ? (
+          <V1CompactWorkingRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        ) : (
+          <V1WorkingIssueRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        )}
+        <V1RowArrivalHighlight
+          arrival={motionState.workingArrivals.get(entry.key)}
+          tone="info"
         />
-      ) : (
-        <V1WorkingIssueRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
-        />
-      )}
-      <V1RowArrivalHighlight
-        arrival={motionState.workingArrivals.get(entry.key)}
-        tone="info"
-      />
-    </V1AnimatedInboxRow>
-  );
+      </V1AnimatedInboxRow>
+    );
+  };
 
   const caughtUpEmptyContent = hasWorking ? (
     <div
@@ -1075,6 +1088,7 @@ export function V1InboxSplitList({
             items={needsMeItems}
             view="inbox"
             selectedKey={selectedKey}
+            keptRow={keptRow}
             onSelect={onSelect}
             onAction={onAction}
             emptyLabel={emptyLabel}

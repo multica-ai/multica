@@ -1372,6 +1372,36 @@ export function InboxPage() {
     [wsId, v1WorkingScope, effectiveFilters],
   );
 
+  const pageKeptIssueId =
+    tab === "inbox" && pageList.kept?.reason === "archived"
+      ? (pageList.kept.item.issue_id ?? "")
+      : "";
+  const pageKeptActivity = pageKeptIssueId
+    ? activityByIssueId.get(pageKeptIssueId)
+    : undefined;
+  const pageKeptAgents = useMemo(() => {
+    if (!pageKeptActivity) return null;
+    const tasks =
+      pageKeptActivity.runningTasks.length > 0
+        ? pageKeptActivity.runningTasks
+        : pageKeptActivity.queuedTasks;
+    if (tasks.length === 0) return null;
+    const agentIds = [...new Set(tasks.map((task) => task.agent_id))];
+    return {
+      running: pageKeptActivity.isWorking,
+      agentIds,
+      actors: agentIds.map((id) => ({ type: "agent" as const, id })),
+    };
+  }, [pageKeptActivity]);
+  const pageKeptRow =
+    tab === "inbox" && pageList.kept
+      ? {
+          itemId: pageList.kept.item.id,
+          label: keptText.line(pageList.kept, pageKeptAgents),
+          settled: pageList.kept.reason !== "filtered",
+        }
+      : null;
+
   const list = isSnoozedView ? (
     snoozed.load === "failed" ? (
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -1418,6 +1448,7 @@ export function InboxPage() {
           needsMeItems={v1LiveSplit.needsMe}
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
@@ -1449,6 +1480,7 @@ export function InboxPage() {
           items={visibleItems}
           view={view}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}

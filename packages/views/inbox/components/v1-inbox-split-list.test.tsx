@@ -1392,4 +1392,63 @@ describe("V1InboxSplitList", () => {
         .querySelector('[data-slot="v1-working-waiting-label"]')?.textContent,
     ).toBe("Waiting for blockers");
   });
+
+  it("suppresses unread dot and live row menu on settled Working rows", () => {
+    const settledItem = makeItem({
+      id: "wk-settled-q",
+      issue_id: "iss-settled",
+      issue_identifier: "MUL-12017",
+      type: "agent_question",
+      title: "Answered question now working",
+      read: false,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-settled",
+        issueId: "iss-settled",
+        item: settledItem,
+        agentId: "agent-1",
+        status: "running",
+      },
+    ];
+
+    render(
+      wrap(
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction: vi.fn(),
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey="iss-settled"
+            keptRow={{
+              itemId: "wk-settled-q",
+              label: "Archived · Leaves the Inbox when you move on",
+              settled: true,
+            }}
+            onSelect={vi.fn()}
+            onSelectIssue={vi.fn()}
+            onAction={vi.fn()}
+          />
+        </InboxContextMenuProvider>,
+      ),
+    );
+
+    const row = screen.getByTestId("working-row-iss-settled");
+    expect(row.querySelector('[data-mc="unread-dot"]')).toBeNull();
+    expect(row.querySelector('button[aria-label="Notification actions"]')).toBeNull();
+    expect(row.textContent).not.toContain("Waiting for your answer");
+  });
 });

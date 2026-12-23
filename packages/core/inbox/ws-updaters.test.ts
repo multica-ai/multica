@@ -9,11 +9,12 @@ import {
   onInboxIssuesDeleted,
   onInboxNew,
   onInboxIssueStatusChanged,
+  onInboxQuestionClosed,
   onInboxSummaryInvalidate,
   patchInboxIssueProjection,
 } from "./ws-updaters";
 import { inboxKeys } from "./queries";
-import type { InboxItem, SnoozedInboxIssue } from "../types";
+import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 
 const wsId = "ws-1";
 
@@ -533,5 +534,48 @@ describe("onInboxIssuesDeleted", () => {
       unsubscribe();
       qc.clear();
     }
+  });
+});
+
+describe("onInboxQuestionClosed", () => {
+  it("archives only the matching agent_question row and updates the unread summary delta", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("q2", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: true,
+        created_at: "2024-12-31T00:00:00Z",
+        details: { comment_id: "c-q2" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-other" },
+      }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: wsId, count: 2 },
+    ]);
+
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(true);
+
+    const after = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))!;
+    expect(after.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(after.find((i) => i.id === "q2")?.archived).toBe(false);
+    expect(after.find((i) => i.id === "other")?.archived).toBe(false);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+    // Re-running on an already archived question is a no-op.
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(false);
+    qc.clear();
   });
 });

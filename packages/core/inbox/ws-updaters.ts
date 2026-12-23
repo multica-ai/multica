@@ -1,7 +1,14 @@
 import { partialMatchKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
-import { inboxKeys, mapArchivedInboxCache, type ArchivedInboxCache } from "./queries";
+import { deduplicateInboxItems, inboxKeys, mapArchivedInboxCache, type ArchivedInboxCache } from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
-import type { InboxItem, IssueAssigneeType, IssuePriority, IssueStatus, SnoozedInboxIssue } from "../types";
+import type {
+  InboxItem,
+  InboxWorkspaceUnread,
+  IssueAssigneeType,
+  IssuePriority,
+  IssueStatus,
+  SnoozedInboxIssue,
+} from "../types";
 
 // Re-read a query because the server changed — in a way that is never answered
 // by a request that was already on the wire before the change.
@@ -353,6 +360,84 @@ export function inboxEventChangesSnoozed(
 // regardless of which workspace the event came from — including read/archive
 // events from a workspace other than the active one, which the workspace-
 // scoped list refresh cannot reach. Cancels first; see `refreshInboxQuery`.
+function countActiveUnreadGroups(items: InboxItem[]): number {
+  if (items.length === 0) return 0;
+  return deduplicateInboxItems(items).filter((item) => item.read !== true).length;
+}
+
+function patchUnreadSummaryDelta(
+  qc: QueryClient,
+  wsId: string,
+  delta: number,
+) {
+  if (delta === 0) return;
+  const summaryKey = inboxKeys.unreadSummary();
+  const invalidated = qc.getQueryState(summaryKey)?.isInvalidated === true;
+  qc.setQueryData<InboxWorkspaceUnread[]>(summaryKey, (prevSummary) => {
+    if (!prevSummary) return undefined;
+    const existing = prevSummary.find((entry) => entry.workspace_id === wsId);
+    const current = existing?.count ?? 0;
+    const clamped = Math.max(0, current + delta);
+    if (clamped === 0) {
+      return existing ? prevSummary.filter((entry) => entry.workspace_id !== wsId) : prevSummary;
+    }
+    if (existing) {
+      if (existing.count === clamped) return prevSummary;
+      return prevSummary.map((entry) =>
+        entry.workspace_id === wsId ? { ...entry, count: clamped } : entry,
+      );
+    }
+    return [...prevSummary, { workspace_id: wsId, count: clamped }];
+  });
+  if (invalidated) {
+    void qc.invalidateQueries({ queryKey: summaryKey, exact: true, refetchType: "none" });
+  }
+}
+
+/**
+ * Retires active `agent_question` inbox rows for a question comment that has
+ * just been answered or dismissed. Mirrors the server's
+ * `ArchiveInboxByIssueTypeAndComment` so the inbox list, V1 `Needs me`/`Working`
+ * split, and unread badge update immediately without waiting on a debounced
+ * WS refetch.
+ */
+export function onInboxQuestionClosed(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  questionCommentId: string,
+): boolean {
+  if (!wsId || !issueId || !questionCommentId) return false;
+  const listKey = inboxKeys.list(wsId);
+  const prev = qc.getQueryData<InboxItem[]>(listKey);
+  if (!prev) return false;
+  let changed = false;
+  const next = prev.map((item) => {
+    if (
+      !item.archived &&
+      item.type === "agent_question" &&
+      item.issue_id === issueId &&
+      item.details?.comment_id === questionCommentId
+    ) {
+      changed = true;
+      return { ...item, archived: true };
+    }
+    return item;
+  });
+  if (!changed) return false;
+  const invalidated = qc.getQueryState(listKey)?.isInvalidated === true;
+  qc.setQueryData<InboxItem[]>(listKey, next);
+  if (invalidated) {
+    void qc.invalidateQueries({ queryKey: listKey, exact: true, refetchType: "none" });
+  }
+  patchUnreadSummaryDelta(
+    qc,
+    wsId,
+    countActiveUnreadGroups(next) - countActiveUnreadGroups(prev),
+  );
+  return true;
+}
+
 export async function onInboxSummaryInvalidate(qc: QueryClient) {
   await refreshInboxQuery(qc, inboxKeys.unreadSummary());
 }
