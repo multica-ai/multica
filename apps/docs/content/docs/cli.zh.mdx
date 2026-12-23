@@ -170,10 +170,10 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer` 和 `--steer-active` 参数、解析后的 `--action` 值、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
 
-智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
+智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--attachment` 给说明附上图片和文件，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 同一项目、同一父任务下已有标题相同（不区分大小写，忽略多余空格）且未关闭的任务时，`issue create` 会拒绝创建并给出那个任务。确实要再建一个，加 `--allow-duplicate`；要把一个任务标为另一个的重复，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
@@ -527,7 +527,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 ### 任务附件
 
-`issue create`、`issue update` 和 `issue comment add` 的每个 `--attachment` 接受一个完整文件路径，保留文件名中的逗号和双引号。多个文件须重复 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 时不添加附件；显式传入空路径会报错。所有本地路径都通过检查后才开始上传。
+`issue create`、`issue update`、`issue comment add` 和 `issue question ask` 的每个 `--attachment` 接受一个完整文件路径，保留文件名中的逗号和双引号。多个文件须重复 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 时不添加附件；显式传入空路径会报错。所有本地路径都通过检查后才开始上传。
 
 从旧 CSV 解析方式迁移：要添加两个文件，将 `--attachment a,b` 改为 `--attachment a --attachment b`。前一种写法现在只选择名为 `a,b` 的单个文件。旧用法 `--attachment '"report,final.csv"'` 中额外的 CSV 双引号也须移除，改用 `--attachment 'report,final.csv'`；只有文件名本身包含双引号时才保留。
 
@@ -553,7 +553,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `pull-requests link <id> <pr-url>` | 关联一个已同步、但标题和分支里没有任务编号的 PR | 也能恢复用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除关联的 PR，之后不会再自动关联 | `<pr>` 可以是 PR 链接、编号或 id |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置顶或取消置顶任务评论 |
-| | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--idempotency-key` |
+| | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按时间列出活动记录和评论 | `--action`（可重复）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任务唤醒，详见[任务唤醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理订阅者 | `--user`、`--user-id`（缺省为当前用户） |

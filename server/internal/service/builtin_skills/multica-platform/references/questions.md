@@ -29,6 +29,13 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   several threads asks under the `--parent` listed for that thread.
 - Finish what doesn't depend on the answer first and summarize it in
   `--content-file`.
+- Screenshots and files go on the card itself: `--attachment <path>`
+  (repeatable), with `![shot](./shot.png)` in the text where an image belongs.
+  Do not post them in a separate comment first: the inbox opens at the
+  question, so the reader would have to scroll up for them. A CLI that answers
+  `unknown flag: --attachment` predates this: post the files with
+  `multica issue comment add --attachment` first, then ask under the same
+  `--parent`.
 - Everyone you @mention in `--content-file` gets the card in their inbox. When
   the choice belongs to a particular person, mention them, above all in a run an
   autopilot started, which has no person waiting for it. Without a mention the
