@@ -400,7 +400,7 @@ export function InboxPage() {
   const v1ActionRequiredIssueIds = useV1ActionRequiredIssueIds(
     wsId,
     activeRows,
-    v1Enabled && tab === "inbox",
+    v1Enabled,
   );
   const v1LiveSplit = useMemo(
     () =>

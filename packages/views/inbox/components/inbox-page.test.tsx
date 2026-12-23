@@ -2216,4 +2216,103 @@ describe("InboxPage", () => {
       listData.pendingAppRequests = [];
     }
   });
+
+  it("keeps the Needs me tab unread badge consistent across inbox, snoozed, and archived tabs for both grouped questions and decided app requests", () => {
+    const prevFlags = configStore.getState().featureFlags;
+    configStore.setState({
+      featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
+    });
+
+    try {
+      // Case 1: Active issue with unanswered agent_question + newer unread comment -> Needs me unread stays 1 on all 3 tabs.
+      reset();
+      layout.width = DESKTOP;
+      listData.active = [
+        item({
+          id: "inbox-q",
+          issue_id: "issue-q",
+          type: "agent_question",
+          severity: "action_required",
+          read: false,
+          archived: false,
+          created_at: "2026-12-23T10:00:00Z",
+        }),
+        item({
+          id: "inbox-q-comment",
+          issue_id: "issue-q",
+          type: "new_comment",
+          read: false,
+          archived: false,
+          created_at: "2026-12-23T10:05:00Z",
+        }),
+      ];
+      listData.tasks = [
+        { id: "task-q", issue_id: "issue-q", agent_id: "agent-1", status: "running" } as AgentTask,
+      ];
+      listData.pendingAppRequests = [];
+
+      const qView = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(
+        (qView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).toContain("1");
+      fireEvent.click(qView.container.querySelector('[data-inbox-tab="snoozed"]') as HTMLElement);
+      expect(
+        (qView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).toContain("1");
+      fireEvent.click(qView.container.querySelector('[data-inbox-tab="archived"]') as HTMLElement);
+      expect(
+        (qView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).toContain("1");
+      qView.unmount();
+
+      // Case 2: Active issue whose app request is already decided while the old app_action_requested row stays unread -> Needs me unread stays 0 on all 3 tabs.
+      reset();
+      layout.width = DESKTOP;
+      listData.active = [
+        item({
+          id: "inbox-app-old",
+          issue_id: "issue-app",
+          type: "app_action_requested",
+          severity: "action_required",
+          read: false,
+          archived: false,
+          created_at: "2026-12-23T10:00:00Z",
+        }),
+      ];
+      listData.tasks = [
+        { id: "task-app", issue_id: "issue-app", agent_id: "agent-1", status: "running" } as AgentTask,
+      ];
+      listData.pendingAppRequests = [];
+
+      const appView = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(
+        (appView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).not.toContain("1");
+      fireEvent.click(appView.container.querySelector('[data-inbox-tab="snoozed"]') as HTMLElement);
+      expect(
+        (appView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).not.toContain("1");
+      fireEvent.click(appView.container.querySelector('[data-inbox-tab="archived"]') as HTMLElement);
+      expect(
+        (appView.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+      ).not.toContain("1");
+      appView.unmount();
+    } finally {
+      configStore.setState({ featureFlags: prevFlags });
+      listData.tasks = [];
+      listData.pendingAppRequests = [];
+    }
+  });
 });
