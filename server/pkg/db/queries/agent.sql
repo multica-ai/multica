@@ -3085,6 +3085,9 @@ RETURNING *;
 -- agent's older run. Agents whose queued runs are all held back come last:
 -- they still show the runtime has work, so it is not cached as empty.
 -- Keep the runtime check and the fences in sync with ClaimAgentTask.
+-- The runtime list is repeated on the queue because Postgres does not carry an
+-- ANY() filter across the join: without it, a runtime with many agents or a
+-- generic plan reads every queued run on the server.
 SELECT a.id AS agent_id, r.id AS runtime_id
 FROM agent a
 JOIN agent_runtime r ON r.id = a.runtime_id
@@ -3145,12 +3148,13 @@ LEFT JOIN LATERAL (
     ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
     LIMIT 1
 ) head ON TRUE
-WHERE a.runtime_id = ANY(@runtime_ids::uuid[])
+WHERE r.id = ANY(@runtime_ids::uuid[])
   AND r.visibility IN ('public', 'private')
   AND EXISTS (
       SELECT 1 FROM agent_task_queue atq
       WHERE atq.agent_id = a.id
         AND atq.runtime_id = r.id
+        AND atq.runtime_id = ANY(@runtime_ids::uuid[])
         AND atq.status = 'queued'
         AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
   )

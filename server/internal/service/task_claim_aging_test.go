@@ -3,13 +3,18 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // Queue aging (#8551, #11621): one priority level is worth one hour of waiting,
@@ -162,5 +167,45 @@ func TestClaimPollRanksAgentsByClaimableRun(t *testing.T) {
 				t.Fatalf("claimed %s, want the oldest run that can start %s (blocked %s)", got, old, blocked)
 			}
 		})
+	}
+}
+
+type claimCandidateQuery struct {
+	db.DBTX
+	sql string
+}
+
+func (d *claimCandidateQuery) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	d.sql = sql
+	return d.DBTX.Query(ctx, sql, args...)
+}
+
+// Every poll that is not cached as empty lists candidates. Joined to the queue
+// only through the agent, the query may read every queued run on the server and
+// drop the other runtimes' rows afterwards. The filter must be on the queue
+// itself; whether it shows up as an index condition is up to the statistics.
+func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
+	pool := newTaskClaimRacePool(t)
+	query := &claimCandidateQuery{DBTX: pool}
+	if _, err := db.New(query).ListClaimCandidateAgents(t.Context(), []pgtype.UUID{dbid.NewV7()}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	// The simple protocol leaves $1 unbound, as GENERIC_PLAN expects.
+	results, err := conn.Conn().PgConn().Exec(t.Context(), "EXPLAIN (GENERIC_PLAN, VERBOSE, COSTS OFF) "+query.sql).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for _, row := range results[0].Rows {
+		plan.Write(row[0])
+		plan.WriteByte('\n')
+	}
+	if !regexp.MustCompile(`atq(_\d+)?\.runtime_id = ANY`).MatchString(plan.String()) {
+		t.Fatalf("the queue is read without a runtime filter:\n%s", plan.String())
 	}
 }
