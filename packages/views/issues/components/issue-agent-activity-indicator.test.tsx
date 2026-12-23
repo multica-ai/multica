@@ -26,8 +26,8 @@ vi.mock("@multica/core/agents", () => ({
 }));
 
 vi.mock("../../agents/components/agent-avatar-stack", () => ({
-  AgentAvatarStack: ({ agentIds }: { agentIds: string[] }) => (
-    <div data-testid="agent-avatar-stack">{agentIds.length}</div>
+  AgentAvatarStack: ({ agentIds, className }: { agentIds: string[]; className?: string }) => (
+    <div data-testid="agent-avatar-stack" className={className}>{agentIds.length}</div>
   ),
 }));
 
@@ -266,17 +266,24 @@ it("lets a waiting label truncate so it cannot push its neighbours out (MUL-1202
   expect(badge).not.toHaveClass("shrink-0");
   expect(badge?.querySelector("svg")).toHaveClass("shrink-0");
   expect(screen.getByText("+1")).toHaveClass("shrink-0");
-  // Truncated text stays readable where there is no hover card to spell it out.
-  expect(screen.getByText("Waiting for a run to end")).toHaveAttribute(
-    "title",
-    "Waiting for a run to end",
-  );
+  // The full text comes from a tooltip that opens only when it is cut off, not
+  // from a native title that would repeat text already in view.
+  expect(screen.getByText("Waiting for a run to end")).not.toHaveAttribute("title");
 });
-it("keeps the width of the short Working label", () => {
-  mockState.snapshot = [makeTask()];
-  mockState.summaries = [];
+it.each([
+  ["Working", "running"],
+  ["Queued", "queued"],
+] as const)("truncates only the text of a %s badge (MUL-12021)", (label, status) => {
+  mockState.snapshot = [makeTask({ status })];
+  mockState.summaries = [eventSummary];
   const { container } = render(
     <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
   );
-  expect(container.firstElementChild).toHaveClass("shrink-0");
+  expect(container.firstElementChild).toHaveClass("min-w-0");
+  expect(container.firstElementChild).not.toHaveClass("shrink-0");
+  expect(screen.getByTestId("agent-avatar-stack")).toHaveClass("shrink-0");
+  expect(screen.getByText("+2")).toHaveClass("shrink-0");
+  expect(
+    screen.getByText(label, { ignore: '[aria-hidden="true"] *' }),
+  ).toHaveClass("truncate");
 });

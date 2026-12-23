@@ -196,12 +196,13 @@ export function InboxListItem({
             <InboxRowMenu item={item} view={view} />
           </div>
         </div>
-        {/* One flat row, so only the two texts give up width when the list is
-            narrow. The detail text starts from half the row: a waiting label
-            next to it can neither squeeze it to nothing nor push the time out
+        {/* One flat row, so only the texts give up width when the list is
+            narrow. The detail text asks for 80px and grows into whatever is
+            left: the badge next to it can neither squeeze it to nothing nor
+            push the time out, and shows in full once there is room
             (MUL-12021). */}
         <div className="mt-0.5 flex items-center gap-1.5">
-          <p className={`min-w-0 flex-1 basis-1/2 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+          <p className={`min-w-0 flex-1 basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
             <InboxDetailLabel item={item} />
           </p>
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"
@@ -235,7 +236,7 @@ export function InboxListItem({
               />
             </span>
           )}
-          <span className={`shrink-0 whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+          <span className={`shrink-0 whitespace-nowrap text-caption tabular-nums ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
             {timeAgo(item.created_at)}
           </span>
         </div>
