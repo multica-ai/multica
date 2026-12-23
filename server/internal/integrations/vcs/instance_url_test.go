@@ -56,6 +56,11 @@ func TestValidateInstanceURL(t *testing.T) {
 		{name: "loopback ipv6 with zone", raw: "http://[::1%250]:3000/", wantErr: ErrForbiddenInstance},
 		{name: "nat64 metadata", raw: "http://[64:ff9b::a9fe:a9fe]/", wantErr: ErrForbiddenInstance},
 		{name: "nat64 private", raw: "http://[64:ff9b::a00:5]:3000/", wantErr: nil},
+		{name: "teredo", raw: "http://[2001:0:53aa:64c:0:0:5601:5601]/", wantErr: ErrForbiddenInstance},
+		{name: "limited broadcast", raw: "http://255.255.255.255/", wantErr: ErrForbiddenInstance},
+		{name: "reserved ipv4", raw: "http://240.0.0.1/", wantErr: ErrForbiddenInstance},
+		{name: "nat64 reserved ipv4", raw: "http://[64:ff9b::ffff:ffff]/", wantErr: ErrForbiddenInstance},
+		{name: "discard-only ipv6", raw: "http://[100::1]/", wantErr: ErrForbiddenInstance},
 	}
 
 	for _, tt := range tests {
@@ -114,6 +119,9 @@ func TestIsForbiddenInstanceAddress(t *testing.T) {
 		"fd00:ec2::254%0", "fd00:ec2::254%eth0", "fd12:3456::1%0",
 		// IPv6 transition forms of loopback and metadata.
 		"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1", "2002:7f00:1::1", "::169.254.169.254",
+		// Additional non-routable and transition ranges.
+		"2001:0:53aa:64c:0:0:5601:5601", "2001:0:53aa:64c:0:0:80ff:fffe",
+		"255.255.255.255", "240.0.0.1", "64:ff9b::ffff:ffff", "100::1",
 	}
 	for _, raw := range forbidden {
 		addr := netip.MustParseAddr(raw)
