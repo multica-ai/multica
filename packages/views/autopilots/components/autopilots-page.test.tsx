@@ -56,7 +56,6 @@ vi.mock("./autopilot-list-actions", () => ({
 }));
 vi.mock("./workspace-wakeups", () => ({
   WorkspaceWakeups: () => <div>Wakeup inventory</div>,
-  WorkspaceWakeupCreate: () => null,
 }));
 vi.mock("./autopilot-dialog", () => ({
   AutopilotDialog: ({ initial }: { initial?: { title: string } }) => (
