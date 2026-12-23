@@ -24,8 +24,6 @@ import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
-  Eye,
-  EyeOff,
   FolderKanban,
   CalendarDays,
   ChevronDown,
@@ -36,7 +34,6 @@ import {
   Lock,
   Milestone,
   MoreHorizontal,
-  PanelRight,
   Plus,
   SlidersHorizontal,
   Tag,
@@ -47,8 +44,10 @@ import {
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -121,6 +120,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
@@ -144,7 +144,10 @@ import {
   type ProcessEvent,
   type UnifiedTimelineGroup,
 } from "../utils/process-timeline";
-import { issueTasksOptions } from "@multica/core/issues/queries";
+import {
+  issueTasksOptions,
+  useIssueRealtimeFallbackPolling,
+} from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -1140,7 +1143,7 @@ interface IssueDetailProps {
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
    */
   variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  /** Peek only: host controls at the end of the header (e.g. close). */
   trailingActions?: ReactNode;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
@@ -1480,6 +1483,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const outerPeekOpen = !isPeek && !!outerPeekId;
   const [returnPeekId, setReturnPeekId] = useState<string | null>(null);
   const returnPeekRef = useIssueRouteRef(wsId, returnPeekId ?? "");
+  const peekFallbackRef = useIssueRouteRef(wsId, isPeek ? id : "");
   const dock = usePreviewDock(desktopSidebarOpen || !!returnPeekId, {
     compact: isMobile,
     covered: outerPeekOpen,
@@ -1812,7 +1816,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const expandAllHandoffs = useHandoffExpandStore((s) => s.expandAll);
   const collapseAllHandoffs = useHandoffExpandStore((s) => s.collapseAll);
   const handleHandoffExpandChange = useCallback(
-    (commentIds: readonly string[], expand: boolean) => {
+    (commentIds: readonly string[], expand: boolean, topLevelGroupId?: string) => {
+      if (topLevelGroupId) {
+        recentResolvedToggleRef.current.add(topLevelGroupId);
+        if (expand) {
+          for (const cid of commentIds) recentResolvedToggleRef.current.add(cid);
+        }
+      }
       setHandoffsExpanded(id, commentIds, expand);
     },
     [id, setHandoffsExpanded],
@@ -2117,6 +2127,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   );
 
   const { data: fetchedTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
+  // Keep open issue views (full page, inbox detail, docked side preview)
+  // advancing when the realtime socket is unavailable; zero cost while connected.
+  useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -2902,7 +2915,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Flash the landed comment the same way inbox deep-links do, so the eye has
   // an anchor after the instant jump. (Folded resolved bars don't take the
   // highlight prop — the scroll itself is the feedback there.)
-  const flashJumpTarget = useCallback((commentId: string, duration = 2000) => {
+  const flashJumpTarget = useCallback((commentId: string, duration = COMMENT_HIGHLIGHT_DURATION_MS) => {
     setHighlightedId(commentId);
     if (jumpFlashTimerRef.current !== null) window.clearTimeout(jumpFlashTimerRef.current);
     jumpFlashTimerRef.current = window.setTimeout(() => setHighlightedId(null), duration);
@@ -3891,6 +3904,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
+  const handleUpdateFieldRef = useRef(handleUpdateField);
+  handleUpdateFieldRef.current = handleUpdateField;
+  const handleCommentUpdateIssue = useCallback(
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => handleUpdateFieldRef.current(updates, options),
+    [],
+  );
   // The Inbox page owns archive and restore for the notification it has open.
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
@@ -4067,12 +4089,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [resolvedIssueId, resolvedIssueIdentifier],
   );
 
+  const peekOpenFullPageLabel = t(($) => $.peek.open_full_page);
+  // While peek has not rendered its loaded header identifier link (loading,
+  // load error, or missing issue), keep a trailing fallback link so users can
+  // still navigate to the full issue page.
+  const peekFallbackTrailing = isPeek ? (
+    <>
+      <TooltipHint label={peekOpenFullPageLabel} side="bottom">
+        <AppLink
+          href={paths.issueDetail(peekFallbackRef)}
+          aria-label={
+            peekFallbackRef !== id
+              ? `${peekFallbackRef}: ${peekOpenFullPageLabel}`
+              : peekOpenFullPageLabel
+          }
+          className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </AppLink>
+      </TooltipHint>
+      {trailingActions}
+    </>
+  ) : (
+    trailingActions
+  );
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
         showBackLink={!onDelete}
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         onRetry={issueReadState.retry}
         isRetrying={issueReadState.isRetrying}
       />
@@ -4085,7 +4132,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <IssueDetailSkeleton
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         sidebar={!isPeek && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
@@ -4094,7 +4141,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   if (!issue) {
-    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={peekFallbackTrailing} />;
   }
 
   const requesterName =
@@ -4548,6 +4595,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
@@ -4565,23 +4613,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       </div>;
     }
     if (item.kind === "handoff-fold-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-3" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-3" domId={item.id}>
           <TopLevelHandoffFoldBar
             summary={item.summary}
-            onExpand={() => handleHandoffExpandChange(item.commentIds, true)}
+            onExpand={() => handleHandoffExpandChange(item.commentIds, true, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "handoff-collapse-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-2" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-2" domId={item.id}>
           <TopLevelHandoffCollapseBar
             summary={item.summary}
-            onCollapse={() => handleHandoffExpandChange(item.commentIds, false)}
+            onCollapse={() => handleHandoffExpandChange(item.commentIds, false, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "resolved-bar") {
@@ -4621,6 +4671,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
@@ -4719,9 +4770,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const titleSizeClass = isPeek ? "text-title-lg font-semibold" : ISSUE_PAGE_TITLE_CLASS;
 
-  // What the header names the issue: the identifier only in a peek, where the
-  // title is right below it; identifier and title on the page.
-  const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
+  const headerLeafLabel = `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
   const jumpToLatestButton = jumpToLatest.visible ? (
@@ -4811,16 +4860,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            inbox ? (
-              // On the Inbox page the H1 title sits directly below the header,
-              // so default to the compact identifier link (opening the full
-              // issue page) and fade the title in only once the H1 has
-              // scrolled completely out of the scroll container.
-              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+            inbox || isPeek ? (
+              // On Inbox and peek surfaces the H1 title sits directly below the
+              // header, so keep the leaf to a compact identifier link that opens
+              // the full issue page (hover background, trailing arrow, tooltip).
+              // Inbox also fades the title in once the H1 has scrolled completely
+              // out of the scroll container.
+              <TooltipHint
+                label={isPeek ? peekOpenFullPageLabel : t(($) => $.detail.open_issue_page)}
+                side="bottom"
+              >
                 <AppLink
                   href={paths.issueDetail(issueRouteRef(issue))}
-                  aria-label={t(($) => $.detail.open_issue_page)}
-                  className="group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent @[28rem]/issue-header:-ml-1.5"
+                  aria-label={
+                    isPeek
+                      ? `${issue.identifier}: ${peekOpenFullPageLabel}`
+                      : t(($) => $.detail.open_issue_page)
+                  }
+                  className={cn(
+                    "group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent",
+                    inbox ? "@[28rem]/issue-header:-ml-1.5" : breadcrumbSegments.length > 0 && "-ml-1.5",
+                  )}
                 >
                   <span
                     className={cn(
@@ -4849,7 +4909,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </AnimatePresence>
                   <ArrowUpRight
                     aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 @max-[28rem]/issue-header:hidden"
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+                      !isPeek && "@max-[28rem]/issue-header:hidden",
+                    )}
                   />
                 </AppLink>
               </TooltipHint>
@@ -4961,11 +5024,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
                 aria-expanded={sidebarOpen}
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
+                data-sidebar-open={sidebarOpen ? "true" : "false"}
+                variant="ghost"
+                className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
                 onClick={handleToggleSidebar}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={sidebarOpen} />
               </IconButton>
             )}
             </>
@@ -5592,25 +5656,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       }}
                       className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
-                      {handoffFoldIndex.foldedNowCount === 0 ? (
-                        <>
-                          <EyeOff className="size-3.5" aria-hidden />
-                          <span>{t(($) => $.comment.handoff_fold.hide_all)}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="size-3.5" aria-hidden />
-                          <span>
-                            {handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
-                              ? t(($) => $.comment.handoff_fold.show_remaining, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })
-                              : t(($) => $.comment.handoff_fold.show_all, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })}
-                          </span>
-                        </>
-                      )}
+                      <VisibilityToggleIcon visible={handoffFoldIndex.foldedNowCount === 0} className="size-3.5" />
+                      <span>
+                        {handoffFoldIndex.foldedNowCount === 0
+                          ? t(($) => $.comment.handoff_fold.hide_all)
+                          : handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
+                            ? t(($) => $.comment.handoff_fold.show_remaining, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })
+                            : t(($) => $.comment.handoff_fold.show_all, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })}
+                      </span>
                     </Button>
                   )}
                 {/* A delegated subscription is one the user never opted into

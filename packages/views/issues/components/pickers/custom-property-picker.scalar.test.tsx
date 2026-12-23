@@ -149,6 +149,26 @@ describe("scalar property editing sessions", () => {
     expect(input).toHaveValue(" original ");
   });
 
+  it.each([
+    ["url", "https://one.example"],
+    ["multi_url", ["https://one.example", "https://two.example"]],
+  ] as const)("exposes saved %s destinations to the iOS home-screen link menu", async (type, value) => {
+    Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    try {
+      renderInput(type, typeof value === "string" ? value : [...value]);
+      const links = await screen.findAllByRole("link", { name: "Open link" });
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([value].flat());
+      for (const link of links) {
+        expect(link).toHaveAttribute("target", "_blank");
+        expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      }
+    } finally {
+      Reflect.deleteProperty(navigator, "standalone");
+      Reflect.deleteProperty(navigator, "maxTouchPoints");
+    }
+  });
+
   it("keeps a URL draft on internal blur and opens the latest saved URL", async () => {
     const user = userEvent.setup();
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
@@ -245,5 +265,242 @@ describe("scalar property editing sessions", () => {
     if (remote === undefined) expect(onChange).not.toHaveBeenCalled();
     else expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
     await waitFor(() => expect(input).not.toBeInTheDocument());
+  });
+});
+
+describe("select property picker", () => {
+  const selectOptions = Array.from({ length: 51 }, (_, i) => ({
+    id: `option-${i + 1}`, name: `Service ${i + 1}`, color: "#3b82f6",
+  }));
+  const selectProperty: IssueProperty = {
+    id: "p-1", workspace_id: "ws-1", name: "Services", type: "multi_select",
+    config: { options: selectOptions }, position: 1, archived: false,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  };
+
+  function renderSelectPicker(count: number, type: "select" | "multi_select" = "multi_select", optionCount = 8) {
+    const onChange = vi.fn();
+    function Picker() {
+      const [value, setValue] = useState<IssuePropertyValue | undefined>(
+        type === "multi_select" ? selectOptions.slice(0, count).map((option) => option.id) : undefined,
+      );
+      return (
+        <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+          <CustomPropertyValueInput
+            property={{ ...selectProperty, type, config: { options: selectOptions.slice(0, optionCount) } }}
+            value={value}
+            defaultOpen
+            trigger="Services"
+            onChange={(next) => { onChange(next); setValue(next); }}
+          />
+        </I18nProvider>
+      );
+    }
+    render(<Picker />);
+    return onChange;
+  }
+
+  it("caps multi-select values at 50 while allowing removal and replacement", async () => {
+    const user = userEvent.setup();
+    const onChange = renderSelectPicker(50, "multi_select", 51);
+    const last = await screen.findByRole("button", { name: "Service 51" });
+    expect(last).toBeDisabled();
+    await user.click(last);
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Service 50" }));
+    expect(last).toBeEnabled();
+    await user.click(last);
+    expect(onChange).toHaveBeenLastCalledWith([
+      ...selectOptions.slice(0, 49).map((option) => option.id), "option-51",
+    ]);
+    expect(screen.getByRole("button", { name: "Service 50" })).toBeDisabled();
+    expect(last).toBeEnabled();
+  });
+
+  it.each(["select", "multi_select"] as const)("searches and selects the last %s option with the keyboard", async (type) => {
+    const user = userEvent.setup();
+    const onChange = renderSelectPicker(0, type);
+    const search = await screen.findByRole("textbox");
+    await user.type(search, "SERVICE 8{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith(type === "select" ? "option-8" : ["option-8"]);
+  });
+
+  it("does not clear the value when a search has no matches", async () => {
+    const user = userEvent.setup();
+    const onChange = renderSelectPicker(1);
+    await user.type(await screen.findByRole("textbox"), "no such service{Enter}");
+    expect(screen.queryByRole("button", { name: "Service 1" })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("resets the search when reopened after selection", async () => {
+    const user = userEvent.setup();
+    renderSelectPicker(0, "select");
+    await user.type(await screen.findByRole("textbox"), "Service 8{Enter}");
+    await user.click(screen.getByRole("button", { name: "Services" }));
+    expect(await screen.findByRole("textbox")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Service 1" })).toBeInTheDocument();
+  });
+});
+
+describe("list property editing", () => {
+  const listProperty: IssueProperty = {
+    id: "p-1", workspace_id: "ws-1", name: "Related links", type: "multi_url",
+    config: {}, position: 1, archived: false,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  };
+  const listIssue: Issue = {
+    ...issue,
+    title: "Related links",
+    properties: { [listProperty.id]: ["https://existing.example"] },
+  };
+
+  function renderListEditor() {
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const editor = (currentIssue: Issue, currentProperty = listProperty) => (
+      <QueryClientProvider client={client}>
+        <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+          <CustomPropertyValueEditor issue={currentIssue} property={currentProperty} defaultOpen />
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+    const view = render(editor(listIssue));
+    return {
+      ...view,
+      showIssue: (next: Issue, nextProperty = listProperty) => view.rerender(editor(next, nextProperty)),
+    };
+  }
+
+  beforeEach(() => vi.resetAllMocks());
+
+  it("explains a missing URL scheme and keeps the draft editable", async () => {
+    const user = userEvent.setup();
+    renderListEditor();
+    const input = await screen.findByPlaceholderText("https://...");
+    await user.type(input, "example.com{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("http:// or https://");
+    expect(input).toHaveValue("example.com");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(api.setIssueProperty).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "https://example.com");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("retains a server-rejected URL and clears it only after a successful retry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.setIssueProperty).mockRejectedValueOnce(new Error("URL must have a host"));
+    renderListEditor();
+    const input = await screen.findByPlaceholderText("https://...");
+    await user.type(input, "https://{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("URL must have a host");
+    expect(input).toHaveValue("https://");
+    expect(api.setIssueProperty).toHaveBeenCalledWith(listIssue.id, listProperty.id, [
+      "https://existing.example", "https://",
+    ]);
+
+    vi.mocked(api.setIssueProperty).mockResolvedValueOnce({
+      properties: { [listProperty.id]: ["https://existing.example", "https://example.com"] },
+      issue_revision: 2,
+    });
+    await user.type(input, "example.com{Enter}");
+    await waitFor(() => expect(input).toHaveValue(""));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the draft but clears the old error when reopened", async () => {
+    const user = userEvent.setup();
+    renderListEditor();
+    await user.type(await screen.findByRole("textbox", { name: listProperty.name }), "example.com{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "https://existing.example" }));
+
+    const input = await screen.findByRole("textbox", { name: listProperty.name });
+    expect(input).toHaveValue("example.com");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    expect(input).not.toHaveAttribute("aria-describedby");
+  });
+
+  it.each(["issue", "property"])("resets the draft and error when switching %s in the same editor", async (target) => {
+    const user = userEvent.setup();
+    const { showIssue } = renderListEditor();
+    await user.type(await screen.findByRole("textbox", { name: listProperty.name }), "example.com{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    const nextProperty = target === "property" ? { ...listProperty, id: "p-2" } : listProperty;
+    showIssue({
+      ...listIssue,
+      id: target === "issue" ? "issue-2" : listIssue.id,
+      properties: { [nextProperty.id]: ["https://next.example"] },
+    }, nextProperty);
+
+    expect(await screen.findByRole("textbox", { name: listProperty.name })).toHaveValue("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove https://next.example" })).toBeEnabled();
+  });
+
+  it("does not carry an in-flight failure into another issue's draft", async () => {
+    const user = userEvent.setup();
+    let fail!: (error: Error) => void;
+    vi.mocked(api.setIssueProperty).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = reject;
+    }));
+    const { showIssue } = renderListEditor();
+    await user.type(await screen.findByRole("textbox", { name: listProperty.name }), "https://old.example{Enter}");
+    await waitFor(() => expect(api.setIssueProperty).toHaveBeenCalledTimes(1));
+
+    showIssue({ ...listIssue, id: "issue-2" });
+    const input = await screen.findByRole("textbox", { name: listProperty.name });
+    expect(input).toHaveValue("");
+    expect(input).not.toHaveAttribute("readonly");
+    await user.type(input, "https://new.example");
+
+    await act(async () => fail(new Error("Previous issue write failed")));
+    expect(input).toHaveValue("https://new.example");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the draft and prevents overlapping add/remove requests while saving", async () => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    vi.mocked(api.setIssueProperty).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ properties: {}, issue_revision: 2 });
+    }));
+    renderListEditor();
+    const input = await screen.findByPlaceholderText("https://...");
+    await user.type(input, "https://example.com{Enter}");
+    await waitFor(() => expect(api.setIssueProperty).toHaveBeenCalledTimes(1));
+
+    expect(input).toHaveValue("https://example.com");
+    expect(screen.getByRole("button", { name: "Remove https://existing.example" })).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    expect(api.setIssueProperty).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish());
+    await waitFor(() => expect(input).toHaveValue(""));
+  });
+
+  it("still appends and clears a synchronous issue-creation draft", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+        <CustomPropertyValueInput
+          property={{ ...listProperty, type: "multi_text" }} value={["alpha"]}
+          onChange={onChange} defaultOpen
+        />
+      </I18nProvider>,
+    );
+    const input = await screen.findByPlaceholderText("Enter value...");
+    await user.type(input, "Smith, John{Enter}");
+    expect(onChange).toHaveBeenCalledWith(["alpha", "Smith, John"]);
+    await waitFor(() => expect(input).toHaveValue(""));
   });
 });

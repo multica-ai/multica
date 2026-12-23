@@ -60,7 +60,9 @@ const (
 	// healthy turns the watchdog killed. 60s clears that evidence with margin
 	// while keeping the fast-fail value (MUL-5542).
 	defaultCodexFirstTurnNoProgressTimeout = 60 * time.Second
-	defaultCodexHandshakeTimeout           = 30 * time.Second
+	// Hard cap on first-turn window restarts, whatever retry count Codex reports.
+	codexFirstTurnReconnectRearmLimit = 5
+	defaultCodexHandshakeTimeout      = 30 * time.Second
 	// defaultCodexTurnInterruptTimeout gives app-server a short, bounded window to
 	// finish an interrupted turn and report its final token usage before the
 	// process is torn down. This mirrors the native Codex stop flow without
@@ -1307,6 +1309,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		acceptNotification:       turnNotificationGate.accept,
 		guardianRateLimitCircuit: &codexGuardianRateLimitCircuit{},
 		rateLimits:               newRateLimitTracker(opts.OnRateLimits),
+		mcpLoginNotice:           opts.McpLoginNotice,
 		// A reused thread keeps its cumulative usage total so this turn's
 		// usage is the delta since the previous turn.
 		preserveUsageBaseline: warmHit,
@@ -1366,9 +1369,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			b.cfg.Logger.Debug("codex semantic activity observed", "activity", description)
 			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{activity: description})
 		},
-		onReconnect: func(reason string) {
+		onReconnect: func(reason string, counted bool) {
 			semanticObserved.Store(true)
-			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{reconnect: reason})
+			trySendWatchdogEvent(semanticActivityCh, codexWatchdogEvent{reconnect: reason, counted: counted})
 		},
 		onTurnDone: func(aborted bool) {
 			select {
@@ -1645,7 +1648,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		lastSemanticActivity := time.Now()
 		lastSemanticActivityDescription := "turn/start"
 		// lastReconnect is the latest reconnect reason since the last progress.
-		// Reconnects never postpone a watchdog; they only explain its timeout.
+		// Reconnects never reset the semantic timer. Before first progress,
+		// counted ones restart the first-turn window: each is a fresh stream attempt.
 		lastReconnect := ""
 		semanticTimer := time.NewTimer(semanticInactivityTimeout)
 		defer semanticTimer.Stop()
@@ -1657,6 +1661,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		var firstTurnNoProgressTimer *time.Timer
 		var firstTurnNoProgressTimerC <-chan time.Time
 		firstTurnProgressObserved := false
+		firstTurnArmedAt := time.Now()
+		firstTurnRearmsLeft := codexFirstTurnReconnectRearmLimit
+		firstTurnRearmed := false
 		if waitingForTurn {
 			firstTurnNoProgressTimer = time.NewTimer(firstTurnNoProgressTimeout)
 			firstTurnNoProgressTimerC = firstTurnNoProgressTimer.C
@@ -1685,6 +1692,17 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			case event := <-semanticActivityCh:
 				if event.reconnect != "" {
 					lastReconnect = event.reconnect
+					// An explicit first-turn override stays a ceiling.
+					if firstTurnNoProgressTimerC != nil && event.counted && opts.FirstTurnNoProgressTimeout <= 0 && firstTurnRearmsLeft > 0 {
+						end := time.Now().Add(firstTurnNoProgressTimeout)
+						deadline, hasDeadline := runCtx.Deadline()
+						// Strictly inside both, so this watchdog still fires first.
+						if end.Before(lastSemanticActivity.Add(semanticInactivityTimeout)) && (!hasDeadline || end.Before(deadline)) {
+							firstTurnRearmsLeft--
+							firstTurnRearmed = true
+							resetTimer(firstTurnNoProgressTimer, firstTurnNoProgressTimeout)
+						}
+					}
 					break
 				}
 				activity := event.activity
@@ -1710,9 +1728,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				finishFirstItemWait("no_progress_timeout")
 				finalStatus = "timeout"
 				turnID := c.activeTurnID()
+				waited := firstTurnNoProgressTimeout
+				if firstTurnRearmed {
+					waited = time.Since(firstTurnArmedAt).Round(time.Millisecond)
+				}
 				timeoutDiagnostic = codexTimeoutDiagnostic{
 					Kind:          codexTimeoutFirstTurnNoProgress,
-					Timeout:       firstTurnNoProgressTimeout,
+					Timeout:       waited,
 					LastActivity:  lastSemanticActivityDescription,
 					LastReconnect: lastReconnect,
 					ThreadID:      threadID,
@@ -1724,6 +1746,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					"thread_id", threadID,
 					"turn_id", turnID,
 					"timeout", firstTurnNoProgressTimeout.String(),
+					"waited", waited.String(),
 					"last_activity", lastSemanticActivityDescription,
 					"last_reconnect", lastReconnect,
 				)
@@ -1804,6 +1827,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
 			!c.hasUnfinishedBackgroundWork() &&
+			!c.mcpLoginMissing.Load() &&
 			finalStatus == "completed" &&
 			finalError == "" &&
 			!guardianRateLimitTripped.Load() &&
@@ -1819,6 +1843,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// resets it.
 			u = c.turnUsage()
 			proc.threadID = threadID
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			if mcpBinding != nil && mcpBinding.Finish != nil {
 				mcpBinding.Finish(true, threadID)
 			}
@@ -2475,12 +2502,13 @@ func (s *codexSleep) expiry(normal time.Duration) (remaining, waited time.Durati
 	return max(0, normal-waited), waited, false
 }
 
-// codexWatchdogEvent is one observation for the turn watchdogs. Exactly one
-// field is set: activity describes semantic activity, reconnect carries the
-// reason of a retrying error notification.
+// codexWatchdogEvent is one observation for the turn watchdogs: activity
+// describes semantic activity, reconnect carries the reason of a retrying
+// error notification, and counted marks a reconnect with an N/M attempt count.
 type codexWatchdogEvent struct {
 	activity  string
 	reconnect string
+	counted   bool
 }
 
 func trySendWatchdogEvent(ch chan<- codexWatchdogEvent, event codexWatchdogEvent) {
@@ -2649,13 +2677,18 @@ type codexClient struct {
 	// onReconnect receives the reason of each retrying error notification.
 	// A reconnect proves the app-server is alive, not that the model made
 	// progress, so it is reported apart from onSemanticActivity.
-	onReconnect              func(reason string)
+	onReconnect              func(reason string, counted bool)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	// rateLimits merges account/rateLimits/updated notifications; nil when
 	// the caller does not collect rate limits.
 	rateLimits *rateLimitTracker
+	// mcpLoginNotice renders the notice for an MCP server that needs a login.
+	mcpLoginNotice func(server string) string
+	// mcpLoginMissing records that this process started without such a server,
+	// so it is not kept warm for the next turn.
+	mcpLoginMissing atomic.Bool
 	// onFinalAnswer fires only for an agent message the app-server itself
 	// labelled `phase: "final_answer"` — the turn's deliverable, as opposed to
 	// the intermediate agent messages that narrate work between tool calls.
@@ -3308,6 +3341,10 @@ func (c *codexClient) handleNotification(raw map[string]json.RawMessage) {
 	// items/completion look stale.
 	if c.isNotificationFromOtherThread(params) {
 		return
+	}
+	// MCP servers start with the thread, before the current-turn gate opens.
+	if method == "mcpServer/startupStatus/updated" {
+		c.handleMcpStartupStatus(params)
 	}
 	if c.acceptNotification != nil && !c.acceptNotification(method, params) {
 		if c.onDiscardedNotification != nil {
@@ -4083,7 +4120,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 			c.cfg.Logger.Warn("codex error notification", "message", errMsg, "will_retry", willRetry)
 			if willRetry {
 				if c.onReconnect != nil {
-					c.onReconnect(codexReconnectReason(errMsg, params))
+					c.onReconnect(codexReconnectReason(errMsg, params), codexReconnectCounted(errMsg))
 				}
 			} else {
 				if c.onSemanticActivity != nil {
@@ -4607,6 +4644,15 @@ func codexReconnectReason(message string, params map[string]any) string {
 		reason += "; " + details
 	}
 	return sanitizeCodexDiagnostic(reason)
+}
+
+// codexReconnectCounted matches "Reconnecting... N/M" with 1 <= N <= M.
+func codexReconnectCounted(message string) bool {
+	rest, ok := strings.CutPrefix(message, "Reconnecting... ")
+	n, m, _ := strings.Cut(rest, "/")
+	attempt, errN := strconv.ParseUint(n, 10, 64)
+	limit, errM := strconv.ParseUint(m, 10, 64)
+	return ok && errN == nil && errM == nil && 1 <= attempt && attempt <= limit
 }
 
 func describeCodexItemProgressActivity(method, itemType, itemID string) string {

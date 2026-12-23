@@ -208,7 +208,7 @@ export function FeatureIntroCarousel({
     >
       <div
         // The translated track can overlap the intro actions; only slides receive pointer events.
-        className="pointer-events-none flex gap-6 transition-transform duration-300 ease-out motion-reduce:transition-none"
+        className="pointer-events-none flex gap-6 transition-transform duration-200 ease-ui-out motion-reduce:transition-none"
         style={{ transform: `translateX(calc(${-index} * (100% + 1.5rem)))` }}
       >
         {slides.map((slide, i) => {
@@ -225,7 +225,7 @@ export function FeatureIntroCarousel({
               aria-hidden={!active}
               inert={!active}
               className={cn(
-                "pointer-events-auto w-full shrink-0 transition-opacity duration-300 motion-reduce:transition-none",
+                "pointer-events-auto w-full shrink-0 transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
                 active ? "opacity-100" : i === index + 1 ? "opacity-40" : "opacity-0",
               )}
             >

@@ -16,6 +16,7 @@ import { issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { docKeys } from "../docs/queries";
+import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
@@ -158,16 +159,16 @@ describe("useRealtimeSync — ws instance change", () => {
 
     // Should have called invalidateQueries immediately for non-coalesced keys
     // (issueKeys.all + inbox list/archived/snoozed + agentTaskSnapshot +
-    // workspaceWorkingAgents + chatKeys.all + 5 per-issue prefixes + 6 per-chat
-    // prefixes + 1 workspaceKeys.list() + 1 cross-workspace inbox unread summary
-    // + 1 issue unread marks + 1 subscribed issue ids + 1 account invitation
-    // list = 21 calls). Workspace catalog, list, and aggregate queries go
+    // workspaceWorkingAgents + chat sessions + the rest of chatKeys.all + 5
+    // per-issue prefixes + 6 per-chat prefixes + 1 workspaceKeys.list() + 1
+    // cross-workspace inbox unread summary + 1 issue unread marks + 1
+    // subscribed issue ids + 1 account invitation list = 22 calls). Workspace catalog, list, and aggregate queries go
     // through the coalesced refresh instead.
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(21));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(22));
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -1481,6 +1482,50 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
     expect(qc.getQueryState(workingFacet("ws-2"))?.isInvalidated).toBe(false);
   });
 
+  it("refreshes project-scoped working-agents caches when an issue moves between projects", async () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), {
+        wrapper: createWrapper(qc),
+      });
+      const issueUpdated = vi
+        .mocked(ws.on)
+        .mock.calls.find(([event]) => event === "issue:updated")?.[1];
+      expect(issueUpdated).toBeDefined();
+
+      const projectAKey = workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-a");
+      const projectBKey = workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-b");
+      qc.setQueryData(projectAKey, []);
+      qc.setQueryData(projectBKey, []);
+
+      // Non-project edits do not churn project working-agent caches.
+      act(() => {
+        issueUpdated!({
+          issue: { id: "issue-1", project_id: "proj-a", title: "Renamed" },
+          title_changed: true,
+          project_changed: false,
+        });
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(qc.getQueryState(projectAKey)?.isInvalidated).toBe(false);
+      expect(qc.getQueryState(projectBKey)?.isInvalidated).toBe(false);
+
+      // Moving the issue from proj-a to proj-b refreshes both project caches.
+      act(() => {
+        issueUpdated!({
+          issue: { id: "issue-1", project_id: "proj-b", title: "Renamed" },
+          project_changed: true,
+        });
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(qc.getQueryState(projectAKey)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(projectBKey)?.isInvalidated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not schedule a trailing refresh after unmounting during a slow request", async () => {
     const { emit, unmount } = mountRealtime();
     let finish!: (value: number) => void;
@@ -1809,7 +1854,7 @@ describe("useRealtimeSync — per-issue wakeup freshness", () => {
   });
 });
 
-describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace queries", () => {
+describe("useRealtimeSync — hidden reconnect deferral", () => {
   let qc: QueryClient;
 
   beforeEach(() => {
@@ -1891,6 +1936,64 @@ describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace 
     }
   });
 
+  it("defers issue, chat, and invitation refetches on a hidden reconnect, and refetches at once on a visible one", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const observe = (queryKey: QueryKey) => {
+      const fn = vi.fn(async () => []);
+      qc.setQueryData(queryKey, []);
+      const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {});
+      return { name: queryKey.join("/"), fn, unsubscribe };
+    };
+    const deferred = [
+      workspaceKeys.myInvitations(),
+      issueKeys.timeline("i-1"),
+      issueKeys.subscribers("i-1"),
+      issueKeys.usage("i-1"),
+      issueKeys.attachments("i-1"),
+      issueKeys.tasks("i-1"),
+      chatKeys.pendingTasks("ws-1"),
+      chatKeys.pendingTasksHasAny("ws-1"),
+      chatKeys.myWakeups("ws-1"),
+      chatKeys.pinnedAgents("ws-1"),
+      chatKeys.messages("s-1"),
+      chatKeys.messagesPage("s-1"),
+      chatKeys.pendingTask("s-1"),
+      chatKeys.draftRestores("s-1"),
+      chatKeys.wakeups("s-1"),
+      chatKeys.taskMessages("t-1"),
+    ].map(observe);
+    // The desktop dock badge counts these while the window is minimized.
+    const badge = [chatKeys.sessions("ws-1"), inboxKeys.unreadSummary()].map(observe);
+    const expectCalls = (entries: typeof deferred, times: number, when: string) => {
+      for (const { name, fn } of entries) expect(fn, `${name} ${when}`).toHaveBeenCalledTimes(times);
+    };
+
+    try {
+      act(() => focusManager.setFocused(false));
+      act(() => { reconnect(); });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expectCalls(deferred, 0, "while hidden");
+      expectCalls(badge, 1, "while hidden");
+
+      act(() => focusManager.setFocused(true));
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expectCalls(deferred, 1, "once shown");
+      expectCalls(badge, 1, "once shown");
+
+      act(() => { reconnect(); });
+      await vi.advanceTimersByTimeAsync(0);
+      expectCalls(deferred, 2, "on a visible reconnect");
+      expectCalls(badge, 2, "on a visible reconnect");
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expectCalls(deferred, 2, "after a visible reconnect");
+    } finally {
+      [...deferred, ...badge].forEach(({ unsubscribe }) => unsubscribe());
+    }
+  });
+
   it("lets a caller awaiting a first load across a reconnect get its answer", async () => {
     // A CSV export awaits the property and member lists with fetchQuery. If
     // their first load straddles a reconnect, the coalesced refresh must not
@@ -1961,15 +2064,17 @@ describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace 
     }
   });
 
-  it("lets a first load whose retry is paused on a hidden page finish after a reconnect", async () => {
-    // An export's first read of the member list fails and the user switches
-    // away, so its retry is paused. A reconnect while hidden must not queue a
+  it.each([
+    { name: "member list", queryKey: workspaceKeys.members("ws-1") },
+    { name: "issue timeline", queryKey: issueKeys.timeline("i-1") },
+  ])("lets a first load of the $name whose retry is paused on a hidden page finish after a reconnect", async ({ queryKey }) => {
+    // The first read (an export awaits the member list) fails and the user
+    // switches away, so its retry is paused. A reconnect while hidden must not queue a
     // refresh that cancels that read once the page is shown again.
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
     const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
 
-    const queryKey = workspaceKeys.members("ws-1");
     const fn = vi
       .fn<() => Promise<string[]>>()
       .mockRejectedValueOnce(new Error("network"))

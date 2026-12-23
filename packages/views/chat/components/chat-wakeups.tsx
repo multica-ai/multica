@@ -508,7 +508,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
         <div
           className={cn(
             CHAT_COLUMN,
-            "flex min-w-0 items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
+            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
           )}
         >
           <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-success" />
@@ -536,7 +536,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex min-w-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-caption ring-1",
+          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1",
           urgent
             ? "bg-warning/10 text-foreground ring-warning/30"
             : "bg-surface text-muted-foreground ring-surface-border",
@@ -666,31 +666,41 @@ export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; w
   );
 }
 
-/** Under the reply that made a promise: what it will come back for, and when. */
-export function ChatWakeupCards({ wakeups }: { wakeups: ChatWakeup[] }) {
+/** Quiet inline receipt inside the reply that made a promise (rendered above the reply timestamp). */
+export function ChatWakeupCards({
+  wakeups,
+  hideActiveTiming = false,
+}: {
+  wakeups: ChatWakeup[];
+  /** Hide live countdown/progress on active rows when the bottom strip already displays it. */
+  hideActiveTiming?: boolean;
+}) {
   const text = useWakeupText();
   const now = useNow();
   if (wakeups.length === 0) return null;
   return (
-    <div data-slot="chat-wakeup-cards" className="mt-2 flex flex-col gap-1">
+    <div data-slot="chat-wakeup-cards" className="mt-1.5 flex flex-col gap-1">
       {wakeups.map((w) => {
         const active = w.status === "active";
         const urgent = isWakeupRunningOut(w, now);
         const failed = wakeupReportState(w) === "failed";
+        const showMeta = !active || !hideActiveTiming;
         return (
           <div
             key={w.id}
-            className="flex min-w-0 items-center gap-2 rounded-md border border-surface-border bg-surface px-2.5 py-1.5 text-caption"
+            className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground"
           >
             <AlarmClock aria-hidden className={cn("size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")} />
             <span className="min-w-0 flex-1 truncate">
               {text.t(($) => $.wakeup.card, { title: w.title })}
             </span>
-            <span
-              className={cn("shrink-0 text-muted-foreground", urgent && "text-warning", failed && "text-destructive")}
-            >
-              {active ? text.timing(w, now) : text.status(w)}
-            </span>
+            {showMeta && (
+              <span
+                className={cn("shrink-0 tabular-nums", urgent && "text-warning", failed && "text-destructive")}
+              >
+                {active ? text.timing(w, now) : text.status(w)}
+              </span>
+            )}
             {failed && <RetryButton wakeup={w} sessionId={w.chat_session_id} />}
           </div>
         );
@@ -699,7 +709,7 @@ export function ChatWakeupCards({ wakeups }: { wakeups: ChatWakeup[] }) {
   );
 }
 
-/** Wakeups grouped by the turn that created them, for reply cards. */
+/** Wakeups grouped by the turn that created them, for inline reply receipts. */
 export function useWakeupsBySourceTask(wakeups: ChatWakeup[] | undefined) {
   return useMemo(() => {
     const map = new Map<string, ChatWakeup[]>();

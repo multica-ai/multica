@@ -64,6 +64,14 @@ vi.mock("@multica/core/api", () => ({
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: (agent: { runtime_id?: string | null }) => Boolean(agent.runtime_id),
   useAgentPresenceDetail: () => ({ availability: "online" as const }),
+  workspaceWorkingAgentsOptions: (wsId: string, type?: string, _mine?: string, _parent?: string, projectId?: string) => ({
+    queryKey: ["workspaces", wsId, "working-agents", "list", type ?? "all", projectId ? `project:${projectId}` : "workspace"],
+    queryFn: async () => [],
+  }),
+  agentTaskSnapshotOptions: (wsId: string) => ({
+    queryKey: ["workspaces", wsId, "agent-task-snapshot", "list"],
+    queryFn: async () => [],
+  }),
 }));
 vi.mock("@multica/core/agents/slash-skills", () => ({
   isSlashPickableSkill: () => false,
@@ -106,6 +114,7 @@ vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
 }));
 vi.mock("../../layout/page-header", () => ({
+  CollapsedNavTrigger: () => <button type="button" data-testid="mock-collapsed-nav-trigger" />,
   usePageHeaderTitleBar: () => ({ className: "", style: undefined }),
 }));
 vi.mock("../../common/actor-avatar", () => ({
@@ -550,5 +559,13 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     ).toEqual([
       "task-human",
     ]);
+  });
+
+  it("renders CollapsedNavTrigger in the workbench chat header so mobile and collapsed-sidebar users can reopen navigation", () => {
+    const qc = makeQueryClient();
+    renderWorkbenchChat(qc);
+
+    const header = screen.getByTestId("project-workbench-chat").querySelector("header");
+    expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
   });
 });

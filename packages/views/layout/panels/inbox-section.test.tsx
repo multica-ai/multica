@@ -17,6 +17,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { inboxKeys, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { dismissInboxUndo, hasInboxUndo } from "../../inbox/components/inbox-undo-toast";
 import { PanelBody } from "../panel-nav";
 import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
@@ -429,12 +430,19 @@ describe("InboxSection", () => {
     await waitFor(() => expect(card()).toBeNull());
 
     // Pressed before the hover delay ran out: the card stays shut.
-    fireEvent.mouseLeave(trigger);
-    fireEvent.pointerLeave(trigger);
-    fireEvent.mouseEnter(trigger);
-    fireEvent.pointerDown(trigger);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(card()).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.mouseLeave(trigger);
+      fireEvent.pointerLeave(trigger);
+      fireEvent.mouseEnter(trigger);
+      fireEvent.pointerDown(trigger);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(card()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Leaving the row lets the next hover show it again.
     fireEvent.mouseLeave(trigger);
@@ -773,7 +781,42 @@ describe("InboxSection", () => {
       kind: "batch_archived",
       count: 1,
       itemIds: ["n1"],
+      href: "/acme/inbox?issue=issue-a",
     });
+  });
+
+  it("refocuses the undone row only when archiving from the sidebar took the open row", async () => {
+    const initial = [
+      item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
+      item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
+    ];
+    apiMock.listInbox.mockResolvedValue(initial);
+    const { nav } = renderSection(initial, "issue-a");
+
+    try {
+      // 1. Archive non-open row B -> Undo (Z) must NOT yank focus off A.
+      const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
+      fireEvent.click(archiveButtons[1]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(state.unarchive).toHaveBeenCalledWith("n2"));
+      expect(nav.push).not.toHaveBeenCalled();
+
+      // 2. Archive open row A -> advances to B -> Undo (Z) refocuses A.
+      fireEvent.click(archiveButtons[0]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a"));
+      expect(state.unarchive).toHaveBeenCalledWith("n1");
+    } finally {
+      dismissInboxUndo();
+    }
   });
 
   it("keeps a bulk archive that spares the open row from moving it", async () => {

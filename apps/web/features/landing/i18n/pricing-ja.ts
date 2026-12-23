@@ -5,20 +5,41 @@ export const jaPricingCopy: PricingDict = {
   title: "支払うのはチームの人数分。エージェントは使い放題。",
   launchOffer: { badge: "リリース特典", text: "{date}までに年払いで契約すると初年度 30% オフ" },
   billing: { label: "支払い周期", yearly: "年払い", monthly: "月払い", save: "20% お得" },
+  teamSize: {
+    label: "チーム人数",
+    inputLabel: "チームメンバー数",
+    decrease: "チーム人数を減らす",
+    increase: "チーム人数を増やす",
+    membersUnit: "人",
+    totalCadence: "/ 月（{count}人合計）",
+    unitBreakdown: "1 人あたり {unit} · {note}",
+    overFreeLimit: "Free は最大 2 人までです",
+    scaleCheaperHint: "{count}人のチームでは、メンバー無制限の Scale が Business よりお得です。",
+  },
   recommended: "おすすめ",
   included: "含まれる",
   notIncluded: "含まれない",
   yearlyNote: "月払いの場合 {price}",
   monthlyNote: "年払いの場合は月 {price}",
-  firstYear: "初年度は {price}",
-  free: {
-    name: "Free",
-    title: "個人や小規模チームで始めますか？",
-    badge: "Free · ずっと無料",
-    body: "メンバー 2 人まで、エージェント・ランタイム・スクワッド・スキルは無制限。オートパイロット月 200 回、クレジットカード不要。",
-    cta: "無料で始める",
-  },
+  firstYear: "初年度は月 {price}",
   plans: {
+    free: {
+      name: "Free",
+      audience: "個人や少人数チームで無料スタート。クレジットカード不要。",
+      cadence: "ずっと無料",
+      cta: "無料で始める",
+      ctaNote: "クレジットカード不要",
+      includes: "含まれるもの",
+      features: [
+        { label: "メンバー最大 2 人" },
+        { label: "エージェント、ランタイム、スクワッド、スキルは無制限" },
+        { label: "タスク、プロジェクト、実行履歴は無制限" },
+        { label: "オートパイロットの実行 月 200 回" },
+        { label: "アプリ呼び出し 月 100 回" },
+        { label: "1 GB のストレージ" },
+        { label: "利用状況ダッシュボード 30 日分" },
+      ],
+    },
     pro: {
       name: "Pro",
       audience: "毎日リリースするチームのために、制限を外します。",
@@ -56,25 +77,30 @@ export const jaPricingCopy: PricingDict = {
         { label: "利用状況ダッシュボード 365 日分" },
       ],
     },
-    enterprise: {
-      name: "Enterprise",
-      audience: "セキュリティ、コンプライアンス、セルフホストのニーズに。",
-      cadence: "年間契約",
-      cta: "営業に問い合わせる",
-      ctaNote: "Multica Cloud またはセルフホスト",
+    scale: {
+      name: "Scale",
+      audience: "人数を数えない Business。全社導入に最適。",
+      cadence: "/ 月 · メンバー無制限",
+      cta: "始める",
+      ctaNote: "いつでも解約可能",
       includes: "Business のすべてに加えて",
       features: [
-        { label: "SAML SSO と SCIM" },
-        { label: "監査ログ" },
-        { label: "データの保持と削除のポリシー" },
-        { label: "IP 許可リスト" },
-        { label: "独自のブランドとドメイン" },
-        { label: "セルフホストでの導入" },
-        { label: "請求書払いと専任サポート" },
+        { label: "メンバー無制限（シート課金なし）" },
+        { label: "無料ゲスト最大 50 人" },
+        { label: "オートパイロットの実行 月 50,000 回（共有）" },
+        { label: "アプリ呼び出し 月 25,000 回（共有）" },
+        { label: "2 TB のストレージ（共有）" },
+        { label: "利用状況ダッシュボード 365 日分" },
       ],
     },
   },
-  customPrice: "要相談",
+  enterprise: {
+    name: "Enterprise",
+    title: "SAML SSO、監査ログ、セルフホストが必要ですか？",
+    badge: "Enterprise · 年間契約",
+    body: "SAML SSO・SCIM、監査ログ、データ保持・削除ポリシー、IP 許可リスト、独自ブランドとドメイン、セルフホスト導入、専任サポートを提供します。",
+    cta: "営業に問い合わせる",
+  },
   selfHost: {
     title: "Multica をセルフホストしますか？",
     body: "コミュニティ版は、組織内での利用なら無料です。Enterprise では SSO、監査ログ、独自のブランド、セルフホスト環境へのサポートが加わります。",
@@ -83,71 +109,71 @@ export const jaPricingCopy: PricingDict = {
   },
   compare: {
     title: "プランを比較",
-    lead: "エージェントはどのプランでも無制限。Pro は制限を外し、Business はアクセスと管理の機能を加えます。",
+    lead: "エージェントはどのプランでも無制限。Pro は制限を外し、Business は管理機能を加え、Scale は全社向け定額で Business の全機能を提供します。",
     groups: [
       {
         title: "チーム",
         rows: [
-          { label: "メンバー", cells: ["2 人まで", "無制限", "無制限", "無制限"] },
-          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, false, "最大 50 人", "要相談"] },
-          { label: "タスク、プロジェクト、実行履歴", cells: ["無制限", "無制限", "無制限", "無制限"] },
-          { label: "ファイルストレージ", cells: ["1 GB", "1 人あたり 10 GB", "1 人あたり 100 GB", "要相談"] },
+          { label: "メンバー", cells: ["2 人まで", "無制限", "無制限", "無制限（定額）", "無制限"] },
+          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, false, "最大 50 人", "最大 50 人", "要相談"] },
+          { label: "タスク、プロジェクト、実行履歴", cells: ["無制限", "無制限", "無制限", "無制限", "無制限"] },
+          { label: "ファイルストレージ", cells: ["1 GB", "1 人あたり 10 GB", "1 人あたり 100 GB", "2 TB（共有）", "要相談"] },
         ],
       },
       {
         title: "エージェントと自動化",
         rows: [
-          { label: "エージェント、ランタイム、スクワッド、スキル", cells: ["無制限", "無制限", "無制限", "無制限"] },
-          { label: "自分で開始した実行", cells: ["無制限", "無制限", "無制限", "無制限"] },
+          { label: "エージェント、ランタイム、スクワッド、スキル", cells: ["無制限", "無制限", "無制限", "無制限", "無制限"] },
+          { label: "自分で開始した実行", cells: ["無制限", "無制限", "無制限", "無制限", "無制限"] },
           {
             label: "オートパイロットの実行",
             hint: "ワークスペース内で共有",
-            cells: ["月 200 回", "1 人あたり月 1,000 回", "1 人あたり月 3,000 回", "要相談"],
+            cells: ["月 200 回", "1 人あたり月 1,000 回", "1 人あたり月 3,000 回", "月 50,000 回", "要相談"],
           },
-          { label: "オートパイロットの追加実行", cells: [false, "1,000 回 $10", "1,000 回 $10", "要相談"] },
+          { label: "オートパイロットの追加実行", cells: [false, "1,000 回 $10", "1,000 回 $10", "1,000 回 $10", "要相談"] },
           {
             label: "アプリ呼び出し",
             hint: "接続したアプリでエージェントが行う呼び出し",
-            cells: ["月 100 回", "1 人あたり月 500 回", "1 人あたり月 1,500 回", "要相談"],
+            cells: ["月 100 回", "1 人あたり月 500 回", "1 人あたり月 1,500 回", "月 25,000 回", "要相談"],
           },
         ],
       },
       {
         title: "分析",
         rows: [
-          { label: "利用状況ダッシュボードの期間", cells: ["30 日", "90 日", "365 日", "要相談"] },
+          { label: "利用状況ダッシュボードの期間", cells: ["30 日", "90 日", "365 日", "365 日", "要相談"] },
         ],
       },
       {
         title: "アクセスと管理",
         rows: [
-          { label: "非公開プロジェクト", cells: [false, false, true, true] },
-          { label: "特定のメンバーにエージェントを共有", cells: [false, false, true, true] },
-          { label: "特定のメンバーにランタイムを共有", cells: [false, false, true, true] },
-          { label: "チームのアプリアカウント", cells: [false, false, true, true] },
+          { label: "非公開プロジェクト", cells: [false, false, true, true, true] },
+          { label: "特定のメンバーにエージェントを共有", cells: [false, false, true, true, true] },
+          { label: "特定のメンバーにランタイムを共有", cells: [false, false, true, true, true] },
+          { label: "チームのアプリアカウント", cells: [false, false, true, true, true] },
         ],
       },
       {
         title: "セキュリティと管理者",
         rows: [
-          { label: "管理者ロール", cells: [true, true, true, true] },
+          { label: "管理者ロール", cells: [true, true, true, true, true] },
           {
             label: "コメントのシークレットスキャン",
             hint: "コメントに貼られたキーやトークンを検出し、通知またはマスク",
-            cells: [false, false, true, true],
+            cells: [false, false, true, true, true],
           },
-          { label: "SAML SSO と SCIM", cells: [false, false, false, true] },
-          { label: "監査ログ", cells: [false, false, false, true] },
-          { label: "データの保持・削除と IP 許可リスト", cells: [false, false, false, true] },
-          { label: "独自のブランドとドメイン", cells: [false, false, false, true] },
-          { label: "セルフホストでの導入", cells: [false, false, false, true] },
+          { label: "SAML SSO と SCIM", cells: [false, false, false, false, true] },
+          { label: "監査ログ", cells: [false, false, false, false, true] },
+          { label: "データの保持・削除と IP 許可リスト", cells: [false, false, false, false, true] },
+          { label: "独自のブランドとドメイン", cells: [false, false, false, false, true] },
+          { label: "セルフホストでの導入", cells: [false, false, false, false, true] },
         ],
       },
       {
         title: "支払いとサポート",
         rows: [
-          { label: "支払い方法", cells: ["—", "カード", "カード", "請求書と発注書"] },
-          { label: "サポート", cells: ["コミュニティ", "メール", "優先メール", "専任"] },
+          { label: "支払い方法", cells: ["—", "カード", "カード", "カード", "請求書と発注書"] },
+          { label: "サポート", cells: ["コミュニティ", "メール", "優先メール", "優先メール", "専任"] },
         ],
       },
     ],
@@ -158,17 +184,22 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "エージェントはメンバーとして数えられますか？",
         answer:
-          "いいえ。料金はチームの人数分だけです。エージェント、ランタイム、スクワッド、スキルはどのプランでも無制限です。",
+          "いいえ。Pro と Business はチームの人数分だけ、Scale はワークスペース全体で定額です。エージェント、ランタイム、スクワッド、スキルはどのプランでも無制限です。",
+      },
+      {
+        question: "Business ではなく Scale を選ぶ目安は？",
+        answer:
+          "Scale は Business とまったく同じ機能を備え、メンバー無制限の定額（年払い $299/月、月払い $375/月）とワークスペース共有の固定枠（月 50,000 回のオートパイロット、2 TB ストレージ、月 25,000 回のアプリ呼び出し）を提供します。13 人以上のチームでは Business よりお得になります。",
       },
       {
         question: "オートパイロットの実行とは何ですか？",
         answer:
-          "オートパイロットがスケジュールやトリガーで開始する 1 回 1 回の実行です。タスクの割り当て、チャット、エージェントへのメンションなど、自分で開始した実行はカウントされません。回数はワークスペース内で共有され、Pro と Business では 1,000 回 $10 で追加できます。",
+          "オートパイロットがスケジュールやトリガーで開始する 1 回 1 回の実行です。タスクの割り当て、チャット、エージェントへのメンションなど、自分で開始した実行はカウントされません。回数はワークスペース内で共有され、Pro・Business・Scale では 1,000 回 $10 で追加できます。",
       },
       {
         question: "ゲストとは誰ですか？",
         answer:
-          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Business では 1 ワークスペースあたり最大 50 人まで無料で招待できます。",
+          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Business と Scale では 1 ワークスペースあたり最大 50 人まで無料で招待できます。",
       },
       {
         question: "トライアルが終わるとどうなりますか？",
@@ -178,7 +209,7 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "席はどのように請求されますか？",
         answer:
-          "Pro と Business はメンバー単位の料金です。メンバーと承諾待ちの招待はそれぞれ 1 席を使い、ゲストとエージェントは使いません。期間の途中で追加した席は日割りで請求されます。メンバーが抜けても、その席は次の更新まで引き続き使え、更新時には使用中の席の分だけ請求されます。期間途中の返金はありません。",
+          "Pro と Business はメンバー単位の料金です。メンバーと承諾待ちの招待はそれぞれ 1 席を使い、ゲストとエージェントは使いません。期間の途中で追加した席は日割りで請求され、メンバーが抜けても次の更新まで引き続き使え、更新時には使用中の席の分だけ請求されます。Scale は定額でシート数を数えません。Scale から Business や Pro に切り替える場合は、現在のメンバー数と承諾待ち招待数でシート課金に戻ります。",
       },
       {
         question: "返金はできますか？",
@@ -187,7 +218,7 @@ export const jaPricingCopy: PricingDict = {
       },
       {
         question: "リリース特典はどう使えますか？",
-        answer: "{date}までに Pro か Business を年払いで契約すると、初年度が 30% オフになります。更新時は通常の年払い料金です。",
+        answer: "{date}までに Pro・Business・Scale のいずれかを年払いで契約すると、初年度が 30% オフになります。更新時は通常の年払い料金です。",
       },
       {
         question: "Multica はセルフホストできますか？",

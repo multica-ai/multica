@@ -45,6 +45,8 @@ const mocks = vi.hoisted(() => ({
   summaryPending: false,
   summaryFetching: false,
   summaryError: false,
+  // A failed background refresh: the error comes with the last good summary.
+  summaryErrorKeepsData: false,
   summaryMalformed: false,
   purchasePending: false,
   usagePending: false,
@@ -335,6 +337,7 @@ export function resetBillingTabTestState(): void {
   mocks.summaryPending = false;
   mocks.summaryFetching = false;
   mocks.summaryError = false;
+  mocks.summaryErrorKeepsData = false;
   mocks.summaryMalformed = false;
   mocks.purchasePending = false;
   mocks.usagePending = false;
@@ -424,7 +427,7 @@ export function resetBillingTabTestState(): void {
     }
     if (queryKey?.[queryKey.length - 1] === "summary") {
       return {
-        data: mocks.summaryError
+        data: mocks.summaryError && !mocks.summaryErrorKeepsData
           ? undefined
           : mocks.summaryMalformed
             ? null

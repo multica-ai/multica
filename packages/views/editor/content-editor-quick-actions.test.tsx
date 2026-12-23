@@ -26,11 +26,18 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
   useIsGuest: () => false,
+  useCurrentMember: () => ({ userId: "user-1", role: "member", member: null, isLoading: false }),
 }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: { getState: () => ({ user: { id: "user-1" } }) },
-}));
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "user-1" } };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
+      { getState: () => state },
+    ),
+  };
+});
 
 vi.mock("@multica/core/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/api")>();

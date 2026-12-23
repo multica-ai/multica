@@ -584,6 +584,27 @@ describe("BillingTab", () => {
       expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev", role: "admin" });
     });
 
+    it("waits to open the checkout until a failed refresh of a cached summary recovers", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      mocks.summaryError = true;
+      mocks.summaryErrorKeepsData = true;
+      const { rerender } = renderWithI18n(<BillingTab />);
+
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(navigationState.replace).not.toHaveBeenCalled();
+      expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev" });
+
+      mocks.summaryError = false;
+      rerender(<BillingTab />);
+
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Plan: Pro");
+      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
+      expect(confirm).toHaveTextContent("invitation to sarah@acme.dev");
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    });
+
     // Two tabs held A and B, B is newer; A's checkout is the one paid. Both
     // are offered, so the seat just bought can go to A.
     it("offers every paid-for held invitation so the person picks which to send", async () => {

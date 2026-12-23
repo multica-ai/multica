@@ -5,14 +5,12 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLink, resolveClickIntent, useNavigation } from "../navigation";
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CalendarClock,
   CalendarDays,
   Check,
   ChevronRight,
-  CirclePause,
   FolderKanban,
   Maximize2,
   Minimize2,
@@ -689,94 +687,80 @@ export function CreateIssuePanel({
           const createdSuppressed =
             issue.run_outcome?.status === "deferred" &&
             issue.run_outcome.reason_code === "run_suppressed";
-          const createdNotStarted = createdParkedWithAgent || createdSuppressed;
           const createdStatusLabel = statusLabelOf(issue.status);
           const todoMayHandOff =
             (!!issue.project_id && !createWorkflow) ||
             (!!createWorkflow && stepHandsOff(workflowStep(createWorkflow, "todo")));
-          toast.custom(
-            (toastId) => (
-              <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
-                <div className="flex items-center gap-2 mb-2">
-                  {createdNotStarted ? (
-                    <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
-                      <CirclePause className="size-3" />
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
-                      <Check className="size-3" />
-                    </div>
-                  )}
-                  <span className="text-body font-medium">
-                    {createdParkedWithAgent
-                      ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
-                      : createdSuppressed
-                        ? t(($) => $.create_issue.toast_created_suppressed)
-                        : t(($) => $.create_issue.toast_created)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
-                  <StatusIcon
-                    status={issue.status}
-                    icon={iconOf(issue.status)}
-                    color={colorOf(issue.status)}
-                    category={issueStatusCategory(issue) ?? undefined}
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className="truncate">
-                    {issue.identifier} – {issue.title}
-                  </span>
-                </div>
-                <div className="ml-7 mt-2 flex items-center gap-3">
-                  {createdParkedWithAgent && (
-                    <button
-                      type="button"
-                      className="text-body font-medium text-primary hover:underline cursor-pointer"
-                      onClick={() => {
-                        toast.dismiss(toastId);
-                        if (todoMayHandOff) {
-                          useModalStore.getState().open("issue-workflow-handoff", {
-                            issueId: issue.id,
-                            identifier: issue.identifier,
-                            status: "todo",
-                          });
-                          return;
-                        }
-                        updateIssueMutation.mutate(
-                          { id: issue.id, status: "todo" },
-                          {
-                            onError: (err) => {
-                              toast.error(
-                                err instanceof Error && err.message
-                                  ? err.message
-                                  : tIssues(($) => $.detail.update_failed),
-                              );
-                            },
-                          },
-                        );
-                      }}
-                    >
-                      {t(($) => $.create_issue.toast_move_todo_and_start)}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={cn(
-                      "text-body hover:underline cursor-pointer",
-                      createdParkedWithAgent ? "text-muted-foreground" : "text-primary",
-                    )}
-                    onClick={() => {
-                      router.push(p.issueDetail(issueRouteRef(issue)));
-                      toast.dismiss(toastId);
-                    }}
-                  >
-                    {t(($) => $.create_issue.view_issue)}
-                  </button>
-                </div>
-              </div>
-            ),
-            { duration: createdNotStarted ? 7000 : 5000 },
+          const createdTitle = createdParkedWithAgent
+            ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
+            : createdSuppressed
+              ? t(($) => $.create_issue.toast_created_suppressed)
+              : t(($) => $.create_issue.toast_created);
+          const createdDescription = (
+            <span className="flex items-center gap-1.5">
+              <StatusIcon
+                status={issue.status}
+                icon={iconOf(issue.status)}
+                color={colorOf(issue.status)}
+                category={issueStatusCategory(issue) ?? undefined}
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate">
+                {issue.identifier} – {issue.title}
+              </span>
+            </span>
           );
+          const viewAction = {
+            label: t(($) => $.create_issue.view_issue),
+            onClick: () => {
+              router.push(p.issueDetail(issueRouteRef(issue)));
+            },
+          };
+
+          if (createdParkedWithAgent) {
+            toast.warning(createdTitle, {
+              description: createdDescription,
+              duration: 7000,
+              action: {
+                label: t(($) => $.create_issue.toast_move_todo_and_start),
+                onClick: () => {
+                  if (todoMayHandOff) {
+                    useModalStore.getState().open("issue-workflow-handoff", {
+                      issueId: issue.id,
+                      identifier: issue.identifier,
+                      status: "todo",
+                    });
+                    return;
+                  }
+                  updateIssueMutation.mutate(
+                    { id: issue.id, status: "todo" },
+                    {
+                      onError: (err) => {
+                        toast.error(
+                          err instanceof Error && err.message
+                            ? err.message
+                            : tIssues(($) => $.detail.update_failed),
+                        );
+                      },
+                    },
+                  );
+                },
+              },
+              cancel: viewAction,
+            });
+          } else if (createdSuppressed) {
+            toast.warning(createdTitle, {
+              description: createdDescription,
+              duration: 7000,
+              action: viewAction,
+            });
+          } else {
+            toast.success(createdTitle, {
+              description: createdDescription,
+              duration: 5000,
+              action: viewAction,
+            });
+          }
         }
         return true;
       } catch (err) {
@@ -857,36 +841,16 @@ export function CreateIssuePanel({
             { endpoint: "POST /api/workspaces/:wsId/issues (active_duplicate_issue)" },
           );
           if (dup) {
-            toast.custom(
-              (toastId) => (
-                <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
-                      <AlertTriangle className="size-3" />
-                    </div>
-                    <span className="text-body font-medium">
-                      {t(($) => $.create_issue.toast_duplicate_title)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
-                    <span className="truncate">
-                      {dup.issue.identifier} – {dup.issue.title}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
-                    onClick={() => {
-                      router.push(p.issueDetail(issueRouteRef(dup.issue)));
-                      toast.dismiss(toastId);
-                    }}
-                  >
-                    {t(($) => $.create_issue.toast_duplicate_view)}
-                  </button>
-                </div>
-              ),
-              { duration: 5000 },
-            );
+            toast.warning(t(($) => $.create_issue.toast_duplicate_title), {
+              description: `${dup.issue.identifier} – ${dup.issue.title}`,
+              duration: 5000,
+              action: {
+                label: t(($) => $.create_issue.toast_duplicate_view),
+                onClick: () => {
+                  router.push(p.issueDetail(issueRouteRef(dup.issue)));
+                },
+              },
+            });
             return false;
           }
         }
@@ -1567,7 +1531,6 @@ export function createIssueDialogContentClass(isExpanded: boolean) {
   return cn(
     "p-0 gap-0 flex flex-col overflow-hidden",
     "!top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2",
-    "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
     "!w-full !max-w-[calc(100%-1.5rem)]",
     isExpanded ? "!h-5/6 sm:!max-w-4xl" : "!h-[26rem] sm:!max-w-2xl",
   );
@@ -1588,6 +1551,7 @@ export function CreateIssueModal(props: {
       }}
     >
       <DialogContent
+        animateSize
         finalFocus={finalFocus}
         showCloseButton={false}
         className={createIssueDialogContentClass(isExpanded)}

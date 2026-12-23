@@ -61,36 +61,6 @@ export interface ProjectProgress {
   percent: number;
 }
 
-export interface ProjectProgressAssignee {
-  assignee_type: "member" | "agent" | "squad" | null;
-  assignee_id: string | null;
-  scope: number;
-  completed: number;
-  started: number;
-}
-
-/** Issues carrying one label; an issue with several labels counts under each. */
-export interface ProjectProgressLabel {
-  /** Null for the issues with no label. */
-  label_id: string | null;
-  scope: number;
-  completed: number;
-  started: number;
-}
-
-/** One weekly sample; `date` is a calendar day ("YYYY-MM-DD"), the last one is today. */
-export interface ProjectProgressPoint {
-  date: string;
-  scope: number;
-  started: number;
-  completed: number;
-}
-
-export interface ProjectProgressForecast {
-  completion_date: string;
-  weekly_velocity: number;
-}
-
 export interface CheckinQuietHours {
   enabled: boolean;
   start: string;
@@ -109,14 +79,6 @@ export interface ProjectCheckinStatus {
   brief?: string;
   next_at?: string;
   overdue: boolean;
-}
-
-export interface ProjectProgressDetail {
-  progress: ProjectProgress;
-  by_assignee: ProjectProgressAssignee[];
-  by_label: ProjectProgressLabel[];
-  history: ProjectProgressPoint[];
-  forecast: ProjectProgressForecast | null;
 }
 
 /** One activity on an issue in the project, with the issue it happened on. */

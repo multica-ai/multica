@@ -94,6 +94,10 @@ type TaskService struct {
 	// state for a self-hosted deployment with no MULTICA_LLM_* configuration.
 	// Wired in router.go from the same *llm.Client that backs chat auto-titling.
 	QuickActions ChatQuickActionsLLM
+	// CommentTriggers starts the agents mentioned in a run's final output when
+	// CompleteTask saves that output as the agent's comment. Posted comments run
+	// the trigger pipeline from their own request. Nil disables the dispatch.
+	CommentTriggers CommentTriggerDispatcher
 	// quickActionsInFlight (chat session id -> struct{}{}) and
 	// quickActionsRunning admit suggestion passes: one per session, and a
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
@@ -110,6 +114,14 @@ type TaskService struct {
 type SourceContextObjectStore interface {
 	DeleteObject(ctx context.Context, key string) error
 	KeyFromURL(rawURL string) string
+}
+
+// CommentTriggerDispatcher runs the comment trigger pipeline for a comment the
+// service wrote on an agent's behalf. Implemented by internal/handler.Handler,
+// which owns that pipeline. It returns nothing because the comment and the
+// completion are already committed: a failed dispatch is logged, not reported.
+type CommentTriggerDispatcher interface {
+	DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment)
 }
 
 // ComposioOverlayBuilder is the seam TaskService uses to build the per-task
@@ -5635,20 +5647,28 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// for assignment-triggered tasks it is NULL and the fallback is top-level.
 	// Chat tasks have no IssueID and are handled separately below.
 	if task.IssueID.Valid {
-		suppressNoActionComment, err := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
-		if err != nil {
+		suppressNoActionComment, noActionErr := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
+		if noActionErr != nil {
 			slog.Warn("checking squad leader no_action evaluation failed",
 				"task_id", util.UUIDToString(task.ID),
 				"issue_id", util.UUIDToString(task.IssueID),
 				"agent_id", util.UUIDToString(task.AgentID),
-				"error", err,
+				"error", noActionErr,
 			)
 		}
-		agentCommented, _ := s.Queries.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
+		agentCommented, commentedErr := s.Queries.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
 			IssueID:  task.IssueID,
 			AuthorID: task.AgentID,
 			Since:    task.StartedAt,
 		})
+		if commentedErr != nil {
+			slog.Warn("checking agent comments before fallback comment failed",
+				"task_id", util.UUIDToString(task.ID),
+				"issue_id", util.UUIDToString(task.IssueID),
+				"agent_id", util.UUIDToString(task.AgentID),
+				"error", commentedErr,
+			)
+		}
 		hasSupplement, err := s.Queries.TaskHasSupplement(ctx, task.ID)
 		if err != nil {
 			slog.Warn("checking task supplements before fallback comment failed",
@@ -5680,8 +5700,14 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 					} else {
 						// Redact first, then bound: a runaway raw-stream Output (GH #5455)
 						// must never reach the issue thread, even as a clipped excerpt.
-						content := truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes)
-						s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+						content := truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
+						issue, comment, created := s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+						// A failed check still shows the output, but it may repeat a
+						// comment that already started its mentions, or follow a
+						// recorded no_action, so it must not start anyone.
+						if created && noActionErr == nil && commentedErr == nil && s.CommentTriggers != nil {
+							s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+						}
 					}
 				}
 			}
@@ -5845,7 +5871,7 @@ func (s *TaskService) writeChatCompletionOutcome(ctx context.Context, qtx *db.Qu
 	}
 	switch {
 	case !isEmpty:
-		params.Content = redact.Text(body)
+		params.Content = redact.Prose(body)
 		// message_kind left NULL → COALESCE defaults to 'message'.
 		//
 		// The one exception is now a deploy-window case. The server writes the
@@ -7521,7 +7547,10 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 const (
 	delegatedFailureErrorSummaryRunes       = 800
 	delegatedFailureRecoveryMaxTaskAttempts = 3
-	delegatedFailureRecoveryCommentType     = "progress_update"
+	// delegatedFailureRecoveryMaxWorkerFailures is how many times one worker may
+	// fail on one issue within a single automatic recovery chain.
+	delegatedFailureRecoveryMaxWorkerFailures = 3
+	delegatedFailureRecoveryCommentType       = "progress_update"
 )
 
 // SettleTerminalTaskState applies every application-owned side effect of a
@@ -7711,6 +7740,10 @@ type delegatedFailureRecoveryTarget struct {
 	// leader instead of the member that handed the work over; agent is then
 	// that leader and the recovery run carries its leader role.
 	leaderSquad *db.Squad
+	// failureAlertFollows is set while the failure itself is being handled and
+	// happened on the coordinator's own issue: the task:failed event published
+	// next alerts that issue, so a stop must not alert it a second time.
+	failureAlertFollows bool
 }
 
 // IsDelegatedFailureRecoveryComment identifies the durable platform signal
@@ -7888,32 +7921,38 @@ func delegatedFailureRecoveryAttribution(target *delegatedFailureRecoveryTarget)
 	return originator, accountable
 }
 
-// exhaustDelegatedFailureRecovery atomically settles the recovery outbox after
-// its bounded automatic attempts, creates one visible system explanation, and
+// stopDelegatedFailureRecovery atomically settles the recovery outbox once
+// automatic recovery is over, creates one visible system explanation, and
 // notifies the responsible human. The bool reports whether this caller created
-// that terminal outcome. Updating the newest attempt first serializes
-// concurrent sweepers; the second caller then observes the explanation written
-// by the first and does not report another exhaustion.
-func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, target *delegatedFailureRecoveryTarget) (bool, error) {
-	var exhaustedComment db.Comment
+// that terminal outcome. Settling the recovery comment (after updating the
+// newest attempt, when attempts ran out) serializes concurrent sweepers; the
+// second caller then observes the explanation written by the first and does not
+// report another stop.
+//
+// The explanation is a separate "system" comment because clients hide the
+// recovery signal itself.
+func (s *TaskService) stopDelegatedFailureRecovery(ctx context.Context, target *delegatedFailureRecoveryTarget, stop delegatedRecoveryStop) (bool, error) {
+	var stopComment db.Comment
 	var pendingInbox inbox.Deferred
 	created := false
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if _, err := qtx.AcknowledgeExhaustedDelegatedFailureRecovery(ctx, db.AcknowledgeExhaustedDelegatedFailureRecoveryParams{
-			CommentID:    target.comment.ID,
-			FailedTaskID: target.failed.ID,
-			MaxAttempts:  delegatedFailureRecoveryMaxTaskAttempts,
-		}); err != nil {
-			return fmt.Errorf("acknowledge exhausted delegated failure recovery: %w", err)
+		if stop == delegatedRecoveryUndelivered {
+			if _, err := qtx.AcknowledgeExhaustedDelegatedFailureRecovery(ctx, db.AcknowledgeExhaustedDelegatedFailureRecoveryParams{
+				CommentID:    target.comment.ID,
+				FailedTaskID: target.failed.ID,
+				MaxAttempts:  delegatedFailureRecoveryMaxTaskAttempts,
+			}); err != nil {
+				return fmt.Errorf("acknowledge exhausted delegated failure recovery: %w", err)
+			}
 		}
 
 		// The receipt above lands on the newest attempt row, which may still be
-		// running, so the task-scoped settle cannot see it. Exhaustion is
-		// terminal on its own terms — the attempt budget is spent and the
+		// running, so the task-scoped settle cannot see it; the other stops have
+		// no attempt row at all. A stop is terminal on its own terms — the
 		// visible explanation below tells the user why nothing else will run —
 		// so retire the comment directly, in this same transaction.
 		if _, err := qtx.SettleDelegatedFailureRecoveryComment(ctx, target.comment.ID); err != nil {
-			return fmt.Errorf("settle exhausted delegated failure recovery: %w", err)
+			return fmt.Errorf("settle stopped delegated failure recovery: %w", err)
 		}
 
 		comment, err := qtx.GetDelegatedFailureRecoveryExhaustionComment(ctx, db.GetDelegatedFailureRecoveryExhaustionCommentParams{
@@ -7922,11 +7961,11 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			SourceTaskID: target.failed.ID,
 		})
 		if err == nil {
-			exhaustedComment = comment
+			stopComment = comment
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("find delegated failure exhaustion comment: %w", err)
+			return fmt.Errorf("find delegated failure stop comment: %w", err)
 		}
 
 		parentID := delegatedFailureRecoveryParentID(ctx, qtx, target)
@@ -7936,21 +7975,24 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			WorkspaceID:  target.issue.WorkspaceID,
 			AuthorType:   "system",
 			AuthorID:     pgtype.UUID{Valid: true},
-			Content:      delegatedFailureRecoveryExhaustionContent(ctx, qtx, target),
+			Content:      delegatedFailureRecoveryStopContent(ctx, qtx, target, stop),
 			Type:         "system",
 			ParentID:     parentID,
 			SourceTaskID: target.failed.ID,
 		})
 		if err != nil {
-			return fmt.Errorf("create delegated failure exhaustion comment: %w", err)
+			return fmt.Errorf("create delegated failure stop comment: %w", err)
 		}
-		exhaustedComment = createdComment.Comment()
+		stopComment = createdComment.Comment()
 		created = true
+		if target.failureAlertFollows {
+			return nil
+		}
 
-		// Exhaustion deliberately does not @mention the coordinator agent: doing
-		// so would enqueue a fourth recovery run and defeat the attempt bound.
-		// Instead, create one durable action-required inbox item for the human
-		// who originated (or is accountable for) the delegated work.
+		// A stop deliberately does not @mention the coordinator agent: doing so
+		// would enqueue another recovery run and defeat the bound. Instead,
+		// create one durable action-required inbox item for the human who
+		// originated (or is accountable for) the delegated work.
 		_, recipient := delegatedFailureRecoveryAttribution(target)
 		if recipient.Valid {
 			_, err = qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
@@ -7961,17 +8003,20 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 				return nil
 			}
 			if err != nil {
-				return fmt.Errorf("validate delegated failure exhaustion recipient: %w", err)
+				return fmt.Errorf("validate delegated failure stop recipient: %w", err)
 			}
 
-			details, err := json.Marshal(map[string]any{
+			fields := map[string]any{
 				"failed_task_id":       util.UUIDToString(target.failed.ID),
 				"source_task_id":       util.UUIDToString(target.source.ID),
 				"coordinator_agent_id": util.UUIDToString(target.agent.ID),
-				"max_attempts":         delegatedFailureRecoveryMaxTaskAttempts,
-			})
+			}
+			if stop == delegatedRecoveryUndelivered {
+				fields["max_attempts"] = delegatedFailureRecoveryMaxTaskAttempts
+			}
+			details, err := json.Marshal(fields)
 			if err != nil {
-				return fmt.Errorf("encode delegated failure exhaustion details: %w", err)
+				return fmt.Errorf("encode delegated failure stop details: %w", err)
 			}
 			_, _, err = inbox.Deliver(ctx, qtx, &pendingInbox, inbox.Notification{
 				Params: db.CreateInboxItemParams{
@@ -7983,7 +8028,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 					Severity:      "action_required",
 					IssueID:       target.issue.ID,
 					Title:         target.issue.Title,
-					Body:          pgtype.Text{String: exhaustedComment.Content, Valid: true},
+					Body:          pgtype.Text{String: stopComment.Content, Valid: true},
 					ActorType:     pgtype.Text{String: "system", Valid: true},
 					ActorID:       pgtype.UUID{},
 					Details:       details,
@@ -7994,7 +8039,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 				IgnorePreferences: true,
 			})
 			if err != nil {
-				return fmt.Errorf("create delegated failure exhaustion inbox item: %w", err)
+				return fmt.Errorf("create delegated failure stop inbox item: %w", err)
 			}
 		}
 		return nil
@@ -8002,9 +8047,11 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 		return false, err
 	}
 
-	if created {
+	// When the task:failed event follows, its listener reconciles the pending
+	// notice for the failed run's own lineage instead.
+	if created && !target.failureAlertFollows {
 		if err := ClearPendingIssueNotifyIfIdle(ctx, s.TxStarter, s.Queries, target.issue.ID, pgtype.UUID{}); err != nil {
-			slog.Warn("delegated failure exhaustion: clear pending issue notify failed",
+			slog.Warn("delegated failure recovery stop: clear pending issue notify failed",
 				"issue_id", util.UUIDToString(target.issue.ID), "error", err)
 		}
 	}
@@ -8015,7 +8062,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			ActorType:   "system",
 			ActorID:     "",
 			Payload: map[string]any{
-				"comment":      commentEventFields(exhaustedComment),
+				"comment":      commentEventFields(stopComment),
 				"issue_title":  target.issue.Title,
 				"issue_status": target.issue.Status,
 			},
@@ -8074,16 +8121,16 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, nil
 		}
 
-		recoveryTasks, err := s.Queries.CountDelegatedFailureRecoveryTasks(ctx, target.failed.ID)
+		stop, err := delegatedRecoveryStopReason(ctx, s.Queries, target)
 		if err != nil {
-			return delegatedFailureRecoveryCovered, fmt.Errorf("count delegated failure recovery tasks: %w", err)
+			return delegatedFailureRecoveryCovered, err
 		}
-		if recoveryTasks >= delegatedFailureRecoveryMaxTaskAttempts {
-			exhausted, err := s.exhaustDelegatedFailureRecovery(ctx, target)
+		if stop != "" {
+			stopped, err := s.stopDelegatedFailureRecovery(ctx, target, stop)
 			if err != nil {
 				return delegatedFailureRecoveryCovered, err
 			}
-			if exhausted {
+			if stopped {
 				return delegatedFailureRecoveryExhausted, nil
 			}
 			return delegatedFailureRecoveryCovered, nil
@@ -8199,6 +8246,7 @@ func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db
 	if err != nil || target == nil {
 		return false, err
 	}
+	target.failureAlertFollows = target.failed.IssueID == target.issue.ID
 	_, err = s.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
 	return true, err
 }
@@ -9232,7 +9280,9 @@ func commentEventFields(c db.Comment) map[string]any {
 	}
 }
 
-func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) {
+// createAgentComment saves and publishes a comment on an agent's behalf. ok is
+// false when nothing was saved. It never starts an agent: see CommentTriggers.
+func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
 	if content == "" {
 		return
 	}
@@ -9288,6 +9338,7 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	return issue, comment, true
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a

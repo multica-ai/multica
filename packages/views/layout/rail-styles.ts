@@ -11,11 +11,17 @@ export const NAV_COLUMN_MOTION_CLASS =
   "transition-[width] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none";
 
 /**
- * The Inbox and Chat list width. Capped against the viewport so a column
+ * The Inbox list width. Capped against the viewport so a column
  * dragged wide on a large display leaves the detail pane usable on a smaller
  * one.
  */
 export const LIST_COLUMN_WIDTH_CLASS = "w-[min(var(--list-column-width),40vw)]";
+
+/** Dedicated width for the Multica 1.0 Docs tree column (isolated from the outer sidebar). */
+export const DOCS_TREE_WIDTH_CLASS = "w-[min(var(--docs-tree-width),40vw)]";
+
+/** Dedicated width for the Chat thread list column (isolated from Inbox and the outer sidebar). */
+export const CHAT_LIST_WIDTH_CLASS = "w-[min(var(--chat-list-width),40vw)]";
 
 /** A collapsed panel or list column previewed over the card's leading edge. */
 export const NAV_PEEK_CLASS =

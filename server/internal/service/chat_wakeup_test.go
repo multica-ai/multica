@@ -136,7 +136,7 @@ func (f *chatWakeupFixture) turn(t *testing.T, w db.ChatWakeup) (db.AgentTaskQue
 
 func (f *chatWakeupFixture) dueNow(t *testing.T, id pgtype.UUID) {
 	t.Helper()
-	f.fx.Exec(t, "UPDATE chat_wakeup SET next_eval_at = now() - interval '1 second' WHERE id = $1", util.UUIDToString(id))
+	f.fx.Exec(t, "UPDATE chat_wakeup SET next_eval_at = $2 WHERE id = $1", id, f.clock.Truncate(time.Microsecond))
 }
 
 func TestChatWakeupReminderStartsTurnInConversation(t *testing.T) {
@@ -265,6 +265,8 @@ func TestChatWakeupTickBackoff(t *testing.T) {
 
 func TestChatWakeupConditionFiresOnceItHolds(t *testing.T) {
 	f := newChatWakeupFixture(t)
+	// Keep the service clock behind Postgres so using database time in dueNow would skip the evaluation.
+	f.at(f.clock.Add(-time.Hour))
 	issue := f.fx.Issue(t, "Ship the release")
 	cond, _ := json.Marshal(map[string]any{"type": "issue", "issue_id": issue, "state": "done"})
 	w := f.create(t, ChatWakeupInput{Condition: cond})
@@ -491,35 +493,34 @@ func TestChatWakeupDeadlineWakesOnce(t *testing.T) {
 func TestChatWakeupLimitsCancelAndArchive(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	ctx := context.Background()
-	var ids []pgtype.UUID
+	var reminders []db.ChatWakeup
 	for i := 0; i < ChatWakeupMaxPerSession; i++ {
-		ids = append(ids, f.create(t, ChatWakeupInput{AfterSeconds: int64(3600 + i)}).ID)
+		reminders = append(reminders, f.create(t, ChatWakeupInput{AfterSeconds: int64(3600 + i)}))
 	}
 	if _, err := f.svc.Create(ctx, f.source, ChatWakeupInput{Title: "one more", Instruction: "x", AfterSeconds: 60}); !errors.Is(err, ErrChatWakeupLimit) {
 		t.Fatalf("11th wakeup: err = %v, want the limit", err)
 	}
 
 	other := util.MustParseUUID(f.fx.ChatSession(t, util.UUIDToString(f.source.AgentID)))
-	if _, err := f.svc.Cancel(ctx, other, ids[0], "user"); !errors.Is(err, ErrChatWakeupNotFound) {
+	if _, err := f.svc.Cancel(ctx, other, reminders[0].ID, "user"); !errors.Is(err, ErrChatWakeupNotFound) {
 		t.Fatalf("cancel from another conversation: err = %v", err)
 	}
-	cancelled, err := f.svc.Cancel(ctx, f.source.ChatSessionID, ids[0], "user")
+	cancelled, err := f.svc.Cancel(ctx, f.source.ChatSessionID, reminders[0].ID, "user")
 	if err != nil || cancelled.Status != "cancelled" || cancelled.EndReason.String != "cancelled_by_user" {
 		t.Fatalf("cancel = %+v, %v", cancelled, err)
 	}
-	if _, err := f.svc.Update(ctx, f.source, ids[0], ChatWakeupInput{Title: "x", Instruction: "y", AfterSeconds: 60}); !errors.Is(err, ErrChatWakeupEnded) {
+	if _, err := f.svc.Update(ctx, f.source, reminders[0].ID, ChatWakeupInput{Title: "x", Instruction: "y", AfterSeconds: 60}); !errors.Is(err, ErrChatWakeupEnded) {
 		t.Fatalf("update after cancel: err = %v", err)
 	}
 	cond, _ := json.Marshal(map[string]any{"type": "run", "task_id": util.UUIDToString(f.source.ID)})
-	if _, err := f.svc.Update(ctx, f.source, ids[1], ChatWakeupInput{Title: "x", Instruction: "y", Condition: cond}); !errors.Is(err, ErrChatWakeupInput) {
+	if _, err := f.svc.Update(ctx, f.source, reminders[1].ID, ChatWakeupInput{Title: "x", Instruction: "y", Condition: cond}); !errors.Is(err, ErrChatWakeupInput) {
 		t.Fatalf("changing a reminder into a condition: err = %v", err)
 	}
 
 	// A reminder due after the conversation was archived ends instead of running.
 	f.fx.Exec(t, "UPDATE chat_session SET status = 'archived' WHERE id = $1", f.session)
-	f.dueNow(t, ids[1])
-	f.fx.Exec(t, "UPDATE chat_wakeup SET fire_at = now() - interval '1 second', expires_at = now() - interval '1 second' WHERE id = $1", util.UUIDToString(ids[1]))
-	if got := f.process(t, ids[1]); got.Status != "cancelled" || got.EndReason.String != "session_archived" || got.LastTaskID.Valid {
+	f.at(reminders[1].FireAt.Time.Add(time.Microsecond))
+	if got := f.process(t, reminders[1].ID); got.Status != "cancelled" || got.EndReason.String != "session_archived" || got.LastTaskID.Valid {
 		t.Fatalf("reminder in an archived conversation = %+v", got)
 	}
 	f.svc.EndForArchivedSession(ctx, f.source.ChatSessionID)

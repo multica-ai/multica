@@ -7,6 +7,7 @@ import { agentRunCounts30dOptions } from "@multica/core/agents";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { ActorAvatar } from "../common/actor-avatar";
@@ -28,11 +29,16 @@ interface MemberProfileCardProps {
 export function MemberProfileCard({ userId }: MemberProfileCardProps) {
   const { t } = useT("members");
   const wsId = useWorkspaceId();
+  const { role } = useCurrentMember(wsId);
+  const canOpenProfile = role !== null && role !== "guest";
   const { data: members = [], isLoading: membersLoading } = useQuery(
     memberListOptions(wsId),
   );
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const { data: runCounts = [] } = useQuery(agentRunCounts30dOptions(wsId));
+  const { data: runCounts = [] } = useQuery({
+    ...agentRunCounts30dOptions(wsId),
+    enabled: canOpenProfile,
+  });
 
   const member = members.find((m) => m.user_id === userId);
 
@@ -64,7 +70,9 @@ export function MemberProfileCard({ userId }: MemberProfileCardProps) {
   // Sort owned agents by 30-day run count (most-used first); break ties on
   // name for a stable order. Run counts come from the same workspace-wide
   // query that powers the Agents-list RUNS column — no extra fetch.
-  const runCountById = new Map(runCounts.map((r) => [r.agent_id, r.run_count]));
+  const runCountById = new Map(
+    (canOpenProfile ? runCounts : []).map((r) => [r.agent_id, r.run_count]),
+  );
   const ownedAgents = agents
     .filter((a) => a.owner_id === userId && !a.archived_at)
     .sort((a, b) => {
@@ -97,7 +105,9 @@ export function MemberProfileCard({ userId }: MemberProfileCardProps) {
       </div>
 
       {/* Owned agents */}
-      {ownedAgents.length > 0 && <OwnedAgentsSection agents={ownedAgents} />}
+      {ownedAgents.length > 0 && (
+        <OwnedAgentsSection agents={ownedAgents} canOpenProfile={canOpenProfile} />
+      )}
     </div>
   );
 }
@@ -115,14 +125,22 @@ function RoleBadge({ role }: { role: MemberRole }) {
   );
 }
 
-function OwnedAgentsSection({ agents }: { agents: Agent[] }) {
+function OwnedAgentsSection({
+  agents,
+  canOpenProfile,
+}: {
+  agents: Agent[];
+  canOpenProfile: boolean;
+}) {
   const { t } = useT("members");
   // Top-2 by frequency (parent already sorted), each row links to the agent
-  // detail page. The presence dot is overlaid on the avatar via ActorAvatar's
-  // showStatusDot — `enableHoverCard` deliberately omitted to avoid
-  // popover-in-popover nesting; the click-through covers "want to know more".
-  // AppLink uses the platform navigation adapter so this works on web (Next
-  // router) and desktop (react-router-dom) without per-app branching.
+  // detail page once membership resolves to a non-guest role. Guests (and
+  // unresolved cold-load viewers) get read-only rows. The presence dot is
+  // overlaid on the avatar via ActorAvatar's showStatusDot — `enableHoverCard`
+  // deliberately omitted to avoid popover-in-popover nesting; the
+  // click-through covers "want to know more". AppLink uses the platform
+  // navigation adapter so this works on web (Next router) and desktop
+  // (react-router-dom) without per-app branching.
   const p = useWorkspacePaths();
   const visible = agents.slice(0, 2);
   const overflow = agents.length - visible.length;
@@ -131,35 +149,56 @@ function OwnedAgentsSection({ agents }: { agents: Agent[] }) {
     <div className="flex flex-col gap-1.5 text-caption">
       <span className="text-muted-foreground">{t(($) => $.card.agents_section, { count: agents.length })}</span>
       <div className="flex flex-col gap-0.5">
-        {visible.map((a) => (
-          <AppLink
-            key={a.id}
-            href={p.agentDetail(a.id)}
-            className="group -mx-1 flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 transition-colors hover:bg-accent"
-          >
-            <ActorAvatar
-              actorType="agent"
-              actorId={a.id}
-              size="sm"
-              showStatusDot
-              className="mt-0.5 shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{a.name}</div>
-              {a.description && (
-                <div className="truncate text-muted-foreground">
-                  {a.description}
-                </div>
+        {visible.map((a) => {
+          const content = (
+            <>
+              <ActorAvatar
+                actorType="agent"
+                actorId={a.id}
+                size="sm"
+                showStatusDot
+                className="mt-0.5 shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{a.name}</div>
+                {a.description && (
+                  <div className="truncate text-muted-foreground">
+                    {a.description}
+                  </div>
+                )}
+              </div>
+              {canOpenProfile && (
+                <span
+                  aria-hidden
+                  className="mt-0.5 shrink-0 font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100"
+                >
+                  {t(($) => $.card.detail_link)}
+                </span>
               )}
-            </div>
-            <span
-              aria-hidden
-              className="mt-0.5 shrink-0 font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100"
+            </>
+          );
+
+          if (!canOpenProfile) {
+            return (
+              <div
+                key={a.id}
+                className="-mx-1 flex items-start gap-2 rounded-md px-1 py-1"
+              >
+                {content}
+              </div>
+            );
+          }
+
+          return (
+            <AppLink
+              key={a.id}
+              href={p.agentDetail(a.id)}
+              className="group -mx-1 flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 transition-colors hover:bg-accent"
             >
-              {t(($) => $.card.detail_link)}
-            </span>
-          </AppLink>
-        ))}
+              {content}
+            </AppLink>
+          );
+        })}
         {overflow > 0 && (
           <span className="text-muted-foreground">
             {t(($) => $.card.more_agents, { count: overflow })}

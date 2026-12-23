@@ -9173,28 +9173,28 @@ var reuseLockTestHook func()
 // Reuse resolves that path by name. Nil outside tests.
 var reuseBeforeUseTestHook func()
 
-func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams) (*execenv.Environment, error) {
+func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
 		// Focused runTask tests construct a zero-valued Daemon and keep setup
 		// in-process. Production Daemons created by New always use isolation.
-		return execenv.Prepare(params, d.logger)
+		return execenv.Prepare(params, taskLog)
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.PrepareIsolated(ctx, command, params, d.logger)
+	return execenv.PrepareIsolated(ctx, command, params, taskLog)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, taskLog), nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return execenv.ReuseIsolated(ctx, command, params, taskLog)
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -9590,6 +9590,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ChatChannelDeliversFiles:      task.ChatChannelDeliversFiles,
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
+		ReplyActionsEnabled:           task.ReplyActionsEnabled,
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotTitle:                task.AutopilotTitle,
@@ -9734,6 +9735,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
 	var claudeMcpOverlayOnly bool
+	var codexMcpAuthHome string
+	if provider == "codex" {
+		codexMcpAuthHome = execenv.CodexMcpAuthHome(d.cfg.WorkspacesRoot, task.AgentID)
+	}
 	var cursorMcpAuthSource string
 	var cursorMcpAuthStore string
 	var cursorUserDataDir string
@@ -10088,6 +10093,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				ResumeSessionID:       task.PriorSessionID,
 				OpenclawBin:           openclawBin,
 				McpConfig:             effectiveMcpConfig,
+				CodexMcpAuthHome:      codexMcpAuthHome,
 				CursorMcpAuthSource:   cursorMcpAuthSource,
 				CursorMcpAuthStore:    cursorMcpAuthStore,
 				CursorUserDataDir:     cursorUserDataDir,
@@ -10100,7 +10106,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				ReasonixEnv:           reasonixEnv,
 				CodexCustomArgs:       codexSandboxArgs,
 				Task:                  taskCtx,
-			})
+			}, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
 			}
@@ -10142,6 +10148,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
+			CodexMcpAuthHome:      codexMcpAuthHome,
 			CursorMcpAuthSource:   cursorMcpAuthSource,
 			CursorMcpAuthStore:    cursorMcpAuthStore,
 			CursorUserDataDir:     cursorUserDataDir,
@@ -10290,7 +10297,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						stopWaitLease = nil
 					}
 				}
-				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params)
+				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params, taskLog)
 				release()
 				if prepErr != nil {
 					if params.ReuseEnvRoot != "" && errors.Is(prepErr, execenv.ErrReuseEnvRootUnavailable) {
@@ -10346,7 +10353,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
 			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
+			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
 			}
@@ -10369,6 +10376,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// already durable, so DurableWorkDir deliberately stays absent instead of
 	// duplicating the same path under two lifecycle meanings.
 	if env.LocalWorktree != nil {
+		env.LocalWorktree.TrashPath = d.trash.entryPathFor
 		defer func() {
 			if taskResult.WorkDir == "" {
 				taskResult.WorkDir = env.WorkDir
@@ -10487,7 +10495,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
-		return TaskResult{}, fmt.Errorf("prepare task temp dir: %w", err)
+		// Same phase as execenv.Prepare: the agent process was never launched,
+		// so the OS error (a full /tmp, a quota, a denied permission) must not
+		// reach taskfailure.Classify. "disk quota exceeded" contains "quota"
+		// and would otherwise be filed as a model-account billing limit.
+		return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare task temp dir: %w", err))
 	}
 	defer func() {
 		// Drop the execution lock before removing the directory: while it is
@@ -11383,6 +11395,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, task.RuntimeID, taskLog)
 	execOpts.OnRateLimits = observeRateLimits
 	defer stopRateLimitFlush()
+	if provider == "codex" {
+		login := codexMcpLogin{
+			TaskCodexHome: env.CodexHome,
+			AuthHome:      codexMcpAuthHome,
+			Host:          d.cfg.DeviceName,
+			GOOS:          runtime.GOOS,
+			Log:           taskLog,
+		}
+		if !usesCustomProfileCommand {
+			login.Executable = entry.Path
+		}
+		execOpts.McpLoginNotice = login.notice
+	}
 	initialPriorSessionID := task.PriorSessionID
 	ledgerSettled := false
 	defer func() {

@@ -5702,6 +5702,59 @@ func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatest
 	return session_rollout_missing, err
 }
 
+const getWorkerFailuresInRecoveryChain = `-- name: GetWorkerFailuresInRecoveryChain :one
+WITH RECURSIVE chain AS (
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, 1 AS depth
+    FROM agent_task_queue recovery
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.id = $4
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+    UNION ALL
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, later.depth + 1
+    FROM chain later
+    JOIN agent_task_queue recovery ON recovery.id = later.delegated_from_task_id
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.trigger_evidence_kind = 'delegated_failure'
+      AND later.depth < 50
+)
+SELECT count(*) AS failures,
+       COALESCE(bool_or(chain.failure_reason = ANY($1::text[])), false)::boolean AS refused
+FROM chain
+WHERE chain.agent_id = $2::uuid
+  AND chain.issue_id IS NOT DISTINCT FROM $3::uuid
+`
+
+type GetWorkerFailuresInRecoveryChainParams struct {
+	RefusalReasons []string    `json:"refusal_reasons"`
+	WorkerID       pgtype.UUID `json:"worker_id"`
+	WorkerIssueID  pgtype.UUID `json:"worker_issue_id"`
+	SourceTaskID   pgtype.UUID `json:"source_task_id"`
+}
+
+type GetWorkerFailuresInRecoveryChainRow struct {
+	Failures int64 `json:"failures"`
+	Refused  bool  `json:"refused"`
+}
+
+// Counts the earlier failures of one worker on one issue in the automatic
+// recovery chain that led to @source_task_id: failed run -> the recovery run it
+// woke -> the run that recovery dispatched -> and so on. The walk covers other
+// workers' failures too, so a coordinator alternating between two workers is
+// still counted. Any run that is not a dedicated recovery run (a human request,
+// an ordinary worker reply) ends the chain. Each hop is an index lookup,
+// and the depth cap bounds chains left behind by an older server.
+func (q *Queries) GetWorkerFailuresInRecoveryChain(ctx context.Context, arg GetWorkerFailuresInRecoveryChainParams) (GetWorkerFailuresInRecoveryChainRow, error) {
+	row := q.db.QueryRow(ctx, getWorkerFailuresInRecoveryChain,
+		arg.RefusalReasons,
+		arg.WorkerID,
+		arg.WorkerIssueID,
+		arg.SourceTaskID,
+	)
+	var i GetWorkerFailuresInRecoveryChainRow
+	err := row.Scan(&i.Failures, &i.Refused)
+	return i, err
+}
+
 const getWorkspaceAgentActivity30d = `-- name: GetWorkspaceAgentActivity30d :many
 SELECT
     atq.agent_id,
@@ -7250,7 +7303,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -7403,6 +7456,7 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.QuestionAnswer,
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
 		); err != nil {
 			return nil, err
 		}

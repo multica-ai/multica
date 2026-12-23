@@ -16,8 +16,10 @@ import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
 import { cn } from "@multica/ui/lib/utils";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
+import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Collapsible,
   CollapsibleContent,
@@ -29,14 +31,18 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
-  ChevronRight,
+  AlertCircle,
   AlertTriangle,
   ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  CircleSlash,
   CornerDownRight,
+  MessageSquarePlus,
   RotateCw,
+  Settings,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
@@ -59,7 +65,13 @@ import {
   standaloneAttachmentGroup,
 } from "@multica/core/attachments/image-sequence";
 import type { AgentAvailability } from "@multica/core/agents";
-import { resolveFailureReasonKey } from "@multica/core/agents";
+import { paths, useWorkspaceSlug } from "@multica/core/paths";
+import { AppLink, useOptionalNavigation } from "../../navigation";
+import {
+  formatRawErrorForDisplay,
+  isStoppedFailureReason,
+  resolveChatFailureMeta,
+} from "../lib/chat-failure";
 import type {
   Attachment,
   ChatMessage,
@@ -75,8 +87,8 @@ import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import {
-  isAtLiveEnd,
   LIVE_END_ROW_ATTR,
+  REENGAGE_EDGE_PX,
   useStickToBottom,
 } from "./stick-to-bottom";
 import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
@@ -91,8 +103,14 @@ import {
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
-import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
+import {
+  ChatWakeupCards,
+  ChatWakeupDivider,
+  useWakeupsBySourceTask,
+  wakeupReportState,
+} from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
+import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
 import {
@@ -160,11 +178,14 @@ interface ChatMessageListProps {
    */
   quickActionsPendingMessageId?: string | null;
   /** Lets the reader annotate settled assistant replies into the next message. */
-  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
-  /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
+  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef"> &
+    Partial<Pick<ChatAnnotations, "isQuoting">>;
+  /** The conversation's wakeups: dividers for wakeup turns, receipts inside the replies that made them. */
   wakeups?: ChatWakeup[];
   /** Project workbenches manage promises in the header. Keep their return dividers. */
   hideWakeupCards?: boolean;
+  /** Suppress active inline wakeup receipts when the conversation renders ChatWakeupStrip above the composer. */
+  hideActiveWakeupCards?: boolean;
   /** Optional permanent conversation-start header shown at the top once all older pages are loaded. */
   listHeader?: ReactNode;
   /** Optional stage label overrides for the native bottom TaskStatusPill (e.g. Project Lead kickoff). */
@@ -173,6 +194,24 @@ interface ChatMessageListProps {
   queue?: InlineChatQueueProps;
   /** Resend a user prompt (or retry a failed assistant turn from its preceding user prompt). */
   onResendMessage?: (content: string) => void | Promise<unknown>;
+  /** Active conversation agent ID for contextual agent-settings recovery links. */
+  agentId?: string | null;
+  /** Start a fresh chat session (contextual recovery for context-overflow failures). */
+  onNewChat?: () => void;
+  /**
+   * How context-overflow / poisoned-session recovery behaves on this surface:
+   * - `"new_chat"` (default): offer "Start new chat" when `onNewChat` is wired.
+   * - `"project"`: Project main chat has one persistent session and the server
+   *   automatically starts a fresh underlying model session on the next turn
+   *   while keeping project context — offer "Retry in fresh context".
+   * - `"in_place"`: single-session embedded chats (e.g. Agent Builder) that
+   *   continue in a fresh underlying model session on retry.
+   */
+  freshContextMode?: "new_chat" | "project" | "in_place";
+  /** Retry a failed wakeup report turn without resending any prior user message. */
+  onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
+  /** Retry a failed project check-in turn directly from the conversation feed. */
+  onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Monotonic nonce bumped once per new user send to pin back to the live end. */
   sendScrollNonce?: number;
   /** Imperative scroll handle for composer PageUp/PageDown direct timeline scroll. */
@@ -280,10 +319,16 @@ export function ChatMessageList({
   annotations,
   wakeups,
   hideWakeupCards,
+  hideActiveWakeupCards = false,
   listHeader,
   statusPillLabelOverrides,
   queue,
   onResendMessage,
+  agentId,
+  onNewChat,
+  freshContextMode = "new_chat",
+  onRetryWakeup,
+  onRetryProjectCheckin,
   sendScrollNonce = 0,
   scrollHandleRef,
   showMinimap = true,
@@ -303,20 +348,46 @@ export function ChatMessageList({
   const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
   // The bottom-stick corrects through Virtuoso, never by writing `scrollTop`
-  // on the container: `scrollHeight` is an estimate over the unrendered rows,
-  // so the pixel bottom moves as Virtuoso measures (see stick-to-bottom.ts).
+  // on the container (MUL-6879). Once the list has landed and the newest row
+  // is already mounted in the DOM, prefer Virtuoso's `scrollTo` over
+  // `scrollToIndex`: `scrollToIndex` arms an uncancellable 150ms `listRefresh`
+  // retry loop inside react-virtuoso that keeps yanking back to the bottom on
+  // every streaming chunk if the user scrolls up.
+  const hasReachedLiveEndRef = useRef(shouldRestoreSavedScroll);
   const pinToLiveEnd = useCallback(() => {
+    const el = scrollRef.current;
+    if (
+      el &&
+      hasReachedLiveEndRef.current &&
+      el.querySelector(`[${LIVE_END_ROW_ATTR}]`) &&
+      typeof virtuosoRef.current?.scrollTo === "function"
+    ) {
+      virtuosoRef.current.scrollTo({ top: el.scrollHeight, behavior: "auto" });
+      return;
+    }
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
-  const { isFollowing, onContentHeightChanged, disengage, engage, hasReachedLiveEnd } = useStickToBottom(
+  const isQuoting = Boolean(annotations?.isQuoting);
+  const {
+    isFollowing,
+    isLatched,
+    following,
+    onContentHeightChanged,
+    disengage,
+    engage,
+    runExplicitScroll,
+    hasReachedLiveEnd,
+  } = useStickToBottom(
     scrollContainerEl,
     pinToLiveEnd,
     active,
     revealKey,
     {
       initialRestored: shouldRestoreSavedScroll,
+      suppressed: isQuoting,
     },
   );
+  hasReachedLiveEndRef.current = hasReachedLiveEnd;
   useEffect(() => {
     if (active && hasReachedLiveEnd) onRevealed?.();
   }, [active, hasReachedLiveEnd, onRevealed]);
@@ -325,10 +396,15 @@ export function ChatMessageList({
   useEffect(() => {
     if (!shouldRestoreSavedScroll || restoredScrollAppliedRef.current || !scrollContainerEl || !savedScroll) return;
     restoredScrollAppliedRef.current = true;
-    virtuosoRef.current?.scrollTo({ top: savedScroll.scrollTop, behavior: "auto" });
-  }, [savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
+    runExplicitScroll(() => {
+      virtuosoRef.current?.scrollTo({ top: savedScroll.scrollTop, behavior: "auto" });
+    });
+  }, [runExplicitScroll, savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
 
-  // Continuously remember reading position per session (A2).
+  // Continuously remember reading position per session (A2). Persist the actual
+  // follow latch (`isLatched`) rather than the 120px `isAtLiveEnd` band so a
+  // reader who scrolled up 25–120px and switched sessions returns to their
+  // exact parked offset instead of snapping back to the bottom.
   useEffect(() => {
     if (!revealKey || !scrollContainerEl) return;
     let raf = 0;
@@ -336,7 +412,7 @@ export function ChatMessageList({
       raf = 0;
       if (!scrollContainerEl.isConnected) return;
       saveChatScroll(revealKey, {
-        atEnd: isAtLiveEnd(scrollContainerEl),
+        atEnd: isLatched(),
         scrollTop: scrollContainerEl.scrollTop,
       });
     };
@@ -348,13 +424,13 @@ export function ChatMessageList({
       if (raf) cancelAnimationFrame(raf);
       if (scrollContainerEl.isConnected) {
         saveChatScroll(revealKey, {
-          atEnd: isAtLiveEnd(scrollContainerEl),
+          atEnd: isLatched(),
           scrollTop: scrollContainerEl.scrollTop,
         });
       }
       scrollContainerEl.removeEventListener("scroll", onScroll);
     };
-  }, [revealKey, scrollContainerEl]);
+  }, [isLatched, revealKey, scrollContainerEl]);
 
   // Expose composer PageUp / PageDown direct feed scroll (A2).
   useEffect(() => {
@@ -366,6 +442,8 @@ export function ChatMessageList({
         const delta = Math.max(120, Math.round(el.clientHeight * 0.8)) * (direction === "up" ? -1 : 1);
         if (direction === "up") {
           disengage();
+        } else if (el.scrollTop + delta >= el.scrollHeight - el.clientHeight - REENGAGE_EDGE_PX) {
+          engage();
         }
         el.scrollBy?.({ top: delta, behavior: "smooth" });
         return true;
@@ -374,7 +452,7 @@ export function ChatMessageList({
     return () => {
       scrollHandleRef.current = null;
     };
-  }, [disengage, scrollContainerEl, scrollHandleRef]);
+  }, [disengage, engage, scrollContainerEl, scrollHandleRef]);
 
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
@@ -470,27 +548,61 @@ export function ChatMessageList({
     if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
     lastProcessedSendNonceRef.current = sendScrollNonce;
     engage();
-    pinToLiveEnd();
-  }, [engage, pinToLiveEnd, sendScrollNonce]);
+    runExplicitScroll(pinToLiveEnd);
+  }, [engage, pinToLiveEnd, runExplicitScroll, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
-  // user prompt lookup for FailureBubble one-click Retry (U4). Never fall back
-  // to an earlier unrelated user message — wakeup / check-in failures or
-  // unmatched tasks must hide Retry instead of re-sending a prior command.
-  const { minimapTurns, retryPromptByIndex } = useMemo(() => {
+  // retry target lookup for FailureBubble (U4 / MUL-11898).
+  //
+  // Auto-retried tasks write the final attempt's `task_id` on the failed
+  // assistant row (needed to fetch that attempt's WorkLog transcript) while
+  // the input row keeps the root `chat_input_task_id`. The server resolves
+  // that root into `input_task_id`, so matching via `input_task_id ?? task_id`
+  // binds user / wakeup / check-in turns strictly to their real input without
+  // guessing adjacent rows.
+  //
+  // Wakeup retries are further gated on the wakeup's current `last_task_id`
+  // and `wakeupReportState(w) === "failed"` (matching server Retry validation),
+  // so once a wakeup retry is running or succeeds, older failure cards drop
+  // their stale "Retry report" button.
+  const { minimapTurns, retryTargetByIndex } = useMemo(() => {
     const turns: ChatTurnMinimapItem[] = [];
-    const retryPrompts = new Map<number, string>();
+    const retryTargets = new Map<number, FailureRetryTarget>();
     const userPromptByTaskId = new Map<string, string>();
+    const wakeupIdByTaskId = new Map<string, string>();
+    const projectCheckinTaskIds = new Set<string>();
+
+    for (const w of wakeups ?? []) {
+      if (w.last_task_id && !wakeupIdByTaskId.has(w.last_task_id)) {
+        wakeupIdByTaskId.set(w.last_task_id, w.id);
+      }
+    }
 
     for (let i = 0; i < renderItems.length; i++) {
       const item = renderItems[i]!;
+      if (item.kind !== "message") continue;
+      const msg = item.message;
+
+      if (msg.message_kind === "wakeup") {
+        if (msg.task_id && msg.wakeup_id) {
+          wakeupIdByTaskId.set(msg.task_id, msg.wakeup_id);
+        }
+        continue;
+      }
+
+      if (msg.message_kind === "project_checkin") {
+        if (msg.task_id) {
+          projectCheckinTaskIds.add(msg.task_id);
+        }
+        continue;
+      }
+
       if (
-        item.kind === "message" &&
-        item.message.role === "user" &&
-        (!item.message.message_kind || item.message.message_kind === "message")
+        msg.role === "user" &&
+        (!msg.message_kind || msg.message_kind === "message")
       ) {
-        if (item.message.task_id && !userPromptByTaskId.has(item.message.task_id)) {
-          userPromptByTaskId.set(item.message.task_id, item.message.content);
+        if (msg.task_id && !userPromptByTaskId.has(msg.task_id)) {
+          userPromptByTaskId.set(msg.task_id, msg.content);
         }
         const nextItem = renderItems[i + 1];
         const isNextLive = nextItem?.kind === "live";
@@ -499,30 +611,59 @@ export function ChatMessageList({
             ? nextItem.message
             : null;
         turns.push({
-          id: item.message.id,
+          id: msg.id,
           renderIndex: i,
           turnNumber: turns.length + 1,
-          prompt: item.message.content,
+          prompt: msg.content,
           replySnippet: nextAssistant?.failure_reason
             ? undefined
             : nextAssistant?.content,
           isStreaming: isNextLive,
-          isFailed: Boolean(nextAssistant?.failure_reason),
+          isFailed:
+            Boolean(nextAssistant?.failure_reason) &&
+            !isStoppedFailureReason(nextAssistant?.failure_reason),
         });
       } else if (
-        item.kind === "message" &&
-        item.message.role === "assistant" &&
-        item.message.failure_reason &&
-        item.message.task_id
+        msg.role === "assistant" &&
+        msg.failure_reason &&
+        (msg.input_task_id || msg.task_id)
       ) {
-        const matchedPrompt = userPromptByTaskId.get(item.message.task_id);
+        const ownerTaskId = msg.input_task_id ?? msg.task_id!;
+        const matchedPrompt =
+          userPromptByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? userPromptByTaskId.get(msg.task_id) : undefined);
         if (matchedPrompt && matchedPrompt.trim().length > 0) {
-          retryPrompts.set(i, matchedPrompt);
+          retryTargets.set(i, { kind: "user", prompt: matchedPrompt });
+          continue;
+        }
+        const matchedWakeupId =
+          wakeupIdByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? wakeupIdByTaskId.get(msg.task_id) : undefined) ??
+          msg.wakeup_id ??
+          null;
+        if (matchedWakeupId) {
+          const wakeupRecord = wakeupById.get(matchedWakeupId);
+          const isCurrentFailedWakeupTurn =
+            Boolean(wakeupRecord) &&
+            wakeupReportState(wakeupRecord!) === "failed" &&
+            Boolean(wakeupRecord!.last_task_id) &&
+            (wakeupRecord!.last_task_id === ownerTaskId ||
+              wakeupRecord!.last_task_id === msg.task_id);
+          if (isCurrentFailedWakeupTurn) {
+            retryTargets.set(i, { kind: "wakeup", wakeupId: matchedWakeupId });
+          }
+          continue;
+        }
+        if (
+          projectCheckinTaskIds.has(ownerTaskId) ||
+          (msg.task_id != null && projectCheckinTaskIds.has(msg.task_id))
+        ) {
+          retryTargets.set(i, { kind: "project_checkin" });
         }
       }
     }
-    return { minimapTurns: turns, retryPromptByIndex: retryPrompts };
-  }, [renderItems]);
+    return { minimapTurns: turns, retryTargetByIndex: retryTargets };
+  }, [renderItems, wakeupById, wakeups]);
 
   const revealSourceRef = annotations?.revealSourceRef;
   useEffect(() => {
@@ -531,35 +672,51 @@ export function ChatMessageList({
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
       disengage();
-      virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+      runExplicitScroll(() => {
+        virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+      });
       return true;
     };
     return () => { revealSourceRef.current = null; };
-  }, [revealSourceRef, renderItems, disengage]);
+  }, [revealSourceRef, renderItems, disengage, runExplicitScroll]);
 
   const handleJumpToTurn = useCallback(
     (renderIndex: number) => {
       disengage();
-      virtuosoRef.current?.scrollToIndex({
-        index: renderIndex,
-        align: "start",
-        behavior: reduceMotion ? "auto" : "smooth",
+      runExplicitScroll(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: renderIndex,
+          align: "start",
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
       });
     },
-    [disengage, reduceMotion],
+    [disengage, reduceMotion, runExplicitScroll],
   );
 
   const handleJumpToTop = useCallback(() => {
     disengage();
-    virtuosoRef.current?.scrollToIndex({
-      index: 0,
-      align: "start",
-      behavior: reduceMotion ? "auto" : "smooth",
+    runExplicitScroll(() => {
+      virtuosoRef.current?.scrollToIndex({
+        index: 0,
+        align: "start",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
     });
-  }, [disengage, reduceMotion]);
+  }, [disengage, reduceMotion, runExplicitScroll]);
 
   const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
   const tailItem = renderItems[renderItems.length - 1];
+  // Follow-up suggestions are next-turn continuations for the current trailing
+  // assistant reply only; once a newer message or live run follows, earlier
+  // suggestions retire instead of cluttering history.
+  const latestFollowUpMessageId =
+    tailItem?.kind === "message" &&
+    tailItem.message.role === "assistant" &&
+    !tailItem.message.failure_reason &&
+    tailItem.message.message_kind !== "no_response"
+      ? tailItem.message.id
+      : null;
   const liveEndKey = tailItem?.key ?? null;
   // Changes when the last row is new or a live reply streamed more output.
   const tailKey = tailItem
@@ -570,6 +727,22 @@ export function ChatMessageList({
     tailKey,
     tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
   });
+  const handleJumpToLiveEnd = useCallback(() => {
+    engage();
+    jumpToLiveEnd.jump();
+  }, [engage, jumpToLiveEnd]);
+
+  // Pass literal `false` whenever not actively following: react-virtuoso checks
+  // `followOutput !== false` (ignoring a function's return value) before
+  // auto-scrolling on SIZE_INCREASED and VIEWPORT_HEIGHT_DECREASING, and a
+  // fresh inline arrow function re-arms that listener on every streamed render.
+  const followOutputCallback = useCallback(
+    (atBottom: boolean) =>
+      !isFetchingOlderMessages && atBottom && isFollowing() ? "auto" : false,
+    [isFetchingOlderMessages, isFollowing],
+  );
+  const followOutput =
+    active && !isFetchingOlderMessages && following ? followOutputCallback : false;
 
   const listContext: ChatListContext = {
     isFetchingOlderMessages,
@@ -653,15 +826,10 @@ export function ChatMessageList({
           : {})}
         increaseViewportBy={{ top: 400, bottom: 600 }}
         atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
-        // Follow rapid streamed output only while Virtuoso says the reader is
-        // at the live end. An in-flight smooth animation temporarily reports
-        // "not at bottom" on the next append and permanently drops the follow
-        // (#6697), so live growth must use an immediate scroll. `isFollowing`
-        // narrows this further: the reader may have scrolled away by input the
-        // 120px `atBottom` band forgives (see stick-to-bottom.ts).
-        followOutput={(atBottom) =>
-          !isFetchingOlderMessages && atBottom && isFollowing() ? "auto" : false
-        }
+        // Follow rapid streamed output only while actively following at the
+        // live end. Passing literal `false` when released disables Virtuoso's
+        // internal SIZE_INCREASED / VIEWPORT_HEIGHT_DECREASING auto-scrolls.
+        followOutput={followOutput}
         // `followOutput` never fires for a single row growing mid-stream, so
         // content resizes route to the bottom-stick through Virtuoso's own
         // height signal instead.
@@ -687,7 +855,14 @@ export function ChatMessageList({
           const isUserRow = isPlainUser(item);
           const prevIsUser = isUserRow && isPlainUser(prevItem);
           const nextIsUser = isUserRow && isPlainUser(nextItem);
-          const retryPrompt = retryPromptByIndex.get(localIndex);
+          const retryTarget = retryTargetByIndex.get(localIndex);
+          const rawCreatedWakeups = item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined;
+          // Deduplicate active wakeups only on the trailing turn right above
+          // ChatWakeupStrip; earlier turns keep a quiet inline creation record.
+          const createdWakeups =
+            rawCreatedWakeups && hideActiveWakeupCards && item.key === liveEndKey
+              ? rawCreatedWakeups.filter((w) => w.status !== "active")
+              : rawCreatedWakeups;
           return (
             <div
               className={cn(
@@ -735,15 +910,22 @@ export function ChatMessageList({
                   quickActionsDisabled={quickActionsDisabled}
                   onRegenerateQuickActions={onRegenerateQuickActions}
                   latestAssistantMessageId={latestAssistantMessageId}
+                  latestFollowUpMessageId={latestFollowUpMessageId}
                   quickActionsPendingMessageId={quickActionsPendingMessageId}
                   starterCardsMessageId={starterCardsMessageId}
                   annotatable={!!annotations}
                   wakeup={item.kind === "message" && item.message.wakeup_id
                     ? wakeupById.get(item.message.wakeup_id)
                     : undefined}
-                  createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
+                  createdWakeups={createdWakeups}
+                  hideActiveWakeupTiming={hideActiveWakeupCards}
                   onResendMessage={onResendMessage}
-                  retryPrompt={retryPrompt}
+                  agentId={agentId}
+                  onNewChat={onNewChat}
+                  freshContextMode={freshContextMode}
+                  onRetryWakeup={onRetryWakeup}
+                  onRetryProjectCheckin={onRetryProjectCheckin}
+                  retryTarget={retryTarget}
                 />
               </IssuePeekAnchorScope>
             </div>
@@ -760,7 +942,7 @@ export function ChatMessageList({
         scrollContainerEl={scrollContainerEl}
         onJumpToTurn={handleJumpToTurn}
         onJumpToTop={handleJumpToTop}
-        onJumpToBottom={jumpToLiveEnd.jump}
+        onJumpToBottom={handleJumpToLiveEnd}
       />
     )}
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
@@ -770,7 +952,7 @@ export function ChatMessageList({
             key="jump-to-live-end"
             hasNewReply={jumpToLiveEnd.hasNewReply}
             isStreaming={Boolean(pendingTaskId && !pendingAlreadyPersisted)}
-            onClick={jumpToLiveEnd.jump}
+            onClick={handleJumpToLiveEnd}
           />
         )}
       </AnimatePresence>
@@ -842,13 +1024,20 @@ const MessageBubble = memo(function MessageBubble({
   quickActionsDisabled,
   onRegenerateQuickActions,
   latestAssistantMessageId,
+  latestFollowUpMessageId,
   quickActionsPendingMessageId,
   starterCardsMessageId,
   annotatable,
   wakeup,
   createdWakeups,
+  hideActiveWakeupTiming,
   onResendMessage,
-  retryPrompt,
+  agentId,
+  onNewChat,
+  freshContextMode,
+  onRetryWakeup,
+  onRetryProjectCheckin,
+  retryTarget,
 }: {
   item: ChatRenderItem;
   sessionId?: string | null;
@@ -867,6 +1056,7 @@ const MessageBubble = memo(function MessageBubble({
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   latestAssistantMessageId: string | null;
+  latestFollowUpMessageId: string | null;
   quickActionsPendingMessageId: string | null;
   starterCardsMessageId: string | null;
   annotatable: boolean;
@@ -874,30 +1064,37 @@ const MessageBubble = memo(function MessageBubble({
   wakeup?: ChatWakeup;
   /** Wakeups this row's turn created. */
   createdWakeups?: ChatWakeup[];
+  /** Suppress live countdown on historical active receipts when the bottom strip owns live status. */
+  hideActiveWakeupTiming?: boolean;
   onResendMessage?: (content: string) => void | Promise<unknown>;
-  retryPrompt?: string;
+  agentId?: string | null;
+  onNewChat?: () => void;
+  freshContextMode?: "new_chat" | "project" | "in_place";
+  onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
+  onRetryProjectCheckin?: () => void | Promise<unknown>;
+  retryTarget?: FailureRetryTarget;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
-  // so React reconciles rather than remounts at task completion. The wakeup
-  // cards follow it as a sibling in both forms for the same reason.
+  // so React reconciles rather than remounts at task completion. Inline wakeup
+  // receipts live inside AssistantMessage right above the reply footer so they
+  // belong to the reply itself and never appear beneath follow-up suggestions.
   if (item.kind === "live") {
     return (
-      <>
-        <AssistantMessage
-          sessionId={sessionId}
-          taskId={item.taskId}
-          isPending={isPending}
-          pendingTask={pendingTask}
-          availability={availability}
-          stageLabelOverrides={stageLabelOverrides}
-          pendingStartedAt={pendingStartedAt}
-          transformContent={transformContent}
-          onQuickAction={onQuickAction}
-          quickActionsDisabled={quickActionsDisabled}
-        />
-        {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
-      </>
+      <AssistantMessage
+        sessionId={sessionId}
+        taskId={item.taskId}
+        isPending={isPending}
+        pendingTask={pendingTask}
+        availability={availability}
+        stageLabelOverrides={stageLabelOverrides}
+        pendingStartedAt={pendingStartedAt}
+        transformContent={transformContent}
+        onQuickAction={onQuickAction}
+        quickActionsDisabled={quickActionsDisabled}
+        createdWakeups={createdWakeups}
+        hideActiveWakeupTiming={hideActiveWakeupTiming}
+      />
     );
   }
 
@@ -944,31 +1141,50 @@ const MessageBubble = memo(function MessageBubble({
     );
   }
 
+  let failureRetryAction: FailureRetryAction | undefined;
+  if (retryTarget && !quickActionsDisabled) {
+    if (retryTarget.kind === "user" && onResendMessage) {
+      failureRetryAction = {
+        kind: "user",
+        run: () => onResendMessage(retryTarget.prompt),
+      };
+    } else if (retryTarget.kind === "wakeup" && onRetryWakeup) {
+      failureRetryAction = {
+        kind: "wakeup",
+        run: () => onRetryWakeup(retryTarget.wakeupId),
+      };
+    } else if (retryTarget.kind === "project_checkin" && onRetryProjectCheckin) {
+      failureRetryAction = {
+        kind: "project_checkin",
+        run: () => onRetryProjectCheckin(),
+      };
+    }
+  }
+
   return (
-    <>
-      <AssistantMessage
-        sessionId={sessionId}
-        taskId={message.task_id ?? null}
-        message={message}
-        isPending={isPending}
-        pendingStartedAt={pendingStartedAt}
-        transformContent={transformContent}
-        onQuickAction={onQuickAction}
-        onEditQuickAction={onEditQuickAction}
-        quickActionsDisabled={quickActionsDisabled}
-        onRegenerateQuickActions={onRegenerateQuickActions}
-        canRegenerateQuickActions={message.id === latestAssistantMessageId}
-        quickActionsPending={quickActionsPendingMessageId === message.id}
-        showStarterCards={message.id === starterCardsMessageId}
-        sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
-        onRetry={
-          retryPrompt && onResendMessage && !quickActionsDisabled
-            ? () => onResendMessage(retryPrompt)
-            : undefined
-        }
-      />
-      {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
-    </>
+    <AssistantMessage
+      sessionId={sessionId}
+      taskId={message.task_id ?? null}
+      message={message}
+      isPending={isPending}
+      pendingStartedAt={pendingStartedAt}
+      transformContent={transformContent}
+      onQuickAction={onQuickAction}
+      onEditQuickAction={onEditQuickAction}
+      quickActionsDisabled={quickActionsDisabled}
+      onRegenerateQuickActions={onRegenerateQuickActions}
+      canRegenerateQuickActions={message.id === latestAssistantMessageId}
+      canShowQuickActions={message.id === latestFollowUpMessageId}
+      quickActionsPending={quickActionsPendingMessageId === message.id}
+      showStarterCards={message.id === starterCardsMessageId}
+      sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
+      createdWakeups={createdWakeups}
+      hideActiveWakeupTiming={hideActiveWakeupTiming}
+      agentId={agentId}
+      onNewChat={onNewChat}
+      freshContextMode={freshContextMode}
+      retryAction={failureRetryAction}
+    />
   );
 });
 
@@ -1296,10 +1512,16 @@ function AssistantMessage({
   quickActionsDisabled,
   onRegenerateQuickActions,
   canRegenerateQuickActions = false,
+  canShowQuickActions = false,
   quickActionsPending = false,
   showStarterCards = false,
   sourceId,
-  onRetry,
+  createdWakeups,
+  hideActiveWakeupTiming = false,
+  agentId,
+  onNewChat,
+  freshContextMode,
+  retryAction,
 }: {
   sessionId?: string | null;
   taskId: string | null;
@@ -1315,13 +1537,24 @@ function AssistantMessage({
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   canRegenerateQuickActions?: boolean;
+  canShowQuickActions?: boolean;
   quickActionsPending?: boolean;
   /** This turn is Mika's onboarding opening — render starter cards, not chips. */
   showStarterCards?: boolean;
   /** Annotation source id for the settled answer text. */
   sourceId?: string;
-  /** One-click retry callback for failed assistant turns (U4). */
-  onRetry?: () => void | Promise<unknown>;
+  /** Wakeup receipts belonging to this turn (rendered above the reply footer). */
+  createdWakeups?: ChatWakeup[];
+  /** Hide live countdown on active inline receipts when the bottom strip displays it. */
+  hideActiveWakeupTiming?: boolean;
+  /** Active conversation agent ID for contextual agent-settings recovery links. */
+  agentId?: string | null;
+  /** Start a fresh chat session (contextual recovery for context-overflow failures). */
+  onNewChat?: () => void;
+  /** How context-overflow / poisoned-session recovery behaves on this surface. */
+  freshContextMode?: "new_chat" | "project" | "in_place";
+  /** Trigger-aware retry action for failed assistant turns (U4 / MUL-11898). */
+  retryAction?: FailureRetryAction;
 }) {
   const canFetchTaskMessages = isTaskMessageTaskId(taskId);
 
@@ -1352,10 +1585,9 @@ function AssistantMessage({
   const phase: "streaming" | "settled" = message ? "settled" : "streaming";
   const foldKey = taskId ?? message?.id ?? "turn";
 
-  // Failure bubble path: when the server's FailTask wrote a failure
-  // chat_message (failure_reason set), render a destructive bubble with the
-  // human-readable reason label + collapsible raw errMsg + one-click Retry +
-  // the same WorkLog timeline (auto-expanded on manual cancel).
+  // Failure / stopped turn path: render chronologically (interrupted WorkLog
+  // above, structured outcome card or quiet stopped note below) with
+  // severity-tiered copy, contextual recovery CTA, and copyable raw details.
   if (message?.failure_reason) {
     return (
       <FailureBubble
@@ -1366,7 +1598,12 @@ function AssistantMessage({
         timeline={timeline}
         elapsedMs={message.elapsed_ms}
         createdAt={message.created_at}
-        onRetry={onRetry}
+        createdWakeups={createdWakeups}
+        hideActiveWakeupTiming={hideActiveWakeupTiming}
+        agentId={agentId}
+        onNewChat={onNewChat}
+        freshContextMode={freshContextMode}
+        retryAction={retryAction}
       />
     );
   }
@@ -1387,6 +1624,28 @@ function AssistantMessage({
   const thinkingHeaderOwnsElapsed =
     hasProcessTimeline && message?.elapsed_ms != null && message.elapsed_ms > 0;
   const showTimeline = timeline.length > 0 || (!message && !!pendingTask);
+  const showFollowUps =
+    Boolean(onQuickAction) &&
+    !showStarterCards &&
+    canShowQuickActions &&
+    !quickActionsDisabled &&
+    !isPending;
+  const followUpsContent =
+    showFollowUps && (message?.quick_actions?.length ?? 0) > 0 && message ? (
+      <QuickActions
+        actions={message.quick_actions ?? []}
+        onSelect={onQuickAction!}
+        onEdit={onEditQuickAction}
+        onRegenerate={
+          onRegenerateQuickActions && canRegenerateQuickActions
+            ? () => onRegenerateQuickActions(message)
+            : undefined
+        }
+        pending={quickActionsPending}
+      />
+    ) : showFollowUps && quickActionsPending ? (
+      <QuickActionsSkeleton />
+    ) : null;
 
   return (
     <div className="w-full space-y-1.5">
@@ -1422,12 +1681,18 @@ function AssistantMessage({
           />
         </div>
       ) : null}
-      {message && (
+      {message ? (
         <>
           <AttachmentList
             attachments={message.attachments}
             content={settledContent ?? message.content}
           />
+          {createdWakeups && (
+            <ChatWakeupCards
+              wakeups={createdWakeups}
+              hideActiveTiming={hideActiveWakeupTiming}
+            />
+          )}
           <MessageFooter
             message={message}
             timeline={timeline}
@@ -1442,23 +1707,27 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : onQuickAction && (message.quick_actions?.length ?? 0) > 0 ? (
-            <QuickActions
-              actions={message.quick_actions ?? []}
-              disabled={quickActionsDisabled || isPending}
-              onSelect={onQuickAction}
-              onEdit={onEditQuickAction}
-              onRegenerate={
-                onRegenerateQuickActions && canRegenerateQuickActions
-                  ? () => onRegenerateQuickActions(message)
-                  : undefined
-              }
-              pending={quickActionsPending}
-            />
-          ) : onQuickAction && quickActionsPending ? (
-            <QuickActionsSkeleton />
-          ) : null}
+          ) : (
+            <CollapsibleSlot
+              slotKey="chat-quick-actions-slot"
+              visible={followUpsContent !== null}
+            >
+              <AnimatedHeight
+                duration={UI_MOTION_DURATION.fast}
+                className="-mx-2 px-2"
+              >
+                {followUpsContent}
+              </AnimatedHeight>
+            </CollapsibleSlot>
+          )}
         </>
+      ) : (
+        createdWakeups && (
+          <ChatWakeupCards
+            wakeups={createdWakeups}
+            hideActiveTiming={hideActiveWakeupTiming}
+          />
+        )
       )}
     </div>
   );
@@ -1482,24 +1751,23 @@ function transformTimeline(
 
 function QuickActions({
   actions,
-  disabled,
   onSelect,
   onEdit,
   onRegenerate,
   pending = false,
 }: {
   actions: ChatQuickAction[];
-  disabled: boolean;
   onSelect: (action: ChatQuickAction) => void | Promise<unknown>;
   /** Absent where there is no composer to edit in. */
   onEdit?: (action: ChatQuickAction) => void;
   /** Present only on the session's latest turn — re-runs the suggestion pass. */
   onRegenerate?: () => void | Promise<unknown>;
   /**
-   * The turn is awaiting a supplement (a refresh is in flight): its old pills
-   * stay visible but inert, and the refresh icon spins until chat:quick_actions
-   * lands. Distinct from the local `regenerating` guard, which only covers the
-   * click → HTTP-ack window before the pending marker is observed.
+   * The turn is awaiting a supplement (a refresh is in flight): its old rows
+   * stay visible at reduced opacity and inert, and the fixed top-right refresh
+   * icon spins until chat:quick_actions lands. Distinct from the local
+   * `regenerating` guard, which only covers the click -> HTTP-ack window
+   * before the pending marker is observed.
    */
   pending?: boolean;
 }) {
@@ -1511,7 +1779,7 @@ function QuickActions({
   // cache if no supplement ever arrives. So `pending` going false is what stops
   // the spinner — no component-local "expired" flag that only masks the UI while
   // the cache stays stuck (MUL-5149 review).
-  const blocked = disabled || submitting || regenerating || pending;
+  const blocked = submitting || regenerating || pending;
 
   const normalizeAction = (action: ChatQuickAction): ChatQuickAction =>
     action.prompt === action.label ? action : { ...action, prompt: action.label };
@@ -1523,7 +1791,7 @@ function QuickActions({
       await onSelect(normalizeAction(action));
     } catch {
       // The send path owns user-facing error feedback and optimistic rollback.
-      // Re-enable the chip so a transient failure can be retried.
+      // Re-enable the row so a transient failure can be retried.
     } finally {
       setSubmitting(false);
     }
@@ -1546,55 +1814,54 @@ function QuickActions({
   const regenerateLabel = t(($) => $.message_list.quick_actions_regenerate);
 
   return (
-    <div className="mt-2 border-t border-border/40 pt-2 animate-in fade-in slide-in-from-bottom-1 duration-300">
-      <div
-        className="flex flex-wrap items-center gap-2"
-        aria-label={t(($) => $.message_list.quick_actions_aria)}
-      >
-        <QuickActionsHeading />
-        {actions.slice(0, 3).map((action, index) => (
-          <QuickActionChip
-            key={`${action.label}-${index}`}
-            action={action}
-            disabled={blocked}
-            onSend={() => void handleSelect(action)}
-            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
-          />
-        ))}
-        {onRegenerate ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="shrink-0 text-faint-foreground hover:text-foreground"
-                  disabled={blocked}
-                  aria-label={regenerateLabel}
-                  onClick={() => void handleRegenerate()}
-                />
-              }
-            >
-              <RotateCw
-                aria-hidden="true"
-                className={
-                  pending || regenerating ? "animate-spin motion-reduce:animate-none" : undefined
-                }
+    <div
+      data-slot="chat-quick-actions"
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      aria-label={t(($) => $.message_list.quick_actions_aria)}
+    >
+      {actions.slice(0, 3).map((action, index) => (
+        <QuickActionChip
+          key={`${action.label}-${index}`}
+          action={action}
+          disabled={blocked}
+          onSend={() => void handleSelect(action)}
+          onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
+        />
+      ))}
+      {onRegenerate ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-7 shrink-0 rounded-button text-faint-foreground hover:text-foreground"
+                disabled={blocked}
+                aria-label={regenerateLabel}
+                onClick={() => void handleRegenerate()}
               />
-            </TooltipTrigger>
-            <TooltipContent side="top">{regenerateLabel}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </div>
+            }
+          >
+            <RotateCw
+              aria-hidden="true"
+              className={cn(
+                "size-3.5",
+                (pending || regenerating) && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="top">{regenerateLabel}</TooltipContent>
+        </Tooltip>
+      ) : null}
     </div>
   );
 }
 
-// What you see on the pill is the exact message sent: clicking sends the
-// visible label directly, and Shift-click puts it in the composer without
-// sending so the user can add a qualifier first. TruncatedTooltip stays silent
-// unless a narrow surface actually clips the label.
+// Compact follow-up button chip sharing Multica's standard control radius
+// (`rounded-button`) with the bottom wakeup strip and sitting one notch inside
+// the `rounded-xl` composer. All chips share equal neutral styling; clicking
+// sends the visible label directly and Shift-click puts it in the composer.
 function QuickActionChip({
   action,
   disabled,
@@ -1608,45 +1875,30 @@ function QuickActionChip({
   onEdit?: () => void;
 }) {
   return (
-    <TruncatedTooltip content={action.label}>
-      <Button
-        type="button"
-        variant={action.primary ? "brandSubtle" : "outline"}
-        size="sm"
-        className="max-w-full px-3"
-        disabled={disabled}
-        onClick={(event) => {
-          if (event.shiftKey && onEdit) {
-            onEdit();
-            return;
-          }
-          onSend();
-        }}
-      >
-        <span className="truncate">{action.label}</span>
-        {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-      </Button>
-    </TruncatedTooltip>
+    <button
+      type="button"
+      data-slot="chat-quick-action-chip"
+      disabled={disabled}
+      onClick={(event) => {
+        if (event.shiftKey && onEdit) {
+          onEdit();
+          return;
+        }
+        onSend();
+      }}
+      className="group/followup inline-flex max-w-full items-center gap-1.5 rounded-button border border-border/75 bg-surface px-2.5 py-1 text-left text-label leading-snug text-foreground transition-colors duration-100 hover:border-border hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none"
+    >
+      <span className="min-w-0 wrap-anywhere">{action.label}</span>
+      <ArrowUpRight
+        aria-hidden="true"
+        className="size-3.5 shrink-0 text-faint-foreground transition-colors duration-100 group-hover/followup:text-foreground group-focus-visible/followup:text-foreground motion-reduce:transition-none"
+      />
+    </button>
   );
 }
 
-// Light inline prefix label for the follow-up pill row — the row sits below
-// the reply footer ("Replied in Xs · time · Copy") behind a faint top border, so
-// the pills read as a labelled next-steps strip, not part of the reply body.
-// shrink-0 keeps the label whole at the row start when narrow widths wrap
-// the pills.
-function QuickActionsHeading() {
-  const { t } = useT("chat");
-  return (
-    <span className="shrink-0 text-caption text-muted-foreground">
-      {t(($) => $.message_list.quick_actions_heading)}
-    </span>
-  );
-}
-
-// Chip-shaped placeholders shown between chat:done (which declared a pending
-// supplement) and chat:quick_actions. Widths are staggered so the row reads
-// as "buttons coming", not a loading bar. aria-hidden: nothing actionable to
+// Compact chip placeholders matching QuickActionChip geometry so settling from
+// skeleton to real suggestions stays calm. aria-hidden: nothing actionable to
 // announce yet.
 function QuickActionsSkeleton() {
   // No local timeout: the shared pending marker drives visibility, and
@@ -1654,13 +1906,14 @@ function QuickActionsSkeleton() {
   // chat:quick_actions ever resolves it — so this unmounts on its own instead
   // of only hiding itself while the cache stays stuck (MUL-5149 review).
   return (
-    <div className="mt-2 border-t border-border/40 pt-2 animate-in fade-in duration-300">
-      <div className="flex flex-wrap items-center gap-2" aria-hidden="true">
-        <QuickActionsHeading />
-        <Skeleton className="h-7 w-24" />
-        <Skeleton className="h-7 w-32" />
-        <Skeleton className="h-7 w-28" />
-      </div>
+    <div
+      data-slot="chat-quick-actions-skeleton"
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      aria-hidden="true"
+    >
+      <Skeleton className="h-7 w-28 rounded-button" />
+      <Skeleton className="h-7 w-36 rounded-button" />
+      <Skeleton className="h-7 w-24 rounded-button" />
     </div>
   );
 }
@@ -1801,6 +2054,16 @@ function ElapsedCaption({
   );
 }
 
+type FailureRetryTarget =
+  | { kind: "user"; prompt: string }
+  | { kind: "wakeup"; wakeupId: string }
+  | { kind: "project_checkin" };
+
+interface FailureRetryAction {
+  kind: "user" | "wakeup" | "project_checkin";
+  run: () => void | Promise<unknown>;
+}
+
 function FailureBubble({
   sessionId,
   foldKey,
@@ -1809,7 +2072,12 @@ function FailureBubble({
   timeline,
   elapsedMs,
   createdAt,
-  onRetry,
+  createdWakeups,
+  hideActiveWakeupTiming = false,
+  agentId,
+  onNewChat,
+  freshContextMode = "new_chat",
+  retryAction,
 }: {
   sessionId?: string | null;
   foldKey: string;
@@ -1818,126 +2086,327 @@ function FailureBubble({
   timeline: ChatTimelineItem[];
   elapsedMs?: number | null;
   createdAt?: string;
-  onRetry?: () => void | Promise<unknown>;
+  createdWakeups?: ChatWakeup[];
+  hideActiveWakeupTiming?: boolean;
+  agentId?: string | null;
+  onNewChat?: () => void;
+  freshContextMode?: "new_chat" | "project" | "in_place";
+  retryAction?: FailureRetryAction;
 }) {
   const { t } = useT("chat");
   const locale = useLocale();
+  const slug = useWorkspaceSlug();
+  const navigation = useOptionalNavigation();
   const timeLabel = createdAt ? formatMessageTime(createdAt, locale) : "";
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const isManualStop = reason === "manual" || reason === "cancelled";
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const meta = resolveChatFailureMeta(reason);
+  const isStopped = meta.category === "stopped";
+  const isActionNeeded = meta.category === "action";
+  const cleanedRawError = useMemo(() => formatRawErrorForDisplay(rawError), [rawError]);
+
+  const isInPlaceFreshContext =
+    meta.recovery === "new_chat" && freshContextMode !== "new_chat";
+  const title = t(($) => $.message_list.failure_title[meta.copyKey]);
+  const guidance = isInPlaceFreshContext
+    ? freshContextMode === "project"
+      ? t(($) => $.message_list.project_fresh_context_guidance)
+      : t(($) => $.message_list.in_place_fresh_context_guidance)
+    : t(($) => $.message_list.failure[meta.copyKey]);
+
+  const agentSettingsHref =
+    slug && navigation && agentId
+      ? `${paths.workspace(slug).agentDetail(agentId)}?view=general`
+      : null;
+
+  const retryLabel = isInPlaceFreshContext
+    ? t(($) => $.message_list.retry_fresh_context)
+    : retryAction?.kind === "wakeup"
+      ? t(($) => $.message_list.retry_report)
+      : retryAction?.kind === "project_checkin"
+        ? t(($) => $.message_list.retry_checkin)
+        : isStopped
+          ? t(($) => $.message_list.resend_action)
+          : t(($) => $.message_list.retry_action);
 
   const handleRetry = async () => {
-    if (!onRetry || retrying) return;
+    if (!retryAction || retrying) return;
     setRetrying(true);
     try {
-      await onRetry();
+      await retryAction.run();
     } finally {
       setRetrying(false);
     }
   };
-  const chatFailureCopy: Record<string, string> = {
-    agent_error: t(($) => $.message_list.failure.agent_error),
-    timeout: t(($) => $.message_list.failure.timeout),
-    codex_semantic_inactivity: t(($) => $.message_list.failure.codex_semantic_inactivity),
-    runtime_offline: t(($) => $.message_list.failure.runtime_offline),
-    runtime_access_denied: t(($) => $.message_list.failure.runtime_access_denied),
-    runtime_access_revoked: t(($) => $.message_list.failure.runtime_access_revoked),
-    runtime_recovery: t(($) => $.message_list.failure.runtime_recovery),
-    manual: t(($) => $.message_list.failure.manual),
-    cancelled: t(($) => $.message_list.failure.manual),
-    skill_bundle_unavailable: t(($) => $.message_list.failure.skill_bundle_unavailable),
-    runtime_cli_timeout: t(($) => $.message_list.failure.runtime_cli_timeout),
-    environment_prepare_failed: t(($) => $.message_list.failure.environment_prepare_failed),
-    local_directory_missing: t(($) => $.message_list.failure.local_directory_missing),
-    "agent_error.provider_network": t(($) => $.message_list.failure.provider_network),
-    "agent_error.provider_content_filter": t(($) => $.message_list.failure.provider_content_filter),
-    "agent_error.provider_auth_or_access": t(($) => $.message_list.failure.provider_auth_or_access),
-    "agent_error.provider_quota_limit": t(($) => $.message_list.failure.provider_quota_limit),
-    "agent_error.provider_capacity_or_rate_limit": t(
-      ($) => $.message_list.failure.provider_capacity_or_rate_limit,
-    ),
-    "agent_error.context_overflow": t(($) => $.message_list.failure.context_overflow),
-    "agent_error.runtime_missing_executable": t(
-      ($) => $.message_list.failure.runtime_missing_executable,
-    ),
-    "agent_error.runtime_version_unsupported": t(
-      ($) => $.message_list.failure.runtime_version_unsupported,
-    ),
+
+  const handleCopyRawError = async () => {
+    if (!cleanedRawError) return;
+    if (await copyText(cleanedRawError)) {
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+      toast.success(t(($) => $.message_list.copied_toast));
+    } else {
+      toast.error(t(($) => $.message_list.copy_failed_toast));
+    }
   };
-  const copyKey = resolveFailureReasonKey(reason, chatFailureCopy);
-  const label =
-    (copyKey && chatFailureCopy[copyKey]) ??
-    t(($) => $.message_list.failure.fallback);
+
+  // Avoid duplicating elapsed time when the WorkLog header above already owns it.
+  const hasTimeline = timeline.length > 0;
+  const elapsedLabel =
+    !hasTimeline && elapsedMs != null && elapsedMs > 0
+      ? t(($) => $.message_list.elapsed_meta, { elapsed: formatElapsedMs(elapsedMs) })
+      : "";
+  const headerMeta = [elapsedLabel, timeLabel].filter(Boolean).join(" · ");
+
+  const hasPrimaryAgentSettings =
+    meta.recovery === "agent_settings" && Boolean(agentSettingsHref);
+  const hasPrimaryNewChat =
+    meta.recovery === "new_chat" && !isInPlaceFreshContext && Boolean(onNewChat);
+  const hasPrimaryRetry =
+    (meta.recovery === "retry" || isInPlaceFreshContext) && Boolean(retryAction);
+  const hasSecondaryRetry =
+    !hasPrimaryRetry && meta.allowSecondaryRetry && Boolean(retryAction);
+  const showActionBar =
+    hasPrimaryAgentSettings ||
+    hasPrimaryNewChat ||
+    hasPrimaryRetry ||
+    hasSecondaryRetry ||
+    Boolean(cleanedRawError);
 
   return (
-    <div className="w-full space-y-1.5">
-      {/* Failure read as an inline, low-key note — not a destructive
-       *  alert. Intentionally borderless / no background tint: a chat
-       *  failure is informational ("this didn't work"), not a system
-       *  error. The icon + muted destructive text are signal enough,
-       *  the rest stays in the normal reply rhythm. */}
-      <div className="flex items-start gap-1.5 text-body">
-        <AlertTriangle className="size-3.5 shrink-0 text-destructive mt-0.5" />
-        <div className="flex-1 min-w-0">
-          <div className="text-destructive">{label}</div>
-          <div className="mt-1 flex flex-wrap items-center gap-3">
-            {onRetry && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={retrying}
-                onClick={() => void handleRetry()}
-                className="h-6 gap-1 px-2 text-caption"
-              >
-                <RotateCw
-                  className={cn(
-                    "size-3",
-                    retrying && "animate-spin motion-reduce:animate-none",
-                  )}
-                  aria-hidden="true"
-                />
-                <span>{t(($) => $.message_list.retry_action)}</span>
-              </Button>
-            )}
-            {rawError.trim() && (
-              <Collapsible open={open} onOpenChange={setOpen}>
-                <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
-                  <ChevronRight
-                    className={cn(
-                      "size-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-                      open && "rotate-90",
-                    )}
-                  />
-                  <span>{t(($) => $.message_list.show_details)}</span>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <pre className="mt-1 max-h-40 overflow-auto rounded-xs bg-muted/40 p-2 text-caption text-muted-foreground whitespace-pre-wrap break-all">
-                    {rawError}
-                  </pre>
-                </CollapsibleContent>
-              </Collapsible>
-            )}
-          </div>
-        </div>
-      </div>
-      {timeline.length > 0 && (
+    <div className="w-full space-y-2">
+      {/* Chronological order: work steps that ran before interruption sit above the outcome. */}
+      {hasTimeline && (
         <TimelineView
           sessionId={sessionId}
           foldKey={foldKey}
           items={timeline}
-          defaultExpanded={isManualStop}
+          elapsedMs={elapsedMs}
+          defaultExpanded={isStopped}
           interrupted
         />
       )}
-      {elapsedMs != null || timeLabel ? (
-        elapsedMs != null ? (
-          <ElapsedCaption variant="failed" elapsedMs={elapsedMs} timeLabel={timeLabel || undefined} />
-        ) : (
-          <div className="text-caption text-muted-foreground">{timeLabel}</div>
-        )
-      ) : null}
+
+      {isStopped ? (
+        <div
+          data-slot="chat-failure-bubble"
+          data-failure-category="stopped"
+          className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground"
+        >
+          <CircleSlash
+            className="size-3.5 shrink-0 text-faint-foreground"
+            aria-hidden="true"
+          />
+          <span>{t(($) => $.message_list.stopped_label)}</span>
+          {headerMeta && (
+            <>
+              <span aria-hidden="true" className="text-faint-foreground">
+                ·
+              </span>
+              <span className="tabular-nums text-faint-foreground">
+                {headerMeta}
+              </span>
+            </>
+          )}
+          {retryAction && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={retrying}
+              onClick={() => void handleRetry()}
+              className="h-6 gap-1 px-1.5 text-caption text-muted-foreground hover:text-foreground"
+            >
+              <RotateCw
+                className={cn(
+                  "size-3",
+                  retrying && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
+              <span>{retryLabel}</span>
+            </Button>
+          )}
+        </div>
+      ) : (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <div
+            data-slot="chat-failure-bubble"
+            data-failure-category={meta.category}
+            className="overflow-hidden rounded-xl border border-surface-border bg-surface shadow-surface"
+          >
+            <div className="px-3.5 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "inline-flex size-5 shrink-0 items-center justify-center rounded-md",
+                      isActionNeeded
+                        ? "bg-warning-soft text-warning"
+                        : "bg-destructive-soft text-destructive",
+                    )}
+                  >
+                    {isActionNeeded ? (
+                      <AlertTriangle className="size-3.5" />
+                    ) : (
+                      <AlertCircle className="size-3.5" />
+                    )}
+                  </span>
+                  <span className="truncate text-label font-medium text-foreground">
+                    {title}
+                  </span>
+                </div>
+                {headerMeta && (
+                  <span className="shrink-0 text-micro text-faint-foreground tabular-nums">
+                    {headerMeta}
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1.5 text-label leading-relaxed text-muted-foreground">
+                {guidance}
+              </p>
+
+              {showActionBar && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {hasPrimaryAgentSettings && agentSettingsHref && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="h-6.5 gap-1.5 px-2.5 text-caption font-medium text-foreground"
+                      render={<AppLink href={agentSettingsHref} />}
+                      nativeButton={false}
+                    >
+                      <Settings className="size-3.5" aria-hidden="true" />
+                      <span>{t(($) => $.message_list.open_agent_settings)}</span>
+                    </Button>
+                  )}
+
+                  {hasPrimaryNewChat && onNewChat && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={onNewChat}
+                      className="h-6.5 gap-1.5 px-2.5 text-caption font-medium text-foreground"
+                    >
+                      <MessageSquarePlus className="size-3.5" aria-hidden="true" />
+                      <span>{t(($) => $.message_list.start_new_chat)}</span>
+                    </Button>
+                  )}
+
+                  {hasPrimaryRetry && retryAction && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={retrying}
+                      onClick={() => void handleRetry()}
+                      className="h-6.5 gap-1.5 px-2.5 text-caption font-medium text-foreground"
+                    >
+                      <RotateCw
+                        className={cn(
+                          "size-3",
+                          retrying && "animate-spin motion-reduce:animate-none",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>{retryLabel}</span>
+                    </Button>
+                  )}
+
+                  {hasSecondaryRetry && retryAction && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={retrying}
+                      onClick={() => void handleRetry()}
+                      className="h-6.5 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
+                    >
+                      <RotateCw
+                        className={cn(
+                          "size-3",
+                          retrying && "animate-spin motion-reduce:animate-none",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>{retryLabel}</span>
+                    </Button>
+                  )}
+
+                  {cleanedRawError && (
+                    <CollapsibleTrigger className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded-button-sm px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid">
+                      <span>
+                        {open
+                          ? t(($) => $.message_list.hide_details)
+                          : t(($) => $.message_list.show_details)}
+                      </span>
+                      {open ? (
+                        <ChevronDown
+                          className="size-3 shrink-0 text-faint-foreground"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ChevronRight
+                          className="size-3 shrink-0 text-faint-foreground"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </CollapsibleTrigger>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {cleanedRawError && (
+              <CollapsibleContent>
+                <div className="border-t border-surface-border bg-muted/45 px-3.5 py-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-micro font-medium text-muted-foreground">
+                      {t(($) => $.message_list.raw_error_heading)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyRawError()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-button-sm px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    >
+                      <CopyCheckIcon copied={copied} />
+                      <span>
+                        {copied
+                          ? t(($) => $.message_list.copied_toast)
+                          : t(($) => $.message_list.copy_action)}
+                      </span>
+                    </button>
+                  </div>
+                  <pre className="m-0 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
+                    {cleanedRawError}
+                  </pre>
+                </div>
+              </CollapsibleContent>
+            )}
+          </div>
+        </Collapsible>
+      )}
+
+      {createdWakeups && (
+        <ChatWakeupCards
+          wakeups={createdWakeups}
+          hideActiveTiming={hideActiveWakeupTiming}
+        />
+      )}
     </div>
   );
 }

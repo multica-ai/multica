@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
+import { MoreHorizontal, Sparkles } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -14,15 +15,19 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { chatKeys } from "@multica/core/chat/queries";
+import { useRunProjectCheckin } from "@multica/core/projects/mutations";
+import { toast } from "sonner";
 import type { ChatQueuedTask, Project } from "@multica/core/types";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatConversationBody } from "../../chat/components/chat-conversation-body";
 import { useChatContextItems } from "../../chat/components/use-chat-context-items";
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
+import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
-import { usePageHeaderTitleBar } from "../../layout/page-header";
+import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
+import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
@@ -164,6 +169,8 @@ export function ProjectWorkbenchChat({
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
   const isArchived = Boolean(project.archived_at);
+  // Hide the corner floating ChatFab while this embedded chat composer is on screen.
+  useSuppressChatFab(visible && present);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const leadAgent = useMemo(
@@ -234,6 +241,21 @@ export function ProjectWorkbenchChat({
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
 
   const contextItems = useChatContextItems(wsId, visible && present);
+  const runProjectCheckin = useRunProjectCheckin(project.id, sessionId);
+  const canRetryCheckin =
+    !isArchived &&
+    project.status !== "completed" &&
+    project.status !== "cancelled" &&
+    Boolean(sessionId);
+  const handleRetryCheckin = canRetryCheckin
+    ? async () => {
+        try {
+          await runProjectCheckin.mutateAsync();
+        } catch {
+          toast.error(t(($) => $.wakeup.failed));
+        }
+      }
+    : undefined;
 
   return (
     <section
@@ -253,6 +275,7 @@ export function ProjectWorkbenchChat({
         style={titleBar.style}
       >
         <div className="flex min-w-0 items-center gap-1.5 @min-[568px]:gap-2">
+          <CollapsedNavTrigger />
           <ProjectIcon project={project} size="md" className="shrink-0 text-muted-foreground" />
           <span className="truncate text-label font-medium text-foreground" title={project.title}>
             {project.title}
@@ -295,16 +318,17 @@ export function ProjectWorkbenchChat({
               <TooltipTrigger
                 render={
                   <Button
-                    variant={rightPanelOpen ? "secondary" : "ghost"}
+                    variant="ghost"
                     size="icon-sm"
                     ref={toggleRef}
                     data-testid="project-workbench-toggle-right-btn"
                     aria-label={t(($) => $.detail.sidebar_tooltip)}
                     aria-pressed={rightPanelOpen}
-                    className={rightPanelOpen ? "" : "text-muted-foreground"}
+                    data-sidebar-open={rightPanelOpen ? "true" : "false"}
+                    className={rightPanelOpen ? "text-foreground" : "text-muted-foreground"}
                     onClick={onToggleRightPanel}
                   >
-                    <PanelRight />
+                    <SidebarToggleIcon side="right" open={rightPanelOpen} />
                   </Button>
                 }
               />
@@ -320,6 +344,14 @@ export function ProjectWorkbenchChat({
       <ChatConversationBody
         conversation={conversation}
         hideWakeupCards
+        freshContextMode="project"
+        onRetryProjectCheckin={handleRetryCheckin}
+        beforeQueueSlot={
+          <ProjectRunningAgentsPill
+            projectId={project.id}
+            visible={visible && present}
+          />
+        }
         listHeader={
           <ProjectConversationHeader
             project={project}

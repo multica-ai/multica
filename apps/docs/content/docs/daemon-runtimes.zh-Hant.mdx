@@ -193,6 +193,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 登入從這個 AI 代理的下一次執行開始生效，那次執行開始前會從登入目錄取回這份登入；目前這次執行用不上。如果想改用你自己的登入檔，在 AI 代理的環境變數裡把 `CURSOR_MCP_AUTH_SOURCE` 設為某個 `mcp-auth.json` 的絕對路徑，或包含它的 Cursor 專案目錄；它優先於依 AI 代理保留的檔案。同一個 AI 代理的兩次執行如果剛好同時重新整理同一個 token，仍可能讓對方被登出，發生時重新登入即可。
 
+### Codex 的 MCP 登入 [#codex-mcp-login]
+
+Codex 把 MCP 的 OAuth 登入存在哪裡，取決於執行環境所在電腦：
+
+- **系統鑰匙圈**（macOS，以及有鑰匙圈服務的 Linux）：只要服務的名稱和 URL 與你自己 Codex 裡的一致，執行就會使用同一份登入。登入一次，這台電腦上的所有 Codex AI 代理都能使用。
+- **檔案**（Windows、沒有鑰匙圈服務的 Linux，或在 Codex 設定裡設了 `mcp_oauth_credentials_store = "file"`）：Codex 把登入綁定在一個 Codex 主目錄上，而每次執行都有自己的主目錄。因此 daemon 會在工作區根目錄的 `.codex-mcp-auth/<agent-id>/` 下為每個 Codex AI 代理保留一份登入，由它的所有執行共用。你在自己 Codex 裡完成的登入不會帶過來。這個檔案沒有加密，能讀取它的人都能使用這份登入；在 Windows 上，你自己 Codex 裡的登入仍會加密。
+
+兩種情況下，其他成員觸發的執行也會使用這份登入。
+
+如果 AI 代理設定裡的某個服務仍需登入，執行紀錄裡會寫明是哪個服務，並提供要在執行環境所在電腦上執行的指令，例如：
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+登入從這個 AI 代理的下一次執行開始生效，目前這次執行用不上。電腦上沒有瀏覽器時，加上 `--no-browser`。要登出，把同一條指令裡的 `login` 換成 `logout`。在 Windows 上，如果 Codex 設定裡設了 `mcp_oauth_credentials_store = "keyring"`，執行無法共用登入，請刪掉這項設定或改成 `"auto"`。
+
 ## 清理與保留 [#cleanup]
 
 守護程序啟動約 30 秒後清理一次，之後每 2 小時一次。正在執行的執行用到的目錄不會被清理。`multica daemon disk-usage` 可以按工作區或按執行檢視佔用。下文的時長都是預設值，對應的 `MULTICA_GC_*` 變數見[環境變數](/environment-variables#gc)。
@@ -235,6 +252,16 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
 
+### 執行啟動的程序 [#run-processes]
+
+執行結束時，守護程序會停止這次執行啟動的所有程序，包括用 `&`、`nohup`、`setsid` 脫離的程序，以及工具放進獨立程序群組的命令。這些程序先收到 `SIGTERM`，有兩秒時間結束，之後收到 `SIGKILL`；已取消或逾時的執行會略過這兩秒。執行結果不受影響。十秒後仍在執行的程序會記入日誌，下次守護程序啟動時再停止一次。在 Windows 上，每次執行所在的 Job Object 本來就會結束它的全部程序。
+
+要讓開發伺服器等服務在執行結束後繼續執行，請在 `.multica/environments.toml` 裡宣告它，再用 `multica env start` 啟動。守護程序會在執行之外託管它，請見[環境](/environments)。
+
+為下次執行保持預熱的 Claude Code 或 Codex 程序會比執行存活得更久。守護程序保留它時，會停止這次執行留下的程序，而該程序自己的子程序（例如 MCP 伺服器）會一直保留到它結束。AI 代理沒有釋放的 ACP 終端會在會話結束時停止。
+
+在 Linux 和 macOS 上，守護程序透過執行環境的程序群組，以及程序繼承的 `MULTICA_RUN_SCOPE` 值辨識一次執行的程序。macOS 不公開系統內建程式（例如 `/bin/sh`、`sleep`）的環境變數，因此守護程序在 macOS 上還會在執行期間追蹤執行啟動的程序。以下程序仍可能逃過清理：離開程序群組且清空了環境變數的程序；在 macOS 上，父程序在守護程序看到它之前就已結束的系統程式。如果只想像舊版本一樣停止執行環境的程序群組，請為守護程序設定 `MULTICA_AGENT_PROCESS_CLEANUP=group`。
+
 ### 會話、記憶與臨時目錄
 
 | 資料 | 位置 | 保留 |
@@ -244,6 +271,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 | Hermes 會話記錄 | Multica 配置目錄（預設 `~/.multica`，命名 profile 為 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用後刪除 |
 | Hermes 記憶（每個 AI 代理一份） | 同一目錄下的 `hermes-state/` | 90 天未使用後刪除 |
 | Cursor 的 MCP 登入（每個 AI 代理一份） | 同一目錄下的 `cursor-mcp-auth/` | 保留 |
+| Codex 的 MCP 登入（每個 AI 代理一份） | 工作區根目錄下的 `.codex-mcp-auth/` | 保留 |
 | 每次執行的私有臨時目錄（`TMPDIR`） | 系統臨時目錄下的 `multica-task-*` | 執行結束後刪除，守護程序被強制結束時由之後的清理補刪 |
 
 Hermes 在任務和聊天中的執行會將會話持久目錄作為隔離的 `HERMES_HOME`，`state.db` 及其 SQLite 日誌檔案均為目錄內的普通檔案。這個佈局同時支援舊版程序內 ACP 和新版由 Gateway 執行的 ACP。已有會話記錄會直接重複使用，舊執行目錄中的會話歷史會在下次執行前遷移。
@@ -279,7 +307,7 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 在機器頁面的**執行時**列表中，每一列都會顯示目前的可見範圍，所有者可以直接點選該列的可見範圍圖示，在**私有**、**公開**和**指定成員**之間切換，也可以在執行時詳情頁修改。只想開放給部分成員時，在列表或執行時詳情中選擇**指定成員**，勾選一位或多位工作區成員，然後**儲存**。這些成員可以選擇該執行時並在上面建立 AI 代理。只有所有者能修改名單；在名單上不代表可以重新命名、刪除或管理這條執行時。
 
 <Callout type="info">
-**Multica Cloud**：共享給**指定成員**需要 Business 套餐。沒有 Business 時，既有名單照常生效，也可以移除成員或把執行時改為**私有**或**公開**，但不能加人。見[套餐與計費](/billing#business-features)。
+**Multica Cloud**：共享給**指定成員**需要 Business 或 Scale 套餐。沒有這兩個套餐時，既有名單照常生效，也可以移除成員或把執行時改為**私有**或**公開**，但不能加人。見[套餐與計費](/billing#business-features)。
 </Callout>
 
 在頂層的**執行時**頁面中，也可以開啟機器列的 **⋯** 選單（或對該列按右鍵），選擇**在新標籤頁開啟**，或在**執行時設定**分組下直接進入該機器任一執行時的設定頁，無需先開啟機器頁（尚未產生設定頁的待註冊自定義執行時不會顯示；已連線的 Qoder Cloud Agents 列僅提供**在新標籤頁開啟**）。
@@ -421,6 +449,8 @@ Qoder Cloud Agents 透過遠端會話執行分配的任務。Multica 服務端�
 ### 執行方式
 
 超出併發上限的任務會排隊等待。同一任務的後續執行會在上一會話空閒時繼續使用該 Qoder 會話。AI 代理可以設定預設倉庫，在任務所屬專案未繫結倉庫時使用。AI 代理會被要求以任務標識命名分支，並在 PR 標題前加上任務標識，以便 PR 自動關聯到任務。
+
+刪除任務或聊天時，會歸檔其執行建立過的 Qoder 會話；伺服器非同步執行清理，並在發生暫時性故障時重試。
 
 首版支援任務執行、聊天、擔任小隊隊長、透過 AI 代理建立任務、進度同步、取消和基於持久化記錄的恢復。模型、工具和 skill 在 Qoder 中配置。任務和聊天訊息裡的附件和圖片會交給遠端會話，包括 PDF 和 Office 文件，每個檔案不超過 5 MB；更大的檔案不會傳過去，AI 代理只知道有這些檔案。聊天中 AI 代理用 DeliverArtifacts 交付的檔案（每個不超過 10 MB）會作為附件隨回覆發出。暫不支援本地目錄，也不支援從 Multica 建立遠端 Qoder Cloud Agents AI 代理。執行時頁面分別展示遠端執行時和電腦。
 
