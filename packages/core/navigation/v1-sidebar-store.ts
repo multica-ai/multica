@@ -6,9 +6,6 @@ import type { Agent, ChatSession, Project, Squad } from "../types";
 import type { AgentPresenceDetail } from "../agents";
 import type { WorkspacePaths } from "../paths";
 
-/** Max unpinned recent-chat entries shown in the dynamic Agents section. */
-export const V1_DYNAMIC_AGENT_LIMIT = 8;
-
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
 export type V1SidebarSectionKey = "pinned" | "agents" | "projects" | "issues";
 export type V1TopGlobalItemKey = "docs" | "automation";
@@ -42,7 +39,6 @@ export type V1SidebarAgentEntry =
       key: `squad:${string}`;
       squad: Squad;
       active: boolean;
-      pinned: boolean;
       running: boolean;
       recentAt: number;
     }
@@ -52,7 +48,6 @@ export type V1SidebarAgentEntry =
       agent: Agent;
       presence: AgentPresenceDetail | undefined;
       active: boolean;
-      pinned: boolean;
       running: boolean;
       stuck: boolean;
       recentAt: number;
@@ -64,14 +59,17 @@ export interface V1SidebarProjectEntry {
 }
 
 export interface V1WorkspaceSidebarPrefs {
-  /** Explicitly pinned agents/squads locked at the top of the dynamic Agents list. */
-  pinnedAgentKeys: V1AgentEntryKey[];
+  /** Agents/squads explicitly added to the sidebar via directory star or menus. */
+  addedAgentKeys: V1AgentEntryKey[];
   /**
-   * Dynamic Agents/Squads removed from the recent list, keyed to the epoch ms
-   * when removed. They stay hidden until a newer chat message arrives after
-   * that timestamp (or the user re-pins them).
+   * Agents/squads explicitly removed from the sidebar, keyed to epoch ms when
+   * removed. An agent stays hidden until manually re-added or a strictly newer
+   * real 1:1 DM message arrives after that timestamp; squads stay hidden until
+   * manually re-added.
    */
   dismissedAgents: Record<string, number>;
+  /** Manual drag order locking the static Agents/Squads list. */
+  agentOrder: V1AgentEntryKey[];
   /** Projects explicitly added to the static Projects list via the directory or menu. */
   addedProjectIds: string[];
   /** Created/led projects explicitly removed from the static Projects list. */
@@ -94,8 +92,9 @@ export interface V1WorkspaceSidebarPrefs {
 }
 
 export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
-  pinnedAgentKeys: [],
+  addedAgentKeys: [],
   dismissedAgents: {},
+  agentOrder: [],
   addedProjectIds: [],
   removedProjectIds: [],
   projectOrder: [],
@@ -111,6 +110,8 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
 
 const EMPTY_DOC: V1SidebarPrefsDoc = {
   pinnedAgentKeys: [],
+  addedAgentKeys: undefined,
+  agentOrder: undefined,
   dismissedAgents: {},
   addedProjectIds: [],
   removedProjectIds: [],
@@ -165,13 +166,22 @@ export function normalizeV1SidebarPrefs(
   raw:
     | (Partial<V1WorkspaceSidebarPrefs> & {
         workbenchCollapsed?: boolean;
+        pinnedAgentKeys?: readonly string[];
       })
     | undefined,
 ): V1WorkspaceSidebarPrefs {
   if (!raw) return DEFAULT_V1_SIDEBAR_PREFS;
-  const pinnedAgentKeys = dedupeStrings(
+  const legacyPinned = dedupeStrings(
     (raw.pinnedAgentKeys ?? []).filter(isV1AgentEntryKey),
   );
+  const addedAgentKeys =
+    raw.addedAgentKeys !== undefined
+      ? dedupeStrings(raw.addedAgentKeys.filter(isV1AgentEntryKey))
+      : legacyPinned;
+  const agentOrder =
+    raw.agentOrder !== undefined
+      ? dedupeStrings(raw.agentOrder.filter(isV1AgentEntryKey))
+      : legacyPinned;
   const dismissedAgents: Record<string, number> = {};
   if (raw.dismissedAgents && typeof raw.dismissedAgents === "object") {
     for (const [k, v] of Object.entries(raw.dismissedAgents)) {
@@ -181,8 +191,9 @@ export function normalizeV1SidebarPrefs(
     }
   }
   return {
-    pinnedAgentKeys,
+    addedAgentKeys,
     dismissedAgents,
+    agentOrder,
     addedProjectIds: dedupeStrings(raw.addedProjectIds ?? []),
     removedProjectIds: dedupeStrings(raw.removedProjectIds ?? []),
     projectOrder: dedupeStrings(raw.projectOrder ?? []),
@@ -202,7 +213,9 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     endpoint: "issue-view-preferences:v1_sidebar",
   });
   return normalizeV1SidebarPrefs({
-    pinnedAgentKeys: parsed.pinnedAgentKeys.filter(isV1AgentEntryKey),
+    pinnedAgentKeys: parsed.pinnedAgentKeys,
+    addedAgentKeys: parsed.addedAgentKeys?.filter(isV1AgentEntryKey),
+    agentOrder: parsed.agentOrder?.filter(isV1AgentEntryKey),
     dismissedAgents: parsed.dismissedAgents,
     addedProjectIds: parsed.addedProjectIds,
     removedProjectIds: parsed.removedProjectIds,
@@ -219,8 +232,14 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
 }
 
 export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPreferenceDoc {
+  // Mirror curated membership and order into legacy `pinnedAgentKeys` so an
+  // older Web/Desktop client that strips `addedAgentKeys`/`agentOrder` on
+  // writeback never erases starred agents/squads or their order.
+  const legacyPinned = dedupeStrings([...prefs.agentOrder, ...prefs.addedAgentKeys]);
   return {
-    pinnedAgentKeys: prefs.pinnedAgentKeys,
+    pinnedAgentKeys: legacyPinned,
+    addedAgentKeys: prefs.addedAgentKeys,
+    agentOrder: prefs.agentOrder,
     dismissedAgents: prefs.dismissedAgents,
     addedProjectIds: prefs.addedProjectIds,
     removedProjectIds: prefs.removedProjectIds,
@@ -236,29 +255,43 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
   };
 }
 
-export function computePinAgent(
+export function computeAddAgent(
   prev: V1WorkspaceSidebarPrefs,
   key: V1AgentEntryKey,
-  pinned: boolean,
+  visibleKeys?: readonly V1AgentEntryKey[],
 ): V1WorkspaceSidebarPrefs {
-  if (pinned) {
-    const nextDismissed = { ...prev.dismissedAgents };
-    delete nextDismissed[key];
-    return {
-      ...prev,
-      pinnedAgentKeys: prev.pinnedAgentKeys.includes(key)
-        ? prev.pinnedAgentKeys
-        : [key, ...prev.pinnedAgentKeys],
-      dismissedAgents: nextDismissed,
-    };
-  }
+  const nextDismissed = { ...prev.dismissedAgents };
+  delete nextDismissed[key];
+  const baseOrder = visibleKeys?.length
+    ? dedupeStrings([...prev.agentOrder, ...visibleKeys])
+    : prev.agentOrder;
   return {
     ...prev,
-    pinnedAgentKeys: prev.pinnedAgentKeys.filter((k) => k !== key),
+    addedAgentKeys: prev.addedAgentKeys.includes(key)
+      ? prev.addedAgentKeys
+      : [...prev.addedAgentKeys, key],
+    dismissedAgents: nextDismissed,
+    agentOrder: baseOrder.includes(key) ? baseOrder : [...baseOrder, key],
   };
 }
 
-export function computeReorderPinnedAgents(
+export function computeRemoveAgent(
+  prev: V1WorkspaceSidebarPrefs,
+  key: V1AgentEntryKey,
+  removedAt: number,
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    addedAgentKeys: prev.addedAgentKeys.filter((k) => k !== key),
+    agentOrder: prev.agentOrder.filter((k) => k !== key),
+    dismissedAgents: {
+      ...prev.dismissedAgents,
+      [key]: removedAt,
+    },
+  };
+}
+
+export function computeReorderAgents(
   prev: V1WorkspaceSidebarPrefs,
   orderedKeys: readonly V1AgentEntryKey[],
 ): V1WorkspaceSidebarPrefs {
@@ -270,28 +303,13 @@ export function computeReorderPinnedAgents(
       next.push(key);
     }
   }
-  for (const key of prev.pinnedAgentKeys) {
+  for (const key of prev.agentOrder) {
     if (!seen.has(key)) {
       seen.add(key);
       next.push(key);
     }
   }
-  return { ...prev, pinnedAgentKeys: next };
-}
-
-export function computeDismissAgent(
-  prev: V1WorkspaceSidebarPrefs,
-  key: V1AgentEntryKey,
-  dismissedAt: number,
-): V1WorkspaceSidebarPrefs {
-  return {
-    ...prev,
-    pinnedAgentKeys: prev.pinnedAgentKeys.filter((k) => k !== key),
-    dismissedAgents: {
-      ...prev.dismissedAgents,
-      [key]: dismissedAt,
-    },
-  };
+  return { ...prev, agentOrder: next };
 }
 
 export function computeAddProject(
@@ -507,17 +525,104 @@ export function resolveLatestV1ChatSession(
 }
 
 /**
- * Resolves the dynamic recent-chats Agents list (with Squads merged in):
- * - Pinned entries (agents or squads) sit locked at the top in pinned order.
- * - Unpinned Agents appear ONLY if the user has exchanged a real message in a
- *   1:1 chat with them (excluding archived, empty, and project-main sessions)
- *   after any manual dismissal, sorted strictly by latest real message time
- *   (capped at V1_DYNAMIC_AGENT_LIMIT).
- * - Unpinned Squads do not currently carry 1:1 chat message history, so they
- *   stay discoverable in All agents and appear in the sidebar only when
- *   explicitly pinned (or while actively viewed).
- * - While viewing an agent/squad outside the list, keep it visible as the active
- *   row so navigation highlight never disappears.
+ * Builds a map from agent_id to latest real 1:1 DM message timestamp (ms),
+ * ignoring archived sessions, canonical project-main sessions, and empty drafts.
+ */
+export function getV1LatestChatByAgent(
+  sessions: readonly ChatSession[],
+): Map<string, number> {
+  const latestChatByAgent = new Map<string, number>();
+  for (const session of sessions) {
+    const ts = getV1SessionMessageTimestamp(session);
+    if (ts <= 0) continue;
+    const prev = latestChatByAgent.get(session.agent_id) ?? 0;
+    if (ts > prev) latestChatByAgent.set(session.agent_id, ts);
+  }
+  return latestChatByAgent;
+}
+
+/**
+ * Builds a map from agent_id to the earliest real 1:1 DM session timestamp (ms),
+ * used as an immutable sidebar entry timestamp for unordered colleague agents
+ * so initiating a first chat with an older agent appends it after existing
+ * sidebar entries and subsequent messages never reshuffle the list.
+ */
+export function getV1FirstChatByAgent(
+  sessions: readonly ChatSession[],
+): Map<string, number> {
+  const firstChatByAgent = new Map<string, number>();
+  for (const session of sessions) {
+    const msgTs = getV1SessionMessageTimestamp(session);
+    if (msgTs <= 0) continue;
+    const createdTs = parseTimestamp(session.created_at);
+    const entryTs = createdTs > 0 ? Math.min(createdTs, msgTs) : msgTs;
+    const prev = firstChatByAgent.get(session.agent_id);
+    if (prev === undefined || entryTs < prev) {
+      firstChatByAgent.set(session.agent_id, entryTs);
+    }
+  }
+  return firstChatByAgent;
+}
+
+/**
+ * Whether a single live agent or squad belongs in the user's unified V1 sidebar
+ * Agents list. Shared by V1Sidebar, V1CollapsedRailContent, All Agents / Squads
+ * directory stars, detail pages, and chat headers so every surface agrees.
+ *
+ * Precedence (mirroring `isV1ProjectInSidebar`):
+ * 1. Archived entries are never shown.
+ * 2. Explicitly added entries (`addedAgentKeys`, including migrated legacy pins
+ *    and agents added when the user sends a 1:1 DM) are always shown.
+ * 3. Explicitly removed entries (`dismissedAgents[key]`) stay hidden until
+ *    explicitly re-added via star/menu or a newly accepted user 1:1 DM send —
+ *    incoming assistant replies on an existing session never undo removal.
+ * 4. Otherwise, agents the user owns or has exchanged real 1:1 DM messages with,
+ *    and squads the user created, appear by default.
+ */
+export function isV1AgentInSidebar(input: {
+  entry:
+    | { kind: "agent"; agent: Pick<Agent, "id" | "owner_id" | "archived_at"> }
+    | { kind: "squad"; squad: Pick<Squad, "id" | "creator_id" | "archived_at"> };
+  prefs: V1WorkspaceSidebarPrefs;
+  lastChatAt?: number;
+  userId?: string | null;
+}): boolean {
+  const { entry, prefs, lastChatAt = 0, userId } = input;
+  const archived =
+    entry.kind === "agent"
+      ? Boolean(entry.agent.archived_at)
+      : Boolean(entry.squad.archived_at);
+  if (archived) return false;
+
+  const key: V1AgentEntryKey =
+    entry.kind === "agent"
+      ? agentEntryKey(entry.agent.id)
+      : squadEntryKey(entry.squad.id);
+  const normalized = normalizeV1SidebarPrefs(prefs);
+
+  if (normalized.addedAgentKeys.includes(key)) return true;
+
+  if (normalized.dismissedAgents[key] !== undefined) {
+    return false;
+  }
+
+  if (entry.kind === "agent") {
+    if (lastChatAt > 0) return true;
+    return Boolean(userId && entry.agent.owner_id === userId);
+  }
+
+  return Boolean(userId && entry.squad.creator_id === userId);
+}
+
+/**
+ * Resolves the unified, manually-ordered Agents list (with Squads merged in),
+ * matching `resolveV1SidebarProjects`:
+ * - Binary membership via `isV1AgentInSidebar` (no separate Pin/Unpin zone and
+ *   no forced active-route re-injection that blocks immediate removal).
+ * - Order is locked by `agentOrder` (drag-and-drop across the whole list);
+ *   newly eligible entries append in stable sidebar-entry order (creation time
+ *   for owned agents/squads, earliest real 1:1 DM session time for colleague
+ *   agents) and NEVER jump around when new chat messages arrive.
  */
 export function resolveV1SidebarAgents(input: {
   agents: readonly Agent[];
@@ -531,89 +636,88 @@ export function resolveV1SidebarAgents(input: {
   visible: V1SidebarAgentEntry[];
   totalCount: number;
 } {
-  const { agents, squads, sessions, byAgent, activeKey, prefs } = input;
+  const { agents, squads, sessions, byAgent, activeKey, userId, prefs } = input;
   const normalized = normalizeV1SidebarPrefs(prefs);
-  const pinnedOrder = new Map<V1AgentEntryKey, number>();
-  normalized.pinnedAgentKeys.forEach((key, index) => pinnedOrder.set(key, index));
+  const customOrder = new Map<V1AgentEntryKey, number>();
+  normalized.agentOrder.forEach((key, index) => customOrder.set(key, index));
 
-  // Track latest real 1:1 DM message timestamp per agent (never updated_at/created_at).
-  const latestChatByAgent = new Map<string, number>();
-  for (const session of sessions) {
-    const ts = getV1SessionMessageTimestamp(session);
-    if (ts <= 0) continue;
-    const prev = latestChatByAgent.get(session.agent_id) ?? 0;
-    if (ts > prev) latestChatByAgent.set(session.agent_id, ts);
-  }
-
+  const latestChatByAgent = getV1LatestChatByAgent(sessions);
+  const firstChatByAgent = getV1FirstChatByAgent(sessions);
   const liveAgents = agents.filter((a) => !a.archived_at);
   const liveSquads = squads.filter((s) => !s.archived_at);
   const totalCount = liveAgents.length + liveSquads.length;
 
-  const byKey = new Map<V1AgentEntryKey, V1SidebarAgentEntry>();
-  const pinnedEntries: V1SidebarAgentEntry[] = [];
-  const dynamicEntries: V1SidebarAgentEntry[] = [];
+  const eligible: Array<{ entry: V1SidebarAgentEntry; joinedAt: number }> = [];
 
   for (const squad of liveSquads) {
-    const key = squadEntryKey(squad.id);
-    const pinned = pinnedOrder.has(key);
-    const leaderPresence = squad.leader_id ? byAgent.get(squad.leader_id) : undefined;
-    const entry: V1SidebarAgentEntry = {
-      kind: "squad",
-      key,
-      squad,
-      active: key === activeKey,
-      pinned,
-      running: leaderPresence?.workload === "working",
-      recentAt: 0,
-    };
-    byKey.set(key, entry);
-    if (pinned) {
-      pinnedEntries.push(entry);
+    if (!isV1AgentInSidebar({ entry: { kind: "squad", squad }, prefs: normalized, userId })) {
+      continue;
     }
+    const key = squadEntryKey(squad.id);
+    const leaderPresence = squad.leader_id ? byAgent.get(squad.leader_id) : undefined;
+    eligible.push({
+      entry: {
+        kind: "squad",
+        key,
+        squad,
+        active: key === activeKey,
+        running: leaderPresence?.workload === "working",
+        recentAt: 0,
+      },
+      joinedAt: parseTimestamp(squad.created_at),
+    });
   }
 
   for (const agent of liveAgents) {
-    const key = agentEntryKey(agent.id);
-    const pinned = pinnedOrder.has(key);
-    const presence = byAgent.get(agent.id);
     const lastChatAt = latestChatByAgent.get(agent.id) ?? 0;
-    const dismissedAt = normalized.dismissedAgents[key] ?? 0;
-    const entry: V1SidebarAgentEntry = {
-      kind: "agent",
-      key,
-      agent,
-      presence,
-      active: key === activeKey,
-      pinned,
-      running: presence?.workload === "working",
-      stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
-      recentAt: lastChatAt,
-    };
-    byKey.set(key, entry);
-    if (pinned) {
-      pinnedEntries.push(entry);
-    } else if (lastChatAt > 0 && lastChatAt > dismissedAt) {
-      dynamicEntries.push(entry);
+    if (
+      !isV1AgentInSidebar({
+        entry: { kind: "agent", agent },
+        prefs: normalized,
+        lastChatAt,
+        userId,
+      })
+    ) {
+      continue;
     }
+    const key = agentEntryKey(agent.id);
+    const presence = byAgent.get(agent.id);
+    const isOwned = Boolean(userId && agent.owner_id === userId);
+    const firstChatAt = firstChatByAgent.get(agent.id) ?? 0;
+    const joinedAt = isOwned
+      ? parseTimestamp(agent.created_at)
+      : firstChatAt || parseTimestamp(agent.created_at);
+    eligible.push({
+      entry: {
+        kind: "agent",
+        key,
+        agent,
+        presence,
+        active: key === activeKey,
+        running: presence?.workload === "working",
+        stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
+        recentAt: lastChatAt,
+      },
+      joinedAt,
+    });
   }
 
-  pinnedEntries.sort((a, b) => (pinnedOrder.get(a.key) ?? 0) - (pinnedOrder.get(b.key) ?? 0));
+  const ordered = eligible
+    .filter(({ entry }) => customOrder.has(entry.key))
+    .sort((a, b) => (customOrder.get(a.entry.key) ?? 0) - (customOrder.get(b.entry.key) ?? 0))
+    .map(({ entry }) => entry);
 
-  dynamicEntries.sort((a, b) => {
-    if (a.recentAt !== b.recentAt) return b.recentAt - a.recentAt;
-    const aName = a.kind === "squad" ? a.squad.name : a.agent.name;
-    const bName = b.kind === "squad" ? b.squad.name : b.agent.name;
-    return aName.localeCompare(bName);
-  });
+  const unordered = eligible
+    .filter(({ entry }) => !customOrder.has(entry.key))
+    .sort((a, b) => {
+      if (a.joinedAt !== b.joinedAt) return a.joinedAt - b.joinedAt;
+      const aName = a.entry.kind === "squad" ? a.entry.squad.name : a.entry.agent.name;
+      const bName = b.entry.kind === "squad" ? b.entry.squad.name : b.entry.agent.name;
+      return aName.localeCompare(bName);
+    })
+    .map(({ entry }) => entry);
 
-  const visible = [...pinnedEntries, ...dynamicEntries.slice(0, V1_DYNAMIC_AGENT_LIMIT)];
-
-  if (activeKey && !visible.some((entry) => entry.key === activeKey)) {
-    const activeEntry = byKey.get(activeKey);
-    if (activeEntry) visible.push(activeEntry);
-  }
-
-  return { visible, totalCount };
+  return { visible: [...ordered, ...unordered], totalCount };
 }
 
 /**

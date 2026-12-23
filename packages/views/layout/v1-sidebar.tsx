@@ -47,7 +47,6 @@ import {
   Monitor,
   MoreHorizontal,
   Pin,
-  PinOff,
   Plus,
   RotateCcw,
   Settings,
@@ -197,23 +196,18 @@ function AgentSidebarRow({
   entry,
   primaryHref,
   profileHref,
-  draggable = false,
-  onTogglePin,
-  onDismiss,
+  onRemove,
 }: {
   entry: V1SidebarAgentEntry;
   primaryHref: string;
   profileHref: string;
-  draggable?: boolean;
-  onTogglePin: () => void;
-  onDismiss: () => void;
+  onRemove: () => void;
 }) {
   const { t } = useT("layout");
   const { push } = useNavigation();
   const rowMenu = useRowMenu();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.key,
-    disabled: !draggable,
   });
 
   const name = entry.kind === "squad" ? entry.squad.name : entry.agent.name;
@@ -222,13 +216,13 @@ function AgentSidebarRow({
   return (
     <li
       ref={setNodeRef}
-      style={draggable ? { transform: CSS.Translate.toString(transform), transition } : undefined}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         "group/row relative transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
         isDragging && "z-10 opacity-40",
       )}
-      {...(draggable ? attributes : undefined)}
-      {...(draggable ? listeners : undefined)}
+      {...attributes}
+      {...listeners}
     >
       <AppLink
         href={primaryHref}
@@ -257,41 +251,14 @@ function AgentSidebarRow({
         />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {entry.kind === "squad" ? (
-          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
+          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground">
             {t(($) => $.v1.squad_badge)}
           </span>
         ) : null}
-        {entry.pinned ? (
-          <Pin
-            aria-hidden="true"
-            className="size-3 shrink-0 text-faint-foreground transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0"
-          />
-        ) : null}
       </AppLink>
-      <TooltipHint label={t(($) => $.v1.remove_from_list)} side="right">
-        <button
-          type="button"
-          aria-label={t(($) => $.v1.remove_from_list)}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onDismiss();
-          }}
-          className="pointer-events-none absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-sidebar-accent hover:text-foreground"
-        >
-          <X aria-hidden="true" className="size-3" />
-        </button>
-      </TooltipHint>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-48">
-            <DropdownMenuItem onClick={onTogglePin}>
-              {entry.pinned ? <PinOff /> : <Pin />}
-              {entry.pinned
-                ? t(($) => $.v1.unpin_from_sidebar)
-                : t(($) => $.v1.pin_to_top)}
-            </DropdownMenuItem>
+          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             {entry.kind === "squad" ? (
               <DropdownMenuItem onClick={() => push(profileHref)}>
                 <Users />
@@ -310,9 +277,9 @@ function AgentSidebarRow({
               </>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onDismiss}>
+            <DropdownMenuItem onClick={onRemove}>
               <EyeOff />
-              {t(($) => $.v1.remove_from_list)}
+              {t(($) => $.v1.remove_from_sidebar)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -378,7 +345,7 @@ function ProjectSidebarRow({
       </AppLink>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-48">
+          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             <DropdownMenuItem onClick={() => push(href)}>
               <Folder />
               {t(($) => $.v1.open_project)}
@@ -976,16 +943,8 @@ function V1WorkspaceSidebarContent({
     [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
   );
 
-  const pinnedAgentEntries = useMemo(
-    () => visibleAgents.filter((entry) => entry.pinned),
-    [visibleAgents],
-  );
-  const pinnedAgentKeys = useMemo(
-    () => pinnedAgentEntries.map((entry) => entry.key),
-    [pinnedAgentEntries],
-  );
-  const recentAgentEntries = useMemo(
-    () => visibleAgents.filter((entry) => !entry.pinned),
+  const visibleAgentKeys = useMemo(
+    () => visibleAgents.map((entry) => entry.key),
     [visibleAgents],
   );
   const visibleProjectIds = useMemo(
@@ -1017,19 +976,19 @@ function V1WorkspaceSidebarContent({
     document.documentElement.removeAttribute("data-dnd-dragging");
   }, [releaseClickGuard]);
 
-  const handlePinnedAgentDragEnd = useCallback(
+  const handleAgentDragEnd = useCallback(
     (event: DragEndEvent) => {
       releaseClickGuard();
       document.documentElement.removeAttribute("data-dnd-dragging");
       if (!wsId) return;
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      const oldIndex = pinnedAgentKeys.indexOf(active.id as V1AgentEntryKey);
-      const newIndex = pinnedAgentKeys.indexOf(over.id as V1AgentEntryKey);
+      const oldIndex = visibleAgentKeys.indexOf(active.id as V1AgentEntryKey);
+      const newIndex = visibleAgentKeys.indexOf(over.id as V1AgentEntryKey);
       if (oldIndex === -1 || newIndex === -1) return;
-      v1Actions.reorderPinnedAgents(arrayMove(pinnedAgentKeys, oldIndex, newIndex));
+      v1Actions.reorderAgents(arrayMove(visibleAgentKeys, oldIndex, newIndex));
     },
-    [releaseClickGuard, v1Actions, pinnedAgentKeys, wsId],
+    [releaseClickGuard, v1Actions, visibleAgentKeys, wsId],
   );
 
   const handleProjectDragEnd = useCallback(
@@ -1095,7 +1054,7 @@ function V1WorkspaceSidebarContent({
     return t(($) => $.nav.issues);
   };
 
-  const renderAgentRow = (entry: V1SidebarAgentEntry, draggable: boolean) => {
+  const renderAgentRow = (entry: V1SidebarAgentEntry) => {
     const primaryHref =
       entry.kind === "squad"
         ? p.squadDetail(entry.squad.id)
@@ -1110,9 +1069,7 @@ function V1WorkspaceSidebarContent({
         entry={entry}
         primaryHref={primaryHref}
         profileHref={profileHref}
-        draggable={draggable}
-        onTogglePin={() => v1Actions.setAgentPinned(entry.key, !entry.pinned)}
-        onDismiss={() => v1Actions.dismissAgent(entry.key, Math.max(Date.now(), entry.recentAt))}
+        onRemove={() => v1Actions.removeAgent(entry.key, Math.max(Date.now(), entry.recentAt))}
       />
     );
   };
@@ -1209,7 +1166,7 @@ function V1WorkspaceSidebarContent({
             ) : visibleAgents.length === 0 ? (
               <div className="space-y-0.5 pt-0.5">
                 <p className="px-2 py-1 text-caption text-muted-foreground">
-                  {t(($) => $.v1.no_recent_agents)}
+                  {t(($) => $.v1.no_sidebar_agents)}
                 </p>
                 <AppLink
                   href={p.agents()}
@@ -1226,7 +1183,7 @@ function V1WorkspaceSidebarContent({
                     <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1 truncate">
-                    {t(($) => $.v1.browse_agents_to_chat, { count: totalAgentCount })}
+                    {t(($) => $.v1.browse_agents, { count: totalAgentCount })}
                   </span>
                 </AppLink>
                 <button
@@ -1241,46 +1198,43 @@ function V1WorkspaceSidebarContent({
                 </button>
               </div>
             ) : (
-              <ul className="space-y-px">
-                {pinnedAgentEntries.length > 0 ? (
-                  <DndContext
-                    sensors={dndSensors}
-                    collisionDetection={closestCenter}
-                    onDragStart={handleSortDragStart}
-                    onDragEnd={handlePinnedAgentDragEnd}
-                    onDragCancel={handleSortDragCancel}
-                  >
-                    <SortableContext
-                      items={pinnedAgentKeys}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      {pinnedAgentEntries.map((entry) => renderAgentRow(entry, true))}
-                    </SortableContext>
-                  </DndContext>
-                ) : null}
-                {recentAgentEntries.map((entry) => renderAgentRow(entry, false))}
-                <li>
-                  <AppLink
-                    href={p.agents()}
-                    data-mc="nav-item"
-                    aria-current={onAllAgents ? "page" : undefined}
-                    className={cn(
-                      "flex h-[26px] items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                      onAllAgents
-                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                        : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="flex size-4 shrink-0 items-center justify-center">
-                        <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
-                      </span>
-                      <span className="truncate">{t(($) => $.v1.all_agents)}</span>
-                    </span>
-                    <span className="shrink-0 tabular-nums">{totalAgentCount}</span>
-                  </AppLink>
-                </li>
-              </ul>
+              <DndContext
+                sensors={dndSensors}
+                collisionDetection={closestCenter}
+                onDragStart={handleSortDragStart}
+                onDragEnd={handleAgentDragEnd}
+                onDragCancel={handleSortDragCancel}
+              >
+                <SortableContext
+                  items={visibleAgentKeys}
+                  strategy={verticalListSortingStrategy}
+                >
+                  <ul className="space-y-px">
+                    {visibleAgents.map(renderAgentRow)}
+                    <li>
+                      <AppLink
+                        href={p.agents()}
+                        data-mc="nav-item"
+                        aria-current={onAllAgents ? "page" : undefined}
+                        className={cn(
+                          "flex h-[26px] items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                          onAllAgents
+                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                            : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="flex size-4 shrink-0 items-center justify-center">
+                            <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                          </span>
+                          <span className="truncate">{t(($) => $.v1.all_agents)}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums">{totalAgentCount}</span>
+                      </AppLink>
+                    </li>
+                  </ul>
+                </SortableContext>
+              </DndContext>
             )}
           </PanelDisclosure>
         </section>
