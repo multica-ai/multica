@@ -768,7 +768,7 @@ function InboxTriageArt() {
   );
 }
 
-/* ── Create with agent: frequent agent and squad chips, ⌥1–⌥3 ──────── */
+/* ── Quick switch: frequent assignee chips in the New issue dialog, ⌥1–⌥3 ── */
 
 const QUICK_SWITCH_ACTORS = [
   { name: SAMPLE.agent, squad: false },
@@ -796,14 +796,10 @@ function QuickSwitchArt() {
   const { t } = useT("modals");
   return (
     <>
-      <Surface className="top-6 left-6 w-[24rem]">
-        <div className="px-4 pt-3 text-caption text-muted-foreground">{t(($) => $.create_issue.agent_breadcrumb)}</div>
-        <div className="px-3 pt-2 pb-3">
-          <TextLine words={[44, 30, 58, 36, 48]} />
-          <TextLine words={[52, 34]} />
-        </div>
-        <div className="flex items-center gap-2 px-4 pb-12 text-caption whitespace-nowrap">
-          <span className="text-muted-foreground">{t(($) => $.create_issue.agent.created_by)}</span>
+      <Surface className="top-8 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="flex items-center gap-2 px-4 pt-2 text-caption whitespace-nowrap">
+          <span className="text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
           <span className="flex items-center gap-0.5">
             {QUICK_SWITCH_ACTORS.map((actor, i) => (
               <ActorChipArt key={actor.name} name={actor.name} squad={actor.squad} selected={i === 1} />
@@ -813,8 +809,12 @@ function QuickSwitchArt() {
             <ChevronDown className="size-3.5" />
           </span>
         </div>
+        <div className="px-3 pt-2 pb-12">
+          <TextLine words={[44, 30, 58, 36, 48]} />
+          <TextLine words={[52, 34]} />
+        </div>
       </Surface>
-      <div className="dark absolute top-[5.1rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
+      <div className="dark absolute top-[2.25rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
         {QUICK_SWITCH_ACTORS[1]!.name}
         <ShortcutKeycaps shortcut={createShortcutChord("2", { alt: true })} decorative />
       </div>
@@ -1322,6 +1322,37 @@ function NaturalDatesArt() {
   );
 }
 
+/* ── New issue: a blank title over a description, and the issue it becomes ── */
+
+const NEW_ISSUE_SAMPLE = { identifier: "MUL-128" };
+
+function CreateIssueArt() {
+  const { t } = useT("modals");
+  return (
+    <>
+      <Surface className="top-5 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="max-w-[21.5rem] truncate px-4 pt-2 text-label font-medium text-muted-foreground">
+          {t(($) => $.create_issue.title_placeholder_auto)}
+        </div>
+        <div className="px-[13px] pt-1 pb-16">
+          <TextLine words={[44, 62, 30, 54, 38]} />
+          <div className="flex items-center">
+            <TextLine words={[58, 36, 48]} />
+            <span className="h-3.5 w-px bg-foreground" />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[7.75rem] left-[5.5rem] flex h-9 w-[16rem] items-center gap-2 px-2.5">
+        <StatusIcon status="todo" className="size-3.5 shrink-0" />
+        <span className="shrink-0 text-label text-muted-foreground">{NEW_ISSUE_SAMPLE.identifier}</span>
+        <span className="h-1.5 w-28 rounded-full bg-foreground/55" />
+        <Sparkles className="ml-auto size-3.5 shrink-0 text-brand" />
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1346,3 +1377,4 @@ export const AGENT_QUESTIONS_HERO: WhatsNewHero = { ground: "orange", Art: Agent
 export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTriggerArt };
 export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
+export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
