@@ -42,6 +42,7 @@ import {
   Layers,
   Link2,
   ListTodo,
+  Loader2,
   Lock,
   MessageSquare,
   Monitor,
@@ -749,25 +750,20 @@ type SidebarContextTarget =
   | { kind: "top"; item: "inbox" | V1TopGlobalItemKey }
   | { kind: "section"; section: V1SidebarSectionKey };
 
-function V1WorkspaceSidebarContent({
-  showCollapseButton,
-  footerSlot,
+function useV1InboxSidebarCounts({
+  wsId,
+  guest,
+  inboxWorkingScope,
+  enableSnoozeWake = false,
 }: {
-  showCollapseButton: boolean;
-  footerSlot?: ReactNode;
+  wsId: string;
+  guest: boolean;
+  inboxWorkingScope: V1WorkspaceSidebarPrefs["inboxWorkingScope"];
+  enableSnoozeWake?: boolean;
 }) {
-  const { t } = useT("layout");
-  const p = useWorkspacePaths();
-  const { pathname, searchParams, push, getShareableUrl } = useNavigation();
-  const shell = useAppShell();
-  const wsId = useCurrentWorkspace()?.id ?? "";
-  const userId = useAuthStore((s) => s.user?.id);
-  const guest = useIsGuest(wsId || undefined);
   const memberWsId = !guest && wsId ? wsId : undefined;
-  const openModal = useModalStore((s) => s.open);
-
   const inboxUnreadRaw = useInboxUnreadCount(wsId || undefined);
-  useInboxSnoozeWake(wsId || undefined);
+  useInboxSnoozeWake(enableSnoozeWake ? wsId || undefined : undefined);
   const { data: taskSnapshot } = useQuery({
     ...agentTaskSnapshotOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
@@ -786,10 +782,10 @@ function V1WorkspaceSidebarContent({
   });
   const activeWorkingIssueIds = useMemo(
     () =>
-      taskSnapshot
+      memberWsId && taskSnapshot
         ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
         : new Set<string>(),
-    [taskSnapshot],
+    [memberWsId, taskSnapshot],
   );
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedIssueList),
@@ -799,9 +795,6 @@ function V1WorkspaceSidebarContent({
     () => new Set(snoozedRows.map((row) => row.issue_id)),
     [snoozedRows],
   );
-  const prefs = useV1SidebarPrefs(wsId);
-  const v1Actions = useV1SidebarActions(wsId);
-
   const deduplicatedInboxItems = useMemo(
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
@@ -819,7 +812,7 @@ function V1WorkspaceSidebarContent({
       subscribedIssueIds,
       snoozedIssueIds,
       actionRequiredIssueIds: actionRequiredInboxIssueIds,
-      scope: guest ? "mine" : prefs.inboxWorkingScope,
+      scope: guest ? "mine" : inboxWorkingScope,
     });
   }, [
     memberWsId,
@@ -829,7 +822,7 @@ function V1WorkspaceSidebarContent({
     snoozedIssueIds,
     actionRequiredInboxIssueIds,
     guest,
-    prefs.inboxWorkingScope,
+    inboxWorkingScope,
   ]);
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
@@ -845,6 +838,35 @@ function V1WorkspaceSidebarContent({
     activeWorkingIssueIds,
     actionRequiredInboxIssueIds,
   ]);
+
+  return { inboxUnread, inboxWorkingCount };
+}
+
+function V1WorkspaceSidebarContent({
+  showCollapseButton,
+  footerSlot,
+}: {
+  showCollapseButton: boolean;
+  footerSlot?: ReactNode;
+}) {
+  const { t } = useT("layout");
+  const p = useWorkspacePaths();
+  const { pathname, searchParams, push, getShareableUrl } = useNavigation();
+  const shell = useAppShell();
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const userId = useAuthStore((s) => s.user?.id);
+  const guest = useIsGuest(wsId || undefined);
+  const memberWsId = !guest && wsId ? wsId : undefined;
+  const openModal = useModalStore((s) => s.open);
+
+  const prefs = useV1SidebarPrefs(wsId);
+  const v1Actions = useV1SidebarActions(wsId);
+  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+    wsId,
+    guest,
+    inboxWorkingScope: prefs.inboxWorkingScope,
+    enableSnoozeWake: true,
+  });
 
   const headerAnchorRef = useRef<HTMLDivElement>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -1660,15 +1682,22 @@ function V1WorkspaceSidebarContent({
                 >
                   <span
                     data-slot="v1-inbox-working-badge"
-                    className="inline-flex shrink-0 items-center gap-1 text-micro font-medium tabular-nums text-info"
+                    className="inline-flex shrink-0 items-center gap-1 text-micro font-normal tabular-nums text-muted-foreground"
                   >
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+                    <Loader2
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-faint-foreground"
+                      strokeWidth={2.2}
+                    />
                     {inboxWorkingCount}
                   </span>
                 </TooltipHint>
               ) : null}
               {inboxUnread > 0 ? (
-                <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand">
+                <span
+                  data-slot="v1-inbox-unread-badge"
+                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-micro font-semibold leading-none tabular-nums text-brand-foreground"
+                >
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>
               ) : null}
@@ -1898,6 +1927,7 @@ function V1CollapsedRailContent({
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
+  const { t: tInbox } = useT("inbox");
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const shell = useAppShell();
@@ -1913,7 +1943,23 @@ function V1CollapsedRailContent({
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
   const activeWorkspaceView = useActiveIssueViewStore((s) => s.active[workspaceViewKey] ?? null);
 
-  const inboxUnread = useInboxUnreadCount(wsId || undefined);
+  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+    wsId,
+    guest,
+    inboxWorkingScope: prefs.inboxWorkingScope,
+  });
+  const inboxRailLabel = useMemo(() => {
+    const parts: string[] = [t(($) => $.nav.inbox)];
+    if (inboxUnread > 0) {
+      parts.push(
+        `${tInbox(($) => $.list.needs_me_title)} ${inboxUnread > 99 ? "99+" : inboxUnread}`,
+      );
+    }
+    if (!guest && inboxWorkingCount > 0) {
+      parts.push(t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount }));
+    }
+    return parts.join(" · ");
+  }, [t, tInbox, inboxUnread, guest, inboxWorkingCount]);
   const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
   const { data: squads = EMPTY_SQUADS } = useQuery({
     ...squadListOptions(wsId),
@@ -2251,16 +2297,17 @@ function V1CollapsedRailContent({
         aria-label={t(($) => $.rail.label)}
         className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1.5 pt-0.5 pb-1"
       >
-        <TooltipHint label={t(($) => $.nav.inbox)} side="right">
+        <TooltipHint label={inboxRailLabel} side="right">
           <AppLink
             href={p.inbox()}
-            aria-label={t(($) => $.nav.inbox)}
+            aria-label={inboxRailLabel}
             aria-current={onInbox ? "page" : undefined}
             className={railItemClass(onInbox)}
           >
             <Inbox aria-hidden="true" className="size-[16px]" />
             {inboxUnread > 0 ? (
               <span
+                data-slot="v1-inbox-rail-unread-dot"
                 aria-hidden="true"
                 className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-brand ring-2 ring-app-shell"
               />
