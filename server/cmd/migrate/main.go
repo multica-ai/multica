@@ -544,6 +544,11 @@ var concurrentIndexCleanups = map[string]string{
 	"955_project_checkin_due_index":                             "idx_project_checkin_due",
 	"962_github_pr_local_open_workspace_index":                  "idx_github_pull_request_local_open_workspace",
 	"963_activity_log_unlinked_workspace_index":                 "idx_activity_log_unlinked_workspace",
+	// 来源通知索引沿用同一恢复机制，独立保留以避免后续主线条目冲突。
+	"998_channel_issue_notice_event_index":     "idx_channel_issue_notice_event",
+	"997_channel_issue_notice_workspace_index": "idx_channel_issue_notice_workspace",
+	"996_channel_issue_notice_pending_index":   "idx_channel_issue_notice_pending",
+	"994_channel_issue_notice_id_index":        "idx_channel_issue_notice_id",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

@@ -50,6 +50,8 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	}
 	for _, table := range []string{
 		"issue_vcs_pull_request", "issue_pr_automation", "issue_pull_request_exclusion",
+		// 来源通知也由同一删除语句清理，夹具保留它读取的最小列。
+		"channel_issue_notice",
 		"issue_notify_cursor", "issue_environment", "issue_environment_command",
 		"issue_environment_config", "task_context_receipt",
 		"issue_description_collab_state", "issue_description_revision",
