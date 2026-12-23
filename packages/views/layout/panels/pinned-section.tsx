@@ -407,9 +407,8 @@ function PinRow({
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
-  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents && !unread ? pin.item_id : "");
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -448,14 +447,14 @@ function PinRow({
         label={issue.title}
         active={active}
         running={!!agents?.running}
-        unread={!inFlight && !!unread}
+        unread={!!unread}
         trailing={
-          agents ? (
+          unread ? (
+            <IssueUnreadDot unread={unread} />
+          ) : agents ? (
             <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
           ) : (
-            unread && <IssueUnreadDot unread={unread} />
+            waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
           )
         }
         issue={issue}

@@ -6,13 +6,11 @@ import type { IssueActivityState } from "../../issues/surface/activity";
 import {
   buildV1WorkingEntries,
   collectV1ActionRequiredIssueIds,
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
+  collectV1ResultIssueIds,
   combineV1WorkingIssueIds,
   countV1InboxWorking,
   countV1InboxWorkingBreakdown,
   countV1NeedsMeUnread,
-  isV1WaitingHeldInboxItem,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
@@ -476,6 +474,55 @@ describe("v1-inbox-sections", () => {
     );
   });
 
+  it("keeps a result in Needs me while other work runs or waits on the issue", () => {
+    const active = (overrides: Partial<AgentTask> = {}) =>
+      new Map<string, IssueActivityState>([
+        [
+          "issue-1",
+          {
+            isWorking: true,
+            isQueued: false,
+            runningTasks: [makeTask({ status: "running", ...overrides })],
+            queuedTasks: [],
+          },
+        ],
+      ]);
+    const askedBy = (id: string): AgentTask["attribution"] => ({
+      source: "direct_human",
+      precise: true,
+      originator: { id, name: "Someone" },
+    });
+    const shelf = (item: Partial<InboxItem>, activity: ReadonlyMap<string, IssueActivityState>) => {
+      const row = makeItem(item);
+      const held = collectV1ResultIssueIds([row], activity);
+      return partitionV1InboxItems([row], new Set(["issue-1"]), held).needsMe.length === 1
+        ? "Needs me"
+        : "Working";
+    };
+
+    // Another request is running, or nothing runs and the agent only waits.
+    for (const activity of [active(), new Map<string, IssueActivityState>()]) {
+      expect(shelf({ type: "new_comment", actor_type: "agent" }, activity)).toBe("Needs me");
+      expect(shelf({ type: "new_comment", actor_type: "member" }, activity)).toBe("Needs me");
+      expect(shelf({ type: "mentioned", actor_type: "agent" }, activity)).toBe("Needs me");
+      expect(shelf({ type: "task_failed", actor_type: "agent" }, activity)).toBe("Needs me");
+      // Reading it does not move it; archiving, snoozing or a live handoff does.
+      expect(shelf({ type: "new_comment", read: true }, activity)).toBe("Needs me");
+      expect(shelf({ type: "new_comment", archived: true }, activity)).toBe("Working");
+      expect(shelf({ type: "new_comment", snoozed_until: "2999-01-01T00:00:00Z" }, activity)).toBe("Working");
+      expect(shelf({ type: "new_comment", details: { squad_handoff: "true" } }, activity)).toBe("Working");
+      expect(shelf({ type: "status_changed" }, activity)).toBe("Working");
+    }
+
+    // Asking for more work after the result settles it, unless someone else asked.
+    const result = { type: "new_comment", created_at: "2026-12-22T01:00:00Z" } as const;
+    const later = "2026-12-22T02:00:00Z";
+    const earlier = "2026-12-22T00:30:00Z";
+    expect(shelf(result, active({ created_at: later, attribution: askedBy("user-1") }))).toBe("Working");
+    expect(shelf(result, active({ created_at: earlier, attribution: askedBy("user-1") }))).toBe("Needs me");
+    expect(shelf(result, active({ created_at: later, attribution: askedBy("user-2") }))).toBe("Needs me");
+  });
+
   it("keeps action-required notifications in Needs me even while an agent task is active, without duplicating into Working or desyncing counts", () => {
     const questionItem = makeItem({
       id: "i-question",
@@ -512,7 +559,7 @@ describe("v1-inbox-sections", () => {
     const ordinaryActiveItem = makeItem({
       id: "i-ordinary",
       issue_id: "issue-ordinary",
-      type: "new_comment",
+      type: "status_changed",
       read: false,
       created_at: "2026-12-22T08:40:00Z",
     });
@@ -757,7 +804,7 @@ describe("v1-inbox-sections", () => {
         activeIssueIds,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        actionRequiredIssueIds: actionRequiredOpen,
+        heldIssueIds: actionRequiredOpen,
         scope: "workspace",
       }),
     ).toBe(0);
@@ -811,7 +858,7 @@ describe("v1-inbox-sections", () => {
         activeIssueIds,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        actionRequiredIssueIds: actionRequiredAfterArchive,
+        heldIssueIds: actionRequiredAfterArchive,
         scope: "workspace",
       }),
     ).toBe(1);
@@ -901,7 +948,7 @@ describe("v1-inbox-sections", () => {
         activeIssueIds,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        actionRequiredIssueIds: twoPending,
+        heldIssueIds: twoPending,
         scope: "workspace",
       }),
     ).toBe(0);
@@ -943,7 +990,7 @@ describe("v1-inbox-sections", () => {
         activeIssueIds,
         subscribedIssueIds,
         snoozedIssueIds: new Set(),
-        actionRequiredIssueIds: zeroPending,
+        heldIssueIds: zeroPending,
         scope: "workspace",
       }),
     ).toBe(1);
@@ -1117,14 +1164,13 @@ describe("v1-inbox-sections", () => {
       }),
     ];
 
-    expect(isV1WaitingHeldInboxItem(rawItems[2]!)).toBe(true);
-    expect(isV1WaitingHeldInboxItem(rawItems[3]!)).toBe(true);
-    expect(isV1WaitingHeldInboxItem(rawItems[1]!)).toBe(false);
+    const heldInNeedsMe = collectV1ResultIssueIds(rawItems, activityByIssueId);
+    expect([...heldInNeedsMe].sort()).toEqual([
+      "iss-idle",
+      "iss-wait-member-comment",
+      "iss-wait-mention",
+    ]);
 
-    const waitingHeld = collectV1WaitingHeldIssueIds(rawItems, activeIssueIds, waitingIssueIds);
-    expect([...waitingHeld].sort()).toEqual(["iss-wait-member-comment", "iss-wait-mention"]);
-
-    const heldInNeedsMe = combineV1NeedsMeHeldIssueIds(new Set(), waitingHeld);
     const split = partitionV1InboxItems(rawItems, inFlightIssueIds, heldInNeedsMe);
     expect(split.needsMe.map((i) => i.issue_id)).toEqual([
       "iss-idle",
@@ -1202,7 +1248,7 @@ describe("v1-inbox-sections", () => {
         waitingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
-        actionRequiredIssueIds: heldInNeedsMe,
+        heldIssueIds: heldInNeedsMe,
         scope: "mine",
       }),
     ).toEqual({ total: 3, running: 1, waiting: 2 });
@@ -1214,7 +1260,7 @@ describe("v1-inbox-sections", () => {
         waitingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
-        actionRequiredIssueIds: heldInNeedsMe,
+        heldIssueIds: heldInNeedsMe,
         scope: "workspace",
       }),
     ).toEqual({ total: 5, running: 2, waiting: 3 });

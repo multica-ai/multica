@@ -658,7 +658,8 @@ export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
 }
 
 /** The title shimmers while an agent runs on the issue; queued agents show
- *  dimmed. Once the run ends, an unread result shows a dot and a brighter title. */
+ *  dimmed. An unread result shows a dot and a brighter title, whatever else
+ *  still runs or waits on the issue. */
 const SidebarIssueRow = memo(function SidebarIssueRow({
   wsId,
   issue,
@@ -682,9 +683,8 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
   onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
   const agents = useIssueAgentState(wsId, issue.id);
-  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const unread = useIssueUnread(wsId, issue.id);
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, agents || unread ? "" : issue.id);
   const rowRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!locating) return;
@@ -716,16 +716,16 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
         >
           <ShimmerText
             active={!!agents?.running}
-            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, !inFlight && unread && "text-foreground")}
+            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, unread && "text-foreground")}
           >
             {issue.title}
           </ShimmerText>
-          {agents ? (
+          {unread ? (
+            <IssueUnreadDot unread={unread} />
+          ) : agents ? (
             <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
           ) : (
-            unread && <IssueUnreadDot unread={unread} />
+            waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
           )}
         </AppLink>
       </div>
