@@ -65,8 +65,9 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 // AnswerCommentQuestionRequest is the body of POST
 // /api/comments/{commentId}/question-answer.
 type AnswerCommentQuestionRequest struct {
-	Answers []agentquestion.Answer `json:"answers"`
-	Note    string                 `json:"note,omitempty"`
+	Answers     []agentquestion.Answer     `json:"answers"`
+	Annotations []agentquestion.Annotation `json:"annotations,omitempty"`
+	Note        string                     `json:"note,omitempty"`
 }
 
 // AnswerCommentQuestionResponse returns both sides of the exchange so the
@@ -172,19 +173,30 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid note: "+err.Error())
 		return
 	}
-	if len(answers) == 0 && note == "" {
-		writeError(w, http.StatusBadRequest, "answer at least one question or add a note")
+	for i := range req.Annotations {
+		req.Annotations[i].Quote = sanitizeNullBytes(req.Annotations[i].Quote)
+		req.Annotations[i].Note = sanitizeNullBytes(req.Annotations[i].Note)
+	}
+	annotations, err := agentquestion.NormalizeAnnotations(req.Annotations)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid annotation: "+err.Error())
 		return
 	}
-	content := agentquestion.RenderAnswer(payload, answers, note)
+	if len(answers) == 0 && len(annotations) == 0 && note == "" {
+		writeError(w, http.StatusBadRequest, "answer at least one question, or add an annotation or a note")
+		return
+	}
+	answerPayload := agentquestion.AnswerPayload{
+		QuestionCommentID: uuidToString(question.ID),
+		Answers:           answers,
+		Annotations:       annotations,
+		Note:              note,
+	}
+	content := agentquestion.RenderAnswer(payload, answerPayload)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
 	}
-	answerJSON, err := json.Marshal(agentquestion.AnswerPayload{
-		QuestionCommentID: uuidToString(question.ID),
-		Answers:           answers,
-		Note:              note,
-	})
+	answerJSON, err := json.Marshal(answerPayload)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode answer")
 		return

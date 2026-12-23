@@ -690,6 +690,17 @@ describe("TimelineEntriesSchema", () => {
     expect(parsed[1]?.question).toBeUndefined();
   });
 
+  it("keeps an answer's annotations and drops only a malformed list (MUL-12053)", () => {
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const annotations = [{ quote: "send an email", note: "Use the inbox" }];
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "a-1", question_answer: { question_comment_id: "q-1", answers, annotations } },
+      { ...base, id: "a-2", question_answer: { question_comment_id: "q-1", answers, annotations: "nope" } },
+    ]);
+    expect(parsed[0]?.question_answer).toEqual({ question_comment_id: "q-1", answers, annotations });
+    expect(parsed[1]?.question_answer).toEqual({ question_comment_id: "q-1", answers });
+  });
+
   it("preserves question_answer.note when valid and drops only malformed note without losing answers (MUL-11998)", () => {
     const answers = [
       { question_id: "scope", option_ids: ["filtered"] },

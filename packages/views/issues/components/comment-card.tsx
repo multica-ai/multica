@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
 import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
@@ -51,6 +51,7 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { usePendingAnswerQuestionIds } from "@multica/core/issues/mutations";
 import {
   partitionThreadHandoffRows,
   resolveHandoffDisplayUnits,
@@ -98,7 +99,8 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { CommentBodyContent, commentQuestion, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
 
@@ -1492,12 +1494,6 @@ function CommentCardImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
-  const replyTargetId = replyTarget?.commentId ?? entry.id;
-  // A deleted target's tombstone is as gone as a removed row.
-  const isReplyTargetMissing = (id: string) => id !== entry.id
-    && !replies.some((r) => r.id === id && !isDeletedComment(r));
-  const replyTargetMissing = !!replyTarget && isReplyTargetMissing(replyTargetId);
   // A reply here goes into the running turn of a run that belongs to this
   // thread by default; another thread's turn is only reached by choice.
   const steerThreadRunByDefault = useCallback(
@@ -1521,8 +1517,16 @@ function CommentCardImpl({
   const rootExemptFromAutoFold = isExemptFromAutoFold(entry);
   const rootHasDraftAnnotations = threadAnnotations.some((a) => a.sourceCommentId === entry.id);
 
+  // An open question's card holds the thread's annotations (see
+  // QuestionAnnotationsProvider). It keeps them while its answer is being
+  // saved, so they never flash in the reply box on their way out.
+  const pendingAnswerIds = usePendingAnswerQuestionIds();
+  const holdsAnnotations = (e: TimelineEntry) => isOpenQuestion(e) || (!!commentQuestion(e) && pendingAnswerIds.includes(e.id));
+  const questionId = (replies.findLast(holdsAnnotations) ?? (holdsAnnotations(entry) ? entry : undefined))?.id;
+
   const annotation = useCommentAnnotations({
     issueId,
+    questionId,
     draftKey: threadDraftKey,
     sources: [entry, ...replies].filter((e) => e.type === "comment" && !isDeletedComment(e))
       .map((e) => ({ id: e.id, name: e.actor_name || getActorName(e.actor_type, e.actor_id), revision: e.revision })),
@@ -1530,6 +1534,23 @@ function CommentCardImpl({
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
   });
+  const editAnnotationRef = useRef(annotation.editAnnotation);
+  editAnnotationRef.current = annotation.editAnnotation;
+  const questionAnnotations = useMemo(() => questionId ? {
+    questionId,
+    draftKey: threadDraftKey,
+    onEditAnnotation: (id: string) => editAnnotationRef.current(id, true),
+  } : null, [questionId, threadDraftKey]);
+  // The first annotation picks the reply target, but only for a send that takes
+  // the annotations along: the reply box alone, or the popup.
+  const draftReplyTarget = useCommentDraftStore((s) => s.drafts[threadDraftKey]?.replyTarget);
+  const sendsAnnotations = !questionId || !!annotation.composer;
+  const replyTarget = sendsAnnotations ? draftReplyTarget : undefined;
+  const replyTargetId = replyTarget?.commentId ?? entry.id;
+  // A deleted target's tombstone is as gone as a removed row.
+  const isReplyTargetMissing = (id: string) => id !== entry.id
+    && !replies.some((r) => r.id === id && !isDeletedComment(r));
+  const replyTargetMissing = !!replyTarget && isReplyTargetMissing(replyTargetId);
   const isCollapsed = useCommentCollapseStore((s) => s.isCollapsed(issueId, entry.id));
   const toggleCollapse = useCommentCollapseStore((s) => s.toggle);
   const open = !isCollapsed;
@@ -1598,7 +1619,7 @@ function CommentCardImpl({
       {
         key: "annotate",
         icon: <MessageSquarePlus className="h-3.5 w-3.5" />,
-        label: t(($) => $.reply.annotations.add),
+        label: t(($) => questionId ? $.reply.annotations.add_answer : $.reply.annotations.add),
         onSelect: () => { annotation.addSelection(); },
       },
     ],
@@ -1849,9 +1870,10 @@ function CommentCardImpl({
     open && !onCollapseResolved && !(replyResolutionId != null && threadExpanded);
 
   return (
-    // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
-    // scroll container, so the sticky collapse affordances below resolve to the
-    // timeline's scroll parent instead of this card. See PR #3623.
+    <QuestionAnnotationsProvider value={questionAnnotations}>
+    {/* overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
+        scroll container, so the sticky collapse affordances below resolve to the
+        timeline's scroll parent instead of this card. See PR #3623. */}
     <Card
       data-mc="comment"
       data-author-type={entry.actor_type}
@@ -2299,6 +2321,7 @@ function CommentCardImpl({
                   parentId={replyTargetId}
                   targetMissing={replyTargetMissing}
                   annotationComposer={annotation.composer}
+                  annotationsHeld={!!questionId}
                   placeholder={t(($) => $.reply.placeholder)}
                   size="sm"
                   avatarType="member"
@@ -2308,7 +2331,7 @@ function CommentCardImpl({
                   steerByDefault={steerThreadRunByDefault}
                   onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments) => {
                     // The popup can save the first annotation and submit in the same event.
-                    const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;
+                    const targetId = (sendsAnnotations && useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId) || entry.id;
                     if (isReplyTargetMissing(targetId)) return Promise.resolve(false);
                     return attachments?.length
                       ? onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, attachments)
@@ -2327,6 +2350,7 @@ function CommentCardImpl({
           </>
         )}
     </Card>
+    </QuestionAnnotationsProvider>
   );
 }
 

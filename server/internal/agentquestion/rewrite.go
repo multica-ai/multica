@@ -134,6 +134,10 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 			fn(ans.Other)
 		}
 	}
+	for _, an := range a.Annotations {
+		fn(an.Quote)
+		fn(an.Note)
+	}
 	if a.Note != "" {
 		fn(a.Note)
 	}
@@ -141,7 +145,7 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 
 // VisitAnswerRenderedTexts invokes fn for every unescaped text source that
 // RenderAnswer copies into an answer comment's body: each free-text Other
-// response, the optional card-level supplemental note, plus every quoted
+// response, each annotation, the optional card-level supplemental note, plus every quoted
 // question title and the selected option labels from the parent question
 // payload when available.
 func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string)) {
@@ -158,6 +162,10 @@ func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string
 		if ans.Other != "" {
 			fn(ans.Other)
 		}
+	}
+	for _, an := range a.Annotations {
+		fn(an.Quote)
+		fn(an.Note)
 	}
 	if a.Note != "" {
 		fn(a.Note)
@@ -215,6 +223,17 @@ func rewriteAnswerStruct(a *AnswerPayload, fn func(text string, maxRunes int) st
 		}
 		if next := fn(a.Answers[i].Other, MaxOtherRunes); next != a.Answers[i].Other {
 			a.Answers[i].Other = next
+			changed = true
+		}
+	}
+	for i := range a.Annotations {
+		an := &a.Annotations[i]
+		if next := fn(an.Quote, MaxQuoteRunes); next != an.Quote {
+			an.Quote = next
+			changed = true
+		}
+		if next := fn(an.Note, 0); next != an.Note {
+			an.Note = next
 			changed = true
 		}
 	}
@@ -285,7 +304,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 		return existingContent, nextAnswer, answerChanged, false
 	}
 	rewriteQuotedQuestionFields(&p, a.Answers, fn)
-	rendered := RenderAnswer(p, a.Answers, a.Note)
+	rendered := RenderAnswer(p, a)
 	if maxRunes > 0 && utf8.RuneCountInString(rendered) > maxRunes {
 		var tightA AnswerPayload
 		var tightP Payload
@@ -295,7 +314,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 			rewriteQuotedQuestionFields(&tightP, tightA.Answers, tightFn)
 			a = tightA
 			p = tightP
-			rendered = RenderAnswer(p, a.Answers, a.Note)
+			rendered = RenderAnswer(p, a)
 		}
 	}
 	nextAnswer = answerRaw

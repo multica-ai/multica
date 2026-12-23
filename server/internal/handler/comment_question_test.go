@@ -737,6 +737,45 @@ func TestAgentQuestionAnswerWithSupplementalNote(t *testing.T) {
 	}
 }
 
+// Quotes saved in the thread go out with the answer, alone if need be, and
+// start only the asking agent even when a note mentions another one (MUL-12053).
+func TestAgentQuestionAnswerWithAnnotations(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	answer := func(annotations ...map[string]any) *testutil.Response {
+		req := newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer",
+			map[string]any{"answers": []map[string]any{}, "annotations": annotations})
+		return testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", question.ID))
+	}
+
+	// Nothing to say, and a quote without a note, leave the question open.
+	answer().Want(http.StatusBadRequest)
+	answer(map[string]any{"quote": "send an email", "note": " "}).Want(http.StatusBadRequest)
+
+	var answered AnswerCommentQuestionResponse
+	answer(map[string]any{
+		"quote": "send an email",
+		"note":  "Notify in the app, like [@Everyone](mention://all/all) said.",
+	}).Want(http.StatusCreated).JSON(&answered)
+
+	var payload agentquestion.AnswerPayload
+	if err := json.Unmarshal(answered.Answer.QuestionAnswer, &payload); err != nil {
+		t.Fatalf("decode answer payload: %v", err)
+	}
+	want := agentquestion.Annotation{Quote: "send an email", Note: "Notify in the app, like @Everyone said."}
+	if len(payload.Annotations) != 1 || payload.Annotations[0] != want {
+		t.Fatalf("stored annotations = %+v, want %+v", payload.Annotations, want)
+	}
+	if suffix := "\n\nAnnotations:\n\n> send an email\n\n" + want.Note; !strings.HasSuffix(answered.Answer.Content, suffix) {
+		t.Fatalf("answer content missing %q:\n%s", suffix, answered.Answer.Content)
+	}
+	if runs := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND trigger_comment_id = $2`, f.issueID, answered.Answer.ID); runs != 1 {
+		t.Fatalf("expected one run for the answer, got %d", runs)
+	}
+}
+
 // A person can leave questions unanswered, or write only a note. Either one
 // closes the card, starts the agent, and says what was not answered (MUL-12056).
 func TestAgentQuestionPartialAnswerStartsTheAgent(t *testing.T) {
