@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
+import { docDetailOptions } from "@multica/core/docs";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import type { Issue, Project } from "@multica/core/types";
@@ -67,12 +68,22 @@ function hydrateRecentEntry(entry: RecentContextEntry, data: Issue | Project | u
     : projectToMentionItem(data as Project, "recent");
 }
 
-export function parseCurrentContextRoute(pathname: string, searchParams: URLSearchParams): { type: "issue" | "project"; id: string } | null {
+export function parseCurrentContextRoute(pathname: string, searchParams: URLSearchParams): { type: "issue" | "project" | "doc"; id: string } | null {
   const issueMatch = pathname.match(/^\/[^/]+\/issues\/([^/]+)$/);
   if (issueMatch?.[1]) return { type: "issue", id: decodeURIComponent(issueMatch[1]) };
 
   const projectMatch = pathname.match(/^\/[^/]+\/projects\/([^/]+)$/);
   if (projectMatch?.[1]) return { type: "project", id: decodeURIComponent(projectMatch[1]) };
+
+  const docMatch = pathname.match(/^\/[^/]+\/docs\/([^/]+)$/);
+  if (docMatch?.[1]) {
+    try {
+      const id = decodeURIComponent(docMatch[1]);
+      if (id !== "folders" && !id.includes("/")) return { type: "doc", id };
+    } catch {
+      return null;
+    }
+  }
 
   const inboxMatch = pathname.match(/^\/[^/]+\/inbox$/);
   const inboxIssueId = searchParams.get("issue");
@@ -104,6 +115,13 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
     enabled: currentRoute?.type === "project",
   });
 
+  // DocPage fetches the full document. Observe its cache without starting another read.
+  const doc = useQuery({
+    ...docDetailOptions(wsId, currentRoute?.type === "doc" ? currentRoute.id : ""),
+    enabled: false,
+  });
+  const currentDoc = currentRoute?.type === "doc" && doc.isSuccess ? doc.data : undefined;
+
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({
       ...(entry.type === "issue"
@@ -132,6 +150,10 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
     const currentItems: MentionItem[] = [];
     if (currentIssue) currentItems.push(issueToMentionItem(currentIssue, "current"));
     if (currentProject) currentItems.push(projectToMentionItem(currentProject, "current"));
+    // Current items also appear in @ suggestions. Match the editor's doc visibility rules.
+    if (currentDoc?.title.trim() && currentDoc.visibility === "workspace") {
+      currentItems.push({ id: currentDoc.id, label: currentDoc.title, type: "doc", group: "current" });
+    }
 
     const hidden = new Set(currentItems.map(mentionKey));
     const recentItems = visibleRecentEntries
@@ -140,6 +162,6 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
       .slice(0, MAX_RECENT_MENTION_ITEMS);
 
     return [...currentItems, ...recentItems];
-  }, [currentIssue, currentProject, recentQueries, visibleRecentEntries]);
+  }, [currentIssue, currentProject, currentDoc, recentQueries, visibleRecentEntries]);
 }
 

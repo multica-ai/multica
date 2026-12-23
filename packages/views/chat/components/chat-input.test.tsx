@@ -963,9 +963,24 @@ describe("ChatInput page context", () => {
     (useChatStore.getState() as unknown as { activeSessionId: string | null }).activeSessionId = "session-1";
   });
 
-  it("offers nothing off an issue or project page", () => {
+  it("hides the button when there is no page context", () => {
     renderInput({ pageContext: null });
     expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
+  });
+
+  it.each(["button", "Tab"])("sends the document attached via %s as a doc mention", async (trigger) => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Release notes", group: "current" } });
+
+    const editor = screen.getByTestId("editor");
+    if (trigger === "Tab") fireEvent.keyDown(editor, { key: "Tab" });
+    else fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Release notes");
+    fireEvent.change(editor, { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
   });
 
   it("Tab in the editor attaches the page and sends it ahead of the message, once", async () => {
