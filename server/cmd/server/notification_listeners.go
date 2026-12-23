@@ -1362,7 +1362,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 				}
 			}
 			trackReport(ctx, pool, queries, bus, issueID, commentID, sourceTaskID,
-				!allMention && !isQuestion && !hasAgentMention(mentions), notifyLive)
+				canBeReport(mentions, isQuestion), notifyLive)
 		} else {
 			notifyLive(queries, bus)
 		}

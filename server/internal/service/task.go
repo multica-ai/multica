@@ -5507,6 +5507,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// only after the transaction commits.
 	var chatAssistantMsg *db.ChatMessage
 	var chatSupplements ChatSupplementSettlement
+	// The comment to post for an issue run that left none, reserved in the same
+	// transaction and posted after it commits.
+	var finalReply string
+	var finalReplyID pgtype.UUID
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -5528,6 +5532,14 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
+		}
+		if finalReply, err = owedFinalReply(ctx, qtx, t); err != nil {
+			return err
+		}
+		if finalReply != "" {
+			if finalReplyID, err = reserveFinalReply(ctx, qtx, t); err != nil {
+				return err
+			}
 		}
 
 		// Atomic with the status flip: a crash between the two would leave a
@@ -5652,20 +5664,8 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	slog.Info("task completed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCompleted(ctx, task)
 
-	// Invariant: every completed issue task must have at least one agent
-	// comment on the issue, so the user always sees something when a run
-	// ends. For comment-triggered tasks, TriggerCommentID threads the fallback
-	// under the original comment; for assignment-triggered tasks it is NULL and
-	// the fallback is top-level. Chat tasks have no IssueID and are handled
-	// separately below.
-	if content, certain := owedFinalReply(ctx, s.Queries, task); content != "" {
-		issue, comment, created := s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
-		// A failed check still shows the output, but it may repeat a comment
-		// that already started its mentions, or follow a recorded no_action, so
-		// it must not start anyone.
-		if created && certain && s.CommentTriggers != nil {
-			s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
-		}
+	if finalReply != "" {
+		s.postFinalReply(ctx, task, finalReplyID, finalReply)
 	}
 
 	if task.DocID.Valid {
@@ -9244,6 +9244,10 @@ func commentEventFields(c db.Comment) map[string]any {
 // createAgentComment saves and publishes a comment on an agent's behalf. ok is
 // false when nothing was saved. It never starts an agent: see CommentTriggers.
 func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
+	return s.createAgentCommentWithID(ctx, dbid.NewV7(), issueID, agentID, content, commentType, parentID, sourceTaskID)
+}
+
+func (s *TaskService) createAgentCommentWithID(ctx context.Context, id, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
 	if content == "" {
 		return
 	}
@@ -9268,7 +9272,7 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		}
 	}
 	created, err := s.Queries.CreateComment(ctx, db.CreateCommentParams{
-		ID:           dbid.NewV7(),
+		ID:           id,
 		IssueID:      issueID,
 		WorkspaceID:  issue.WorkspaceID,
 		AuthorType:   "agent",

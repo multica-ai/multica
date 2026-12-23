@@ -39,9 +39,10 @@ func WithIssueNotifyLock(ctx context.Context, starter dbreader.TxStarter, querie
 // transaction.
 const forceGenericPlan = "SET LOCAL plan_cache_mode = force_generic_plan"
 
-// AnyReportSettled reports whether a pending report on the issue no longer waits
-// for its request. It takes no lock and writes nothing, so it can run on a
-// replica; whoever acts on it checks again under WithIssueNotifyLock.
+// AnyReportSettled reports whether the issue has something to settle: a pending
+// report that no longer waits for its request, or a run whose final reply went
+// missing. It takes no lock and writes nothing, so it can run on a replica;
+// whoever acts on it checks again under WithIssueNotifyLock.
 func AnyReportSettled(ctx context.Context, starter dbreader.TxStarter, issueID pgtype.UUID) (bool, error) {
 	tx, err := starter.Begin(ctx)
 	if err != nil {
@@ -59,6 +60,9 @@ func AnyReportSettled(ctx context.Context, starter dbreader.TxStarter, issueID p
 	runs, err := LoadRequestRuns(ctx, q, issueID, pgtype.UUID{}, pending)
 	if err != nil {
 		return false, err
+	}
+	if missing, err := runs.missingReplies(ctx); err != nil || len(missing) > 0 {
+		return err == nil, err
 	}
 	for _, report := range pending {
 		if progress, err := runs.Progress(ctx, report); err != nil || progress != RequestRunning {
@@ -82,52 +86,36 @@ const (
 	RequestAborted
 )
 
-// followUpGrace is how long the server may take to follow up on a run after
-// marking it ended: post the final reply of a completed one, or retry a failed
-// one. Past this, the server that was about to has gone away.
-const followUpGrace = time.Minute
+// retryDecision is how long the server may take to retry a run after marking it
+// failed. Past this, the server that was about to has gone away.
+const retryDecision = time.Minute
 
 // RequestRuns answers RequestProgress for the requests of one issue.
 type RequestRuns struct {
-	queries  *db.Queries
-	handled  pgtype.UUID
-	runs     []db.ListRequestRunsRow
-	online   map[pgtype.UUID]bool
-	replying map[pgtype.UUID]bool // Completed runs whose final reply is on its way.
+	queries *db.Queries
+	handled pgtype.UUID
+	pending []db.IssuePendingReport
+	runs    []db.ListRequestRunsRow
+	online  map[pgtype.UUID]bool
 }
 
 // LoadRequestRuns reads the runs behind an issue's requests. handled is the run
-// whose end is being handled, or invalid: whatever had to follow it, a final
-// reply or a retry, already has. pending is the issue's pending reports, oldest
-// first.
+// whose end is being handled, or invalid: a retry it needed already exists.
+// pending is the issue's pending reports, oldest first.
 func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, handled pgtype.UUID, pending []db.IssuePendingReport) (*RequestRuns, error) {
-	replyingSince := time.Now().Add(-followUpGrace)
-	since := replyingSince
-	if len(pending) > 0 && pending[0].CreatedAt.Time.Before(since) {
-		since = pending[0].CreatedAt.Time
+	since := pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
+	if len(pending) > 0 {
+		since = pending[0].CreatedAt
 	}
-	runs, err := q.ListRequestRuns(ctx, db.ListRequestRunsParams{
-		IssueID: issueID, HandledTaskID: handled, Since: pgtype.Timestamptz{Time: since, Valid: true},
-	})
+	runs, err := q.ListRequestRuns(ctx, db.ListRequestRunsParams{IssueID: issueID, HandledTaskID: handled, Since: since})
 	if err != nil {
 		return nil, err
 	}
-	r := &RequestRuns{queries: q, handled: handled, runs: runs, online: map[pgtype.UUID]bool{}, replying: map[pgtype.UUID]bool{}}
+	r := &RequestRuns{queries: q, handled: handled, pending: pending, runs: runs, online: map[pgtype.UUID]bool{}}
 	var waiting []pgtype.UUID
 	for _, run := range runs {
 		if isWaitingToStart(run.Status) && run.RuntimeID.Valid {
 			waiting = append(waiting, run.RuntimeID)
-		}
-		if run.Status == "completed" && run.ID != handled && run.EndedAt.Time.After(replyingSince) {
-			task, err := q.GetAgentTask(ctx, run.ID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			reply, _ := owedFinalReply(ctx, q, task)
-			r.replying[run.ID] = reply != ""
 		}
 	}
 	if len(waiting) > 0 {
@@ -167,18 +155,82 @@ func (r *RequestRuns) RunIDs(request pgtype.UUID) []pgtype.UUID {
 	return ids
 }
 
+// ReserveMissingReplies makes the request of every run whose final reply went
+// missing wait for it.
+func (r *RequestRuns) ReserveMissingReplies(ctx context.Context) error {
+	missing, err := r.missingReplies(ctx)
+	if err != nil {
+		return err
+	}
+	for _, task := range missing {
+		id, err := reserveFinalReply(ctx, r.queries, task)
+		if err != nil {
+			return err
+		}
+		r.pending = append(r.pending, db.IssuePendingReport{
+			IssueID: task.IssueID, CommentID: id, RequestTaskID: r.Request(task.ID), OwedByTaskID: task.ID,
+		})
+	}
+	return nil
+}
+
+// missingReplies returns the runs that owe a final reply nobody reserved. A
+// server from before issue_pending_report completed them, and is still about to
+// post it or stopped before it could.
+//
+// Only a run that began after a report still waiting in its request counts: any
+// comment of its own would have replaced that report, so there never was one. A
+// comment that somebody deleted is not posted again.
+func (r *RequestRuns) missingReplies(ctx context.Context) ([]db.AgentTaskQueue, error) {
+	var missing []db.AgentTaskQueue
+	for _, run := range r.runs {
+		if run.Status != "completed" {
+			continue
+		}
+		beganAfterReport, reserved := false, false
+		for _, report := range r.pending {
+			reserved = reserved || report.OwedByTaskID == run.ID
+			beganAfterReport = beganAfterReport || (!report.OwedByTaskID.Valid &&
+				report.RequestTaskID == run.RequestTaskID && !run.BeganAt.Time.Before(report.CreatedAt.Time))
+		}
+		if reserved || !beganAfterReport {
+			continue
+		}
+		task, err := r.queries.GetAgentTask(ctx, run.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		reply, err := owedFinalReply(ctx, r.queries, task)
+		if err != nil {
+			return nil, err
+		}
+		if reply != "" {
+			missing = append(missing, task)
+		}
+	}
+	return missing, nil
+}
+
 // Running reports whether the request still has a run going or about to start, or
-// one whose final reply is still to be posted.
+// a final reply that is not posted yet.
 // A queued run counts only while its runtime is online, so a runtime that went
 // away cannot hold a report back. An automatic retry counts either way: it
 // decides whether the attempt before it failed.
 func (r *RequestRuns) Running(request pgtype.UUID) bool {
+	for _, report := range r.pending {
+		if report.RequestTaskID == request && report.OwedByTaskID.Valid {
+			return true
+		}
+	}
 	for _, run := range r.runs {
 		if run.RequestTaskID != request {
 			continue
 		}
 		switch {
-		case run.Status == "running", run.Status == "waiting_local_directory", r.replying[run.ID]:
+		case run.Status == "running", run.Status == "waiting_local_directory":
 			return true
 		case isWaitingToStart(run.Status) && (run.IsRetry || !run.RuntimeID.Valid || r.online[run.RuntimeID]):
 			return true
@@ -213,7 +265,7 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 	if last.Status == "failed" {
 		// Runs lost with their runtime are marked failed together, then retried
 		// one by one.
-		if last.ID != r.handled && time.Since(last.EndedAt.Time) < followUpGrace {
+		if last.ID != r.handled && time.Since(last.EndedAt.Time) < retryDecision {
 			return RequestRunning, nil
 		}
 		// A coordinator is about to take the failed run over.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -138,25 +139,43 @@ func (fx *requestFixture) wantUnread(t *testing.T, when string, want ...string) 
 // returned func is called.
 func (fx *requestFixture) failInbox(t *testing.T, memberID string) (restore func()) {
 	t.Helper()
-	name := "fail_inbox_" + strings.ReplaceAll(fx.issueID, "-", "")
+	return fx.failWrites(t, "inbox_item", "NEW.recipient_id = '"+memberID+"'::uuid")
+}
+
+// failWrites makes the matching inserts on this issue fail until the returned
+// func is called.
+func (fx *requestFixture) failWrites(t *testing.T, table, when string) (restore func()) {
+	t.Helper()
+	name := "fail_" + table + "_" + strings.ReplaceAll(fx.issueID, "-", "")
 	if err := testutil.ExecDDL(t.Context(), testPool, `
 		CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
-		CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
-		WHEN (NEW.recipient_id = '`+memberID+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid)
+		CREATE TRIGGER `+name+` BEFORE INSERT ON `+table+` FOR EACH ROW
+		WHEN (NEW.issue_id = '`+fx.issueID+`'::uuid AND `+when+`)
 		EXECUTE FUNCTION `+name+`();
 	`); err != nil {
-		t.Fatalf("make inbox writes fail: %v", err)
+		t.Fatalf("make %s writes fail: %v", table, err)
 	}
 	restore = sync.OnceFunc(func() {
 		if err := testutil.ExecDDL(context.Background(), testPool, `
-			DROP TRIGGER IF EXISTS `+name+` ON inbox_item;
+			DROP TRIGGER IF EXISTS `+name+` ON `+table+`;
 			DROP FUNCTION IF EXISTS `+name+`();
 		`); err != nil {
-			t.Errorf("let inbox writes succeed again: %v", err)
+			t.Errorf("let %s writes succeed again: %v", table, err)
 		}
 	})
 	t.Cleanup(restore)
 	return restore
+}
+
+// age moves everything on the issue back in time, keeping its order.
+func (fx *requestFixture) age(t *testing.T, by string) {
+	t.Helper()
+	fx.f.Exec(t, `
+		UPDATE agent_task_queue
+		SET created_at = created_at - $2::interval, started_at = started_at - $2::interval, completed_at = completed_at - $2::interval
+		WHERE issue_id = $1`, fx.issueID, by)
+	fx.f.Exec(t, `UPDATE comment SET created_at = created_at - $2::interval WHERE issue_id = $1`, fx.issueID, by)
+	fx.f.Exec(t, `UPDATE issue_pending_report SET created_at = created_at - $2::interval WHERE issue_id = $1`, fx.issueID, by)
 }
 
 // Two requests on one issue deliver their own result when each is done,
@@ -844,8 +863,6 @@ func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
 		fx.wantResults(t, "while the leader runs", me)
 		return fx, me, draft, leader
 	}
-	const answer = `{"output": "Here is the final verified answer."}`
-
 	for _, meanwhile := range []string{"another request finishes", "the sweep runs", "a run of the same request finishes"} {
 		t.Run(meanwhile, func(t *testing.T) {
 			fx, me, _, leader := setup(t)
@@ -871,7 +888,7 @@ func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
 				fx.wantResults(t, "before the final reply is posted", me, others...)
 			}
 			tasks := service.NewTaskService(db.New(testPool), commitHook{interleave}, nil, fx.bus)
-			if _, err := tasks.CompleteTask(t.Context(), parseUUID(leader), []byte(answer), "", "", "", false, "", ""); err != nil {
+			if _, err := tasks.CompleteTask(t.Context(), parseUUID(leader), []byte(`{"output": "Here is the final verified answer."}`), "", "", "", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			var reply string
@@ -883,22 +900,145 @@ func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
 		})
 	}
 
-	// A run that owes no reply holds nothing up, and neither does one whose
-	// server went away before posting it.
-	for name, tc := range map[string]struct{ result, endedAgo string }{
-		"nothing to post":    {`{"output": "Done."}`, "0 seconds"},
-		"the server stopped": {answer, "2 minutes"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fx, me, draft, leader := setup(t)
-			fx.f.Exec(t, `
-				UPDATE agent_task_queue
-				SET status = 'completed', result = $2, completed_at = now() - $3::interval, started_at = now() - interval '5 minutes'
-				WHERE id = $1`, leader, tc.result, tc.endedAgo)
+	t.Run("a run with nothing to post", func(t *testing.T) {
+		fx, me, draft, leader := setup(t)
+		tasks := service.NewTaskService(db.New(testPool), testPool, nil, fx.bus)
+		if _, err := tasks.CompleteTask(t.Context(), parseUUID(leader), []byte(`{"output": "Done."}`), "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		fx.wantResults(t, "at once", me, draft)
+	})
+}
+
+// A final reply that could not be posted is still owed. The next sweep posts it
+// once and delivers it; the draft before it never becomes the result.
+func TestRequestReports_FinalReplyMissing(t *testing.T) {
+	const answer = `{"output": "Here is the final verified answer."}`
+	complete := func(t *testing.T, fx *requestFixture, starter service.TxStarter, run string) {
+		t.Helper()
+		if _, err := service.NewTaskService(db.New(testPool), starter, nil, fx.bus).
+			CompleteTask(t.Context(), parseUUID(run), []byte(answer), "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each leaves the run completed without its reply.
+	lose := map[string]func(*testing.T, *requestFixture, string){
+		"writing it failed": func(t *testing.T, fx *requestFixture, run string) {
+			restore := fx.failWrites(t, "comment", "NEW.source_task_id = '"+run+"'::uuid")
+			complete(t, fx, testPool, run)
+			restore()
+		},
+		"the server stopped": func(t *testing.T, fx *requestFixture, run string) {
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				complete(t, fx, commitHook{runtime.Goexit}, run)
+			}()
+			<-stopped
+		},
+		"an older server stopped": func(t *testing.T, fx *requestFixture, run string) {
+			fx.f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', result = $2, completed_at = now() WHERE id = $1`, run, answer)
+		},
+	}
+	reply := func(t *testing.T, fx *requestFixture, run string) string {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(t.Context(), `SELECT id FROM comment WHERE issue_id = $1 AND source_task_id = $2`, fx.issueID, run).Scan(&id); err != nil {
+			t.Fatalf("the final reply: %v", err)
+		}
+		return id
+	}
+
+	for name, lose := range lose {
+		t.Run("after a draft/"+name, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me := fx.member(t, "me", "manual")
+			ask, runs := fx.ask(t, me, "", fx.workerA)
+			draft := fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
+			leader := fx.run(t, fx.leaderID, testutil.Cols{"trigger_comment_id": draft, "started_at": time.Now()})
+			fx.complete(t, fx.workerA, runs[0])
+			otherAsk, other := fx.ask(t, me, "", fx.workerB)
+
+			lose(t, fx, leader)
+			b := fx.say(t, fx.workerB, other[0], otherAsk, "B is done")
+			fx.complete(t, fx.workerB, other[0])
 			sweepReports(t, fx.bus)
-			fx.wantResults(t, "after the sweep", me, draft)
+			fx.wantResults(t, "while the reply is missing", me, b)
+
+			fx.age(t, "5 minutes")
+			sweepReports(t, fx.bus)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after the sweep", me, b, reply(t, fx, leader))
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
 		})
 	}
+
+	t.Run("with nothing said before", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		_, runs := fx.ask(t, me, "", fx.workerA)
+		lose["the server stopped"](t, fx, runs[0])
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the sweep", me, reply(t, fx, runs[0]))
+	})
+
+	// Two servers may both try, and the first may stop before telling anyone.
+	t.Run("posted already", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		_, runs := fx.ask(t, me, "", fx.workerA)
+		lose["the server stopped"](t, fx, runs[0])
+		owed, err := db.New(testPool).ListPendingReports(t.Context(), parseUUID(fx.issueID))
+		if err != nil || len(owed) != 1 {
+			t.Fatalf("owed = %v, err %v; want one reply", owed, err)
+		}
+		silent := service.NewTaskService(db.New(testPool), testPool, nil, events.New())
+		for range 2 {
+			if err := silent.RetryFinalReply(t.Context(), owed[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the sweep", me, reply(t, fx, runs[0]))
+	})
+
+	// A run that went on in the meantime has newer results to tell.
+	t.Run("another run of the request reported since", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.leaderID)
+		helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+		lose["the server stopped"](t, fx, runs[0])
+		newer := fx.say(t, fx.workerA, helper, ask, "the helper's result")
+		fx.complete(t, fx.workerA, helper)
+		fx.wantResults(t, "while the reply is missing", me)
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the sweep", me, newer, reply(t, fx, runs[0]))
+	})
+
+	// The comment a run did post is gone because somebody deleted it.
+	t.Run("deleted is not missing", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me := fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.leaderID)
+		helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+		complete(t, fx, testPool, runs[0])
+		fx.f.Exec(t, `DELETE FROM comment WHERE id = $1`, reply(t, fx, runs[0]))
+		result := fx.say(t, fx.workerA, helper, ask, "the helper's result")
+		fx.age(t, "5 minutes")
+		sweepReports(t, fx.bus)
+		fx.complete(t, fx.workerA, helper)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "at the end", me, result)
+		if n := fx.f.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND source_task_id = $2`, fx.issueID, runs[0]); n != 0 {
+			t.Fatalf("posted the deleted comment again")
+		}
+	})
 }
 
 // Runs lost with their runtime are marked failed together, then handled one by

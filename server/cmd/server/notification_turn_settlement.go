@@ -88,6 +88,12 @@ func isSquadResult(details []byte) bool {
 	return d[inbox.SquadResultDetail] == "true"
 }
 
+// canBeReport is false for a comment that already reached everyone it is for, or
+// that hands the work to another agent: it is never its request's result.
+func canBeReport(mentions []mention, isQuestion bool) bool {
+	return !isQuestion && !hasAllMention(mentions) && !hasAgentMention(mentions)
+}
+
 // trackReport records a run's comment as the latest word on its request and
 // tells the members who follow handoffs live about it. mayBeReport is false for
 // a comment that is never the request's result, such as an explicit @agent
@@ -148,8 +154,12 @@ func recordReport(ctx context.Context, q *db.Queries, comment db.Comment, mayBeR
 	}
 	if _, err := q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
 		IssueID: comment.IssueID, RequestTaskID: request, RunIds: []pgtype.UUID{comment.SourceTaskID},
-	}); err != nil || !mayBeReport {
+	}); err != nil {
 		return err
+	}
+	if !mayBeReport {
+		// It may have been reserved as a run's final reply.
+		return q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: comment.IssueID, CommentID: comment.ID})
 	}
 	return q.InsertPendingReport(ctx, db.InsertPendingReportParams{
 		IssueID: comment.IssueID, CommentID: comment.ID, WorkspaceID: comment.WorkspaceID,
@@ -230,6 +240,9 @@ func settleReports(
 		}
 		runs, err := service.LoadRequestRuns(ctx, q, issueID, handled, pending)
 		if err != nil {
+			return err
+		}
+		if err := runs.ReserveMissingReplies(ctx); err != nil {
 			return err
 		}
 		request := runs.Request(handled)

@@ -134,6 +134,9 @@ func pendingReports(t *testing.T, issueID string) []string {
 func sweepReports(t *testing.T, bus *events.Bus) {
 	t.Helper()
 	q := db.New(testPool)
+	if err := postOverdueReplies(context.Background(), testPool, q, service.NewTaskService(q, testPool, nil, bus)); err != nil {
+		t.Fatalf("post overdue replies: %v", err)
+	}
 	if _, err := sweepPendingIssueNotifications(context.Background(), testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}

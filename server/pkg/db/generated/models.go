@@ -1402,6 +1402,7 @@ type IssuePendingReport struct {
 	CommentID     pgtype.UUID        `json:"comment_id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	RequestTaskID pgtype.UUID        `json:"request_task_id"`
+	OwedByTaskID  pgtype.UUID        `json:"owed_by_task_id"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 

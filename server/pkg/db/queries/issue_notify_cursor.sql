@@ -44,9 +44,8 @@ SELECT id FROM lineage ORDER BY depth DESC LIMIT 1;
 -- The runs that decide whether this issue's requests are finished, each with
 -- the request it belongs to (the same walk as GetTaskRequest):
 --   * unfinished runs;
---   * runs that ended at or after @since, which is no later than the oldest
---     pending report. A failed attempt with an automatic retry is left out: the
---     retry answers for it;
+--   * runs that ended at or after @since, the oldest pending report. A failed
+--     attempt with an automatic retry is left out: the retry answers for it;
 --   * @handled_task_id, the run whose end is being handled.
 -- Reading both in one statement gives them one snapshot, so a retry moving from
 -- deferred to failed cannot slip between two reads (MUL-11687).
@@ -56,6 +55,7 @@ SELECT id FROM lineage ORDER BY depth DESC LIMIT 1;
 -- that reads it (MUL-11289); ListOnlineRuntimeIDs answers for queued runs.
 WITH RECURSIVE run AS (
     SELECT t.id, t.status, t.runtime_id, t.retry_of_task_id,
+           GREATEST(t.started_at, t.created_at) AS began_at,
            COALESCE(t.completed_at, t.created_at) AS ended_at
     FROM agent_task_queue t
     WHERE t.issue_id = @issue_id::uuid
@@ -87,6 +87,7 @@ WITH RECURSIVE run AS (
 SELECT DISTINCT ON (l.run_id)
     run.id, run.status, run.runtime_id,
     (run.retry_of_task_id IS NOT NULL)::boolean AS is_retry,
+    run.began_at::timestamptz AS began_at,
     run.ended_at::timestamptz AS ended_at,
     l.node_id AS request_task_id
 FROM lineage l
@@ -103,7 +104,9 @@ WHERE id = ANY(@ids::uuid[])
 -- name: SupersedePendingReports :many
 -- A newer comment in a request replaces the report that was waiting, so a
 -- handoff chain delivers only its last word. One run answering two people's
--- comments (or two of one person's) separately keeps both answers.
+-- comments (or two of one person's) separately keeps both answers. A final reply
+-- the platform posts for a run that had already ended when the waiting comment
+-- was written is no newer than it, and keeps both too.
 -- @run_ids are the runs of the request to look at. Reading their comments,
 -- instead of the events that announced them, also finds one that a server from
 -- before issue_pending_report handled.
@@ -127,13 +130,35 @@ WHERE r.issue_id = @issue_id::uuid
             AND EXISTS (SELECT 1 FROM comment p WHERE p.id = later.parent_id AND p.author_type = 'member'),
             FALSE
         )
+        AND NOT EXISTS (
+            SELECT 1 FROM agent_task_queue t
+            WHERE t.id = later.source_task_id AND t.completed_at < waiting.created_at
+        )
   )
 RETURNING r.comment_id;
 
 -- name: InsertPendingReport :exec
 INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, created_at)
 VALUES (@issue_id, @comment_id, @workspace_id, @request_task_id, @reported_at)
-ON CONFLICT (issue_id, comment_id) DO NOTHING;
+ON CONFLICT (issue_id, comment_id) DO UPDATE
+SET owed_by_task_id = NULL,
+    created_at = EXCLUDED.created_at;
+
+-- name: InsertOwedReply :exec
+-- Reserves the comment for a completed run's final reply until it is posted.
+INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at)
+SELECT issue.id, @comment_id, issue.workspace_id, @request_task_id, sqlc.arg('task_id')::uuid, @completed_at
+FROM issue
+WHERE issue.id = @issue_id;
+
+-- name: ListOverdueReplies :many
+-- The server posts a final reply right after the run is marked completed. One
+-- still missing after a minute failed, or its server stopped.
+SELECT * FROM issue_pending_report
+WHERE owed_by_task_id IS NOT NULL
+  AND created_at < now() - interval '1 minute'
+ORDER BY created_at, comment_id
+LIMIT @row_limit;
 
 -- name: ListPendingReports :many
 SELECT * FROM issue_pending_report

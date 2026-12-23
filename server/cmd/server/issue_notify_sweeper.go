@@ -20,6 +20,46 @@ const (
 	issueNotifySweepMaxRows = 1000
 )
 
+// postOverdueReplies posts the final replies of completed runs that are still
+// missing: writing the comment failed, or the server stopped before it. The
+// request then settles on that reply, never on the draft before it (MUL-12028).
+// It runs ahead of sweepPendingIssueNotifications in the same job.
+func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService) error {
+	overdue, err := queries.ListOverdueReplies(ctx, issueNotifySweepMaxRows)
+	if err != nil {
+		return err
+	}
+	for _, owed := range overdue {
+		if ctx.Err() != nil {
+			return nil
+		}
+		comment, err := queries.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
+			IssueID: owed.IssueID, WorkspaceID: owed.WorkspaceID, TaskID: owed.OwedByTaskID,
+		})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			err = tasks.RetryFinalReply(ctx, owed)
+		case err == nil:
+			// Posted, but its server stopped before recording it, or was one from
+			// before issue_pending_report and knows no reserved id.
+			err = service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
+				if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
+					return err
+				}
+				if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID}); err != nil {
+					return err
+				}
+				return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
+			})
+		}
+		if err != nil {
+			slog.Warn("issue notify sweep: post overdue reply failed",
+				"issue_id", util.UUIDToString(owed.IssueID), "task_id", util.UUIDToString(owed.OwedByTaskID), "error", err)
+		}
+	}
+	return nil
+}
+
 // sweepPendingIssueNotifications settles reports whose request finished without
 // a completion event reaching this process: a runtime went offline while a run
 // was queued, a server restarted, or settling on completion failed (MUL-10815,
