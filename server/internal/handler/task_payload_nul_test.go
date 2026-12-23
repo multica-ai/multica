@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -45,7 +46,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -55,7 +56,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 		t.Fatalf("seed running task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return agentID, taskID
 }
@@ -279,23 +280,32 @@ func TestPostgresRejectsUnsanitizedTaskPayloads(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		if _, err := testHandler.Queries.CreateTaskMessage(ctx, db.CreateTaskMessageParams{
-			TaskID: util.MustParseUUID(taskID),
-			Seq:    99,
-			Type:   "tool_use",
-			Input:  raw,
-		}); err == nil {
+		if _, err := testHandler.Queries.CreateTaskMessages(ctx, oneTaskMessage(taskID, 99, "tool_use", string(raw))); err == nil {
 			t.Fatal("PostgreSQL accepted nested JSONB containing a NUL escape")
 		}
 	})
 
 	t.Run("task message type TEXT", func(t *testing.T) {
-		if _, err := testHandler.Queries.CreateTaskMessage(ctx, db.CreateTaskMessageParams{
-			TaskID: util.MustParseUUID(taskID),
-			Seq:    98,
-			Type:   "tool_use\x00",
-		}); err == nil {
+		if _, err := testHandler.Queries.CreateTaskMessages(ctx, oneTaskMessage(taskID, 98, "tool_use\x00", "")); err == nil {
 			t.Fatal("PostgreSQL accepted a TEXT value containing a NUL")
 		}
 	})
+}
+
+// oneTaskMessage is a one-message batch for CreateTaskMessages, the only
+// writer of task_message.
+func oneTaskMessage(taskID string, seq int32, msgType, input string) db.CreateTaskMessagesParams {
+	return db.CreateTaskMessagesParams{
+		TaskID:            util.MustParseUUID(taskID),
+		Ids:               []pgtype.UUID{util.MustParseUUID(uuid.NewString())},
+		Seqs:              []int32{seq},
+		Types:             []string{msgType},
+		Tools:             []string{""},
+		CallIds:           []string{""},
+		Contents:          []string{""},
+		Inputs:            []string{input},
+		Outputs:           []string{""},
+		CreatedAts:        []string{""},
+		OutputTruncations: []string{""},
+	}
 }

@@ -71,7 +71,7 @@ func TestEnqueueAfterRuntimeSwitchUsesCurrentBinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id=$1`, agentID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`agent_id=$1`), agentID)
 			gate := &mul9393EnqueueGate{DBTX: testPool, entered: make(chan struct{}), resume: make(chan struct{})}
 			svc := service.NewTaskService(db.New(gate), gate, nil, events.New())
 			type outcome struct {

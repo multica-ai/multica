@@ -243,7 +243,7 @@ DELETE FROM chat_wakeup WHERE chat_session_id = $1;
 DELETE FROM chat_wakeup WHERE id = $1;
 
 -- name: DeleteChatWakeupsBySystemRuntimeAgents :exec
--- System agents' sessions cascade away with the agents on runtime teardown;
+-- System agents' sessions are deleted with the agents on runtime teardown;
 -- their wakeups go first, while the join can still find them.
 DELETE FROM chat_wakeup
 WHERE chat_session_id IN (

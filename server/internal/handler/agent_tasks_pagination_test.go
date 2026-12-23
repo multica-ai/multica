@@ -93,7 +93,7 @@ func TestListAgentTasksPagination(t *testing.T) {
 
 	// A cursor remains usable if its boundary row is deleted between requests.
 	tasks, cursor := readPage("?limit=1", http.StatusOK)
-	if _, err := testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE id = $1", tasks[0].ID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteTaskByID, tasks[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	tasks, _ = readPage("?limit=1&before="+url.QueryEscape(cursor), http.StatusOK)
