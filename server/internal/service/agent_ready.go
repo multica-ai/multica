@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -95,15 +96,31 @@ const runtimeOfflineCodeDshProfile = "dsh_profile"
 // human has to repair on the runtime's machine, and therefore one that must
 // leave a durable explanation on the issue (MUL-6164).
 //
-// A predicate rather than an inline comparison because three admission paths
-// ask it — the refused @mention, the refused assignment, and the refused
-// assign-on-create — and a code added to one of them but not the others is a
-// trigger that vanishes with no trace on exactly the surfaces that have no
-// response for the user to read.
+// A predicate rather than an inline comparison because two admission paths ask
+// it — the refused assignment and the refused assign-on-create — and a code
+// added to one of them but not the other is a trigger that vanishes with no
+// trace on a surface that has no response for the user to read. Mentions do not
+// ask it: they ask MentionBlockedNeedsNotice, which is this plus one more code
+// (MUL-5559).
 func RuntimeBlockedNeedsNotice(code dispatch.ReasonCode) bool {
 	return code == dispatch.ReasonRuntimeUnusable ||
 		code == dispatch.ReasonRuntimeProfileMissing ||
 		code == dispatch.ReasonRuntimeAccessDenied
+}
+
+// MentionBlockedNeedsNotice reports whether a refused @mention must leave a
+// durable explanation on the issue. It is RuntimeBlockedNeedsNotice plus
+// agent_runtime_required, and the extra code is deliberate (MUL-5559).
+//
+// A mention is a dispatch the author already made: the saved comment body still
+// reads as "go do this" no matter whether the target can run, so a target bound
+// to no runtime at all — no machine to bring back, nothing that will ever claim
+// the work — must say why nothing started. Assignment is NOT included and keeps
+// RuntimeBlockedNeedsNotice: there the assignee field itself shows the state, and
+// staying silent was the intended decision (MUL-6164). Widening the shared
+// predicate instead of adding this one would silently reverse that choice.
+func MentionBlockedNeedsNotice(code dispatch.ReasonCode) bool {
+	return RuntimeBlockedNeedsNotice(code) || code == dispatch.ReasonAgentRuntimeRequired
 }
 
 // AgentReadiness reports whether an agent can accept new work right now, and
@@ -262,10 +279,26 @@ func parseRuntimeOfflineReason(metadata []byte) (runtimeOfflineReason, bool) {
 // CLI is reinstalled, while a CLI missing its runtime profile is working
 // perfectly and reinstalling it changes nothing. One text for both told DSH
 // users to reinstall a CLI that was never the problem.
+//
+// The name is member-authored — an agent's name is only checked non-empty — and
+// every branch below interpolates it mid-sentence, so it is escaped once here
+// rather than per branch: a name that is itself a mention link would render as
+// the product addressing somebody, and a backtick or emphasis marker would
+// reformat the rest of the paragraph.
 func RuntimeUnusableNotice(agentName string, verdict AgentVerdict) string {
-	name := agentName
-	if name == "" {
-		name = "The assigned agent"
+	name := "The assigned agent"
+	if agentName != "" {
+		name = util.EscapeMarkdownInline(agentName)
+	}
+	// First, because an unbound agent has no machine at all: every text below
+	// describes a machine whose CLI cannot run, and telling the user to reinstall
+	// on "that machine" would send them looking for a computer that does not
+	// exist (MUL-5559).
+	if verdict.Reason == dispatch.ReasonAgentRuntimeRequired {
+		return fmt.Sprintf(
+			"%s is not bound to any runtime, so it has no machine to run this trigger on and nothing will start on its own. Bind the agent to a runtime, then trigger it again.",
+			name,
+		)
 	}
 	if verdict.Reason == dispatch.ReasonRuntimeAccessDenied {
 		return fmt.Sprintf(

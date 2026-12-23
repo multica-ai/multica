@@ -50,7 +50,7 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 		if label == "" {
 			label = outcome.TargetType + " " + outcome.TargetID
 		}
-		fmt.Fprintf(&content, "\n- **%s**: Target not found or permission not granted.", escapeMarkdownInline(label))
+		fmt.Fprintf(&content, "\n- **%s**: Target not found or permission not granted.", util.EscapeMarkdownInline(label))
 	}
 	h.noteTriggerFailure(ctx, issue, content.String(), comment.ID)
 }

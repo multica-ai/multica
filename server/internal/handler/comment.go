@@ -2370,27 +2370,42 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 
 // noteBlockedRuntimeTargets leaves one system comment per agent refused for an
 // unusable runtime, whoever authored the trigger — see noteRuntimeUnusable for
-// why a human author gets one too. Deduped by agent so a comment naming both
-// @Agent and the squad it leads produces a single notice.
+// why a human author gets one too.
+//
+// Two bounds keep this from becoming a write amplifier. The per-request one is
+// the important half: a comment body holds thousands of mentions and nothing
+// upstream caps how many of them a single write may name, so the individual
+// notices stop at maxBlockedRuntimeNoticesPerComment and the rest fold into one
+// aggregate (the refusals themselves still happened, and the aggregate still
+// counts them). The windowed one covers the paths that resolve the same
+// comment again without a new decision — an edit re-triggers, a quick action
+// fires twice.
 //
 // Called from the trigger path only. The resolver that produced these targets
 // also runs for the composer preview, where writing a comment would be a side
 // effect of typing.
 func (h *Handler) noteBlockedRuntimeTargets(ctx context.Context, issue db.Issue, targets []commentMentionTarget) {
-	var noted map[string]struct{}
-	for _, t := range targets {
-		if t.unusable == nil {
-			continue
-		}
-		id := uuidToString(t.unusable.agent.ID)
-		if _, done := noted[id]; done {
-			continue
-		}
-		if noted == nil {
-			noted = make(map[string]struct{}, 1)
-		}
-		noted[id] = struct{}{}
-		h.noteRuntimeUnusable(ctx, issue, t.unusable.agent, t.unusable.verdict)
+	refusals := blockedRuntimeRefusals(issue.ID, targets)
+	if len(refusals) == 0 {
+		return
+	}
+	now := time.Now()
+	refusals = blockedRuntimeNotices.recentlyNoticed(refusals, now)
+	if len(refusals) == 0 {
+		return
+	}
+	// Recorded before writing so a failure cannot turn into a retry loop of
+	// notices; the write is best-effort either way.
+	blockedRuntimeNotices.record(refusals, now)
+	individual := refusals
+	if len(individual) > maxBlockedRuntimeNoticesPerComment {
+		individual = individual[:maxBlockedRuntimeNoticesPerComment]
+	}
+	for _, r := range individual {
+		h.noteRuntimeUnusable(ctx, issue, r.agent, r.verdict)
+	}
+	if omitted := len(refusals) - len(individual); omitted > 0 {
+		h.noteBlockedRuntimeOverflow(ctx, issue, omitted)
 	}
 }
 
@@ -3556,10 +3571,12 @@ type commentMentionTarget struct {
 	Status      DispatchStatus
 	ReasonCode  DispatchReasonCode
 	// unusable carries the refused agent and its verdict for the reasons that
-	// need a durable trace (runtime_unusable or runtime_access_denied). Internal
-	// to the handler:
-	// the resolver runs for the composer PREVIEW as well, so it only records
-	// what happened — writing the notice is the trigger path's job.
+	// need a durable trace — service.MentionBlockedNeedsNotice: runtime_unusable,
+	// runtime_profile_missing, runtime_access_denied and agent_runtime_required
+	// (the last one only for mentions; assignment stays silent, MUL-5559).
+	// Internal to the handler: the resolver runs for the composer PREVIEW as
+	// well, so it only records what happened — writing the notice is the trigger
+	// path's job.
 	unusable *blockedRuntimeNotice
 }
 
@@ -3617,9 +3634,16 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 	// durable trace. Every author gets it, including a human: the chip and toast
 	// carry the reason code but not the repair command, and an agent-authored
 	// mention has nobody watching a response at all.
+	//
+	// MentionBlockedNeedsNotice rather than RuntimeBlockedNeedsNotice: an unbound
+	// target (agent_runtime_required) is silent only on the assignment path, where
+	// the assignee field shows the state. A mention has no such field — the
+	// comment body still reads as a dispatch — so it must say why nothing started
+	// (MUL-5559). Widening the shared predicate would have dropped that silence
+	// on assignment too.
 	blockUnusableTarget := func(targetType, targetID string, agent db.Agent, verdict service.AgentVerdict) {
 		notice := &blockedRuntimeNotice{agent: agent, verdict: verdict}
-		if !service.RuntimeBlockedNeedsNotice(verdict.Reason) {
+		if !service.MentionBlockedNeedsNotice(verdict.Reason) {
 			notice = nil
 		}
 		addTarget(commentMentionTarget{
