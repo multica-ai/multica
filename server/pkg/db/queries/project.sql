@@ -216,9 +216,18 @@ UPDATE project SET
       WHEN @checkin_quiet_hours_clear::boolean THEN NULL
       ELSE COALESCE(sqlc.narg('checkin_quiet_hours')::jsonb, checkin_quiet_hours)
     END,
+    checkin_daily_time = COALESCE(sqlc.narg('checkin_daily_time')::jsonb, checkin_daily_time),
     checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
     checkin_next_at = sqlc.narg('checkin_next_at'),
     checkin_last_activity_at = COALESCE(sqlc.narg('checkin_last_activity_at'), checkin_last_activity_at),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: UpdateProjectCheckinInstructions :one
+-- Separate from the schedule: editing the text never moves the next check-in.
+UPDATE project SET
+    checkin_instructions = sqlc.narg('checkin_instructions'),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
@@ -279,6 +288,18 @@ JOIN agent_task_queue t ON t.chat_session_id = root.chat_session_id
   AND (t.id = root.id OR t.chat_input_task_id = root.id)
 WHERE root.id = @task_id AND root.chat_session_id = @chat_session_id
 ORDER BY t.created_at DESC, t.id DESC
+LIMIT 1;
+
+-- name: GetLastProjectCheckinBrief :one
+-- The newest brief a check-in sent to this chat. Silent turns leave none.
+SELECT m.content, m.created_at
+FROM chat_message m
+JOIN agent_task_queue t ON t.id = m.task_id
+JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
+WHERE m.chat_session_id = $1 AND m.role = 'assistant'
+  AND t.status = 'completed'
+  AND root.context @> '{"project_checkin":true}'::jsonb
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1;
 
 -- name: RecordProjectCheckinResult :one

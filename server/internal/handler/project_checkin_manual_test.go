@@ -69,6 +69,9 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 		{h.QuickCreateIssue, http.MethodPost, "/api/issues/quick-create", map[string]any{"prompt": "Unconfirmed"}},
 		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"description": "Unconfirmed"}},
 		{h.EditProjectDescription, http.MethodPost, "/api/projects/" + project.ID + "/description/edits", map[string]any{}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_instructions": "Unconfirmed"}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_daily_time": map[string]any{"time": "10:00", "timezone": "UTC"}}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_enabled": true}},
 	} {
 		req := withURLParam(withMemberEvalCtx(t, newRequest(tc.method, tc.path, tc.body), testUserID), "id", project.ID)
 		req.Header.Set("X-Actor-Source", "task_token")

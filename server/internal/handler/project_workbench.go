@@ -734,7 +734,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
-	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Method == http.MethodPost)
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, status)

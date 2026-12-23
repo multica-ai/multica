@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
@@ -113,12 +114,12 @@ describe("agent question card", () => {
     render(questionEntry());
     const card = screen.getByTestId("agent-question-card");
 
-    // Number keys pick options; Next stays disabled until the step is answered.
-    const next = screen.getByRole("button", { name: "Next" }) as HTMLButtonElement;
-    expect(next.disabled).toBe(true);
+    // Number keys pick options; Skip turns into Next once the step is answered.
+    expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
     fireEvent.keyDown(card, { key: "2" });
     expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(next);
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     expect(screen.getByText("Choose one or more.")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
@@ -133,6 +134,122 @@ describe("agent question card", () => {
         { question_id: "fields", option_ids: ["items", "refund"] },
       ],
     });
+  });
+
+  it("submits with a question skipped and says who decides it", () => {
+    render(questionEntry());
+    const submit = () => screen.getByRole("button", { name: "Submit answer" }) as HTMLButtonElement;
+
+    // Enter does not skip a question by accident; the button does.
+    fireEvent.keyDown(screen.getByTestId("agent-question-card"), { key: "Enter" });
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+
+    // Nothing to send yet.
+    expect(submit().disabled).toBe(true);
+    expect(screen.getByText("Elon continues once you answer")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    expect(screen.getByText("1 unanswered, left to Elon")).toBeTruthy();
+    fireEvent.click(submit());
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "fields", option_ids: ["items"] }],
+    });
+  });
+
+  it.each([2, 3])("keeps repeated Enter on the unanswered second question of %i", async (count) => {
+    const user = userEvent.setup();
+    const entry = questionEntry();
+    const questions = entry.question!.questions;
+    if (count === 3) questions.push({ ...questions[0]!, id: "format", title: "Export format?" });
+    render(entry);
+
+    await user.click(screen.getByRole("radio", { name: /Current filter/ }));
+    screen.getByRole("button", { name: "Next" }).focus();
+    await user.keyboard("{Enter}{Enter}{Enter}");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: "Which extra columns?" })).toHaveFocus();
+
+    // Explicitly focusing Skip or Submit still allows keyboard activation.
+    if (count === 3) {
+      screen.getByRole("button", { name: "Skip" }).focus();
+      await user.keyboard("{Enter}{Enter}");
+      expect(mutateAsync).not.toHaveBeenCalled();
+      expect(screen.getByRole("radiogroup", { name: "Export format?" })).toHaveFocus();
+    }
+    screen.getByRole("button", { name: "Submit answer" }).focus();
+    await user.keyboard("{Enter}");
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["filtered"] }],
+    });
+  });
+
+  it("submits a single question with Tab and Enter from the note", async () => {
+    const user = userEvent.setup();
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    await user.click(screen.getByRole("radio", { name: /All orders/ }));
+    await user.type(screen.getByTestId("agent-question-note"), "Include refunds");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Submit answer" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(dismissAsync).not.toHaveBeenCalled();
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["all"] }],
+      note: "Include refunds",
+    });
+  });
+
+  it("clears a single choice when it is chosen again", () => {
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    const option = () => screen.getByRole("radio", { name: /All orders/ });
+    fireEvent.click(option());
+    expect(option().getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(option());
+    expect(option().getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByRole("button", { name: "Submit answer" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("submits a note on its own", () => {
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    const note = screen.getByTestId("agent-question-note");
+    fireEvent.change(note, { target: { value: "Go with what you recommend." } });
+    fireEvent.keyDown(note, { key: "Enter", metaKey: true });
+    expect(mutateAsync).toHaveBeenCalledWith({ commentId: "q-1", answers: [], note: "Go with what you recommend." });
+  });
+
+  it("keeps the other choices when Other is left blank", () => {
+    const fields = { ...questionEntry().question!.questions[1]!, allow_other: true };
+    render(questionEntry({ question: { questions: [fields] } }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Other/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    expect(mutateAsync).toHaveBeenCalledWith({ commentId: "q-1", answers: [{ question_id: "fields", option_ids: ["items"] }] });
+  });
+
+  it("shows which questions were left unanswered, on the card and in the answer", () => {
+    const question = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_answer_comment_id: "a-1" });
+    const answer: TimelineEntry = {
+      type: "comment",
+      id: "a-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      actor_name: "Bohan",
+      content: "Answered the question: ...",
+      parent_id: "q-1",
+      created_at: "2026-12-16T08:01:00Z",
+      question_answer: { question_comment_id: "q-1", answers: [{ question_id: "scope", option_ids: ["filtered"] }] },
+    };
+    const card = render(question, [question, answer]);
+    fireEvent.click(screen.getByRole("button", { name: /Answered by Bohan/ }));
+    expect(screen.getAllByText("Not answered")).toHaveLength(1);
+    card.unmount();
+
+    render(answer, [question, answer]);
+    expect(screen.getAllByText("Not answered")).toHaveLength(1);
   });
 
   it("leaves Enter on Back and the tabs to the buttons themselves", () => {
@@ -220,14 +337,14 @@ describe("agent question card", () => {
     expect(screen.queryByText("Answered the question: markdown")).toBeNull();
   });
 
-  it("dismisses the whole card from its × without answering", () => {
+  it("dismisses the whole card without answering", () => {
     render(questionEntry());
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
     expect(dismissAsync).toHaveBeenCalledWith("q-1");
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("offers the × on a card with a single question too", () => {
+  it("offers to dismiss a card with a single question too", () => {
     render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
     expect(screen.queryByRole("tablist")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
@@ -237,7 +354,7 @@ describe("agent question card", () => {
   it("says who got there first when dismissing loses the race", async () => {
     dismissAsync.mockRejectedValue(new ApiError("closed", 409, "Conflict", { question: { question_dismissed: true } }));
     render(questionEntry());
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
   });
 
@@ -441,11 +558,13 @@ describe("agent question card", () => {
     const restoredNote = screen.getByTestId("agent-question-note") as HTMLTextAreaElement;
     expect(restoredNote.value).toBe("  Keep legacy projects untouched.\nSkip mobile for now.  ");
 
-    // Cmd/Ctrl+Enter does not submit until all questions are answered.
+    // Cmd/Ctrl+Enter does not submit past a question that has not been reached.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.keyDown(restoredNote, { key: "Enter", metaKey: true });
     expect(mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    // Once all questions are answered, Cmd/Ctrl+Enter inside the note submits everything atomically.
+    // On the last question, Cmd/Ctrl+Enter inside the note submits everything atomically.
     fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
     fireEvent.keyDown(restoredNote, { key: "Enter", ctrlKey: true });
     await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));

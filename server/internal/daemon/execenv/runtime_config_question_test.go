@@ -31,6 +31,9 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			"it replaces the `blocked` route",
 			// The proposal and its card stay one comment (MUL-12055).
 			"via `--attachment`, never in a separate comment before it",
+			// An unanswered question is the agent's call, never an approval (MUL-12056).
+			"People may leave questions unanswered",
+			"that is not approval",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)

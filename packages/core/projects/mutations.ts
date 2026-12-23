@@ -51,6 +51,27 @@ export function useRunProjectCheckin(id: string, sessionId: string) {
   });
 }
 
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions }),
+    // Only the owner-only check-in status carries the text, not the project.
+    onSuccess: async (_project, instructions) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
 export function useCompactProjectChat(id: string, sessionId: string) {
   const qc = useQueryClient();
   return useMutation({

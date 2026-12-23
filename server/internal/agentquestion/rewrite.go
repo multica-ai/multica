@@ -141,9 +141,9 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 
 // VisitAnswerRenderedTexts invokes fn for every unescaped text source that
 // RenderAnswer copies into an answer comment's body: each free-text Other
-// response, the optional card-level supplemental note, plus the quoted
-// question title and selected option labels from the parent question payload
-// when available.
+// response, the optional card-level supplemental note, plus every quoted
+// question title and the selected option labels from the parent question
+// payload when available.
 func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string)) {
 	if len(answerRaw) == 0 {
 		return
@@ -170,10 +170,8 @@ func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string
 		return
 	}
 	for _, q := range p.Questions {
-		ans, ok := byID[q.ID]
-		if !ok {
-			continue
-		}
+		// An unanswered question is quoted by its title alone.
+		ans := byID[q.ID]
 		if q.Title != "" {
 			fn(q.Title)
 		}
@@ -236,10 +234,7 @@ func rewriteQuotedQuestionFields(p *Payload, answers []Answer, fn func(text stri
 	}
 	changed := false
 	for i := range p.Questions {
-		ans, ok := byID[p.Questions[i].ID]
-		if !ok {
-			continue
-		}
+		ans := byID[p.Questions[i].ID]
 		if p.Questions[i].Title != "" {
 			if next := fn(p.Questions[i].Title, MaxTitleRunes); next != p.Questions[i].Title {
 				p.Questions[i].Title = next

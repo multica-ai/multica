@@ -141,9 +141,10 @@ func TestAgentQuestionRequestsAreGuarded(t *testing.T) {
 		testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", question.ID)).Want(http.StatusForbidden)
 	})
 
-	t.Run("an answer must answer every question with a real option", func(t *testing.T) {
+	t.Run("an answer must choose a real option or say something", func(t *testing.T) {
 		answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"nope"}}}).Want(http.StatusBadRequest)
 		answerQuestion(t, question.ID, nil).Want(http.StatusBadRequest)
+		answerQuestionWithNote(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{}}}, "  ").Want(http.StatusBadRequest)
 	})
 
 	t.Run("a plain comment cannot be answered", func(t *testing.T) {
@@ -733,6 +734,51 @@ func TestAgentQuestionAnswerWithSupplementalNote(t *testing.T) {
 	wantSuffix := "\n\nAdditional note:\nKeep legacy projects untouched.\nSkip mobile for now."
 	if !strings.HasSuffix(answered.Answer.Content, wantSuffix) {
 		t.Fatalf("rendered answer content missing note suffix %q:\n%s", wantSuffix, answered.Answer.Content)
+	}
+}
+
+// A person can leave questions unanswered, or write only a note. Either one
+// closes the card, starts the agent, and says what was not answered (MUL-12056).
+func TestAgentQuestionPartialAnswerStartsTheAgent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answers []map[string]any
+		note    string
+		stored  int
+	}{
+		"one of two answered": {answers: []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}, stored: 1},
+		"only a note":         {note: "Go with what you recommend."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+			body := exportQuestionBody(f.triggerID)
+			payload := body["question"].(map[string]any)
+			payload["questions"] = append(payload["questions"].([]map[string]any), map[string]any{
+				"id": "notify", "title": "How should people hear about it?",
+				"options": []map[string]any{{"id": "inbox", "label": "Inbox"}, {"id": "email", "label": "Email"}},
+			})
+			question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+			var answered AnswerCommentQuestionResponse
+			answerQuestionWithNote(t, question.ID, tc.answers, tc.note).Want(http.StatusCreated).JSON(&answered)
+			if answered.Question.QuestionAnsweredAt == nil || !answered.AgentStarted {
+				t.Fatalf("the card must close and start the agent: %+v", answered)
+			}
+			if !strings.Contains(answered.Answer.Content, "How should people hear about it?\n- Not answered") {
+				t.Fatalf("the agent is not told what was left unanswered:\n%s", answered.Answer.Content)
+			}
+			var stored agentquestion.AnswerPayload
+			if err := json.Unmarshal(answered.Answer.QuestionAnswer, &stored); err != nil {
+				t.Fatalf("decode answer payload: %v", err)
+			}
+			if stored.Answers == nil || len(stored.Answers) != tc.stored {
+				t.Fatalf("stored answers = %#v, want %d", stored.Answers, tc.stored)
+			}
+			if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+				t.Fatalf("want one follow-up run, got %d", n)
+			}
+		})
 	}
 }
 

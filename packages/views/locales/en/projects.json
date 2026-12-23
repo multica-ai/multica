@@ -19,7 +19,7 @@
     "cancel": "Cancel follow-up",
     "adjust": "Adjust timing",
     "project": "Project check-in",
-    "description": "Reviews blockers, pending decisions and stalled work. Reports only when you need to act.",
+    "description": "Reviews the project and sends you a brief when there is something to say.",
     "run_now": "Run now",
     "running": "Running...",
     "quiet_hours": "Quiet hours",
@@ -40,6 +40,15 @@
     "unavailable": "Check-in unavailable",
     "status_failed": "Couldn’t refresh the check-in status.",
     "frequency": "Check-in frequency",
+    "instructions": {
+      "title": "Check-in instructions",
+      "default": "Default",
+      "custom": "Custom",
+      "unsaved": "Not saved",
+      "note": "It still asks you before creating issues or editing the Overview.",
+      "restore": "Restore default",
+      "save": "Save"
+    },
     "intervals": {
       "1800": "30 min",
       "3600": "1 hr",

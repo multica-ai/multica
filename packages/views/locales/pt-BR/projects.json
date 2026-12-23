@@ -19,7 +19,7 @@
     "cancel": "Cancelar acompanhamento",
     "adjust": "Ajustar horário",
     "project": "Verificação do projeto",
-    "description": "Verifica bloqueios, decisões pendentes e tarefas paradas. Só avisa se você precisar agir.",
+    "description": "Analisa o projeto e envia um resumo quando há algo a dizer.",
     "run_now": "Verificar agora",
     "running": "Verificando…",
     "quiet_hours": "Horário de descanso",
@@ -40,6 +40,15 @@
     "unavailable": "Verificação indisponível",
     "status_failed": "Não foi possível atualizar o estado da verificação.",
     "frequency": "Frequência de verificação",
+    "instructions": {
+      "title": "Instruções da verificação",
+      "default": "Padrão",
+      "custom": "Personalizadas",
+      "unsaved": "Não salvas",
+      "note": "Ele ainda pergunta antes de criar tarefas ou editar a visão geral.",
+      "restore": "Restaurar padrão",
+      "save": "Salvar"
+    },
     "intervals": {
       "1800": "30 min",
       "3600": "1 h",
