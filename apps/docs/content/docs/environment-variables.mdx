@@ -47,6 +47,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `LOG_LEVEL` | application default | Log level |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | How long to wait after a termination signal before graceful shutdown begins |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | How long an offline runtime may reconnect before its in-flight runs fail; values below `150s` are clamped |
+| `MULTICA_COMMAND_DISABLED` | `false` | Set to `true` (or `1`) on the API server to disable non-LLM Command Agents deployment-wide: blocks registering `command` runtimes, creating or rebinding Command Agents, and enqueueing or claiming their runs |
 | `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (off) | For schedules whose cron minute field includes 0 or 30, delays every occurrence by the same offset derived from the trigger ID. The offset is at least zero and less than the configured Go duration (e.g. `4m`). Other schedules get no delay. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace. An issue whose comments total more than 16 MiB is indexed without them, so local search does not match text in those comments. Set to `off` to make clients search through the server instead |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Enables the 365-day range on the Analytics page; set to `off` if year-long dashboard queries are too slow for your database |
@@ -318,6 +319,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Whether to check for and apply CLI updates automatically |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Update check interval |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Whether to restart into a `multica` binary replaced on disk out of band (`brew upgrade`, a re-download, a local build). Independent of `MULTICA_DAEMON_AUTO_UPDATE` |
+| `MULTICA_COMMAND_DISABLED` | `false` | Set to `true` (or `1`) to disable the built-in non-LLM `command` runtime on this host so it neither registers nor runs Command Agents. Also configurable via `multica config set disable_command true` or `--no-command` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Root directory for run working directories |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS only. Parent directory for private per-run temp dirs; must be an existing, writable absolute directory, and an invalid value fails run startup instead of falling back to `/tmp`. Pick a short path — child tools may bind AF_UNIX sockets under it, and `sun_path` is limited to 108 bytes on Linux and 104 on macOS |
 | `MULTICA_CA_BUNDLE` | empty | PEM file of extra certificate authorities (CAs) that the CLI and daemon trust for API connections, in addition to the system certificate store; use it behind a TLS-intercepting proxy. On Windows and macOS, the CA file named in `SSL_CERT_FILE` is trusted too. The daemon passes this variable into runs. See [troubleshooting](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
@@ -474,6 +476,7 @@ Supported keys:
 | `disable_auto_update` | follows environment | `true` turns auto-update off; `false` clears the local override and returns to the env var or default |
 | `auto_update_check_interval` | `6h` | Update check interval |
 | `disable_auto_reload` | follows environment | `true` stops the daemon following a binary replaced on disk; `false` clears the local override. Resolved separately from `disable_auto_update` |
+| `disable_command` | follows environment | `true` disables the built-in non-LLM `command` runtime on this host; `false` clears the local override and returns to `MULTICA_COMMAND_DISABLED` or the default (`false`) |
 | `disable_tls_mlkem` | `false` | `true` leaves the post-quantum key share out of TLS handshakes, for networks that drop large handshakes; see [Troubleshooting](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout). A `GODEBUG` that sets `tlsmlkem` overrides it |
 | `daemon_log_max_size_mb` | `20` | Size in MB at which `daemon.log` rotates; see [Daemon logs](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Maximum number of rotated log files kept |

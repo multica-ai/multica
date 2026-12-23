@@ -86,6 +86,7 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"disable_auto_update:",
 		"auto_update_check_interval:",
 		"disable_auto_reload:",
+		"disable_command:",
 		"disable_tls_mlkem:",
 	} {
 		if !strings.Contains(out, key) {
@@ -223,6 +224,7 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		{"disable_auto_update", "true"},
 		{"auto_update_check_interval", "12h"},
 		{"disable_auto_reload", "true"},
+		{"disable_command", "true"},
 		{"disable_tls_mlkem", "true"},
 	}
 	for _, p := range pairs {
@@ -242,6 +244,7 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		cfg.DisableAutoUpdate != true ||
 		cfg.AutoUpdateCheckInterval != "12h" ||
 		cfg.DisableAutoReload != true ||
+		cfg.DisableCommand != true ||
 		cfg.DisableTLSMLKEM != true {
 		t.Fatalf("cfg after set = %+v", cfg)
 	}
@@ -396,6 +399,7 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 		{"disable_auto_update bad bool", "disable_auto_update", "maybe", "true"},
 		{"auto_update_check_interval zero", "auto_update_check_interval", "0s", "positive"},
 		{"disable_auto_reload bad bool", "disable_auto_reload", "maybe", "true"},
+		{"disable_command bad bool", "disable_command", "maybe", "true"},
 		{"disable_tls_mlkem bad bool", "disable_tls_mlkem", "maybe", "true"},
 	}
 	for _, tc := range cases {
@@ -526,6 +530,7 @@ func TestConfigSetHelpMatchesDaemonStartFlags(t *testing.T) {
 		"disable_auto_update":        "no-auto-update",
 		"auto_update_check_interval": "auto-update-interval",
 		"disable_auto_reload":        "no-auto-reload",
+		"disable_command":            "no-command",
 	}
 	for _, rawKey := range strings.Split(daemonKeysRest[:daemonKeysEnd], ",") {
 		key := strings.TrimSpace(rawKey)

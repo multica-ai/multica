@@ -164,6 +164,13 @@ type CLIConfig struct {
 	// field, default (enabled).
 	DisableAutoReload bool `json:"disable_auto_reload,omitempty"`
 
+	// DisableCommand, when true, disables the built-in non-LLM "command"
+	// runtime on this daemon host so it neither registers the command runtime
+	// nor executes command-agent tasks. Resolution precedence:
+	// --no-command flag, MULTICA_COMMAND_DISABLED env, this field, default
+	// (enabled).
+	DisableCommand bool `json:"disable_command,omitempty"`
+
 	// DisableTLSMLKEM, when true, leaves the post-quantum (ML-KEM) key share
 	// out of TLS handshakes, for networks that drop the larger ClientHello
 	// (GH #11239). Every command applies it at startup as GODEBUG=tlsmlkem=0
