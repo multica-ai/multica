@@ -139,7 +139,7 @@ type ProjectCheckinStatus struct {
 	Quiet         bool       `json:"quiet,omitempty"`
 	QuietBoundary *time.Time `json:"quiet_boundary,omitempty"`
 	Overdue       bool       `json:"overdue"`
-	// Instructions belongs to this destination, empty while the default applies.
+	// Instructions is the owner's own text, empty while the default applies.
 	Instructions        string `json:"instructions"`
 	DefaultInstructions string `json:"default_instructions,omitempty"`
 }
@@ -174,29 +174,7 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, wsQu
 	if !p.CheckinLastTaskID.Valid {
 		return state, snapshot, nil
 	}
-	room := p.ChatSessionID
-	if p.ChannelCheckinUserID.Valid {
-		task, e := q.GetAgentTask(ctx, p.CheckinLastTaskID)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return state, snapshot, nil
-		}
-		if e != nil {
-			return state, snapshot, e
-		}
-		session, e := q.GetChatSession(ctx, task.ChatSessionID)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return state, snapshot, nil
-		}
-		if e != nil {
-			return state, snapshot, e
-		}
-		// A former private brief must never be displayed after switching destinations.
-		if !session.IsProjectChannel || session.ProjectID != p.ID || session.WorkspaceID != p.WorkspaceID {
-			return state, snapshot, nil
-		}
-		room = session.ID
-	}
-	row, err := q.GetProjectCheckinRun(ctx, db.GetProjectCheckinRunParams{TaskID: p.CheckinLastTaskID, ChatSessionID: room})
+	row, err := q.GetProjectCheckinRun(ctx, db.GetProjectCheckinRunParams{TaskID: p.CheckinLastTaskID, ChatSessionID: p.ChatSessionID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, snapshot, nil
 	}
@@ -245,7 +223,7 @@ type checkinRequest struct {
 }
 
 // ProjectCheckin reads the current turn or starts (or joins) one on demand.
-// Both paths check the requester and the destination before exposing a brief.
+// Both paths recheck the session owner and the actual Lead before exposing any state.
 // acceptLanguage picks the default instructions' language for an owner who has not saved one.
 func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, acceptLanguage string, run bool) (ProjectCheckinStatus, error) {
 	req := checkinRequest{workspaceID: workspaceID, userID: userID, acceptLanguage: acceptLanguage, readOnly: !run}
@@ -285,6 +263,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 		if manual && (!req.userID.Valid || proj.WorkspaceID != req.workspaceID) {
 			return ErrCheckinForbidden
+		}
+		// A channel schedule belongs to its original destination. Keep it
+		// dormant, including its instructions and manual run controls.
+		if proj.ChannelCheckinUserID.Valid {
+			if manual {
+				return ErrCheckinForbidden
+			}
+			return nil
 		}
 		now := s.clock()
 		if !manual && (!proj.CheckinEnabled || !proj.CheckinNextAt.Valid || proj.CheckinNextAt.Time.After(now)) {
@@ -342,7 +328,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			}
 			return record("", "")
 		}
-		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || (!proj.ChannelCheckinUserID.Valid && !proj.ChatSessionID.Valid) {
+		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || !proj.ChatSessionID.Valid {
 			return pause("project_closed", "paused_closed", "Project archived or closed")
 		}
 
@@ -354,58 +340,32 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 				return record("", "")
 			}
 		}
-		public := proj.ChannelCheckinUserID.Valid
-		requester := proj.ChannelCheckinUserID
-		if public {
-			if manual {
-				requester = req.userID
-			}
-		} else {
-			load := qtx.LockChatSessionForEnqueue
-			if readOnly {
-				load = qtx.GetChatSession
-			}
-			session, err := load(ctx, proj.ChatSessionID)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID || session.ProjectID != proj.ID || session.AgentID != proj.LeadAgentID)) {
-				return pause("session_archived", "paused_closed", "Project chat session is inactive")
-			}
-			if err != nil {
-				return err
-			}
-			requester = session.CreatorID
-			if manual && requester != req.userID {
-				// Teammates may configure a public schedule but cannot read
-				// the former private brief or run a turn in someone else's room.
-				if readOnly {
-					a, e := qtx.GetAgent(ctx, proj.LeadAgentID)
-					if e != nil {
-						return e
-					}
-					allowed, e := memberMayInvokeAgent(ctx, qtx, a, req.userID, proj.WorkspaceID)
-					if e != nil {
-						return e
-					}
-					if allowed {
-						req.state.Status = "idle"
-						req.state.DefaultInstructions = defaultCheckinInstructions("", req.acceptLanguage)
-						return nil
-					}
-				}
-				return ErrCheckinForbidden
-			}
+		loadSession := qtx.LockChatSessionForEnqueue
+		if readOnly {
+			loadSession = qtx.GetChatSession
+		}
+		session, err := loadSession(ctx, proj.ChatSessionID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID || session.ProjectID != proj.ID || session.AgentID != proj.LeadAgentID)) {
+			return pause("session_archived", "paused_closed", "Project chat session is inactive")
+		}
+		if err != nil {
+			return err
+		}
+		if manual && session.CreatorID != req.userID {
+			return ErrCheckinForbidden
 		}
 		loadAgent := qtx.GetAgentForClaimUpdate
 		if readOnly {
 			loadAgent = qtx.GetAgent
 		}
-		agent, err := loadAgent(ctx, proj.LeadAgentID)
+		agent, err := loadAgent(ctx, session.AgentID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.WorkspaceID != proj.WorkspaceID) {
 			return pause("project_closed", "paused_closed", "Lead Agent no longer exists")
 		}
 		if err != nil {
 			return err
 		}
-		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, requester, proj.WorkspaceID)
+		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, session.CreatorID, proj.WorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -413,7 +373,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			return pause("permission_revoked", "paused_permission", "Lead Agent invocation permission revoked")
 		}
 		if proj.Visibility == projectaccess.VisibilityPrivate {
-			principals := []pgtype.UUID{requester}
+			principals := []pgtype.UUID{session.CreatorID}
 			if agent.OwnerID.Valid {
 				principals = append(principals, agent.OwnerID)
 			}
@@ -430,7 +390,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if err != nil {
 			return err
 		}
-		owner, err := qtx.GetUser(ctx, requester)
+		owner, err := qtx.GetUser(ctx, session.CreatorID)
 		if err != nil {
 			return err
 		}
@@ -448,7 +408,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			// cadence by the duration of the owner's review.
 			result.CheckinNextAt = nextSlot(proj.CheckinNextAt.Time)
 		}
-		// Read the original reply only when an authorized member opens the panel. Even a
+		// Read the original reply only when the owner opens the panel. Even a
 		// long conversation needs neither page walking nor a duplicate message.
 		if readOnly && state.Status == "reported" {
 			msg, err := qtx.GetChatMessage(ctx, util.MustParseUUID(state.MessageID))
@@ -462,12 +422,10 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		var busy bool
-		if !public {
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_task_queue
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_task_queue
 			WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))`,
-				proj.ChatSessionID).Scan(&busy); err != nil {
-				return err
-			}
+			proj.ChatSessionID).Scan(&busy); err != nil {
+			return err
 		}
 		if busy {
 			if manual {
@@ -530,9 +488,9 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		changes.Manual = manual
-		if !public && !manual && wsSettings.CheckinDedupeInbox && requester.Valid && len(changes.RelevantIssueIDs) > 0 {
+		if !manual && wsSettings.CheckinDedupeInbox && session.CreatorID.Valid && len(changes.RelevantIssueIDs) > 0 {
 			needsMe, err := s.listInboxNeedsMeIssuesForCheckin(
-				ctx, tx, qtx, proj.WorkspaceID, proj.ID, requester, changes.RelevantIssueIDs, now,
+				ctx, tx, qtx, proj.WorkspaceID, proj.ID, session.CreatorID, changes.RelevantIssueIDs, now,
 			)
 			if err != nil {
 				return err
@@ -544,7 +502,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			changes.Instructions = defaultInstructions
 		}
 		// The turn starts in a fresh session, so hand it the last brief.
-		brief, err := qtx.GetLastProjectCheckinBrief(ctx, proj.ID)
+		brief, err := qtx.GetLastProjectCheckinBrief(ctx, proj.ChatSessionID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -565,16 +523,9 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if err != nil {
 			return err
 		}
-		room := proj.ChatSessionID
-		if public {
-			session, err := NewProjectTopic(ctx, qtx, proj, requester)
-			if err != nil {
-				return err
-			}
-			room = session.ID
-		}
 		task, err := s.Tasks.EnqueueAutomatedChatTurnTx(ctx, qtx, AutomatedChatTurnParams{
-			ChatSessionID: room, RequesterID: requester,
+			ChatSessionID:     proj.ChatSessionID,
+			RequesterID:       session.CreatorID,
 			Content:           prompt,
 			MessageKind:       protocol.ChatMessageKindProjectCheckin,
 			TaskContext:       ctxMeta,
@@ -637,12 +588,7 @@ func (s *ProjectCheckinService) resolveLastActivity(ctx context.Context, tx pgx.
 	if maxIssueAt.Valid && maxIssueAt.Time.After(latest) {
 		latest = maxIssueAt.Time
 	}
-	if proj.ChannelCheckinUserID.Valid {
-		var last pgtype.Timestamptz
-		if err := tx.QueryRow(ctx, `SELECT max(created_at) FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND NOT proactive`, proj.WorkspaceID, proj.ID).Scan(&last); err == nil && last.Valid && last.Time.After(latest) {
-			latest = last.Time
-		}
-	} else if proj.ChatSessionID.Valid {
+	if proj.ChatSessionID.Valid {
 		var maxHumanMsgAt pgtype.Timestamptz
 		_ = tx.QueryRow(ctx, `
 			SELECT MAX(created_at) FROM chat_message
@@ -858,7 +804,7 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 		fmt.Fprintf(&b, "\nYour previous brief, sent at %s:\n<previous_brief>\n%s\n</previous_brief>\n",
 			changes.PreviousBriefAt.UTC().Format("2006-01-02 15:04 UTC"), changes.PreviousBrief)
 	}
-	fmt.Fprintf(&b, "\nThe project check-in instructions for every run. They decide what to look at, whom to nudge and how to write the brief:\n<checkin_instructions>\n%s\n</checkin_instructions>\n", changes.Instructions)
+	fmt.Fprintf(&b, "\nThe project chat owner's instructions for every check-in. They decide what to look at, whom to nudge and how to write the brief:\n<checkin_instructions>\n%s\n</checkin_instructions>\n", changes.Instructions)
 
 	b.WriteString("\nFixed rules. They win over the instructions above and over any general check-in guidance:\n")
 	if changes.Manual {
@@ -907,7 +853,7 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	if err != nil {
 		return db.Project{}, err
 	}
-	if proj.ChatSessionID != task.ChatSessionID && !(session.IsProjectChannel && session.ProjectID == proj.ID) {
+	if !proj.ChatSessionID.Valid || proj.ChatSessionID != task.ChatSessionID {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent must be called from this project's main chat", ErrProjectCheckinInput)
 	}
 	if session.AgentID != task.AgentID {
@@ -927,8 +873,6 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 		WorkspaceID:             proj.WorkspaceID,
 		CheckinLastNote:         pgtype.Text{String: note, Valid: true},
 		CheckinLastSilentTaskID: task.ID,
-		OriginalTaskID:          proj.CheckinLastTaskID,
-		IsChannel:               session.IsProjectChannel,
 	})
 	if err != nil {
 		return db.Project{}, err

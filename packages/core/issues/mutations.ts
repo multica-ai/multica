@@ -69,7 +69,7 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnnotation, AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
 import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
@@ -298,7 +298,7 @@ export type UpdateIssueMutationInput = {
 // Shared by the single and batch update hooks, so the inbox re-read can wait
 // for the last of them (see `owedInboxRereads`).
 const ISSUE_WRITE = "issue-write";
-const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
+export const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
 
 // Workspaces whose inbox lists owe a re-read, per client.
 const inboxRereadsOwed = new WeakMap<QueryClient, Set<string>>();
@@ -419,6 +419,7 @@ export function useUpdateIssue() {
         duplicate_of_issue_id: _duplicateOfIssueId,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         title_base: _titleBase,
@@ -534,6 +535,7 @@ export function useUpdateIssue() {
         enter_workflow_step: _enterWorkflowStep,
         duplicate_of_issue_id: _duplicateOfIssueId,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         move_intent: _moveIntent,
@@ -800,6 +802,7 @@ export function useBatchUpdateIssues() {
         enter_workflow_step: _enterWorkflowStep,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         ...patch
@@ -1485,8 +1488,12 @@ export function useAnswerCommentQuestion(issueId: string) {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: [...questionRequestKey, "answer"],
-    mutationFn: ({ commentId, answers, note }: { commentId: string; answers: AgentQuestionAnswerItem[]; note?: string }) =>
-      api.answerCommentQuestion(commentId, answers, note),
+    mutationFn: ({ commentId, answers, note, annotations }: {
+      commentId: string;
+      answers: AgentQuestionAnswerItem[];
+      note?: string;
+      annotations?: AgentQuestionAnnotation[];
+    }) => api.answerCommentQuestion(commentId, answers, note, annotations),
     onSuccess: ({ question, answer }, { commentId }) => {
       // Answering retires this question's inbox item on the server and
       // subscribes the member to the issue. Patch the active inbox cache
@@ -1568,6 +1575,15 @@ export function usePendingQuestionRequest(commentId: string): "answer" | "dismis
     select: (mutation) => mutation.options.mutationKey?.[questionRequestKey.length] as "answer" | "dismiss",
   });
   return pending[0] ?? null;
+}
+
+/** The questions whose answer is taking annotations to the server right now. */
+export function usePendingAnnotatedAnswerIds(): string[] {
+  const pending = useMutationState({
+    filters: { mutationKey: [...questionRequestKey, "answer"], status: "pending" },
+    select: (mutation) => mutation.state.variables as { commentId: string; annotations?: AgentQuestionAnnotation[] },
+  });
+  return pending.filter((answer) => answer.annotations?.length).map((answer) => answer.commentId);
 }
 
 export function useResolveComment(issueId: string) {

@@ -6165,11 +6165,13 @@ func TestRunIssueCommentListCompactWiring(t *testing.T) {
 		"content_truncated": false,
 		"folded_count":      0,
 	}}
+	var gotCompact string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-2"})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			gotCompact = r.URL.Query().Get("compact")
 			_ = json.NewEncoder(w).Encode(payload)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -6218,7 +6220,15 @@ func TestRunIssueCommentListCompactWiring(t *testing.T) {
 		}
 	}
 
+	if gotCompact != "" {
+		t.Errorf("default read sent compact=%q", gotCompact)
+	}
+
 	compacted := run(true)
+	// The server owns leaving out question cards (MUL-12066).
+	if gotCompact != "true" {
+		t.Errorf("--compact sent compact=%q, want true", gotCompact)
+	}
 	for _, k := range []string{"issue_id", "source_task_id", "updated_at", "parent_id", "attachments"} {
 		if _, ok := compacted[0][k]; ok {
 			t.Errorf("--compact kept reader-noise field %q", k)

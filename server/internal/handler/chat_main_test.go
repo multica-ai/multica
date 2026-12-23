@@ -50,6 +50,9 @@ func TestAgentMainChat(t *testing.T) {
 	projectChat := createChatSessionWithProjectForTest(t, agent, project)
 	channel := create("")
 	bindChatSessionToChannel(t, agent, channel.ID, "MAIN_ISOLATION")
+	// A retired project discussion can still exist without a project link.
+	discussion := create("")
+	dbfx.Exec(t, "UPDATE chat_session SET is_project_channel = TRUE WHERE id = $1", discussion.ID)
 	side := create("side")
 	main := create("main")
 	if !main.IsAgentMain || main.ID != legacy.ID || side.IsAgentMain {
@@ -76,14 +79,14 @@ func TestAgentMainChat(t *testing.T) {
 		t.Fatalf("expected restored main chat %s, got %s", main.ID, got.ID)
 	}
 	archiveChatSession(t, main.ID)
-	// Two devices arrive after archival, with only side and channel chats left.
+	// Two devices arrive after archival, with no eligible private history left.
 	result := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
 		r := request("main")
 		go func() { w := httptest.NewRecorder(); h.CreateChatSession(w, r); result <- w }()
 	}
 	first, second := read(<-result), read(<-result)
-	if !first.IsAgentMain || first.ID != second.ID || first.ID == main.ID || first.ID == projectChat || first.ID == channel.ID || first.ID == side.ID {
+	if !first.IsAgentMain || first.ID != second.ID || first.ID == main.ID || first.ID == projectChat || first.ID == channel.ID || first.ID == discussion.ID || first.ID == side.ID {
 		t.Fatalf("concurrent main chats: %s / %s", first.ID, second.ID)
 	}
 }

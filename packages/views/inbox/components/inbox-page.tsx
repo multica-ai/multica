@@ -122,15 +122,14 @@ import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WaitingEntries,
   buildV1WorkingEntries,
-  combineV1WorkingIssueIds,
-  countV1NeedsMeUnread,
+  countV1InboxUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
+  placeV1InboxItem,
 } from "./v1-inbox-sections";
-import { useV1NeedsMeIssueIds } from "./use-v1-needs-me-issue-ids";
-import { useV1WaitingIssues } from "./use-v1-waiting-issues";
+import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
   V1InboxSplitList,
   useV1WorkspaceOthersDisclosure,
@@ -411,35 +410,20 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
-  const v1HeldInNeedsMeIssueIds = useV1NeedsMeIssueIds(
-    wsId,
-    activeRows,
-    activityByIssueId,
-    v1Enabled,
-  );
   const {
-    waitingByIssueId: v1WaitingByIssueId,
-    waitingIssueIds: v1WaitingIssueIds,
-    isLoading: v1WaitingLoading,
-    failed: v1WaitingFailed,
-    retry: retryV1Waiting,
-    retrying: v1WaitingRetrying,
-  } = useV1WaitingIssues(wsId, v1Enabled);
-  const v1InFlightIssueIds = useMemo(
-    () => combineV1WorkingIssueIds(activeIssueIds, v1WaitingIssueIds),
-    [activeIssueIds, v1WaitingIssueIds],
-  );
+    placement: v1Placement,
+    waiting: {
+      waitingByIssueId: v1WaitingByIssueId,
+      waitingIssueIds: v1WaitingIssueIds,
+      isLoading: v1WaitingLoading,
+      failed: v1WaitingFailed,
+      retry: retryV1Waiting,
+      retrying: v1WaitingRetrying,
+    },
+  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1Enabled);
   const v1LiveSplit = useMemo(
-    () =>
-      v1Enabled && tab === "inbox"
-        ? partitionV1InboxItems(
-            visibleItems,
-            activeIssueIds,
-            v1HeldInNeedsMeIssueIds,
-            v1WaitingIssueIds,
-          )
-        : null,
-    [v1Enabled, tab, visibleItems, activeIssueIds, v1HeldInNeedsMeIssueIds, v1WaitingIssueIds],
+    () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
+    [v1Enabled, tab, visibleItems, v1Placement],
   );
   // The Waiting tab has no filters, and its count shows on every tab, so it is
   // read from the whole Inbox rather than from the rows the filters leave.
@@ -448,24 +432,16 @@ export function InboxPage() {
       buildV1WaitingEntries({
         waitingByIssueId: v1WaitingByIssueId,
         inboxItems: items,
-        activeIssueIds,
+        placement: v1Placement,
         subscribedIssueIds,
         snoozedIssueIds,
-        heldIssueIds: v1HeldInNeedsMeIssueIds,
       }),
-    [
-      v1WaitingByIssueId,
-      items,
-      activeIssueIds,
-      subscribedIssueIds,
-      snoozedIssueIds,
-      v1HeldInNeedsMeIssueIds,
-    ],
+    [v1WaitingByIssueId, items, v1Placement, subscribedIssueIds, snoozedIssueIds],
   );
-  const v1NeedsMeIssueIds = useMemo(() => {
+  const v1ListedAboveIssueIds = useMemo(() => {
     if (!v1LiveSplit) return undefined;
     const ids = new Set<string>();
-    for (const item of v1LiveSplit.needsMe) {
+    for (const item of [...v1LiveSplit.needsMe, ...v1LiveSplit.updates]) {
       if (item.issue_id) ids.add(item.issue_id);
     }
     return ids;
@@ -481,7 +457,7 @@ export function InboxPage() {
             activityByIssueId,
             subscribedIssueIds,
             snoozedIssueIds,
-            excludedIssueIds: v1NeedsMeIssueIds,
+            excludedIssueIds: v1ListedAboveIssueIds,
             includeSubscribedActive: !isGuest && includeSubscribedWorking,
             scope: v1WorkingScope,
           })
@@ -491,7 +467,7 @@ export function InboxPage() {
       activityByIssueId,
       subscribedIssueIds,
       snoozedIssueIds,
-      v1NeedsMeIssueIds,
+      v1ListedAboveIssueIds,
       isGuest,
       includeSubscribedWorking,
       v1WorkingScope,
@@ -514,7 +490,7 @@ export function InboxPage() {
     tab !== "inbox" || hasActiveFilters || liveFailed
       ? -1
       : v1LiveSplit
-        ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+        ? v1LiveSplit.needsMe.length + v1LiveSplit.updates.length + v1WorkingEntries.length
         : visibleItems.length;
   const [prevInboxZeroCount, setPrevInboxZeroCount] = useState(inboxZeroCount);
   const [inboxZeroRises, setInboxZeroRises] = useState(false);
@@ -619,6 +595,20 @@ export function InboxPage() {
       store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
     }
   }, [v1Enabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
+
+  // The open row stays in the section it was opened in: opening a result reads
+  // it, which alone would move it to the work still going on under the reader.
+  const selectedV1Section =
+    v1LiveSplit && selected && !selectionTabPending ? placeV1InboxItem(selected, v1Placement) : null;
+  useLayoutEffect(() => {
+    useInboxSelectionStore.getState().setOpenRowSection(
+      wsId,
+      selectedV1Section === "needs_me" || selectedV1Section === "updates"
+        ? { key: selectedKey, section: selectedV1Section }
+        : null,
+    );
+  }, [wsId, selectedKey, selectedV1Section]);
+  useEffect(() => () => useInboxSelectionStore.getState().setOpenRowSection(wsId, null), [wsId]);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -779,17 +769,7 @@ export function InboxPage() {
   ]);
 
   const unreadCount = useInboxUnreadCount(wsId);
-  const v1NeedsMeUnread = useMemo(
-    () =>
-      v1Enabled && inboxQuery.data !== undefined
-        ? countV1NeedsMeUnread(
-            items,
-            v1InFlightIssueIds,
-            v1HeldInNeedsMeIssueIds,
-          )
-        : unreadCount,
-    [v1Enabled, inboxQuery.data, items, v1InFlightIssueIds, v1HeldInNeedsMeIssueIds, unreadCount],
-  );
+  const v1Unread = useMemo(() => countV1InboxUnread(items, v1Placement), [items, v1Placement]);
 
   const markReadMutation = useMarkInboxRead();
   const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
@@ -977,6 +957,7 @@ export function InboxPage() {
         : v1LiveSplit
           ? [
               ...v1LiveSplit.needsMe,
+              ...v1LiveSplit.updates,
               ...orderV1WorkingInboxItems(v1LiveSplit.working, activityByIssueId),
             ]
           : selectionItems,
@@ -1002,8 +983,8 @@ export function InboxPage() {
   ): InboxItem | null => {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
-      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1HeldInNeedsMeIssueIds)
-      : nextV1InboxRow(list, key, v1InFlightIssueIds, leaving, v1HeldInNeedsMeIssueIds);
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, v1Placement, leaving)
+      : nextV1InboxRow(list, key, v1Placement, leaving);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
@@ -1210,7 +1191,10 @@ export function InboxPage() {
             (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
           );
       return [
-        ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
+        ...[...v1LiveSplit.needsMe, ...v1LiveSplit.updates].map((item) => ({
+          key: inboxRowKey(item),
+          issueId: item.issue_id,
+        })),
         ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
       ];
     }
@@ -1342,7 +1326,7 @@ export function InboxPage() {
           tab={tab}
           onSelect={setTab}
           onPrefetch={prefetchTab}
-          unread={v1Enabled ? v1NeedsMeUnread : unreadCount}
+          unread={v1Enabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
           waiting={hasWaitingTab ? v1WaitingEntries.length : undefined}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
@@ -1549,6 +1533,7 @@ export function InboxPage() {
         <V1InboxSplitList
           wsId={wsId}
           needsMeItems={v1LiveSplit.needsMe}
+          updateItems={v1LiveSplit.updates}
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           keptRow={pageKeptRow}
@@ -2077,7 +2062,7 @@ export function InboxPage() {
               : isWaitingView
                 ? v1WaitingEntries.length
                 : v1LiveSplit
-                  ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+                  ? v1LiveSplit.needsMe.length + v1LiveSplit.updates.length + v1WorkingEntries.length
                   : visibleItems.length
           }
           totalActiveCount={items.length}

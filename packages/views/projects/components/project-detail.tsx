@@ -28,8 +28,11 @@ import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
+import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
+import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
-import { saveWorkbenchTab } from "./workbench-storage";
+import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
 
 const ProjectWorkbench = lazy(() =>
   import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
@@ -301,6 +304,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // An Overview title edit that has not been saved yet, lifted here so a
   // layout switch that remounts the page body keeps it. Once the title is
   // saved (or changed elsewhere) the project's own title is the source again.
+  const [adoptedId, setAdoptedId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
   const projectTitle = project?.title;
   useEffect(() => {
@@ -477,7 +481,18 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </div>
   );
 
-  const canOpenWorkbench = workbenchEnabled && !guest && breakpointReady;
+  const hasProjectChat =
+    Boolean(project.lead_agent_id) && Boolean(project.chat_session_id);
+  const isProjectChatOwner =
+    !project.chat_session_owner_id ||
+    (Boolean(userId) && project.chat_session_owner_id === userId);
+  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+
+  const canOpenWorkbench =
+    workbenchEnabled &&
+    !guest &&
+    breakpointReady &&
+    canUseProjectChat;
   // Preserve direct `?tab=activity` links and the workbench Activity menu item
   // by rendering the full ProjectActivityPage with a one-click return to Chat.
   const showActivityOverride = canOpenWorkbench && tabParam === "activity";
@@ -594,6 +609,27 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           <span>{tChat(($) => $.page.title)}</span>
         </Button>
       )}
+      {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
+        <ProjectWorkbenchLeadPicker
+          variant="activate"
+          leadAgentId={project.lead_agent_id}
+          projectTitle={project.title}
+          issueCount={project.issue_count}
+          onSelect={(agentId) => {
+            if (tab === "issues") {
+              saveWorkbenchTab(project.id, "issues");
+              const scopeKey = issueScopeKey({ type: "project", projectId: project.id });
+              const currentViewMode = getIssueSurfaceViewStore(scopeKey).getState().viewMode;
+              // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
+              if (currentViewMode !== "list") {
+                saveWorkbenchExpanded(project.id, true);
+                setAdoptedId(project.id);
+              }
+            }
+            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
+          }}
+        />
+      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -693,6 +729,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
         key={project.id}
+        adopted={adoptedId === project.id}
         isMobile={isMobile}
         initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
         initialCompactRightOpen={tabParam === "overview" || tabParam === "issues"}

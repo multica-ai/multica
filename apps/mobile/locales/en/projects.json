@@ -73,7 +73,7 @@
     "activate_description": "Choose a Lead Agent to start a private 1:1 project conversation.",
     "activate_picker_title": "Choose a Lead Agent",
     "swap_picker_title": "Switch Lead Agent",
-    "swap_picker_hint": "This changes the project lead. Your private chat stays with its current agent.",
+    "swap_picker_hint": "Chat history stays intact when switching Lead Agent.",
     "private_note": "This conversation is private to you.",
     "archived_readonly": "Archived project — chat is read-only",
     "origin_with_lead": "Private project chat with {{name}}.",

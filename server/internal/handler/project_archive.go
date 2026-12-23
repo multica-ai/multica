@@ -136,46 +136,25 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cancelledCheckins []db.AgentTaskQueue
-	sessions, err := qtx.ListActiveProjectCheckinSessions(r.Context(), db.ListActiveProjectCheckinSessionsParams{ProjectID: archived.ID, WorkspaceID: archived.WorkspaceID})
-	if err != nil {
-		writeError(w, 500, "failed to find project check-ins")
-		return
-	}
 	if archived.ChatSessionID.Valid {
-		sessions = append(sessions, archived.ChatSessionID)
-	}
-	for _, sessionID := range sessions {
-		if _, err := qtx.LockChatSessionForDelete(r.Context(), sessionID); errors.Is(err, pgx.ErrNoRows) {
-			continue
-		} else if err != nil {
-			writeError(w, 500, "failed to lock check-in session")
-			return
-		}
-		sess, err := qtx.GetChatSession(r.Context(), sessionID)
-		if err != nil {
-			writeError(w, 500, "failed to load check-in session")
-			return
-		}
-		if _, err := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, 500, "failed to lock check-in agent")
-			return
-		}
-		cancelled, err := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID)
-		if err != nil {
-			writeError(w, 500, "failed to cancel pending project check-ins")
-			return
-		}
-		if !sess.IsProjectChannel {
-			for _, task := range cancelled {
-				_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), task.ID)
+		if _, lockErr := qtx.LockChatSessionForDelete(r.Context(), archived.ChatSessionID); lockErr == nil {
+			if sess, getErr := qtx.GetChatSession(r.Context(), archived.ChatSessionID); getErr == nil {
+				if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
+					if cancelled, cancelErr := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID); cancelErr != nil {
+						writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
+						return
+					} else if len(cancelled) > 0 {
+						for _, t := range cancelled {
+							_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
+						}
+						if settleErr := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); settleErr != nil {
+							writeError(w, http.StatusInternalServerError, "failed to settle cancelled check-ins")
+							return
+						}
+						cancelledCheckins = cancelled
+					}
+				}
 			}
-		}
-		cancelledCheckins = append(cancelledCheckins, cancelled...)
-	}
-	if len(cancelledCheckins) > 0 {
-		if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelledCheckins...); err != nil {
-			writeError(w, 500, "failed to settle cancelled check-ins")
-			return
 		}
 	}
 	if err := tx.Commit(r.Context()); err != nil {

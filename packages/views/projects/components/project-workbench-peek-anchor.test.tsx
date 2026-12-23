@@ -209,6 +209,7 @@ const ISSUES = [
 
 function renderWorkbench(options?: {
   isMobile?: boolean;
+  adopted?: boolean;
   initialRightTab?: "overview" | "issues";
   initialCompactRightOpen?: boolean;
 }) {
@@ -225,6 +226,7 @@ function renderWorkbench(options?: {
           <ProjectWorkbench
             project={PROJECT}
             isMobile={options?.isMobile}
+            adopted={options?.adopted}
             initialRightTab={options?.initialRightTab}
             initialCompactRightOpen={options?.initialCompactRightOpen}
             onUpdate={vi.fn()}
@@ -384,9 +386,9 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 
-  it("lands directly on Chat when clicking Main from the full project board on mobile", () => {
+  it("lands directly on Chat when clicking Open project chat after adopting a legacy project on mobile", () => {
     window.localStorage.setItem("multica_project_workbench_expanded:proj-1", "true");
-    renderWorkbench({ isMobile: true });
+    renderWorkbench({ isMobile: true, adopted: true });
 
     const openChatBtn = screen.getByTestId("project-workbench-restore-split-btn");
     fireEvent.click(openChatBtn);

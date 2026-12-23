@@ -70,6 +70,12 @@ export type InboxTransitionDirection = "next" | "prev";
  */
 export type InboxTab = "inbox" | "waiting" | "snoozed" | "archived";
 
+/** The open row, and the section of the Multica 1.0 Inbox it was opened in. */
+export interface OpenInboxRowSection {
+  key: string;
+  section: "needs_me" | "updates";
+}
+
 /**
  * Directional hint recorded right before the Inbox advances to the next item
  * (`"next"`) or undoes back to a cleared one (`"prev"`), so the arriving
@@ -162,6 +168,13 @@ interface InboxSelectionState {
   keptWorkingIssueKeyByWorkspace: Record<string, string>;
   holdWorkingIssue: (wsId: string, issueId: string) => void;
   clearWorkingIssue: (wsId: string, matchKey?: string) => void;
+  /**
+   * The Multica 1.0 Inbox section the open row was opened in, per workspace.
+   * Opening a result reads it, and answering a request can archive it; the row
+   * stays where it is while the user is still on it.
+   */
+  openRowSectionByWorkspace: Record<string, OpenInboxRowSection>;
+  setOpenRowSection: (wsId: string, row: OpenInboxRowSection | null) => void;
   /** The action that just emptied the Inbox, per workspace, for the Inbox Zero screen. */
   lastClearedByWorkspace: Record<string, LastInboxCleared>;
   recordLastCleared: (wsId: string, entry: LastInboxCleared) => void;
@@ -346,6 +359,14 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       if (matchKey !== undefined && current !== matchKey) return state;
       const { [wsId]: _cleared, ...keptWorkingIssueKeyByWorkspace } = state.keptWorkingIssueKeyByWorkspace;
       return { keptWorkingIssueKeyByWorkspace };
+    }),
+  openRowSectionByWorkspace: {},
+  setOpenRowSection: (wsId, row) =>
+    set((state) => {
+      const current = state.openRowSectionByWorkspace[wsId];
+      if (row ? current?.key === row.key && current.section === row.section : !current) return state;
+      const { [wsId]: _closed, ...others } = state.openRowSectionByWorkspace;
+      return { openRowSectionByWorkspace: row ? { ...others, [wsId]: row } : others };
     }),
   lastClearedByWorkspace: {},
   recordLastCleared: (wsId, entry) =>

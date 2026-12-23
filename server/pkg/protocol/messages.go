@@ -404,6 +404,21 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *ChatQuotedMessage `json:"quoted_message,omitempty"`
+}
+
+// ChatQuotedMessage previews the message a chat message replies to, so a
+// client can draw the quote without having loaded the original.
+type ChatQuotedMessage struct {
+	ID   string `json:"id"`
+	Role string `json:"role,omitempty"`
+	// Content is the start of the original's Markdown.
+	Content string `json:"content,omitempty"`
+	// AttachmentName is the original's first file, for messages without text.
+	AttachmentName string `json:"attachment_name,omitempty"`
+	// Unavailable marks an original that no longer exists.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values

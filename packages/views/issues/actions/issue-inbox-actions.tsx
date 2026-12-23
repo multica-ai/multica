@@ -36,13 +36,8 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
-import {
-  combineV1WorkingIssueIds,
-  nextV1InboxRow,
-  nextV1WorkingInboxRow,
-} from "../../inbox/components/v1-inbox-sections";
-import { useV1NeedsMeIssueIds } from "../../inbox/components/use-v1-needs-me-issue-ids";
-import { useV1WaitingIssues } from "../../inbox/components/use-v1-waiting-issues";
+import { nextV1InboxRow, nextV1WorkingInboxRow } from "../../inbox/components/v1-inbox-sections";
+import { useV1InboxPlacement } from "../../inbox/components/use-v1-inbox-placement";
 import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
@@ -61,23 +56,18 @@ function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
-  const { rows, kept, notifications, activityByIssueId, activeIssueIds, agentFilter } =
+  const { rows, kept, notifications, activityByIssueId, agentFilter } =
     useFilteredInboxRows(
       wsId,
       issueOnly ? null : issueId,
       !issueOnly,
     );
-  const heldInNeedsMeIssueIds = useV1NeedsMeIssueIds(
+  const { placement } = useV1InboxPlacement(
     wsId,
     notifications,
     activityByIssueId,
     v1Enabled && !issueOnly,
   );
-  const { waitingIssueIds } = useV1WaitingIssues(
-    wsId,
-    v1Enabled && !issueOnly,
-  );
-  const inFlightIssueIds = combineV1WorkingIssueIds(activeIssueIds, waitingIssueIds);
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
   // A row kept after it left the Inbox on its own is no longer there to act on.
@@ -86,8 +76,8 @@ function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
   const next = row
     ? v1Enabled
       ? agentFilter === "running"
-        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, undefined, heldInNeedsMeIssueIds)
-        : nextV1InboxRow(rows, issueId, inFlightIssueIds, undefined, heldInNeedsMeIssueIds)
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, placement)
+        : nextV1InboxRow(rows, issueId, placement)
       : nextInboxRow(rows, issueId)
     : null;
 

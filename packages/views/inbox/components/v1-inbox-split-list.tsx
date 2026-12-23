@@ -42,7 +42,7 @@ import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
-import { InboxList, type InboxListKeptRow, type InboxListLiveMotion } from "./inbox-list";
+import { InboxList, type InboxListKeptRow, type InboxListLiveMotion, type InboxListSection } from "./inbox-list";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
@@ -54,6 +54,8 @@ import {
   useV1InboxMotion,
 } from "./v1-inbox-motion";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
+
+const NO_ITEMS: readonly InboxItem[] = [];
 
 type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
@@ -560,14 +562,15 @@ export function useV1WorkspaceOthersDisclosure({
 }
 
 /**
- * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
- * bottom-docked collapsible `Working` shelf below whenever any eligible issue
- * has an active agent run (running or queued). Supports compact single-line vs
+ * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top, `Updates`
+ * below it in the same scroller, and a bottom-docked collapsible `Working` shelf
+ * whenever any eligible issue has an active agent run (running or queued). Supports compact single-line vs
  * standard two-line display and personal vs workspace-wide scope preferences.
  */
 export function V1InboxSplitList({
   wsId,
   needsMeItems,
+  updateItems = NO_ITEMS,
   workingEntries,
   selectedKey,
   keptRow,
@@ -585,6 +588,7 @@ export function V1InboxSplitList({
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
+  updateItems?: readonly InboxItem[];
   workingEntries: readonly V1InboxWorkingEntry[];
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
@@ -748,16 +752,17 @@ export function V1InboxSplitList({
     scrollWorkingRowIntoView,
   ]);
 
+  const listItems = useMemo(() => [...needsMeItems, ...updateItems], [needsMeItems, updateItems]);
   const hasWorking = orderedWorkingEntries.length > 0;
   // Only hide the upper pane under the running-only filter when there are
   // Working rows to show; otherwise keep `InboxList` mounted so the empty
   // filter state and its "Clear filters" action remain reachable.
   const hideNeedsMePane =
-    workingOnlyFilter && needsMeItems.length === 0 && hasWorking;
+    workingOnlyFilter && listItems.length === 0 && hasWorking;
 
   const needsMeKeys = useMemo(
-    () => needsMeItems.map((item) => item.issue_id ?? item.id),
-    [needsMeItems],
+    () => listItems.map((item) => item.issue_id ?? item.id),
+    [listItems],
   );
   const workingKeys = useMemo(
     () => orderedWorkingEntries.map((entry) => entry.key),
@@ -788,7 +793,7 @@ export function V1InboxSplitList({
   const navigationTargets = useMemo((): readonly SplitNavigationTarget[] => {
     const needsMeTargets: SplitNavigationTarget[] = hideNeedsMePane
       ? []
-      : needsMeItems.map((item, index) => ({
+      : listItems.map((item, index) => ({
           kind: "needsMe",
           key: item.issue_id ?? item.id,
           index,
@@ -805,7 +810,7 @@ export function V1InboxSplitList({
       }),
     );
     return [...needsMeTargets, ...workingTargets];
-  }, [hideNeedsMePane, needsMeItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
+  }, [hideNeedsMePane, listItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
 
   const selectWorkingEntry = useCallback(
     (entry: V1InboxWorkingEntry) => {
@@ -875,6 +880,43 @@ export function V1InboxSplitList({
     );
   };
 
+  const updatesUnread = updateItems.filter((item) => item.read !== true).length;
+  const updatesSection: InboxListSection | undefined =
+    updateItems.length > 0
+      ? {
+          at: needsMeItems.length,
+          header: (
+            <>
+              {needsMeItems.length === 0 && !workingOnlyFilter && (
+                <p
+                  data-slot="v1-inbox-needs-me-clear"
+                  className="flex items-center gap-1.5 px-2 pt-2 pb-3 text-caption text-muted-foreground"
+                >
+                  <Check aria-hidden="true" className="size-3 shrink-0 text-success" />
+                  {t(($) => $.list.needs_me_caught_up)}
+                </p>
+              )}
+              <h2
+                data-slot="v1-inbox-updates"
+                className={cn(
+                  "flex h-7 items-center gap-1.5 px-2 text-micro font-medium text-muted-foreground",
+                  needsMeItems.length > 0 && "mt-2",
+                )}
+              >
+                {t(($) => $.list.updates_title)}
+                {updatesUnread > 0 && (
+                  <NumberFlow
+                    value={updatesUnread}
+                    format={{ maximumFractionDigits: 0 }}
+                    className="tabular-nums text-faint-foreground"
+                  />
+                )}
+              </h2>
+            </>
+          ),
+        }
+      : undefined;
+
   const caughtUpEmptyContent = hasWorking ? (
     <div
       data-slot="v1-inbox-needs-me-empty"
@@ -916,7 +958,8 @@ export function V1InboxSplitList({
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <InboxList
-            items={needsMeItems}
+            items={listItems}
+            section={updatesSection}
             view="inbox"
             selectedKey={selectedKey}
             keptRow={keptRow}
@@ -943,7 +986,7 @@ export function V1InboxSplitList({
               !hideNeedsMePane && "border-t border-border",
               hideNeedsMePane
                 ? "flex-1"
-                : needsMeItems.length === 0
+                : listItems.length === 0
                   ? "max-h-[65%] shrink-0"
                   : "max-h-[45%] shrink-0",
             )}
