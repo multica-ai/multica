@@ -291,7 +291,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			switch c.Event {
 			case "merged":
 				if state == "merged" {
-					keys = append(keys, fmt.Sprintf("%d", number))
+					keys = append(keys, fmt.Sprintf("%d", number), "gh:"+id)
 					prs = append(prs, map[string]any{"number": number, "state": state})
 				}
 			case "checks_finished":
@@ -304,7 +304,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					continue
 				}
 				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
-					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
+					result := "@" + head + ":" + finishedChecksKey(checks, checkCount)
+					keys = append(keys, fmt.Sprintf("%d%s", number, result), "gh:"+id+result)
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			case "conflicts":
@@ -550,9 +551,8 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }
 
-// prConditionKeys counts the per-PR keys of a linked-PR fingerprint. Checks
-// and merged keys carry only the PR number, so two satisfying PRs from
-// different repositories can share a key; the count keeps both.
+// prConditionKeys counts fingerprint keys. Legacy GitHub keys can repeat
+// across repositories and are retained for older evaluators.
 func prConditionKeys(fingerprint string) map[string]int {
 	keys := map[string]int{}
 	if rest, ok := strings.CutPrefix(fingerprint, "pr:"); ok && rest != "" {
@@ -564,15 +564,25 @@ func prConditionKeys(fingerprint string) map[string]int {
 }
 
 // conditionNewlyMet reports whether a satisfied predicate is news to the rule.
-// A linked-PR fingerprint holds one key per satisfying PR, and only a key that
-// occurs more often than the rule has seen is news: one PR leaving the set
-// (resolved, closed, unlinked) must not wake the agent again for the others.
+// For linked PRs, only an increase in a key's count is news. Removing one
+// PR must not wake the agent again for the others.
 func conditionNewlyMet(previous, current string) bool {
 	if !strings.HasPrefix(current, "pr:") {
 		return current != previous
 	}
 	seen := prConditionKeys(previous)
+	// A legacy snapshot has no GitHub IDs to compare on the first tick.
+	hasGitHubIDs := false
+	for key := range seen {
+		if strings.HasPrefix(key, "gh:") {
+			hasGitHubIDs = true
+			break
+		}
+	}
 	for key, n := range prConditionKeys(current) {
+		if !hasGitHubIDs && strings.HasPrefix(key, "gh:") {
+			continue
+		}
 		if n > seen[key] {
 			return true
 		}

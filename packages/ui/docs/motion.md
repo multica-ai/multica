@@ -8,15 +8,17 @@ Motion explains a change where it happens: where the selection went, what opened
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `UI_MOTION_DURATION.micro` | 100ms | Exits, icon swaps, hover and press feedback |
-| `UI_MOTION_DURATION.fast` | 150ms | Entries, row add/remove, small size changes |
-| `UI_MOTION_DURATION.standard` | 200ms | Indicators, expand/collapse, container size changes |
+| `UI_MOTION_DURATION.micro` / `duration-100` / `--duration-ui-micro` | 100ms | Exits, hover and press feedback |
+| `UI_MOTION_DURATION.fast` / `duration-150` / `--duration-ui-fast` | 150ms | Entries, row add/remove, icon swaps, compact collapses |
+| `UI_MOTION_DURATION.standard` / `duration-200` / `--duration-ui-standard` | 200ms | Indicators, expand/collapse, panels/drawers, container size changes |
+| `UI_MOTION_DURATION.narrative` / `duration-260` / `--duration-ui-narrative` | 260ms | AI agent tool-call folds and approval settlement morphs |
 | `UI_EASE_OUT` / `UI_EASE_OUT_CSS` | `cubic-bezier(0.23, 1, 0.32, 1)` | Anything entering, moving or resizing |
-| `UI_EASE_IN` | `cubic-bezier(0.4, 0, 1, 1)` | Anything leaving |
+| `UI_EASE_IN` / `UI_EASE_IN_CSS` | `cubic-bezier(0.4, 0, 1, 1)` | Anything leaving |
+| `UI_EASE_SPRING_CSS` / `ease-ui-spring` | `cubic-bezier(0.34, 1.56, 0.64, 1)` | Subtle confirmation micro-pops only (never layouts) |
 
-- Keep UI motion at 200ms or less. An exit is shorter than its entry.
+- Keep workspace UI motion at 200ms or less; reserve the 260ms `narrative` tier strictly for AI agent execution and approval settlement states. An exit is shorter than its entry.
 - Never block input. A click during an animation acts on the end state, and the animation retargets from where it is.
-- In class names, write the curves as `ease-ui-out` / `ease-ui-in` (defined in `packages/ui/styles/tokens.css`); in JavaScript, use the constants.
+- In Tailwind class names, write the curves as `ease-ui-out` / `ease-ui-in` / `ease-ui-spring` and stick to the 4-tier numeric duration utilities (`duration-0` / `duration-100` / `duration-150` / `duration-200` / `duration-260`); in CSS stylesheets, reference `--duration-ui-*` and `--ease-ui-*` (defined in `packages/ui/styles/tokens.css`); in JavaScript, use `UI_MOTION_DURATION` and `UI_EASE_*`. `pnpm check:ui-motion` enforces Tailwind duration/easing classes (`duration-*`, `ease-*`, arbitrary `ease-[...]`, `[transition:...]` / `[animation:...]`) across `packages/ui`, `packages/views`, `apps/web`, and `apps/desktop` in CI (CSS stylesheets and JS constants are checked separately via code review and `packages/ui/lib/motion.ts`).
 - In Tailwind v4, `translate-*`, `scale-*` and `rotate-*` write the standalone `translate`, `scale` and `rotate` properties, not `transform`. A hand-written transition names them, as in `transition-[translate,opacity]`; with `transition-[transform,opacity]` they snap. `transition` and `transition-transform` already cover all four. The 3D `rotate-x/y/z-*` still compose `transform`. `pnpm check:ui-transitions` reports the mix-up.
 
 ## Rules by interaction
@@ -26,10 +28,10 @@ Motion explains a change where it happens: where the selection went, what opened
 Dialog, AlertDialog, Sheet, Popover, DropdownMenu, ContextMenu, Select, HoverCard, Tooltip.
 
 - Enter: fade and scale from 95% toward the trigger (Sheet slides in from its edge), 100–150ms, `UI_EASE_OUT`. Exit: reverse, at most as long.
-- Use the components in `packages/ui/components/ui/` as they are. Dialog timing lives in the `--dialog-*` tokens (`packages/ui/styles/tokens.css`); do not override an overlay's animation at a call site.
+- Use the components in `packages/ui/components/ui/` as they are. Dialog, AlertDialog, Sheet, Popover, DropdownMenu, ContextMenu, Select, HoverCard, and Tooltip all use interruptible `data-starting-style` / `data-ending-style` transitions; dialogs that resize dynamically pass `animateSize` to `DialogContent` rather than overriding transitions at a call site. DropdownMenu, ContextMenu, Select, and shared `PickerPanel` property pickers include `MenuHighlight` for gliding hover/keyboard focus highlights.
 - Keep the content mounted until the exit finishes. Do not gate the popup's children with `{open && …}`, and do not unmount the root when it closes. Base UI's Portal unmounts after the exit. A host that renders one modal at a time keeps the last modal and its data until `onOpenChangeComplete(false)`.
 - Keep the content and its data unchanged during the exit, too. `open` turns false on the exit's first frame: do not pass it to a data hook, a query's `enabled`, or an effect that resets state, or the list empties and the panel shrinks while it fades. Use `open` only to stop input, such as key listeners. The palette in `packages/views/search/search-command.tsx` calls `useRootModel(…, { active: true })` and lets the Portal unmount it after the exit.
-- Tooltips that open instantly while the pointer moves across a toolbar skip their animation by zeroing its duration (`data-[instant]:animation-duration-0`). Never remove an exit animation while it plays (`animate-none` on a state that can turn on mid-exit): Base UI then never unmounts the popup, and it stays on screen.
+- Tooltips that open or hand off instantly while the pointer moves across a toolbar skip their transition by zeroing its duration (`data-[instant]:duration-0!`). Never remove an exit transition while it plays (`transition-none` on a state that can turn on mid-exit): Base UI then never unmounts the popup, and it stays on screen.
 
 ### Expand and collapse
 
@@ -87,7 +89,7 @@ Counts, progress, copy, send/stop, save state, toggles.
 
 An animated container must not break the controls inside it, while it moves or after it settles.
 
-- Clip only while the size changes. A permanent `overflow-hidden` cuts off the focus rings and drop rings of the rows inside it. With motion, put `overflow: "hidden"` in `initial` and `exit`, and end `animate` with `transitionEnd: { overflow: "visible" }`, as `PanelDisclosure` in `packages/views/layout/panel-nav.tsx` and `ChatBarChip` in `packages/views/chat/components/chat-bar.tsx` do. `CollapsibleContent` already clips only while its height moves. A container that clips by design, such as a drawer that slides in from an edge or a card with rounded corners, keeps its rows inside their own scroll area, with room for the ring.
+- Clip only while the size changes. A permanent `overflow-hidden` cuts off the focus rings and drop rings of the rows inside it. `PanelDisclosure` in `packages/views/layout/panel-nav.tsx` toggles `overflow-hidden` from its settled/presence state so clipping clears cleanly once open and never traps `position: sticky` descendants (avoiding `transitionEnd: { overflow: "visible" }` on mixed JS + WAAPI animations); `ChatBarChip` in `packages/views/chat/components/chat-bar.tsx` sets `overflow: "hidden"` on `initial`/`exit` and `transitionEnd: { overflow: "visible" }` on `animate`. `CollapsibleContent` already clips only while its height moves. A container that clips by design, such as a drawer that slides in from an edge or a card with rounded corners, keeps its rows inside their own scroll area, with room for the ring.
 - Content that is leaving takes no clicks and no focus. Read `useIsPresent()` in the component that `AnimatePresence` renders, and set `inert={!isPresent}` on the leaving element. `pointer-events-none` alone still lets Tab land on it. `CollapsibleContent` is inert while it closes.
 - motion owns every size it animates. motion writes `width` and `height` as inline styles, which win over a Tailwind class for the same property, such as `max-md:w-full`. When the size depends on the breakpoint, choose motion's target by breakpoint (`useIsMobile()`), as `StepInspectorDrawer` in `packages/views/common/task-transcript/agent-transcript-dialog.tsx` does.
 - A focus ring has to be drawn before it can be kept whole. In Tailwind v4, `outline-none` also sets `--tw-outline-style: none`, which `focus-visible:outline-2` reads, so on the same element the two draw nothing. Add `focus-visible:outline-solid`, as `PANEL_ROW_CLASS` in `packages/views/layout/panel-nav.tsx` does. A ring on `::after` (`focus-visible:after:outline-2`) is unaffected, because the variable does not inherit. `pnpm check:ui-outlines` reports a width left without its style.
@@ -126,8 +128,9 @@ These stay instant:
 | Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING`, `UI_SPRING_SNAPPY`, `UI_SPRING_PANEL`, `UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
 | Reduced motion inside `@multica/ui` | `ReducedMotionProvider`, `useUIReducedMotion` (wired by `MotionProvider`) | `packages/ui/lib/reduced-motion.tsx` |
 | Overlay enter and exit | The overlay components; Dialog's `--dialog-*` tokens | `packages/ui/components/ui/`, `packages/ui/styles/tokens.css` |
+| Gliding menu, select & picker highlight | `MenuHighlight` (built into `DropdownMenu`, `ContextMenu`, `Select`, `PickerPanel`) | `packages/ui/components/ui/menu-highlight.tsx` |
 | Expand and collapse inside a `Collapsible` | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
-| Expand and collapse inside an `Accordion` | `AccordionPanel` (`animated={false}` for virtualized lists) | `packages/ui/components/ui/accordion.tsx` |
+| Expand and collapse inside an `Accordion` | `AccordionPanel` (`maxTransitionHeight` for viewport-bounded virtualized lists) | `packages/ui/components/ui/accordion.tsx` |
 | Smooth container height (multi-step dialogs, async banners) | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | Expand and collapse driven by an `open` prop (panel sections, tree rows, object page groups) | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue drag lift and drop settle (board, list, swimlanes) | `ISSUE_DRAG_OVERLAY_CLASS`, `createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
@@ -138,14 +141,18 @@ These stay instant:
 | Tabs whose labels fold and unfold | `useTabSwitchMotion` | `packages/views/inbox/components/inbox-tabs.tsx` |
 | Content switch that keeps its height while loading | `InboxTabBody` (pattern; extract it when a second caller needs it) | `packages/views/layout/panels/inbox-section.tsx` |
 | Row exit collapse | Inbox row `motion.li` exit | `packages/views/layout/panels/inbox-section.tsx` |
+| Grouped issue list live row/group motion & arrival highlight | `useListLiveMotion`, `AnimatedListRow`, `AnimatedStatusGroup`, `ListRowArrivalHighlight` | `packages/views/issues/components/list-motion.tsx` |
 | Right sidebar open and close | `AnimatedRightSidebar` | `packages/views/layout/animated-right-sidebar.tsx` |
 | Next and previous detail | `.animate-inbox-enter-next`, `-prev`, `-fade` | `packages/ui/styles/base.css` |
 | Live arrivals in virtualized lists | `useNewRunIds`, `useRunCommentMotion`, `useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | Changing numbers | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | Circular progress | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | Copy confirmation | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| Binary toggle icon morphs (pin, visibility, notifications) | `PinToggleIcon`, `VisibilityToggleIcon`, `BellToggleIcon` | `packages/ui/components/common/toggle-icons.tsx` |
 | Spinning icon | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | Loading placeholder | `.animate-skeleton` | `packages/ui/styles/base.css` |
+| Toast notifications (stack, hover fan-out, promise morph, swipe) | `Toaster` | `packages/ui/components/ui/sonner.tsx` |
+| Persistent bottom-right corner notices & clearance | `CornerNoticeCard`, `CornerNoticeStack`, `useCornerCardClearance` | `packages/ui/components/ui/corner-notice.tsx` |
 
 Add a row when you add a primitive, and point the rules above at it.
 

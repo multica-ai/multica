@@ -66,10 +66,8 @@ export function AgentInstructionsSection({
       {editing ? (
         <InstructionsTab
           agent={agent}
-          onSave={async (updates) => {
-            await onUpdate(agent.id, updates);
-            stopEditing();
-          }}
+          onSave={(updates) => onUpdate(agent.id, updates)}
+          onSaved={stopEditing}
           onDirtyChange={setDirty}
         />
       ) : (

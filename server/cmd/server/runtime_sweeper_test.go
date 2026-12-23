@@ -9,6 +9,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -102,8 +103,8 @@ func setupSweeperTestFixture(t *testing.T, taskStatus string) (string, string, s
 func cleanupSweeperFixture(t *testing.T, issueID, agentID string) {
 	t.Helper()
 	ctx := context.Background()
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-	testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+	testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	testPool.Exec(ctx, `UPDATE agent SET status = 'idle' WHERE id = $1`, agentID)
 }
 
@@ -888,8 +889,8 @@ func TestSweepResetsInProgressIssueToTodo(t *testing.T) {
 		t.Fatalf("failed to create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	// Create a stale running task for the issue (3 hours old — beyond any timeout).
@@ -978,8 +979,8 @@ func TestSweepDoesNotResetIssueAlreadyInReview(t *testing.T) {
 		t.Fatalf("failed to create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	var taskID string
@@ -1071,8 +1072,8 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	freshIssueID := mkIssue("Queued TTL test (fresh)")
 	recoveryIssueID := mkIssue("Queued TTL test (runtime recovery)")
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id IN ($1, $2, $3)`, oldIssueID, freshIssueID, recoveryIssueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id IN ($1, $2, $3)`, oldIssueID, freshIssueID, recoveryIssueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id IN ($1, $2, $3)`), oldIssueID, freshIssueID, recoveryIssueID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`id IN ($1, $2, $3)`), oldIssueID, freshIssueID, recoveryIssueID)
 	})
 
 	var oldTaskID, freshTaskID string
@@ -1223,8 +1224,8 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	// assigning an issue to a machine that is merely asleep fails in ~30s.
 	lateIssueID := mkIssue("Queued TTL test (enqueued after runtime died)")
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, lateIssueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, lateIssueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), lateIssueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, lateIssueID)
 	})
 	var lateTaskID string
 	if err := testPool.QueryRow(ctx, `
@@ -1289,8 +1290,8 @@ func TestExpireStaleQueuedTasksRespectsBatchLimit(t *testing.T) {
 	var issueIDs []string
 	t.Cleanup(func() {
 		for _, id := range issueIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, id)
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+			testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), id)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 		}
 	})
 	for i := 0; i < 5; i++ {

@@ -92,6 +92,7 @@ vi.mock("@multica/core/types", () => ({}));
 // ---------------------------------------------------------------------------
 
 import { configStore } from "@multica/core/config";
+import { externalNavigation } from "./cli-callback";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -110,6 +111,7 @@ function getOTPInput() {
 
 describe("LoginPage", () => {
   const onSuccess = vi.fn();
+  let mockNavigateExternal: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -120,16 +122,13 @@ describe("LoginPage", () => {
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
     sessionStorage.clear();
-    // Reset window.location for tests that change it
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "http://localhost:3000" },
-    });
+    mockNavigateExternal = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
     // Default: TOTP not enabled so the email-OTP path runs as before
     configStore.setState({ totpSupported: false });
   });
 
   afterEach(() => {
+    mockNavigateExternal.mockRestore();
     vi.useRealTimers();
     configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });
@@ -479,7 +478,8 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue with google/i }),
     );
 
-    const redirectUrl = new URL(window.location.href);
+    expect(mockNavigateExternal).toHaveBeenCalledTimes(1);
+    const redirectUrl = new URL(mockNavigateExternal.mock.calls[0]![0] as string);
     expect(redirectUrl.origin).toBe("https://accounts.google.com");
     const stateParam = redirectUrl.searchParams.get("state");
     expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
@@ -594,8 +594,10 @@ describe("LoginPage", () => {
     await user.click(screen.getByRole("button", { name: /^authorize$/i }));
 
     expect(onTokenObtained).toHaveBeenCalled();
-    expect(window.location.href).toContain(
-      "http://localhost:9876/callback?token=existing-jwt&state=abc",
+    expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        "http://localhost:9876/callback?token=existing-jwt&state=abc",
+      ),
     );
   });
 
@@ -686,8 +688,10 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(mockApiIssueCliToken).toHaveBeenCalled();
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+        ),
       );
     });
   });
@@ -734,7 +738,7 @@ describe("LoginPage", () => {
     });
 
     // Must NOT redirect before the user clicks Authorize.
-    expect(window.location.href).toBe("http://localhost:3000");
+    expect(mockNavigateExternal).not.toHaveBeenCalled();
     expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
     expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
       "localhost:9876",
@@ -744,8 +748,10 @@ describe("LoginPage", () => {
 
     await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+        ),
       );
     });
 
@@ -960,15 +966,17 @@ describe("LoginPage", () => {
       expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
     });
     // Must NOT redirect before the user clicks Authorize.
-    expect(window.location.href).toBe("http://localhost:3000");
+    expect(mockNavigateExternal).not.toHaveBeenCalled();
     expect(screen.getByTestId("cli-callback-host")).toHaveTextContent("localhost:9876");
 
     await user.click(screen.getByRole("button", { name: /^authorize$/i }));
 
     await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=totp-jwt-token&state=totp-state",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=totp-jwt-token&state=totp-state",
+        ),
       );
     });
     // The web session is not created and the app does not navigate away.

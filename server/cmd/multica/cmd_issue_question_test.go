@@ -70,24 +70,31 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 	t.Setenv("MULTICA_TOKEN", "mat_test-token")
 	t.Setenv("MULTICA_TASK_ID", taskID)
 
-	run := func() string {
+	run := func(output string) (string, string) {
 		t.Helper()
 		cmd := newIssueQuestionAskTestCmd()
 		_ = cmd.Flags().Set("file", "questions.json")
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
-		_ = cmd.Flags().Set("output", "table")
+		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)
-		defer stderr.restore()
-		if err := runIssueQuestionAsk(cmd, []string{issueID}); err != nil {
+		stdout, err := captureStdout(t, func() error { return runIssueQuestionAsk(cmd, []string{issueID}) })
+		errOut := stderr.read()
+		stderr.restore()
+		if err != nil {
 			t.Fatalf("runIssueQuestionAsk: %v", err)
 		}
-		return stderr.read()
+		return stdout, errOut
 	}
 
-	out := run()
-	if !strings.Contains(out, "End your turn now") {
-		t.Errorf("stderr should tell the agent to end its turn, got %q", out)
+	// The receipt must not end a multi-thread run at the first card
+	// (MUL-11802): both outputs send the agent to the remaining threads first.
+	stdout, errOut := run("table")
+	if !strings.Contains(errOut, questionPostedNextStep) || strings.Contains(errOut, "End your turn now") {
+		t.Errorf("stderr should send the agent to the remaining threads before ending, got %q", errOut)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("table output should print nothing on stdout, got %q", stdout)
 	}
 	if gotBody["content"] != "The filter decides how this is built." || gotBody["parent_id"] != parentID {
 		t.Fatalf("unexpected body: %+v", gotBody)
@@ -102,7 +109,17 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		t.Errorf("question not normalized before sending: %+v", first)
 	}
 
-	run()
+	stdout, errOut = run("json")
+	var printed map[string]any
+	if err := json.Unmarshal([]byte(stdout), &printed); err != nil {
+		t.Fatalf("json output: %v (%q)", err, stdout)
+	}
+	if printed["next_action"] != questionNextAction || questionNextAction == "end_turn" {
+		t.Errorf("json next_action = %v, want %q", printed["next_action"], questionNextAction)
+	}
+	if !strings.Contains(errOut, questionPostedNextStep) {
+		t.Errorf("json run stderr missing next step, got %q", errOut)
+	}
 	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || !strings.HasPrefix(keys[0], "cli-question-v1:") {
 		t.Fatalf("a rerun in the same run must send the same derived key, got %q", keys)
 	}

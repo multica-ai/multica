@@ -12,8 +12,11 @@ import {
   SearchIndexEngine,
   toSearchIssueResult,
   toSearchProjectResult,
+  withIssuePrefix,
   type IssueSearchParams,
   type ProjectSearchParams,
+  type SearchIssuesLiteResponse,
+  type SearchProjectsLiteResponse,
 } from "./engine";
 import { SEARCH_INDEX_SCHEMA_VERSION, emptyIndexMeta, type IndexMeta, type IndexStore } from "./store";
 
@@ -215,7 +218,7 @@ export class WorkspaceIndex {
       // Deleted between the scan and the read; the next search drops it too.
       if (!issue) continue;
       const comment = hit.snippetCommentId ? (comments.get(hit.snippetCommentId) ?? null) : null;
-      results.push(toSearchIssueResult(issue, hit, params.q, comment));
+      results.push(toSearchIssueResult(withIssuePrefix(issue, params.issue_prefix), hit, params.q, comment));
     }
     return { issues: results };
   }
@@ -230,6 +233,25 @@ export class WorkspaceIndex {
       if (project) results.push(toSearchProjectResult(project, hit, params.q));
     }
     return { projects: results };
+  }
+
+  /** RAM-only title/identifier search with zero IndexedDB reads (MUL-11685). */
+  searchIssuesLite(params: IssueSearchParams): SearchIssuesLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { issues: this.engine.searchIssuesLite(params) };
+  }
+
+  /** RAM-only project title search with zero IndexedDB reads (MUL-11685). */
+  searchProjectsLite(params: ProjectSearchParams): SearchProjectsLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { projects: this.engine.searchProjectsLite(params) };
+  }
+
+  /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
+  async getIssue(id: string, issuePrefix?: string): Promise<SearchIndexIssue | null> {
+    if (!this.isServing()) return null;
+    const issue = (await this.store.getIssues([id])).get(id);
+    return issue ? withIssuePrefix(issue, issuePrefix) : null;
   }
 
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */

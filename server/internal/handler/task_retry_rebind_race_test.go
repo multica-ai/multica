@@ -63,7 +63,7 @@ func TestRetryInsertSerializesWithRuntimeSwitch(t *testing.T) {
 				"runtime_id": oldRuntime, "issue_id": dbfx.Issue(t, "retry during rebind"),
 				"status": "dispatched", "attempt": 1, "max_attempts": 2,
 			})
-			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE parent_task_id=$1", parentID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("parent_task_id=$1"), parentID)
 			if path == "MaybeRetryFailedTask" {
 				dbfx.Exec(t, "UPDATE agent_task_queue SET status='failed', failure_reason='timeout' WHERE id=$1", parentID)
 			}

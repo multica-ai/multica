@@ -1,10 +1,13 @@
+import { useEffect, useSyncExternalStore } from "react";
 import {
   infiniteQueryOptions,
   keepPreviousData,
   queryOptions,
+  useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
   Issue,
   IssueAssigneeType,
@@ -33,6 +36,90 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+}
+
+/** How often an open issue detail refreshes its runs, timeline, and state while realtime is down. */
+export const ISSUE_REALTIME_FALLBACK_POLL_MS = 5_000;
+
+const subscribeNone = () => () => {};
+const offlineStatus = (): WSStatus => "offline";
+
+/**
+ * Fallback polling for an open issue view when the realtime WebSocket is not
+ * connected (e.g. reverse proxy blocking `/ws`, or prolonged reconnect).
+ * Mirrors `usePendingChatTurnPolling` on Chat: costs zero extra requests while
+ * the socket is `connected` or `offline`, pauses while the page is hidden, and
+ * uses chained timeouts so slow responses never overlap.
+ */
+export function useIssueRealtimeFallbackPolling(
+  wsId: string | null | undefined,
+  issueId: string | null | undefined,
+  enabled = true,
+) {
+  const qc = useQueryClient();
+  const ws = useOptionalWS();
+  const status = useSyncExternalStore(
+    ws?.subscribeStatus ?? subscribeNone,
+    ws?.getStatus ?? offlineStatus,
+    offlineStatus,
+  );
+  const active =
+    enabled &&
+    !!ws &&
+    !!wsId &&
+    !!issueId &&
+    (status === "connecting" || status === "reconnecting");
+
+  useEffect(() => {
+    if (!active || !wsId || !issueId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let missedWhileHidden = false;
+    const nonErrored = {
+      predicate: (query: { state: { status: string } }) => query.state.status !== "error",
+    };
+
+    const poll = async () => {
+      if (stopped) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        missedWhileHidden = true;
+        return;
+      }
+      missedWhileHidden = false;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issueId), ...nonErrored }),
+      ]);
+      if (!stopped) {
+        timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (missedWhileHidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        void poll();
+      }
+    };
+
+    timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [active, qc, wsId, issueId]);
 }
 
 export interface IssueSortParam {
@@ -142,6 +229,11 @@ export const issueKeys = {
     [...issueKeys.all(wsId), "children"] as const,
   children: (wsId: string, id: string) =>
     [...issueKeys.childrenAll(wsId), id] as const,
+  /** Prefix for every per-issue full-tree query in a workspace. */
+  treeAll: (wsId: string) =>
+    [...issueKeys.all(wsId), "tree"] as const,
+  tree: (wsId: string, id: string) =>
+    [...issueKeys.treeAll(wsId), id] as const,
   /** Prefix for invalidating all batched-children queries in a workspace. */
   childrenByParentsAll: (wsId: string) =>
     [...issueKeys.all(wsId), "children-by-parents"] as const,
@@ -487,7 +579,8 @@ export function sidebarIssuesOptions(
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
-    queryFn: () => api.getIssue(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
   });
 }
 
@@ -586,6 +679,15 @@ export function childIssuesOptions(wsId: string, id: string) {
     // event marked the list outdated (see outdated-child-lists.ts), which
     // holds only while nothing goes stale by age.
     staleTime: Infinity,
+  });
+}
+
+export function issueTreeOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: issueKeys.tree(wsId, id),
+    queryFn: ({ signal }) => api.getIssueTree(id, { signal }),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

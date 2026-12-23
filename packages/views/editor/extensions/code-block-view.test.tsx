@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import type { JSONContent } from "@tiptap/core";
@@ -56,6 +56,8 @@ const BLOCK_POS = 8;
 
 async function mount(block: JSONContent, around: { before?: JSONContent[]; after?: JSONContent[] } = {}) {
   let editor: Editor | undefined;
+  // useEditor defers destruction to a timer that can outlive jsdom's window.
+  onTestFinished(() => editor?.destroy());
   const content = [...(around.before ?? [paragraph("before")]), block, ...(around.after ?? [paragraph("after")])];
   render(<TestEditor content={content} onEditor={(e) => (editor = e)} />);
   await waitFor(() => expect(document.querySelector("[data-dynamic-code-block], pre")).not.toBeNull());
@@ -122,11 +124,11 @@ afterEach(() => {
 });
 
 describe("CodeBlockView — ```html in the editor", () => {
-  it("draws the dynamic block: a title bar with the fence title over the preview", async () => {
+  it("draws the dynamic block: a quiet title bar with the fence title over the preview", async () => {
     await mount(codeBlock("html", "<p>hi</p>", 'title="Weekly p95"'));
     expect(screen.getByRole("button", { name: "Weekly p95" })).toBeTruthy();
-    expect(screen.getByText("HTML")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Preview" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Source" })).toBeTruthy();
     expect(frame().getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame().className).not.toContain("h-[480px]");
     // The editable source stays mounted under the preview, only hidden.
@@ -135,9 +137,13 @@ describe("CodeBlockView — ```html in the editor", () => {
     expect(sourceRegion().hidden).toBe(true);
   });
 
-  it("names the block after its kind when the fence has no title", async () => {
+  it("hides placeholder kind text when the fence has no title and keeps Add title in the header row", async () => {
     await mount(codeBlock("html", "<p>hi</p>"));
-    expect(screen.getByRole("button", { name: "HTML" })).toBeTruthy();
+    const header = document.querySelector("[data-dynamic-block-header]");
+    const addTitle = screen.getByRole("button", { name: "Add title" });
+    expect(header?.contains(addTitle)).toBe(true);
+    expect(addTitle.className).toContain("[@media(hover:hover)]:opacity-0");
+    expect(screen.queryByText("HTML")).toBeNull();
   });
 
   it("takes its content's height and collapses a tall document", async () => {
@@ -148,7 +154,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
     postHeight(900);
     expect(frame().parentElement!.style.height).toBe("900px");
-    expect(document.querySelector<HTMLElement>("[data-collapsed]")!.style.maxHeight).toBe("480px");
+    expect(document.querySelector<HTMLElement>("[data-collapsed]")!.style.maxHeight).toBe("672px");
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(document.querySelector("[data-collapsed]")).toBeNull();
   });
@@ -156,7 +162,7 @@ describe("CodeBlockView — ```html in the editor", () => {
   it("edits in the source view; the hidden preview catches up when shown", async () => {
     const editor = await mount(codeBlock("html", "<p>first</p>"));
     const original = frame().getAttribute("srcdoc");
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     expect(sourceRegion().hidden).toBe(false);
     expect(frame().closest("[hidden]")).not.toBeNull();
 
@@ -167,13 +173,13 @@ describe("CodeBlockView — ```html in the editor", () => {
     // Not rebuilt while nobody can see it.
     expect(frame().getAttribute("srcdoc")).toBe(original);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(frame().getAttribute("srcdoc")).toContain("<b>new</b><p>first</p>"));
   });
 
   it("enlarges the latest source from the source view", async () => {
     const editor = await mount(codeBlock("html", "<p>first</p>"));
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     act(() => {
       editor.view.dispatch(editor.state.tr.insertText("<i>x</i>", BLOCK_POS + 1));
     });
@@ -186,7 +192,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("opens an empty block in the source view", async () => {
     await mount(codeBlock("html", ""));
-    expect(screen.getByRole("tab", { name: "Source" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
     expect(sourceRegion().hidden).toBe(false);
   });
 
@@ -203,7 +209,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("adds a title to an untitled block, and Escape discards a rename", async () => {
     const editor = await mount(codeBlock("html", "<p>hi</p>"));
-    fireEvent.click(screen.getByRole("button", { name: "HTML" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add title" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Funnel" } });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), { key: "Enter" });
     expect(blockMeta(editor)).toBe('title="Funnel"');
@@ -228,7 +234,7 @@ describe("CodeBlockView — ```html in the editor", () => {
     await act(async () => {
       fireEvent.keyDown(editor.view.dom, { key: "Enter" });
     });
-    expect(screen.getByRole("tab", { name: "Source" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
     expect(editor.state.selection.from).toBe(BLOCK_POS + 1);
     expect(editor.state.doc.nodeAt(BLOCK_POS)?.textContent).toBe("<p>hi</p>");
@@ -255,7 +261,7 @@ describe("CodeBlockView — ```html in the editor", () => {
     expect(editor.state.selection.from).toBe(BLOCK_POS);
 
     // A block showing its source is ordinary text to move through.
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await act(async () => {
       editor.commands.setTextSelection(3);
     });
@@ -307,14 +313,14 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("moves the caret out of the source when the preview comes back", async () => {
     const editor = await mount(codeBlock("html", "<p>hi</p>"));
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await act(async () => {
       editor.commands.setTextSelection(BLOCK_POS + 3);
     });
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     });
     expect(editor.state.selection).toBeInstanceOf(NodeSelection);
   });
@@ -350,7 +356,7 @@ describe("CodeBlockView — other languages", () => {
     await mount(codeBlock("mermaid", "graph TD; A-->B", 'title="Request flow"'));
     expect(document.querySelector('[data-dynamic-block="mermaid"]')).not.toBeNull();
     expect(screen.getByRole("button", { name: "Request flow" })).toBeTruthy();
-    expect(screen.getByText("Mermaid")).toBeTruthy();
+    expect(screen.queryByText("Mermaid")).toBeNull();
     expect(screen.getByTestId("diagram").textContent).toBe("graph TD; A-->B");
   });
 
@@ -359,5 +365,57 @@ describe("CodeBlockView — other languages", () => {
     expect(document.querySelector("[data-dynamic-block]")).toBeNull();
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
     expect(document.querySelector("pre code")?.textContent).toBe("const x = 1;");
+  });
+
+  it.each([true, false])("keeps the editing selection and gates the copied indicator on %s", async (copied) => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    onTestFinished(() => {
+      document.getSelection()?.removeAllRanges();
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+      if (execCommandDescriptor) {
+        Object.defineProperty(document, "execCommand", execCommandDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "execCommand");
+      }
+    });
+
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const focus = HTMLTextAreaElement.prototype.focus;
+    vi.spyOn(HTMLTextAreaElement.prototype, "focus").mockImplementation(function (this: HTMLTextAreaElement) {
+      focus.call(this);
+      document.getSelection()?.removeAllRanges();
+    });
+    const payloads: string[] = [];
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn(() => {
+        payloads.push((document.activeElement as HTMLTextAreaElement).value);
+        return copied;
+      }),
+    });
+
+    await mount(codeBlock("text", "synthetic editable text"));
+    const button = await screen.findByRole("button", { name: "Copy code" });
+    const editorEl = document.querySelector<HTMLElement>(".tiptap")!;
+    const text = document.createTreeWalker(document.querySelector("code")!, NodeFilter.SHOW_TEXT).nextNode()!;
+    act(() => {
+      editorEl.focus();
+      button.focus();
+      document.getSelection()!.setBaseAndExtent(text, 12, text, 2);
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(payloads).toEqual(["synthetic editable text"]));
+    await waitFor(() => expect(document.querySelector(".icon-check") !== null).toBe(copied));
+    const selection = document.getSelection()!;
+    expect(selection.anchorNode).toBe(text);
+    expect(selection.anchorOffset).toBe(12);
+    expect(selection.focusOffset).toBe(2);
+    expect(document.activeElement).toBe(button);
+    expect(document.querySelector("textarea")).toBeNull();
   });
 });

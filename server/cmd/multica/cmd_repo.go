@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,6 +93,7 @@ func init() {
 	repoCmd.AddCommand(repoAddCmd)
 	repoCmd.AddCommand(repoRemoveCmd)
 	repoCmd.AddCommand(repoCheckoutCmd)
+	repoCmd.AddCommand(repoGHProxyCmd)
 }
 
 type workspaceRepo struct {
@@ -467,6 +469,8 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 	client := &http.Client{}
 	checkoutURL := fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort)
 	var body []byte
+	started := time.Now()
+	sawBusy := false
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, checkoutURL, bytes.NewReader(data))
 		if err != nil {
@@ -476,6 +480,11 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		req.Header.Set("Authorization", "Bearer "+taskToken)
 		resp, err := client.Do(req)
 		if err != nil {
+			// The daemon holds a retried request while it waits for the
+			// repository lock, so a busy wait usually ends here, mid-request.
+			if sawBusy && ctx.Err() != nil {
+				return repoCheckoutBusyError(ctx, time.Since(started))
+			}
 			return fmt.Errorf("connect to daemon: %w", err)
 		}
 		body, err = io.ReadAll(resp.Body)
@@ -487,12 +496,13 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("close daemon checkout response: %w", closeErr)
 		}
 		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Multica-Retryable") == "repo-busy" {
+			sawBusy = true
 			delay := repoCheckoutRetryDelay(resp.Header.Get("Retry-After"), time.Now())
 			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return fmt.Errorf("connect to daemon: %w", context.Cause(ctx))
+				return repoCheckoutBusyError(ctx, time.Since(started))
 			case <-timer.C:
 				continue
 			}
@@ -524,6 +534,7 @@ type repoCheckoutResult struct {
 	UncommittedFiles int      `json:"uncommitted_files"`
 	UnpushedCommits  int      `json:"unpushed_commits"`
 	FetchError       string   `json:"fetch_error"`
+	RefreshSkipped   bool     `json:"refresh_skipped"`
 	SparsePaths      []string `json:"sparse_paths,omitempty"`
 }
 
@@ -537,7 +548,19 @@ func repoCheckoutSummary(repoURL string, result repoCheckoutResult) string {
 func repoCheckoutSummaryWithOptions(repoURL string, result repoCheckoutResult, requestedSparse []string, noSparse bool) string {
 	return repoCheckoutOutcome(repoURL, result) +
 		repoCheckoutSparseNotice(result, requestedSparse, noSparse) +
-		repoCheckoutFetchWarning(result)
+		repoCheckoutFetchWarning(result) +
+		repoCheckoutRefreshNotice(result)
+}
+
+// repoCheckoutRefreshNotice flags a checkout of a commit the daemon already
+// had cached, for which it fetched nothing (MUL-11514). The commit is exact,
+// but origin/* is as of the cache's last fetch.
+func repoCheckoutRefreshNotice(result repoCheckoutResult) string {
+	if !result.RefreshSkipped {
+		return ""
+	}
+	return "\nNote: the requested commit was already cached, so nothing was fetched and origin/* may be behind the remote. " +
+		"Run `git fetch origin` before comparing against a remote branch."
 }
 
 func repoCheckoutSparseNotice(result repoCheckoutResult, requestedSparse []string, noSparse bool) string {
@@ -570,8 +593,9 @@ func repoCheckoutOutcome(repoURL string, result repoCheckoutResult) string {
 		branch += ", this task's branch"
 	}
 	untouched := "nothing was reset, cleaned, or switched; only remote refs were fetched."
-	if result.FetchError != "" {
-		// The fetch warning that follows says the remote refs were not updated.
+	if result.FetchError != "" || result.RefreshSkipped {
+		// The fetch warning or refresh notice that follows says the remote
+		// refs were not updated.
 		untouched = "nothing was reset, cleaned, or switched."
 	}
 	return fmt.Sprintf("Kept the existing checkout of %s at %s (branch: %s; %d uncommitted file%s, %d unpushed commit%s): %s\n"+
@@ -593,6 +617,17 @@ func repoCheckoutFetchWarning(result repoCheckoutResult) string {
 	return "\nWarning: fetching the remote failed, so this checkout comes from the cached copy and may be behind the remote. " +
 		"Compare its commit with the remote before relying on it.\n" +
 		"Fetch error: " + result.FetchError
+}
+
+// repoCheckoutBusyError explains why checkout stopped after the daemon reported
+// the repository busy. Running out of time means another checkout held the
+// repository too long, not that the daemon is unreachable; any other ending is
+// the caller's cancellation.
+func repoCheckoutBusyError(ctx context.Context, waited time.Duration) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return context.Cause(ctx)
+	}
+	return fmt.Errorf("repository checkout timed out after %s: the repository was busy with another checkout; retry after that checkout finishes", waited.Round(time.Second))
 }
 
 func repoCheckoutRetryDelay(value string, now time.Time) time.Duration {

@@ -33,6 +33,7 @@ import { useT } from "../i18n";
 import {
   validateCliCallback,
   formatCliCallbackHost,
+  externalNavigation,
   redirectToCliCallback,
 } from "./cli-callback";
 import { CliAuthorizeCard } from "./cli-authorize-card";
@@ -331,8 +332,7 @@ export function LoginPage({
       prompt: "select_account",
       state,
     });
-    // eslint-disable-next-line no-restricted-syntax -- web OAuth redirect; Desktop passes onGoogleLogin and returns above
-    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
+    externalNavigation.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
   };
 
   const activeStep =

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
@@ -429,10 +430,10 @@ func createIssueInForeignWorkspace(t *testing.T) string {
 		t.Fatalf("seed foreign issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1`, workspaceID)
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, ownerID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, ownerID)
 	})
 	return issueID
 }

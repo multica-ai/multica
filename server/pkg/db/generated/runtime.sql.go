@@ -382,12 +382,36 @@ func (q *Queries) CountActiveTasksByRuntime(ctx context.Context, runtimeID pgtyp
 	return count, err
 }
 
+const countAgentRuntimeReferences = `-- name: CountAgentRuntimeReferences :one
+SELECT
+    (SELECT count(*) FROM agent WHERE agent.runtime_id = $1)::bigint AS agents,
+    (SELECT count(*) FROM agent_task_queue WHERE agent_task_queue.runtime_id = $1)::bigint AS tasks
+`
+
+type CountAgentRuntimeReferencesRow struct {
+	Agents int64 `json:"agents"`
+	Tasks  int64 `json:"tasks"`
+}
+
+// What must be gone before a runtime row is deleted (MUL-11575).
+// agent.runtime_id was ON DELETE RESTRICT, and agent_task_queue.runtime_id
+// was ON DELETE CASCADE, which no delete path has relied on since MUL-5559:
+// teardown unbinds the agents and detaches the task history, and the legacy
+// merge moves both to the new runtime. Either count above zero refuses the
+// delete. Both use the runtime_id index of their table.
+func (q *Queries) CountAgentRuntimeReferences(ctx context.Context, runtimeID pgtype.UUID) (CountAgentRuntimeReferencesRow, error) {
+	row := q.db.QueryRow(ctx, countAgentRuntimeReferences, runtimeID)
+	var i CountAgentRuntimeReferencesRow
+	err := row.Scan(&i.Agents, &i.Tasks)
+	return i, err
+}
+
 const countTasksByRuntime = `-- name: CountTasksByRuntime :one
 SELECT count(*) FROM agent_task_queue WHERE runtime_id = $1
 `
 
 // Final fail-closed assertion after UnbindTasksFromRuntime. A non-zero result
-// aborts the transaction instead of relying on the legacy ON DELETE CASCADE.
+// aborts the transaction rather than delete a runtime that tasks still name.
 func (q *Queries) CountTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countTasksByRuntime, runtimeID)
 	var count int64
@@ -447,21 +471,24 @@ WITH deleted_rate_limit AS (
 DELETE FROM agent_runtime WHERE id = $1
 `
 
-// runtime_rate_limit has no FK; its row goes with the runtime.
+// runtime_rate_limit has no FK; its row goes with the runtime. Callers go
+// through service.DeleteAgentRuntime, which first checks and clears what the
+// runtime's legacy foreign keys used to (PrepareAgentRuntimeDelete).
 func (q *Queries) DeleteAgentRuntime(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteAgentRuntime, id)
 	return err
 }
 
-const deleteSystemAgentsByRuntime = `-- name: DeleteSystemAgentsByRuntime :exec
-DELETE FROM agent WHERE runtime_id = $1 AND kind = 'system'
+const detachChatSessionsFromRuntime = `-- name: DetachChatSessionsFromRuntime :exec
+UPDATE chat_session SET runtime_id = NULL WHERE runtime_id = $1
 `
 
-// System agents are invisible execution infrastructure (for example the Agent
-// Builder). Remove them before deleting their runtime so the RESTRICT runtime
-// FK cannot block an otherwise dependency-free delete.
-func (q *Queries) DeleteSystemAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSystemAgentsByRuntime, runtimeID)
+// chat_session.runtime_id was ON DELETE SET NULL (MUL-11575). It is the
+// daemon's resume pointer, so a session keeps its history and starts a fresh
+// provider session on its next run. Runs right before the runtime row is
+// deleted, where the key's action ran, and uses the partial runtime_id index.
+func (q *Queries) DetachChatSessionsFromRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, detachChatSessionsFromRuntime, runtimeID)
 	return err
 }
 
@@ -1613,7 +1640,7 @@ SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device
 `
 
 // Binding and visibility writers share this lock and recheck access under it.
-// NO KEY UPDATE deliberately permits legacy FK KEY SHARE locks: a chat enqueue
+// NO KEY UPDATE deliberately permits the KEY SHARE lock_task_owner_rows takes: a chat enqueue
 // holding session/agent locks must not wait here while revocation locks them.
 func (q *Queries) LockAgentRuntimeForAccessChange(ctx context.Context, id pgtype.UUID) (AgentRuntime, error) {
 	row := q.db.QueryRow(ctx, lockAgentRuntimeForAccessChange, id)
@@ -1652,7 +1679,7 @@ FOR NO KEY UPDATE
 // visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
 // the row, so a re-registration or visibility flip waits for the gate to
 // commit. Unlike FOR UPDATE it does not block FOR KEY SHARE, which every task
-// insert takes on its runtime (lock_task_owner_rows and the foreign key) while
+// insert takes on its runtime (lock_task_owner_rows) while
 // already holding the agent row. The gate takes the agent row after this one,
 // so FOR UPDATE here deadlocked a chat send racing a delivery (MUL-9501).
 func (q *Queries) LockAgentRuntimeForClaimDelivery(ctx context.Context, id pgtype.UUID) (AgentRuntime, error) {
@@ -1752,14 +1779,15 @@ func (q *Queries) LockRuntimeRetirementAgents(ctx context.Context, runtimeID pgt
 
 const lockRuntimeRetirementSessions = `-- name: LockRuntimeRetirementSessions :exec
 SELECT cs.id FROM chat_session cs
-WHERE cs.runtime_id = $1 OR cs.agent_id IN (
+WHERE cs.runtime_id = $1 OR cs.agent_id = ANY(ARRAY(
     SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
-)
+))
 ORDER BY cs.id FOR UPDATE NOWAIT
 `
 
 // Direct chat may hold a session before it locks its agent. Teardown deletes
 // system-agent sessions and the runtime FK detaches other sessions.
+// ANY(ARRAY(...)) for the reason given on LockRuntimeRetirementTasks.
 func (q *Queries) LockRuntimeRetirementSessions(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockRuntimeRetirementSessions, runtimeID)
 	return err
@@ -1769,9 +1797,9 @@ const lockRuntimeRetirementTasks = `-- name: LockRuntimeRetirementTasks :one
 WITH locked_tasks AS (
     SELECT (t.runtime_id IS DISTINCT FROM $1 AND t.completed_at IS NULL) AS pending_elsewhere
     FROM agent_task_queue t
-    WHERE t.runtime_id = $1 OR t.agent_id IN (
+    WHERE t.runtime_id = $1 OR t.agent_id = ANY(ARRAY(
         SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
-    )
+    ))
     ORDER BY t.id FOR UPDATE NOWAIT
 )
 SELECT count(*) FILTER (WHERE pending_elsewhere)
@@ -1781,6 +1809,8 @@ FROM locked_tasks
 // Teardown detaches the target's history and deletes its system agents.
 // An unfinished run pinned elsewhere could cascade through its system agent
 // without appearing in GC's runtime-or-user-agent drain count.
+// The agents are an array on purpose: an IN (subquery) under OR cannot become
+// an index condition, so it read all of agent_task_queue (MUL-12029).
 func (q *Queries) LockRuntimeRetirementTasks(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, lockRuntimeRetirementTasks, runtimeID)
 	var count int64
@@ -1929,6 +1959,37 @@ func (q *Queries) LockRuntimesForMerge(ctx context.Context, runtimeIds []pgtype.
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSystemAgentsByRuntime = `-- name: LockSystemAgentsByRuntime :many
+SELECT id FROM agent
+WHERE runtime_id = $1 AND kind = 'system'
+ORDER BY id
+FOR UPDATE
+`
+
+// System agents are invisible execution infrastructure (for example the Agent
+// Builder carriers). Runtime teardown deletes them with everything keyed by
+// them (deleteSystemAgents), so it locks them first, in id order, after their
+// chat sessions (LockChatSessionsBySystemRuntimeAgents).
+func (q *Queries) LockSystemAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockSystemAgentsByRuntime, runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2181,14 +2242,14 @@ type ReassignTasksToRuntimeRow struct {
 // false once they are gone, so this statement writes no row instead of stranding
 // a task in a workspace that has just been deleted (MUL-5999).
 // Re-points every queued/running/completed task referencing old_runtime_id.
-// Required before deleting the old runtime row because agent_task_queue has
-// an ON DELETE CASCADE FK that would otherwise drop historical tasks.
+// Required before deleting the old runtime row: service.DeleteAgentRuntime
+// refuses while a task names it.
 //
 // Returns the fence verdict separately from the row count on purpose. "0 rows"
 // is ambiguous — it means either "the old runtime had no tasks" or "the fence
 // refused" — and a caller that cannot tell them apart would go on to delete the
-// old runtime, letting that same ON DELETE CASCADE drop the very history this
-// statement exists to preserve. FenceOk = false must abort the merge.
+// old runtime while tasks still name it, the history this statement exists to
+// preserve. FenceOk = false must abort the merge.
 func (q *Queries) ReassignTasksToRuntime(ctx context.Context, arg ReassignTasksToRuntimeParams) (ReassignTasksToRuntimeRow, error) {
 	row := q.db.QueryRow(ctx, reassignTasksToRuntime, arg.NewRuntimeID, arg.OldRuntimeID)
 	var i ReassignTasksToRuntimeRow
@@ -2441,9 +2502,10 @@ SET runtime_id = NULL
 WHERE runtime_id = $1 AND completed_at IS NOT NULL
 `
 
-// Detaches this runtime's task history so deleting the runtime row cannot
-// cascade it away (agent_task_queue.runtime_id is ON DELETE CASCADE, and
-// task_message / task_usage / task_token cascade from the task in turn).
+// Detaches this runtime's task history so the runtime row can be deleted
+// while the history stays: the delete refuses while a task names the runtime
+// (PrepareAgentRuntimeDelete). Before MUL-11577 the runtime_id foreign key
+// would have cascaded the tasks, and their transcripts, away.
 // Restricted to terminal rows: an active task must keep its runtime, per
 // agent_task_queue_active_requires_runtime. The caller runs
 // CancelAgentTasksByRuntimeOrAgent +
@@ -2472,7 +2534,7 @@ RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visi
 // as much the user's data as an active one, and hard-deleting it was the same
 // bug. Deliberately restricted to kind = 'user': system agents are invisible
 // execution infrastructure with no UI to rebind them (see
-// DeleteSystemAgentsByRuntime), so leaving them unbound would strand rows no
+// LockSystemAgentsByRuntime), so leaving them unbound would strand rows no
 // one can repair.
 func (q *Queries) UnbindUserAgentsFromRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]Agent, error) {
 	rows, err := q.db.Query(ctx, unbindUserAgentsFromRuntime, runtimeID)
@@ -2741,10 +2803,11 @@ INSERT INTO agent_runtime (
     metadata,
     owner_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, provider) WHERE profile_id IS NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -2807,6 +2870,8 @@ type UpsertAgentRuntimeRow struct {
 // member's runtime by re-registering its (daemon_id, provider). Daemon-token
 // registration passes NULL here and NULL owner_id, which keeps the existing
 // owner via the COALESCE below.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 // Built-in runtimes carry no profile_id. The arbiter is the partial unique
 // index from migration 121 (WHERE profile_id IS NULL); the predicate must be
 // spelled out so Postgres selects that partial index, not the custom-runtime
@@ -2863,10 +2928,11 @@ INSERT INTO agent_runtime (
     owner_id,
     profile_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, profile_id) WHERE profile_id IS NOT NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -2927,7 +2993,8 @@ type UpsertAgentRuntimeWithProfileRow struct {
 // profiles of the same protocol family. provider carries the base runtime
 // identity so ResolveBackend applies its descriptor; profile_id preserves
 // custom-profile provenance. (xmax = 0) AS inserted mirrors UpsertAgentRuntime,
-// and the required_owner_id fence matches it too.
+// and the required_owner_id fence matches it too. So does the workspace
+// write fence (see LockWorkspaceForDelete).
 func (q *Queries) UpsertAgentRuntimeWithProfile(ctx context.Context, arg UpsertAgentRuntimeWithProfileParams) (UpsertAgentRuntimeWithProfileRow, error) {
 	row := q.db.QueryRow(ctx, upsertAgentRuntimeWithProfile,
 		arg.WorkspaceID,

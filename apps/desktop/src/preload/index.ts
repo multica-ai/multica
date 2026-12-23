@@ -18,9 +18,14 @@ import {
   type NavigationGesture,
 } from "../shared/navigation-gestures";
 import {
+  NAVIGATE_ENTITY_WINDOW_CHANNEL,
+  OPEN_ENTITY_WINDOW_CHANNEL,
+  OPEN_IN_MAIN_WINDOW_CHANNEL,
   readDesktopWindowContext,
+  REPORT_ENTITY_WINDOW_PATH_CHANNEL,
+  type EntityWindowRequest,
   type IssueWindowRequest,
-} from "../shared/issue-window";
+} from "../shared/entity-window";
 import {
   AUTH_SESSION_STATE_CHANNEL,
   type DesktopAuthCallbackRejection,
@@ -459,9 +464,28 @@ const desktopAPI = {
     ),
   /** Ask the main process to close the window (used after closing the last tab). */
   closeWindow: () => ipcRenderer.send("window:close"),
+  /** Open a validated issue or doc route in a dedicated native window. */
+  openEntityWindow: (request: EntityWindowRequest) =>
+    ipcRenderer.invoke(OPEN_ENTITY_WINDOW_CHANNEL, request),
   /** Open a validated issue-detail route in a dedicated native window. */
   openIssueWindow: (request: IssueWindowRequest) =>
     ipcRenderer.invoke("window:open-issue", request),
+  /** Hand an in-app workspace path from a dedicated window back to a main window. */
+  openInMainWindow: (path: string) =>
+    ipcRenderer.invoke(OPEN_IN_MAIN_WINDOW_CHANNEL, path),
+  /** Report the live route of a dedicated entity window for dedupe & deep-link routing. */
+  reportEntityWindowPath: (path: string) =>
+    ipcRenderer.send(REPORT_ENTITY_WINDOW_PATH_CHANNEL, path),
+  /** Listen for in-window route updates when a deduplicated entity window is refocused. */
+  onEntityWindowNavigate: (callback: (path: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, path: unknown) => {
+      if (typeof path === "string") callback(path);
+    };
+    ipcRenderer.on(NAVIGATE_ENTITY_WINDOW_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(NAVIGATE_ENTITY_WINDOW_CHANNEL, handler);
+    };
+  },
   /** Tell main which workspace this main window shows (null while none). */
   reportWindowWorkspace: (workspaceSlug: string | null) =>
     ipcRenderer.send(WINDOW_WORKSPACE_REPORT_CHANNEL, workspaceSlug),

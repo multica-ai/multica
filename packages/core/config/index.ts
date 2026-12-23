@@ -53,6 +53,13 @@ interface ConfigState {
   // Whether POST /api/issues atomically persists custom-property values.
   // Older servers silently drop the field, so absent must fail closed.
   issueCreatePropertiesSupported: boolean;
+  // Whether POST /api/issues and comment sub-issue creation accept an empty
+  // title with auto_title=true when description is non-empty. Absent fails
+  // closed so rolling-deploy web builds never send empty titles to old servers.
+  issueAutoTitleSupported: boolean;
+  // Whether the deployment's assist LLM is enabled so the unified create modal
+  // can accurately describe AI title summarization vs first-sentence fallback.
+  issueAutoTitleLlmEnabled: boolean;
   // Whether deleting a comment keeps its replies (#8296). Older servers
   // deleted the replies too, so absent must fail closed: the client then
   // promises nothing about replies and uses the legacy delete route.
@@ -84,6 +91,7 @@ interface ConfigState {
   setAgentConversationStartersSupported: (supported?: boolean) => void;
   setWebhookPayloadConditionsSupported: (supported?: boolean) => void;
   setIssueCreatePropertiesSupported: (supported?: boolean) => void;
+  setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
   setThemeStoreEnabled: (enabled?: boolean) => void;
 }
@@ -109,6 +117,8 @@ export const configStore = createStore<ConfigState>((set) => ({
   agentConversationStartersSupported: false,
   webhookPayloadConditionsSupported: false,
   issueCreatePropertiesSupported: false,
+  issueAutoTitleSupported: false,
+  issueAutoTitleLlmEnabled: false,
   commentDeleteKeepRepliesSupported: false,
   themeStoreEnabled: false,
   setConfigStatus: (configStatus) => set({ configStatus }),
@@ -151,6 +161,11 @@ export const configStore = createStore<ConfigState>((set) => ({
     set({ webhookPayloadConditionsSupported: supported === true }),
   setIssueCreatePropertiesSupported: (supported = false) =>
     set({ issueCreatePropertiesSupported: supported === true }),
+  setIssueAutoTitleConfig: ({ supported = false, llmEnabled = false }) =>
+    set({
+      issueAutoTitleSupported: supported === true,
+      issueAutoTitleLlmEnabled: llmEnabled === true,
+    }),
   setCommentDeleteKeepRepliesSupported: (supported = false) =>
     set({ commentDeleteKeepRepliesSupported: supported === true }),
   setThemeStoreEnabled: (enabled = false) => set({ themeStoreEnabled: enabled === true }),

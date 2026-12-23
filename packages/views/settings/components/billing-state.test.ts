@@ -9,8 +9,10 @@ import type {
 import {
   discountedMinorAmount,
   hasActiveWorkspaceSeatCapacity,
+  isPlanUpgrade,
   resolveAutopilotUsage,
   resolvePlanChangeTarget,
+  resolvePlanChangeTargets,
   yearlyPriceMonthlyEquivalent,
 } from "./billing-state";
 import { formatLaunchDiscountLabel } from "../../billing/launch-offer";
@@ -139,6 +141,23 @@ describe("resolveAutopilotUsage", () => {
     ).toEqual({ kind: "unavailable" });
   });
 
+  // Right after an upgrade the usage read can still carry the old plan's limit
+  // from a cached policy (MUL-12016).
+  it("measures usage against the entitlement's limit, not the usage read's", () => {
+    expect(
+      resolveAutopilotUsage(
+        {
+          ...freeEntitlements,
+          plan: "scale",
+          status: "active",
+          limits: { autopilotRuns: { mode: "limited", limit: 50 } },
+        },
+        { ...quotaUsage, used: 7, reserved: 0, total: 7, limit: 7, reached: true },
+        false,
+      ),
+    ).toMatchObject({ kind: "metered", total: 7, limit: 50, reached: false });
+  });
+
   it("uses the explicit limited mode even when plan and status say Pro", () => {
     expect(
       resolveAutopilotUsage(
@@ -170,11 +189,13 @@ describe("billing subscription state", () => {
         purchaseSeats: false,
         changePlan: false,
         checkPlanChange: false,
+        cancelScheduledPlanChange: false,
         purchaseAutopilotRuns: false,
         startTrial: false,
       },
       autopilotAddon: null,
       planChange: null,
+      scheduledPlanChange: null,
       trial: null,
     } satisfies WorkspaceSubscriptionSummary;
 
@@ -215,11 +236,13 @@ describe("resolvePlanChangeTarget", () => {
       purchaseSeats: true,
       changePlan,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: null,
   });
 
@@ -229,10 +252,62 @@ describe("resolvePlanChangeTarget", () => {
     expect(resolvePlanChangeTarget(summary("pro", false))).toBeNull();
   });
 
+  it("does not offer the plan already scheduled for the next period", () => {
+    const scheduled = (plan: string) => ({
+      ...summary(plan, true),
+      scheduledPlanChange: { targetPlan: "pro", effectiveAt: "2030-02-01T00:00:00Z", seats: null },
+    });
+    expect(resolvePlanChangeTarget(scheduled("business"))).toBeNull();
+    expect(resolvePlanChangeTargets(scheduled("scale"), null)).toEqual(["business"]);
+  });
+
   it("offers no switch for Free, an unknown plan, or a missing summary", () => {
     expect(resolvePlanChangeTarget(summary("free", true))).toBeNull();
     expect(resolvePlanChangeTarget(summary("enterprise", true))).toBeNull();
     expect(resolvePlanChangeTarget(null)).toBeNull();
+  });
+
+  it("lists all valid switch targets across Pro, Business, and Scale", () => {
+    const pricesWithScale = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year" as const, intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year" as const, intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year" as const, intervalCount: 1 },
+      },
+      autopilotAddon: null,
+    };
+
+    expect(resolvePlanChangeTargets(summary("pro", true), pricesWithScale)).toEqual([
+      "business",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("business", true), pricesWithScale)).toEqual([
+      "pro",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("scale", true), pricesWithScale)).toEqual([
+      "pro",
+      "business",
+    ]);
+    // Without Scale configured on Cloud, Pro/Business only switch between each other.
+    expect(
+      resolvePlanChangeTargets(summary("pro", true), { ...pricesWithScale, scale: null }),
+    ).toEqual(["business"]);
+    expect(resolvePlanChangeTargets(summary("scale", true), null)).toEqual([
+      "pro",
+      "business",
+    ]);
+    expect(isPlanUpgrade("pro", "scale")).toBe(true);
+    expect(isPlanUpgrade("business", "scale")).toBe(true);
+    expect(isPlanUpgrade("scale", "business")).toBe(false);
+    expect(isPlanUpgrade("scale", "pro")).toBe(false);
   });
 });
 

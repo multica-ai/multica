@@ -39,10 +39,10 @@ func triggerInvokerFixture(t *testing.T, titleSuffix string) (autopilotID, agent
 
 	// A dispatched run leaves an issue and a task behind it; both outlive the
 	// autopilot row, so they are cleaned before it.
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND title = $2)`, testWorkspaceID, title)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, title)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND title = $2)`), testWorkspaceID, title)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = $2`), testWorkspaceID, title)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ap.ID)
-	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+	dbfx.Cleanup(t, testutil.DeleteAutopilotByID, ap.ID)
 	return ap.ID, agentID
 }
 
@@ -178,8 +178,8 @@ func TestTriggerAutopilot_RuntimeOwnerNeedsNoGrant(t *testing.T) {
 		"created_by_type":      "member",
 		"created_by_id":        orderingHuman,
 	})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND title = $2)`, testWorkspaceID, title)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, title)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND title = $2)`), testWorkspaceID, title)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = $2`), testWorkspaceID, title)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
 
 	// The machine's owner is a plain member with no grant on this autopilot.

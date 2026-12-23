@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -281,7 +282,7 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM "user" WHERE id = $1`, uuidToString(fresh.ID))
+	dbfx.Cleanup(t, testutil.DeleteUserByID, uuidToString(fresh.ID))
 	if !isNew || uuidToString(fresh.ID) == userID {
 		t.Fatalf("re-signup returned isNew=%v id=%s, want a new account", isNew, uuidToString(fresh.ID))
 	}
@@ -734,12 +735,21 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	dbfx.Member(t, ws, owner, "owner")
 	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": owner})
 	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
-	attID := uuid.Must(uuid.NewV7()).String()
-	fileKey := "workspaces/" + ws + "/" + attID + ".pdf"
-	dbfx.Insert(t, "attachment", testutil.Cols{
-		"id": attID, "workspace_id": ws, "uploader_type": "member", "uploader_id": userID, "chat_session_id": chat,
-		"filename": "notes.pdf", "url": "https://cdn.example.com/" + fileKey, "content_type": "application/pdf", "size_bytes": 10,
-	})
+	// A file still in the composer, and one sent with a message: deleting
+	// the message deletes its files, so this also checks they are read
+	// before the message goes.
+	message := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "see attached"})
+	var fileKeys []string
+	for _, messageID := range []any{nil, message} {
+		attID := uuid.Must(uuid.NewV7()).String()
+		fileKey := "workspaces/" + ws + "/" + attID + ".pdf"
+		dbfx.Insert(t, "attachment", testutil.Cols{
+			"id": attID, "workspace_id": ws, "uploader_type": "member", "uploader_id": userID, "chat_session_id": chat, "chat_message_id": messageID,
+			"filename": "notes.pdf", "url": "https://cdn.example.com/" + fileKey, "content_type": "application/pdf", "size_bytes": 10,
+		})
+		fileKeys = append(fileKeys, fileKey)
+	}
+	slices.Sort(fileKeys)
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 
 	h.RunAccountDeletionCleanup(ctx, deletion.ID)
@@ -751,8 +761,8 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0] != fileKey {
-		t.Fatalf("pending objects = %v, want the chat file", pending)
+	if !slices.Equal(slices.Sorted(slices.Values(pending)), fileKeys) {
+		t.Fatalf("pending objects = %v, want the chat files %v", pending, fileKeys)
 	}
 
 	// A run that saw an error from a commit that did land rewrites the report
@@ -772,8 +782,8 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if strings.Join(store.deleted, ",") != fileKey {
-		t.Fatalf("deleted objects = %v, want the chat file", store.deleted)
+	if !slices.Equal(slices.Sorted(slices.Values(store.deleted)), fileKeys) {
+		t.Fatalf("deleted objects = %v, want the chat files %v", store.deleted, fileKeys)
 	}
 	if pending, _ := h.Queries.GetAccountDeletionPendingObjects(ctx, deletion.ID); len(pending) != 0 {
 		t.Fatalf("pending objects after a confirmed delete = %v", pending)
@@ -808,8 +818,11 @@ func TestAccountDeletionCollectsChatFileUploadedDuringCleanup(t *testing.T) {
 	attID := uuid.Must(uuid.NewV7()).String()
 	fileKey := "workspaces/" + ws + "/" + attID + ".png"
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE id = $1`, attID)
-	if _, err := upload.Exec(ctx, `INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, chat_session_id, filename, url, content_type, size_bytes)
-		VALUES ($1, $2, 'member', $3, $4, 'late.png', $5, 'image/png', 10)`, attID, ws, userID, chat, "https://cdn.example.com/"+fileKey); err != nil {
+	if _, err := h.Queries.WithTx(upload).CreateAttachment(ctx, db.CreateAttachmentParams{
+		ID: parseUUID(attID), WorkspaceID: parseUUID(ws), UploaderType: "member", UploaderID: parseUUID(userID),
+		ChatSessionID: parseUUID(chat), Filename: "late.png", Url: "https://cdn.example.com/" + fileKey,
+		ContentType: "image/png", SizeBytes: 10,
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -884,7 +897,7 @@ func TestChatRunLogBatchCannotOutliveThePurge(t *testing.T) {
 			return
 		}
 		defer tx.Rollback(ctx)
-		if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
+		if _, err := service.DeleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
 			purged <- err
 			return
 		}
@@ -1237,7 +1250,11 @@ func TestAccountDeletionCleanupWaitsForAJoinBeforeDeleting(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := join.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, joiner); err != nil {
+			// CreateMember is every join's way in; its key-share lock on the
+			// workspace row is what the cleanup has to wait for.
+			if _, err := testHandler.Queries.WithTx(join).CreateMember(ctx, db.CreateMemberParams{
+				WorkspaceID: parseUUID(ws), UserID: parseUUID(joiner), Role: "member",
+			}); err != nil {
 				t.Fatal(err)
 			}
 

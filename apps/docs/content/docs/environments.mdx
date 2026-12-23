@@ -14,7 +14,7 @@ An environment gets there in one of two ways:
 |---|---|---|
 | Where it comes from | The daemon finds a server listening inside a run's directory | The repository describes it in `.multica/environments.toml`, and an agent starts it with `multica env start` |
 | Setup | None | Add the file to the repository |
-| After the run ends | Keeps running as long as the process does | Supervised by the daemon until it is stopped or its TTL runs out |
+| After the run ends | Stopped with the run's other processes | Supervised by the daemon until it is stopped or its TTL runs out |
 | From the sidebar | Open, copy the URL, stop | Open, copy the URL, start, stop, restart, view logs |
 
 Detection makes the section useful with no setup. Declaring is what makes an environment repeatable: every run starts it the same way, on its own ports, with a log you can read from the sidebar.
@@ -35,7 +35,7 @@ These are left out:
 
 A desktop app (for example an Electron app) is listed once as an app instead of as a list of ports. It has no URL; from Multica Desktop on the same machine, **Switch to window** brings it forward. Its remote-debugging ports are not offered as links.
 
-A detected server keeps showing after its run ends, for as long as it keeps listening. Members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, declare it.
+A detected server is stopped when its run ends, together with every other process the run started (see [Processes a run starts](/daemon-runtimes#run-processes)). Until then, members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, and to keep it running after the run, declare it.
 
 ## Declare environments [#declare]
 
@@ -238,7 +238,7 @@ The agent reads how the project starts, writes the file with ports taken from `M
 
 - **macOS and Linux only.** On Windows, servers are not detected and `multica env start` reports that environments are not supported yet.
 - **A localhost URL opens only on the machine running it.** When the environment runs on another machine, such as a build server or a teammate's computer, the sidebar says so; open it on that machine, or forward the port yourself.
-- **Daemon restarts under systemd.** On Linux with [start at login](/daemon-runtimes#autostart), restarting or updating the daemon also stops its declared environments. Start them again afterwards.
+- **Daemon restarts under systemd.** On Linux with [start at login](/daemon-runtimes#autostart), stopping or restarting the daemon from the terminal also stops its declared environments. Start them again afterwards. A CLI update, or [**Restart CLI**](/daemon-runtimes#restarting-cli) on **Runtimes**, leaves them running.
 - **One machine per environment.** An environment runs where the run that started it ran; it does not move with the issue.
 
 ## Next steps

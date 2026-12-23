@@ -83,6 +83,7 @@ var allowedBillingTriggerSources = map[string]string{
 	"agent_invocation_members": "agent_invocation_members",
 	"runtime_member_sharing":   "runtime_member_sharing",
 	"skill_access_members":     "skill_access_members",
+	"secret_scanning":          "secret_scanning",
 	"team_app_accounts":        "team_app_accounts",
 	"dashboard_history_days":   "dashboard_history_days",
 }
@@ -154,7 +155,12 @@ func (h *Handler) recordManualTrialStarted(ctx context.Context, r *http.Request,
 		humanMembers = h.workspaceHumanMemberCount(ctx, workspaceID)
 	}
 	seenTrialStarts.mark(workspaceID)
-	triggerSource := normalizeBillingTriggerSource(r.Header.Get("X-Billing-Trigger-Source"), "billing_tab")
+	// Clients name the surface in the query; the header is the older spelling.
+	rawSource := r.URL.Query().Get("trigger_source")
+	if strings.TrimSpace(rawSource) == "" {
+		rawSource = r.Header.Get("X-Billing-Trigger-Source")
+	}
+	triggerSource := normalizeBillingTriggerSource(rawSource, "billing_tab")
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.TrialStarted(
 		userID,
 		workspaceID,

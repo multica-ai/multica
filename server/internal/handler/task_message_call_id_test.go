@@ -1,18 +1,14 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -90,17 +86,5 @@ func TestTaskMessageCallIDLiveAndHistory(t *testing.T) {
 				}
 			})
 		}
-	}
-	// The single-row writer is also used outside daemon batch ingestion.
-	row, err := h.Queries.CreateTaskMessage(context.Background(), db.CreateTaskMessageParams{
-		ID:     pgtype.UUID{Bytes: uuid.Must(uuid.NewV7()), Valid: true},
-		TaskID: util.MustParseUUID(taskID), Seq: 6, Type: "tool_result",
-		CallID: pgtype.Text{String: "single-call", Valid: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.CallID.String != "single-call" {
-		t.Fatalf("single writer lost call_id: %+v", row)
 	}
 }

@@ -178,6 +178,14 @@ describe("InboxListItem theme hooks", () => {
     );
     expect(anchor(renderRow({ item: item(), view: "inbox" }).container)).toHaveAttribute("data-selected", "false");
   });
+
+  it("leaves unread-dot width to CSS so themes can resize it symmetrically", () => {
+    const { container } = renderRow({ item: item({ read: false }), view: "inbox" });
+    const dot = unreadDot(container) as HTMLElement | null;
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveClass("size-1.5");
+    expect(dot?.style.width).toBe("");
+  });
 });
 
 describe("InboxListItem issue activity", () => {
@@ -201,6 +209,18 @@ describe("InboxListItem issue activity", () => {
     expect(
       getByTestId("issue-agent-activity").getAttribute("data-hover-card"),
     ).toBe("false");
+  });
+
+  it("never gives up the time's width, only the detail text's (MUL-12021)", () => {
+    const { container } = renderRow({ item: item(), view: "inbox" });
+    const detail = container.querySelector("p")!;
+    const line = detail.parentElement!;
+
+    // The badge and the time sit directly in the row: wrapped together they
+    // shrink as a unit, and the time spills out of a narrow list.
+    expect(detail).toHaveClass("min-w-8", "flex-1", "shrink-[9999]", "basis-20");
+    expect(screen.getByTestId("issue-agent-activity").parentElement).toBe(line);
+    expect(line.lastElementChild).toHaveClass("shrink-0", "whitespace-nowrap");
   });
 
   it("omits issue activity for a notification without an issue", () => {

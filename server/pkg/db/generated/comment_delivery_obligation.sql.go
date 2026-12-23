@@ -354,7 +354,7 @@ func (q *Queries) LockCommentDeliveryOwners(ctx context.Context, arg LockComment
 }
 
 const lockCommentDeliverySource = `-- name: LockCommentDeliverySource :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id FROM comment
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM comment
 WHERE id = $1 AND workspace_id = $2
 FOR SHARE
 `
@@ -397,13 +397,19 @@ func (q *Queries) LockCommentDeliverySource(ctx context.Context, arg LockComment
 		&i.QuestionAnswer,
 		&i.QuestionAnsweredAt,
 		&i.QuestionAnswerCommentID,
+		&i.ReplyActions,
 	)
 	return i, err
 }
 
 const releaseCommentDeliveryObligation = `-- name: ReleaseCommentDeliveryObligation :exec
 UPDATE comment_delivery_obligation
-SET lease_until = '-infinity'
+SET lease_until = '-infinity',
+    next_attempt_at = CASE
+        WHEN next_attempt_at = lease_until
+        THEN now() + LEAST(GREATEST(now() - created_at, interval '30 seconds'), interval '5 minutes')
+        ELSE next_attempt_at
+    END
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
   AND comment_revision = $4 AND lease_until = $5
 `
@@ -416,6 +422,12 @@ type ReleaseCommentDeliveryObligationParams struct {
 	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
 }
 
+// Input that is still pending after an attempt usually waits on an active
+// task, which WakeCommentDeliveryObligations reports when it ends. Until then
+// the next check backs off with the input's age: 30 seconds while it is new,
+// doubling to at most five minutes. A claim sets next_attempt_at equal to
+// lease_until, so a differing value is a wakeup that arrived during this
+// attempt and is kept.
 func (q *Queries) ReleaseCommentDeliveryObligation(ctx context.Context, arg ReleaseCommentDeliveryObligationParams) error {
 	_, err := q.db.Exec(ctx, releaseCommentDeliveryObligation,
 		arg.WorkspaceID,
@@ -487,7 +499,7 @@ WITH admission_agent AS MATERIALIZED (
 ), admission_source AS MATERIALIZED (
     -- Recheck the locked tuple after an owner/edit wait, before INSERT can
     -- wait on a withdrawn obligation and reuse its older statement snapshot.
-    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id FROM comment c
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
     WHERE c.id = $7
@@ -595,4 +607,25 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		&i.LeaseUntil,
 	)
 	return i, err
+}
+
+const wakeCommentDeliveryObligations = `-- name: WakeCommentDeliveryObligations :exec
+UPDATE comment_delivery_obligation o
+SET next_attempt_at = now()
+FROM issue i
+WHERE i.id = $1 AND o.workspace_id = i.workspace_id AND o.issue_id = i.id
+  AND o.agent_id = $2 AND o.next_attempt_at > now()
+`
+
+type WakeCommentDeliveryObligationsParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// A task of this agent on this issue reached a terminal state. Input waiting
+// for it becomes due now instead of at the end of its backoff. This runs after
+// the task's transaction commits and locks only these rows.
+func (q *Queries) WakeCommentDeliveryObligations(ctx context.Context, arg WakeCommentDeliveryObligationsParams) error {
+	_, err := q.db.Exec(ctx, wakeCommentDeliveryObligations, arg.IssueID, arg.AgentID)
+	return err
 }

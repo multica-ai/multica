@@ -5,6 +5,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
+import { AgentInstructionsSection } from "../agent-instructions-section";
 import { InstructionsTab } from "./instructions-tab";
 
 const baseAgent: Agent = {
@@ -46,6 +47,114 @@ async function typeInstructions(text: string) {
 }
 
 describe("InstructionsTab", () => {
+  it.each(["New text", baseAgent.instructions])("keeps a late edit to %s open after saving", async (late) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const editor = (agent: Agent) => (
+      <AgentInstructionsSection agent={agent} canEdit onUpdate={() => pending} />
+    );
+    const view = renderWithI18n(editor(baseAgent));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+    await typeInstructions(late ?? "");
+    await act(async () => finish());
+    expect(screen.getByLabelText("Instructions")).toHaveValue(late);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps restored text when a stale refetch lands before the save confirms", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const editor = (agent: Agent) => (
+      <AgentInstructionsSection agent={agent} canEdit onUpdate={() => pending} />
+    );
+    const original = baseAgent.instructions ?? "";
+    const view = renderWithI18n(editor(baseAgent));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+    await typeInstructions(original);
+    // A list refetch that started before the write returns the old copy.
+    view.rerender(editor(baseAgent));
+    await act(async () => finish());
+    view.rerender(editor(baseAgent));
+    // The confirmed copy arrives after the editor finished saving.
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue(original);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps submitted edits when the rollback arrives after the failure", async () => {
+    let rejectSave!: (reason?: unknown) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const { rerender } = renderWithI18n(tab(baseAgent, onSave));
+    const user = await typeInstructions("Inspect the patch.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    rerender(tab({ ...baseAgent, instructions: "Inspect the patch." }, onSave));
+    await act(async () => rejectSave(new Error("Update failed")));
+    rerender(tab(baseAgent, onSave));
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue(
+      "Inspect the patch.",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps the new agent's matching draft dirty when the previous save resolves", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const onSaved = vi.fn();
+    const editor = (agent: Agent) => (
+      <InstructionsTab agent={agent} onSave={() => pending} onSaved={onSaved} />
+    );
+    const { rerender } = renderWithI18n(editor(baseAgent));
+    const user = await typeInstructions("Shared draft");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const other = { ...baseAgent, id: "agent-2", instructions: "Original B" };
+    rerender(editor(other));
+    // Matching text alone must never let A's save confirm B's edit.
+    await typeInstructions("Shared draft");
+    await act(async () => finish());
+
+    expect(onSaved).not.toHaveBeenCalled();
+    rerender(editor({ ...other, instructions: "Updated B" }));
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Shared draft");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Updated B");
+  });
+
+  it("syncs another agent's server copy while an earlier save is in flight", async () => {
+    let finish!: () => void;
+    const onSave = vi.fn(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    const other: Agent = { ...baseAgent, id: "agent-2", instructions: "Old B" };
+    const { rerender } = renderWithI18n(tab(baseAgent, onSave));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    rerender(tab({ ...baseAgent, instructions: "Submitted" }, onSave));
+
+    rerender(tab(other, onSave));
+    rerender(tab({ ...other, instructions: "New B" }, onSave));
+    await act(async () => finish());
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue("New B");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("saves only the instructions; starters live in General settings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderWithI18n(tab(baseAgent, onSave));

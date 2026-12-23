@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // These tests cover what a runtime teardown does to squads whose leader lives
@@ -43,8 +45,8 @@ func seedIsolatedRuntime(t *testing.T, name string) string {
 	t.Cleanup(func() {
 		// Best-effort cascading cleanup; ignore errors because the handler
 		// may have already removed the row in the happy path.
-		testPool.Exec(ctx, `DELETE FROM agent WHERE runtime_id = $1`, runtimeID)
-		testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("runtime_id = $1"), runtimeID)
+		testPool.Exec(ctx, testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -77,8 +79,8 @@ func seedAgentOnRuntime(t *testing.T, runtimeID, name string, archived bool) str
 		// Squad rows referencing this agent could block a plain DELETE; nuke
 		// them first. Tests that complete through the handler will already
 		// have done this.
-		testPool.Exec(ctx, `DELETE FROM squad WHERE leader_id = $1`, agentID)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(ctx, testutil.DeleteSquadsWhere(`leader_id = $1`), agentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -107,7 +109,7 @@ func seedSquad(t *testing.T, leaderID, name string, archived bool) string {
 		}
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 	})
 	return squadID
 }
@@ -210,7 +212,7 @@ func TestDeleteAgentRuntime_ActiveSquadWithArchivedLeaderNoLongerConflicts(t *te
 		t.Fatalf("seed squad autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID)
 	})
 
 	w := httptest.NewRecorder()
@@ -315,7 +317,7 @@ func TestUpdateSquad_UnboundLeaderPausesOnlySquadAutopilots(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM autopilot WHERE id = ANY($1::uuid[])`,
+			testutil.DeleteAutopilotsWhere(`id = ANY($1::uuid[])`),
 			[]string{squadAutopilotID, directAutopilotID},
 		)
 	})

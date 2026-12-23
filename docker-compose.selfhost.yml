@@ -174,9 +174,9 @@ services:
       # Empty default = headers ignored, RemoteAddr used. Set e.g.
       # "127.0.0.1/32" when running behind a same-host reverse proxy.
       MULTICA_TRUSTED_PROXIES: ${MULTICA_TRUSTED_PROXIES:-}
-      # The same for the auth endpoints' per-IP limiter, which is active once
-      # REDIS_URL is set. Behind a reverse proxy, leaving it empty puts every
-      # user in the proxy's single bucket.
+      # Auth uses an in-memory per-IP limiter when REDIS_URL is unset.
+      # Behind a reverse proxy, set its trusted CIDRs here so clients
+      # do not share the proxy's rate limit.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
       # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
       # = unlimited; see .env.example for what each one counts.
