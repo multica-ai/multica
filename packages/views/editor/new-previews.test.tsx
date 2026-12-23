@@ -555,7 +555,7 @@ describe("new attachment preview renderers (MUL-11302)", () => {
   });
 
   // An 800px page with its 600px text from 100px, and a 650px table.
-  it.each([
+  it.each<[string, string, string, number?]>([
     ["centered", `<w:jc w:val="center"/>`, "-25px"],
     ["left-aligned", "", ""],
     ["floating, centered", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin" w:tblpXSpec="center"/>`, "-25px"],
@@ -563,11 +563,13 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     ["floating, right", `<w:tblpPr w:horzAnchor="margin" w:tblpXSpec="right"/>`, "-50px"],
     ["floating, offset", `<w:tblpPr w:horzAnchor="text" w:tblpX="-300"/>`, "-20px"],
     ["floating, offset from the page", `<w:tblpPr w:horzAnchor="page" w:tblpX="900"/>`, "-40px"],
-    ["floating, beyond the page", `<w:tblpPr w:horzAnchor="page" w:tblpX="-900"/>`, "-100px"],
-  ])("DocxPreview places a table wider than the text: %s", async (_, tableProps, marginLeft) => {
+    ["floating, past the page's left edge", `<w:tblpPr w:horzAnchor="page" w:tblpX="-900"/>`, "-100px"],
+    ["floating, past the page's right edge", `<w:tblpPr w:horzAnchor="text" w:tblpX="1800"/>`, "50px"],
+    ["floating, wider than the page", `<w:tblpPr w:horzAnchor="text" w:tblpX="1800"/>`, "-100px", 900],
+  ])("DocxPreview places a table wider than the text: %s", async (_, tableProps, marginLeft, width = 650) => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       if (this.nodeName === "SECTION") return { left: 0, right: 800, width: 800 } as DOMRect;
-      if (this.nodeName === "TABLE") return { left: 100, right: 750, width: 650 } as DOMRect;
+      if (this.nodeName === "TABLE") return { left: 100, right: 100 + width, width } as DOMRect;
       return { left: 100, right: 700, width: 600, height: 20 } as DOMRect;
     });
     const table = `<w:tbl><w:tblPr>${tableProps}</w:tblPr><w:tr><w:tc>${docxParagraph("Cell")}</w:tc></w:tr></w:tbl>`;

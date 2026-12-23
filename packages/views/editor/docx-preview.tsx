@@ -441,8 +441,10 @@ function fitWideTables(body: HTMLElement, positions: DocxTablePosition[]) {
     if (align === "center") left = box.left + (box.width - width) / 2;
     else if (align === "right" || align === "outside") left = box.right - width;
     else if (align === "left" || align === "inside") left = box.left;
-    // Never past the page's left edge: the first column matters most.
-    style.marginLeft = `${Math.max(left, page.left) - text.left}px`;
+    // The page clips what lies outside it, so keep the table on it; one wider
+    // than the page keeps its first column.
+    left = Math.max(Math.min(left, page.right - width), page.left);
+    style.marginLeft = `${left - text.left}px`;
     style.marginRight = "0px";
   }
 }
