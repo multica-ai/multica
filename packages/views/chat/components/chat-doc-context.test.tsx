@@ -26,11 +26,12 @@ describe("document page context", () => {
     const client = new QueryClient();
     const { queryKey } = docDetailOptions("ws", "doc-1");
     route.pathname = "/ws/docs/doc-1";
-    const view = renderHook(() => useChatContextItems("ws", false), {
+    const mount = () => renderHook(() => useChatContextItems("ws", false), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
     });
+    const view = mount();
 
     const loadDoc = (title: string, visibility: "workspace" | "private") =>
       client.setQueryData<unknown>(queryKey, { id: "doc-1", title, visibility });
@@ -41,7 +42,7 @@ describe("document page context", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     const failRefresh = (error: Error) => refresh(() => Promise.reject(error));
-    return { ...view, loadDoc, client, refresh, failRefresh };
+    return { ...view, mount, loadDoc, client, refresh, failRefresh };
   }
 
   it("observes the open document without fetching it and clears it on navigation", async () => {
@@ -84,21 +85,19 @@ describe("document page context", () => {
   });
 
   it.each([403, 404])("keeps a document dropped by %s out until it is read again", async (status) => {
-    const { result, rerender, loadDoc, refresh, failRefresh } = renderDocContext();
+    const { result: first, unmount, mount, loadDoc, refresh, failRefresh } = renderDocContext();
     loadDoc("Release notes", "workspace");
-    await waitFor(() => expect(result.current).toHaveLength(1));
+    await waitFor(() => expect(first.current).toHaveLength(1));
 
     await failRefresh(new ApiError("gone", status, ""));
-    expect(result.current).toEqual([]);
+    expect(first.current).toEqual([]);
     // The cache still holds the last good read, and this error hides the refusal.
     await failRefresh(new ApiError("unavailable", 503, "Service Unavailable"));
-    expect(result.current).toEqual([]);
+    expect(first.current).toEqual([]);
 
-    // Leaving the page and coming back does not make it available either.
-    route.pathname = "/ws/docs";
-    rerender();
-    route.pathname = "/ws/docs/doc-1";
-    rerender();
+    // The floating chat unmounts on the Chat page, then comes back.
+    unmount();
+    const { result } = mount();
     expect(result.current).toEqual([]);
 
     const reread = { id: "doc-1", title: "Release notes", visibility: "private" };

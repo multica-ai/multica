@@ -1,8 +1,8 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useEffect, useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
 import { docDetailOptions } from "@multica/core/docs";
@@ -100,6 +100,12 @@ function isInaccessible(error: unknown): boolean {
   return isMissingContext(error) || (error instanceof ApiError && error.status === 403);
 }
 
+/**
+ * When the document read that the server later refused was cached. Kept per
+ * query, not per component: the floating chat unmounts on the Chat page.
+ */
+const refusedReads = new WeakMap<Query, number>();
+
 export function useChatContextItems(wsId: string, loadRecent: boolean): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
   const currentRoute = parseCurrentContextRoute(pathname, searchParams);
@@ -120,23 +126,19 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
   });
 
   // DocPage fetches the full document. Observe its cache without starting another read.
-  const doc = useQuery({
-    ...docDetailOptions(wsId, currentRoute?.type === "doc" ? currentRoute.id : ""),
-    enabled: false,
-  });
+  const docOptions = docDetailOptions(wsId, currentRoute?.type === "doc" ? currentRoute.id : "");
+  const doc = useQuery({ ...docOptions, enabled: false });
   // A refresh that fails in passing keeps the cached document, as DocPage does:
   // dropping it here would silently detach it from the message being written.
   // A refused one rules out the read it was cached from until a later read
   // succeeds, since the next passing failure would replace the refusal.
-  const docKey = `${wsId}:${currentRoute?.id ?? ""}`;
-  const [refusedReads, setRefusedReads] = useState<Record<string, number>>({});
+  const docQuery = useQueryClient().getQueryCache().find({ queryKey: docOptions.queryKey, exact: true });
   const refused = isInaccessible(doc.error);
-  if (refused && refusedReads[docKey] !== doc.dataUpdatedAt) {
-    setRefusedReads({ ...refusedReads, [docKey]: doc.dataUpdatedAt });
-  }
-  const currentDoc = currentRoute?.type === "doc" && !refused && refusedReads[docKey] !== doc.dataUpdatedAt
-    ? doc.data
-    : undefined;
+  useEffect(() => {
+    if (docQuery && refused) refusedReads.set(docQuery, doc.dataUpdatedAt);
+  }, [docQuery, refused, doc.dataUpdatedAt]);
+  const readRefused = refused || (!!docQuery && refusedReads.get(docQuery) === doc.dataUpdatedAt);
+  const currentDoc = currentRoute?.type === "doc" && !readRefused ? doc.data : undefined;
 
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({
