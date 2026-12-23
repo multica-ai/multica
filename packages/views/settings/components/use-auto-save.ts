@@ -155,5 +155,20 @@ export function useAutoSave<T>({
     };
   }, []);
 
+  // Closing or reloading the page never unmounts, so the debounce would die
+  // with it.
+  useEffect(() => {
+    const onPageHide = () => {
+      if (!timerRef.current && !queuedRef.current) return;
+      // The answer to a save in flight won't reach this page, so an edit
+      // behind it goes out now instead of waiting its turn.
+      savingRef.current = false;
+      queuedRef.current = null;
+      flush();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [flush]);
+
   return { status, flush, saveNow };
 }

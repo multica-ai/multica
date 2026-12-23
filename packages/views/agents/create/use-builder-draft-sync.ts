@@ -120,14 +120,19 @@ export function useBuilderDraftSync(options: {
   }, [appliedMessageId, dismissedMessageId, draft, restored, save, sessionId]);
 
   // Unmount is the deadline: a tab switch, a route change or a session switch
-  // all tear this down, and the debounce timer dies with it.
-  useEffect(
-    () => () => {
+  // all tear this down, and the debounce timer dies with it. Closing or
+  // reloading the page never unmounts, so `pagehide` is a deadline too.
+  useEffect(() => {
+    const flush = () => {
       const pending = pendingRef.current;
       if (pending) saveRef.current(pending);
-    },
-    [],
-  );
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   return {
     restored,

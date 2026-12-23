@@ -260,6 +260,41 @@ describe("useAutoSave reverted drafts", () => {
     expect(hook.result.current.status).toBe("saved");
   });
 
+  it("saves an edit still waiting on the debounce when the page goes away", () => {
+    vi.useFakeTimers();
+    const onSave = vi.fn(async () => undefined);
+    const hook = renderHook(
+      ({ value }) =>
+        useAutoSave({ value, savedValue: "A", onSave, isEqual: equalStrings }),
+      { initialProps: { value: "A" } },
+    );
+    hook.rerender({ value: "B" });
+
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("B");
+
+    // Back from the back/forward cache: the debounce must not send it again.
+    act(() => vi.advanceTimersByTime(650));
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["still debouncing", "queued by blur"])(
+    "saves an edit made during an in-flight save when the page goes away (%s)",
+    async (state) => {
+      const hook = setup();
+      hook.edit("BC");
+      if (state === "queued by blur") act(() => hook.result.current.flush());
+      expect(hook.onSave.mock.calls).toEqual([["B"]]);
+
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(hook.onSave.mock.calls).toEqual([["B"], ["BC"]]);
+    },
+  );
+
   it("keeps an unchanged confirmed value idle without issuing requests", () => {
     vi.useFakeTimers();
     const onSave = vi.fn(async () => undefined);
