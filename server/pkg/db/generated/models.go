@@ -701,6 +701,8 @@ type ChatSession struct {
 	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
+	IsAgentMain             pgtype.Bool        `json:"is_agent_main"`
+	SquadID                 pgtype.UUID        `json:"squad_id"`
 }
 
 type ChatSessionAgentState struct {

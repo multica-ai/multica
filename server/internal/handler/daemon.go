@@ -4448,6 +4448,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.ChatSessionID = uuidToString(cs.ID)
 		resp.ThreadName = cs.Title
+		if cs.SquadID.Valid {
+			sq, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{WorkspaceID: cs.WorkspaceID, ID: cs.SquadID})
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(cs.SquadID))
+			}
+			if sq.ArchivedAt.Valid || sq.LeaderID != task.AgentID || resp.Agent == nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "squad_unavailable", "squad changed")
+			}
+			roster, err := buildSquadRoster(r.Context(), h.Queries, sq)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(sq.ID))
+			}
+			// Keep the private chat out of the quick-create / issue leader protocol.
+			resp.Agent.Instructions += fmt.Sprintf("\n\nYou lead %s in a private squad chat. Reply here. Delegate authorized work by assigning issues to squad %s. Never copy private messages into shared work.\n%s\n%s", sq.Name, uuidToString(sq.ID), sq.Instructions, roster)
+		}
 		// Legacy compatibility: agent creation no longer creates intro chats,
 		// but historical is_agent_intro sessions can still be resumed. Such a
 		// session carries no user message on its opening turn, so flag it for

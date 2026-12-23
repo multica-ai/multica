@@ -8,10 +8,51 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, is_agent_main, squad_id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('is_agent_main'), sqlc.narg('squad_id')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
+RETURNING *;
+
+-- name: LockAgentMainChat :exec
+-- Serialize first visits across clients before selecting legacy history.
+SELECT pg_advisory_xact_lock(hashtextextended('agent-main:' || $1::text, 0));
+
+-- name: FindAgentMainChat :one
+-- Only explicitly created first-party sessions qualify. Retired routes
+-- and messages from disconnected installations still count as channels.
+SELECT cs.* FROM chat_session cs
+WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.agent_id = $3
+  AND cs.status = 'active' AND cs.project_id IS NULL
+  AND NOT cs.is_project_main AND NOT cs.is_agent_intro
+  AND cs.squad_id IS NULL AND cs.is_agent_main IS NOT FALSE
+  AND cs.explicitly_created_at IS NOT NULL
+  AND NOT EXISTS (SELECT FROM channel_chat_session_binding b WHERE b.chat_session_id = cs.id)
+  AND NOT EXISTS (SELECT FROM lark_chat_session_binding b WHERE b.chat_session_id = cs.id)
+  AND NOT EXISTS (SELECT FROM chat_message m WHERE m.chat_session_id = cs.id
+                  AND (m.channel_ingested OR m.message_kind = 'channel_command'))
+ORDER BY cs.is_agent_main DESC NULLS LAST, cs.updated_at DESC, cs.id DESC
+LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: FindSquadMainChat :one
+SELECT * FROM chat_session
+WHERE workspace_id = $1 AND creator_id = $2 AND squad_id = $3 AND is_agent_main IS TRUE
+FOR NO KEY UPDATE;
+
+-- name: RotateSquadChats :exec
+UPDATE chat_session SET agent_id = $3, session_id = NULL, runtime_id = NULL, work_dir = NULL
+WHERE workspace_id = $1 AND squad_id = $2 AND agent_id <> $3;
+
+-- name: SquadChatsBusy :one
+SELECT EXISTS (
+  SELECT FROM chat_session c JOIN agent_task_queue t ON t.chat_session_id = c.id
+  WHERE c.workspace_id = $1 AND c.squad_id = $2
+    AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+);
+
+-- name: AdoptAgentMainChat :one
+UPDATE chat_session SET is_agent_main = TRUE
+WHERE id = $1 AND workspace_id = $2 AND creator_id = $3
 RETURNING *;
 
 -- name: CreateProjectMainChatSession :one
@@ -521,7 +562,8 @@ RETURNING *;
 -- Project context is user-editable session metadata. Do not touch updated_at:
 -- changing context is not conversation activity and must not reorder history.
 UPDATE chat_session
-SET project_id = sqlc.narg('project_id')
+SET project_id = sqlc.narg('project_id'),
+    is_agent_main = CASE WHEN sqlc.narg('project_id')::uuid IS NOT NULL THEN FALSE ELSE is_agent_main END
 WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
 RETURNING *;
 
@@ -556,6 +598,7 @@ RETURNING *;
 -- conversation is effectively read-only until it is unarchived.
 UPDATE chat_session
 SET status = CASE WHEN @archived::bool THEN 'archived' ELSE 'active' END,
+    is_agent_main = CASE WHEN @archived::bool THEN FALSE ELSE is_agent_main END,
     updated_at = now()
 WHERE id = $1
 RETURNING *;

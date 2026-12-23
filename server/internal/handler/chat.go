@@ -36,6 +36,10 @@ const chatSessionTitleMaxLen = 200
 // Chat Sessions
 
 type CreateChatSessionRequest struct {
+	// An explicit main intent resolves a stable thread. Side chats remain
+	// ordinary saved sessions but are never candidates for adoption.
+	SquadID   string  `json:"squad_id,omitempty"`
+	AgentChat string  `json:"agent_chat,omitempty"`
 	AgentID   string  `json:"agent_id"`
 	Title     string  `json:"title"`
 	ProjectID *string `json:"project_id"`
@@ -56,15 +60,38 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if req.AgentChat != "" || req.SquadID != "" {
+		if isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		if !h.multicaV1EnabledForRequest(r) || (req.AgentChat != "main" && req.AgentChat != "side") || req.ProjectID != nil {
+			writeError(w, http.StatusBadRequest, "invalid agent chat intent")
+			return
+		}
+	}
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	var squadID pgtype.UUID
+	if req.SquadID != "" {
+		squadID, ok = parseUUIDOrBadRequest(w, req.SquadID, "squad_id")
+		if !ok {
+			return
+		}
+		squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{ID: squadID, WorkspaceID: workspaceUUID})
+		if err != nil || squad.ArchivedAt.Valid {
+			writeErrorCode(w, http.StatusNotFound, "squad_unavailable", "squad unavailable")
+			return
+		}
+		req.AgentID = uuidToString(squad.LeaderID)
+	}
 	if req.AgentID == "" {
 		writeError(w, http.StatusBadRequest, "agent_id is required")
 		return
 	}
 	agentID, ok := parseUUIDOrBadRequest(w, req.AgentID, "agent_id")
-	if !ok {
-		return
-	}
-	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
 		return
 	}
@@ -86,7 +113,7 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agent.ArchivedAt.Valid {
-		writeError(w, http.StatusBadRequest, "agent is archived")
+		writeErrorCode(w, http.StatusBadRequest, "agent_archived", "agent is archived")
 		return
 	}
 	// Invocation gate: starting a chat produces agent runs, so it uses the
@@ -136,11 +163,62 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	creatorID := parseUUID(userID)
+	if squadID.Valid {
+		locked, e := qtx.LockSquadForAutopilotAssignment(r.Context(), db.LockSquadForAutopilotAssignmentParams{ID: squadID, WorkspaceID: workspaceUUID})
+		if e != nil || locked.LeaderID != agentID || locked.ArchivedAt.Valid {
+			writeError(w, http.StatusConflict, "squad changed, reopen chat")
+			return
+		}
+	}
+	if req.AgentChat == "main" {
+		ctx := r.Context()
+		target := "agent:" + uuidToString(agentID)
+		if squadID.Valid {
+			target = "squad:" + uuidToString(squadID)
+		}
+		if err := qtx.LockAgentMainChat(ctx, uuidToString(workspaceUUID)+":"+uuidToString(creatorID)+":"+target); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock main chat")
+			return
+		}
+		var existing db.ChatSession
+		var findErr error
+		if squadID.Valid {
+			existing, findErr = qtx.FindSquadMainChat(ctx, db.FindSquadMainChatParams{WorkspaceID: workspaceUUID, CreatorID: creatorID, SquadID: squadID})
+		} else {
+			existing, findErr = qtx.FindAgentMainChat(ctx, db.FindAgentMainChatParams{
+				WorkspaceID: workspaceUUID, CreatorID: creatorID, AgentID: agentID,
+			})
+		}
+		if findErr == nil {
+			if !squadID.Valid && !existing.IsAgentMain.Bool {
+				existing, err = qtx.AdoptAgentMainChat(ctx, db.AdoptAgentMainChatParams{
+					ID: existing.ID, WorkspaceID: workspaceUUID, CreatorID: creatorID,
+				})
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to adopt main chat")
+					return
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to commit main chat")
+				return
+			}
+			writeJSON(w, http.StatusOK, chatSessionToResponse(existing))
+			return
+		}
+		if !errors.Is(findErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to resolve main chat")
+			return
+		}
+	}
 	session, err := qtx.CreateChatSession(r.Context(), db.CreateChatSessionParams{
+		SquadID:     squadID,
+		IsAgentMain: pgtype.Bool{Bool: req.AgentChat == "main", Valid: req.AgentChat != "" || projectID.Valid},
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceUUID,
 		AgentID:     agentID,
-		CreatorID:   parseUUID(userID),
+		CreatorID:   creatorID,
 		Title:       req.Title,
 		ProjectID:   projectID,
 	})
@@ -202,6 +280,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	v1 := h.multicaV1EnabledForRequest(r)
 	status := r.URL.Query().Get("status")
 
 	// Two call sites → two row types with identical shape. Collect into a
@@ -226,7 +305,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		resp = make([]ChatSessionResponse, 0, len(rows))
 		for _, s := range rows {
-			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
+			if _, ok := allowed[uuidToString(s.AgentID)]; !ok || (s.SquadID.Valid && !v1) {
 				continue
 			}
 			resp = append(resp, ChatSessionResponse{
@@ -241,6 +320,8 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				UnreadCount: int(s.UnreadCount),
 				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
 				Pinned:      s.PinnedAt.Valid,
+				IsAgentMain: v1 && s.IsAgentMain.Bool,
+				SquadID:     uuidToPtr(s.SquadID),
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
 			})
@@ -256,7 +337,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		resp = make([]ChatSessionResponse, 0, len(rows))
 		for _, s := range rows {
-			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
+			if _, ok := allowed[uuidToString(s.AgentID)]; !ok || (s.SquadID.Valid && !v1) {
 				continue
 			}
 			resp = append(resp, ChatSessionResponse{
@@ -271,6 +352,8 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				UnreadCount: int(s.UnreadCount),
 				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
 				Pinned:      s.PinnedAt.Valid,
+				IsAgentMain: v1 && s.IsAgentMain.Bool,
+				SquadID:     uuidToPtr(s.SquadID),
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
 			})
@@ -493,6 +576,10 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if hasProjectID && session.SquadID.Valid {
+		writeError(w, http.StatusBadRequest, "squad chats cannot switch project")
+		return
+	}
 	var (
 		updated db.ChatSession
 		err     error
@@ -961,6 +1048,13 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if session.SquadID.Valid {
+		sq, e := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{ID: session.SquadID, WorkspaceID: session.WorkspaceID})
+		if !h.multicaV1EnabledForRequest(r) || e != nil || sq.ArchivedAt.Valid || sq.LeaderID != session.AgentID {
+			writeError(w, http.StatusConflict, "squad unavailable")
+			return
+		}
+	}
 	// Preflight the agent's enqueue preconditions BEFORE persisting the user
 	// message. EnqueueChatTask (below) rejects an archived or runtime-less agent
 	// with an error; without this check a stale client (agent archived in
@@ -1049,7 +1143,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
-			writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
+			if session.SquadID.Valid {
+				writeError(w, http.StatusConflict, "squad leader changed, please retry")
+			} else {
+				writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
+			}
 		case errors.Is(err, service.ErrProjectLeadInactive):
 			writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
@@ -1113,7 +1211,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+	if session.IsProjectMain && h.multicaV1EnabledForRequest(r) {
 		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
 			WorkspaceID:   session.WorkspaceID,
 			ChatSessionID: session.ID,
@@ -2445,7 +2543,9 @@ type ChatSessionResponse struct {
 	Pinned bool `json:"pinned"`
 	// IsProjectMain marks the canonical 1:1 Lead Agent chat attached to a
 	// Project workbench (MUL-11612).
-	IsProjectMain bool `json:"is_project_main,omitempty"`
+	IsProjectMain bool    `json:"is_project_main,omitempty"`
+	SquadID       *string `json:"squad_id,omitempty"`
+	IsAgentMain   bool    `json:"is_agent_main,omitempty"`
 	// ChannelSource is present only for Chats created from an external channel.
 	// IsCurrentChannelRoute distinguishes the active route generation from an
 	// older Chat that remains readable and writable in Multica.
@@ -2574,11 +2674,11 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 type ChatMessageResponse struct {
 	ID            string  `json:"id"`
 	ChatSessionID string  `json:"chat_session_id"`
-	Role        string  `json:"role"`
-	Content     string  `json:"content"`
-	TaskID      *string `json:"task_id"`
-	InputTaskID *string `json:"input_task_id,omitempty"`
-	CreatedAt   string  `json:"created_at"`
+	Role          string  `json:"role"`
+	Content       string  `json:"content"`
+	TaskID        *string `json:"task_id"`
+	InputTaskID   *string `json:"input_task_id,omitempty"`
+	CreatedAt     string  `json:"created_at"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2614,6 +2714,8 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		Status:        s.Status,
 		Pinned:        s.PinnedAt.Valid,
 		IsProjectMain: s.IsProjectMain,
+		IsAgentMain:   s.IsAgentMain.Bool,
+		SquadID:       uuidToPtr(s.SquadID),
 		CreatedAt:     timestampToString(s.CreatedAt),
 		UpdatedAt:     timestampToString(s.UpdatedAt),
 	}

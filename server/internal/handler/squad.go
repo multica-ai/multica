@@ -489,10 +489,11 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	// leader Agent. Take the exclusive side in the same order so leader
 	// rotation and active Autopilot saves cannot leave an automation pointing
 	// at an unbound effective Agent.
-	if _, err := qtx.LockSquadForUpdate(r.Context(), db.LockSquadForUpdateParams{
+	squad, err = qtx.LockSquadForUpdate(r.Context(), db.LockSquadForUpdateParams{
 		ID:          squad.ID,
 		WorkspaceID: wsUUID,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update squad")
 		return
 	}
@@ -543,6 +544,23 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update squad")
 		return
+	}
+	if req.LeaderID != nil && updated.LeaderID != squad.LeaderID {
+		// Lock the sessions before checking for outstanding turns. A send
+		// that won the lock first must finish under its original leader.
+		if err := qtx.RotateSquadChats(r.Context(), db.RotateSquadChatsParams{WorkspaceID: wsUUID, SquadID: squad.ID, AgentID: updated.LeaderID}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to transfer chats")
+			return
+		}
+		busy, err := qtx.SquadChatsBusy(r.Context(), db.SquadChatsBusyParams{WorkspaceID: wsUUID, SquadID: squad.ID})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check squad chats")
+			return
+		}
+		if busy {
+			writeError(w, http.StatusConflict, "finish or cancel pending squad chats before changing leader")
+			return
+		}
 	}
 	var pausedAutopilots []db.Autopilot
 	if req.LeaderID != nil && !newLeaderRuntimeBound {

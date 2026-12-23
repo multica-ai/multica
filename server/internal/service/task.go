@@ -2425,6 +2425,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("lock chat session: %w", err)
 	}
+	if currentSession.SquadID.Valid && currentSession.AgentID != chatSession.AgentID {
+		return db.AgentTaskQueue{}, ErrChatSessionAgentChanged
+	}
 	if currentSession.Status != "active" {
 		return db.AgentTaskQueue{}, ErrChatSessionArchived
 	}
