@@ -354,7 +354,7 @@ function IssueFieldsBlock() {
       {...{ [SETTINGS_ANCHOR_ATTR]: "issue" }}
       className="scroll-mt-6 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected"
     >
-      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-label font-medium text-foreground">
           {t(($) => $.preferences.issue_fields_title)}
         </span>

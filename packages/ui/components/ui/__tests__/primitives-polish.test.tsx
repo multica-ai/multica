@@ -282,10 +282,11 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     expect(slotClasses("popover-content")).toContain("p-3");
     expect(slotClasses("popover-content")).toContain("gap-2");
     expect(slotClasses("tabs-list")).toContain("p-0.5");
-    expect(slotClasses("tabs-trigger")).toContain("rounded-[max(0px,calc(var(--radius)-2px))]");
+    expect(slotClasses("tabs-trigger")).toContain("rounded-[max(min(4px,var(--radius)),calc(var(--radius)-2px))]");
 
     const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
     expect(baseCss).toContain("@supports (corner-shape: superellipse(1.5))");
+    expect(baseCss).toContain("--surface-corner-shape: superellipse(1.5);");
     expect(baseCss).toContain(':not([class*="rounded-full"])');
     expect(baseCss).not.toContain("calc(var(--radius) * 1.25)");
   });

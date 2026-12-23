@@ -115,7 +115,7 @@ export function IssueSidebarAddRow({
           })
         : t(($) => $.detail.add_row.many);
   const rowClass =
-    "flex h-7 max-w-full items-center gap-2.5 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-accent/50 data-popup-open:text-foreground";
+    "flex h-7 max-w-full items-center gap-2 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-accent/50 data-popup-open:text-foreground";
   const content = (
     <>
       <Plus aria-hidden="true" className="size-3.5 shrink-0" />

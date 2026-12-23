@@ -57,25 +57,32 @@ test("accepts named, concentric computed, and explicitly allowlisted micro-geome
   );
 });
 
-test("rejects off-4px-grid container spacing across all product UI files while skipping landing and tests", () => {
+test("rejects off-4px-grid container spacing across all product UI files (including packages/ee) while preserving micro-control exceptions", () => {
   const guarded = resolve("packages/views/modals/example-dialog.tsx");
   assert.deepEqual(
     spacingGridViolations(
-      `const bad = "p-2.5 px-3.5 mb-3.5 p-[3px] px-2.5 p-3";`,
+      `const bad = "p-2.5 py-2.5 pt-2.5 pb-2.5 mt-2.5 mb-2.5 gap-2.5 gap-3.5 px-3.5 mb-3.5 p-[3px] px-2.5 gap-1.5 p-3";`,
       guarded,
     ).map((finding) => finding.token),
-    ["p-2.5", "px-3.5", "mb-3.5", "p-[3px]"],
+    ["p-2.5", "py-2.5", "pt-2.5", "pb-2.5", "mt-2.5", "mb-2.5", "gap-2.5", "gap-3.5", "px-3.5", "mb-3.5", "p-[3px]"],
+  );
+  assert.deepEqual(
+    spacingGridViolations(
+      `const ee = "flex items-start gap-2.5 py-2.5 px-2.5";`,
+      resolve("packages/ee/secret-scanning/components.tsx"),
+    ).map((finding) => finding.token),
+    ["gap-2.5", "py-2.5"],
   );
   assert.equal(
     spacingGridViolations(
-      `const landing = "p-2.5 px-3.5";`,
+      `const landing = "p-2.5 py-2.5 gap-2.5 px-3.5";`,
       resolve("apps/web/features/landing/hero.tsx"),
     ).length,
     0,
   );
   assert.equal(
     spacingGridViolations(
-      `const testFile = "p-2.5 px-3.5";`,
+      `const testFile = "p-2.5 py-2.5 gap-2.5 px-3.5";`,
       resolve("packages/views/modals/example.test.tsx"),
     ).length,
     0,

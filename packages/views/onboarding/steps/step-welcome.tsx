@@ -329,7 +329,7 @@ function MockActivityCard({
         </span>
       </div>
 
-      <p className="mt-2.5 text-body leading-snug text-foreground">
+      <p className="mt-3 text-body leading-snug text-foreground">
         {content}
       </p>
 

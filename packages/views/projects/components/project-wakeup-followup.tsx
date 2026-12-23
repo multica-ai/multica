@@ -155,7 +155,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
         {editing ? (
           <WakeupTimingEditor wakeup={wakeup} sessionId={sessionId} onClose={() => setEditing(false)} />
         ) : (
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-2.5">
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-3">
             {condition && (
               <Button
                 variant="ghost"

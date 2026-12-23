@@ -507,7 +507,7 @@ function NavSkeleton({ rows }: { rows: number }) {
   return (
     <div aria-hidden="true" className="space-y-px">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex h-(--nav-item-height,2rem) items-center gap-2.5 px-3">
+        <div key={i} className="flex h-(--nav-item-height,2rem) items-center gap-2 px-3">
           <Skeleton className="h-3 flex-1" style={{ maxWidth: `${55 + ((i * 37) % 35)}%` }} />
           <Skeleton className="h-3 w-5" />
         </div>

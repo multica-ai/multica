@@ -147,7 +147,7 @@ export function BillingUsageSection({
           data-slot="billing-usage-grid"
         >
           {/* Cell 1: Autopilot runs */}
-          <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+          <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
             <div className="flex min-h-6 items-center justify-between gap-2">
               <span className="text-label font-medium text-muted-foreground">
                 {t(($) => $.workspace.limits.autopilots)}
@@ -292,7 +292,7 @@ export function BillingUsageSection({
 
           {/* Cell 2: App calls */}
           {appCallRow ? (
-            <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+            <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
               <div className="flex min-h-6 items-center justify-between gap-2">
                 <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.workspace.limits.app_calls)}
@@ -407,7 +407,7 @@ export function BillingUsageSection({
 
           {/* Cell 3: Attachment storage */}
           {storageRow ? (
-            <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+            <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
               <div className="flex min-h-6 items-center justify-between gap-2">
                 <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.workspace.limits.storage)}

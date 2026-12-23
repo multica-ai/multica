@@ -168,7 +168,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
       )}
       {enabled && (
         <>
-          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-2.5">
+          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-3">
             <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
               {INTERVALS.map((seconds) => (
                 <TabsTrigger
@@ -191,7 +191,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
                 .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
             }}
           />
-          <div className="mt-2.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
+          <div className="mt-3 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
             <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
               {hours?.enabled && run?.quiet && !update.isPending && (
                 <span className="inline-flex items-center gap-1">
@@ -253,7 +253,7 @@ function QuietHoursControl({ hours, disabled, save }: {
         />
       </div>
       <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
-        <div className="flex flex-wrap items-center gap-2 pt-2.5">
+        <div className="flex flex-wrap items-center gap-2 pt-3">
           <InputGroup
             className="h-7 min-w-[174px] flex-1 rounded-md"
             onBlur={(e) => {

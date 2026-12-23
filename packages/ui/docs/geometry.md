@@ -16,7 +16,7 @@ Avoid orphan multipliers (such as `calc(var(--radius) * 1.25)` = 10px) or arbitr
 
 ## 2. Concentric Nesting Rule
 
-- **Corner-hugging nesting (`padding < r_outer`)**: enforce `r_inner = max(0px, r_outer - padding)`.
+- **Corner-hugging nesting (`padding < r_outer`)**: enforce `r_inner = max(min(4px, r_outer), r_outer - padding)` so rounded themes keep at least a `4px` inner floor while explicit square themes (`--radius: 0`) remain `0px` and explicit overrides still win.
   - Menus & Popovers: `12px` outer − `4px` (`p-1`) = `8px` item (`--menu-item-radius`).
   - Board columns: `16px` column − `8px` (`p-2`) = `8px` board card.
   - Chat composer: `16px` outer − `8px` (`px-2 pb-2`) = `8px` toolbar buttons.
@@ -27,11 +27,11 @@ Avoid orphan multipliers (such as `calc(var(--radius) * 1.25)` = 10px) or arbitr
 
 ## 3. 4px Nested Spacing Grid
 
-Container padding, section gaps, and card insets stick to the 4px rhythm: `4px` (`1`), `8px` (`2`), `12px` (`3`), `16px` (`4`), `20px` (`5`). Avoid half-grid container steps (`p-2.5`, `p-3.5`, `px-3.5`, `py-3.5`, `mb-3.5`, `mt-3.5`, `p-[3px]`) and asymmetric vertical/horizontal padding on symmetrical cards or overlays. `2px` (`0.5`) is reserved strictly for micro gaps inside segmented tracks and compact pills.
+Container padding, section gaps, and card insets stick to the 4px rhythm: `4px` (`1`), `8px` (`2`), `12px` (`3`), `16px` (`4`), `20px` (`5`). Avoid half-grid container steps (`p-2.5`, `py-2.5`, `pt-2.5`, `pb-2.5`, `mt-2.5`, `mb-2.5`, `gap-2.5`, `gap-3.5`, `p-3.5`, `*-3.5`, `p-[3px]`) and asymmetric vertical/horizontal padding on symmetrical cards or overlays. Compact inline-control horizontal padding (`px-2.5` = 10px, matching `--button-padding-default`) and `2px` (`0.5`) segmented-track micro gaps are the intentional micro-control exceptions.
 
 ## 4. Progressive Continuous Corners (Squircle)
 
-All rectangular rounded product surfaces (Web + Desktop) apply `corner-shape: superellipse(1.5)` inside `@supports (corner-shape: superellipse(1.5))` in `packages/ui/styles/base.css`.
+All rectangular rounded product surfaces (Web + Desktop) — including CSS-only editor/media containers via `corner-shape: var(--surface-corner-shape, round)` — apply `corner-shape: superellipse(1.5)` inside `@supports (corner-shape: superellipse(1.5))` in `packages/ui/styles/base.css`.
 
 - Matches Multica's custom squircle icon geometry and macOS window curvature without overly boxy `squircle` (`n=2`) compression.
 - Renders natively in Chromium 139+ (including Multica Desktop) with zero JS/SVG overhead, and falls back seamlessly to standard `border-radius` on browsers without `corner-shape`.

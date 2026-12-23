@@ -195,7 +195,7 @@ export function SettingsTab({
         {!header && breadcrumb ? <div className="mb-2">{breadcrumb}</div> : null}
         <div className="flex min-w-0 items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="font-heading text-display-sm font-medium tracking-tight text-foreground">
                 {title}
               </h2>

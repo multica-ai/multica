@@ -333,7 +333,7 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
               initial={reduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
-              className="flex items-center gap-2.5"
+              className="flex items-center gap-2"
             >
               {isRecording ? (
                 <>

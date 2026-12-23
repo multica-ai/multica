@@ -67,7 +67,7 @@ export function WhatsNewPanel({
                   </span>
                 )}
               </div>
-              <ul className="flex flex-col gap-3.5">
+              <ul className="flex flex-col gap-3">
                 {release.highlights.map((highlight) => {
                   const Icon = highlight.icon;
                   const copy = highlightCopy(highlight, i18n.language);

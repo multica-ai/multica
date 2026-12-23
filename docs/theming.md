@@ -758,7 +758,7 @@ and dark differ, both defaults are given.
 | `--input-radius` | `var(--radius)` | Inputs, textareas and select triggers. |
 | `--card-radius` | `calc(var(--radius) * 1.5)` | Cards. |
 | `--menu-radius` | `calc(var(--radius) * 1.5)` | Dropdown, context and select menus. |
-| `--menu-item-radius` | `max(0px, calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem))` | Items inside a menu. |
+| `--menu-item-radius` | `max(min(0.25rem, var(--menu-radius, calc(var(--radius) * 1.5))), calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem))` | Items inside a menu. |
 | `--menu-item-hover-background` | `var(--accent)` | Highlighted menu item. |
 | `--menu-item-hover-color` | `var(--accent-foreground)` | Text of the highlighted menu item. |
 | `--display-chip-pressed-background` | `var(--input)` | Fill of a pressed on/off chip in the Display and sidebar settings popovers. |

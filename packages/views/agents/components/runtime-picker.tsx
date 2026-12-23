@@ -163,7 +163,7 @@ export function RuntimePicker({
       >
         <PopoverTrigger
           disabled={disabled || (runtimes.length === 0 && !runtimesLoading)}
-          className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+          className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background p-3 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
         >
           {runtimesLoading ? (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
@@ -262,7 +262,7 @@ export function RuntimePicker({
                             onSelect(device.id);
                             setOpen(false);
                           }}
-                          className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-body transition-colors ${
+                          className={`flex w-full items-center gap-3 rounded-md p-3 text-left text-body transition-colors ${
                             disabled
                               ? "cursor-not-allowed opacity-50"
                               : device.id === selectedRuntimeId

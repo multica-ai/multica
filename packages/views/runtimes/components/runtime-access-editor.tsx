@@ -332,7 +332,7 @@ export function MemberPicker({
 
   return (
     <div className="flex flex-col">
-      <div className="space-y-2 border-b px-3 py-2.5">
+      <div className="space-y-2 border-b p-3">
         <p className="text-caption font-medium">{title ?? t(($) => $.detail.visibility_members_title)}</p>
         {members.length >= MEMBER_SEARCH_THRESHOLD ? (
           <Input

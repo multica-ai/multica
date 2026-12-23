@@ -380,7 +380,7 @@ export function StepInstructionsEditor({
         role: "textbox",
         "aria-multiline": "true",
         "aria-label": t(($) => $.workflows.handoff.instructions),
-        class: "step-instructions-editor min-h-20 px-3 py-2.5 text-body leading-7 outline-none",
+        class: "step-instructions-editor min-h-20 p-3 text-body leading-7 outline-none",
       },
     },
     onUpdate: ({ editor: ed }) => onChangeRef.current(ed.getText({ blockSeparator: "\n" })),

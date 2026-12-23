@@ -1491,13 +1491,21 @@ html[data-resizing] [data-right-sidebar-panel] {
 }
 
 /* Native progressive continuous corners (Apple-like superellipse curvature) on
- * ALL rectangular rounded product surfaces (web + desktop). Supported natively
- * in Chromium 139+ (including Multica Desktop's Electron 44 / Chromium 152) and
- * silently ignored by browsers without CSS Borders 4 `corner-shape`, which fall
- * back cleanly to standard circular `border-radius` with zero visual distortion.
- * True circles and full pills (`rounded-full`, `rounded-avatar`, `rounded-label`,
- * and toast close circles) are explicitly excluded so circles stay round. */
+ * ALL rectangular rounded product surfaces (web + desktop), including CSS-only
+ * editor/media containers that read `var(--surface-corner-shape)`. Supported
+ * natively in Chromium 139+ (including Multica Desktop's Electron 44 / Chromium
+ * 152) and silently ignored by browsers without CSS Borders 4 `corner-shape`,
+ * which fall back cleanly to standard circular `border-radius` with zero visual
+ * distortion. True circles and full pills (`rounded-full`, `rounded-avatar`,
+ * `rounded-label`, and toast close circles) are explicitly excluded so circles
+ * stay round. */
+:root {
+  --surface-corner-shape: round;
+}
 @supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --surface-corner-shape: superellipse(1.5);
+  }
   :where(
       [class*="rounded-"],
       .mc-toast-card,
@@ -1505,6 +1513,6 @@ html[data-resizing] [data-right-sidebar-panel] {
       .mc-toast-btn-primary,
       .mc-notice-card
     ):not([class*="rounded-full"]):not([class*="rounded-avatar"]):not([class*="rounded-label"]) {
-    corner-shape: superellipse(1.5);
+    corner-shape: var(--surface-corner-shape);
   }
 }

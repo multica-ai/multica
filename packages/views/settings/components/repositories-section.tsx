@@ -516,7 +516,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
             return (
               <div
                 key={`${index}:${repository.url}`}
-                className="flex min-h-14 items-center gap-3 px-4 py-2.5"
+                className="flex min-h-14 items-center gap-3 px-4 py-3"
               >
                 <span
                   aria-hidden="true"

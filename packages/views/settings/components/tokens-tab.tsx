@@ -460,7 +460,7 @@ export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
         <Card className="py-0 shadow-surface">
           <CardContent className="space-y-2.5 px-4 py-3">
             <form
-              className="grid gap-2.5 sm:grid-cols-[1fr_120px_auto]"
+              className="grid gap-2 sm:grid-cols-[1fr_120px_auto]"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleCreateToken();

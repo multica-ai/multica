@@ -328,7 +328,7 @@ function SortablePinItem({
         data-issue-id={issue?.id}
         draggable={false}
         aria-current={active ? "page" : undefined}
-        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5")}
+        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2")}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <ShimmerText
@@ -513,7 +513,7 @@ function PinRow({
 
 function PinSkeleton({ v1 = false }: { v1?: boolean }) {
   return (
-    <li className={cn("flex items-center", v1 ? "h-7 gap-2 px-2" : "h-8 gap-2.5 px-3")}>
+    <li className={cn("flex items-center", v1 ? "h-7 gap-2 px-2" : "h-8 gap-2 px-3")}>
       <div className={cn("shrink-0 rounded-sm bg-muted", v1 ? "size-4" : "size-3.5")} />
       <div className="h-3 w-24 rounded-xs bg-muted" />
     </li>

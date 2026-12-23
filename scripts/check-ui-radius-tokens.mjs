@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const roots = ["apps/web", "apps/desktop", "apps/mobile", "packages/ui", "packages/views"];
+const roots = ["apps/web", "apps/desktop", "apps/mobile", "packages/ui", "packages/views", "packages/ee"];
 const extensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".mdx"]);
 const skippedDirectories = new Set(["node_modules", ".next", ".turbo", "dist", "build", "out"]);
 const radiusNames = ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"];
@@ -43,12 +43,15 @@ const microGeometryAllowlist = new Set([
 
 // Product UI files held to the 4px container spacing grid (see
 // packages/ui/docs/geometry.md). Compact inline-control horizontal padding
-// (`px-2.5` = 10px, matching `--button-padding-default`) is intentionally
-// allowed; container-level half-grid steps (`p-2.5`, `*-3.5`, `p-[3px]`) are
-// blocked across all Web + Desktop product source files (marketing landing
-// pages and tests are excluded).
+// (`px-2.5` = 10px, matching `--button-padding-default`) and tight inline
+// micro-steps (`p-0.5`, `p-1.5`, `py-1.5`, `gap-1.5`) are intentionally
+// allowed; container-level half-grid steps (`p-2.5`, `py-2.5`, `pt-2.5`,
+// `pb-2.5`, `mt-2.5`, `mb-2.5`, `gap-2.5`, `gap-3.5`, `p-3.5`, `*-3.5`,
+// `p-[3px]`) are blocked across all Web + Desktop product source files
+// (`packages/ui`, `packages/views`, `packages/ee`, `apps/desktop`, `apps/web`,
+// excluding marketing landing pages and tests).
 const containerHalfGridSpacingRe =
-  /^(?:p-2\.5|p-3\.5|px-3\.5|py-3\.5|pt-3\.5|pb-3\.5|pl-3\.5|pr-3\.5|m-3\.5|mt-3\.5|mb-3\.5|p-\[3px\])$/;
+  /^(?:p-2\.5|py-2\.5|pt-2\.5|pb-2\.5|mt-2\.5|mb-2\.5|gap-2\.5|gap-x-2\.5|gap-y-2\.5|gap-3\.5|gap-x-3\.5|gap-y-3\.5|p-3\.5|px-3\.5|py-3\.5|pt-3\.5|pb-3\.5|pl-3\.5|pr-3\.5|m-3\.5|mt-3\.5|mb-3\.5|p-\[3px\])$/;
 const orphanRadiusCalcRe =
   /^rounded(?:-t|-r|-b|-l|-s|-e|-x|-y|-tl|-tr|-br|-bl|-ss|-se|-es|-ee)?-\[calc\(var\(--radius\)-3px\)\]$/;
 

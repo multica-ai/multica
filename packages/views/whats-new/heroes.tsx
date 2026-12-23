@@ -200,7 +200,7 @@ function ThemesArt() {
           <span className="truncate">{t(($) => $.appearance.store.search)}</span>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2.5 p-4 pt-3">
+      <div className="grid grid-cols-3 gap-2 p-4 pt-3">
         {THEME_SAMPLES.map((theme) => (
           <div key={theme.name} className="overflow-hidden rounded-lg ring-1 ring-border">
             <ThemeThumb theme={theme} />
@@ -445,7 +445,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink px-4 text-multica-paper shadow-floating">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-multica-ink px-4 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (
@@ -581,7 +581,7 @@ function WeixinArt() {
       <Surface className="top-4 left-6 w-[14rem]">
         <div className="flex flex-col items-center px-4 pt-3 pb-6 text-center">
           <span className="text-label font-semibold">{t(($) => $.channels.connect_title)}</span>
-          <div className="mt-2.5 grid size-20 place-items-center rounded-md border bg-white">
+          <div className="mt-3 grid size-20 place-items-center rounded-md border bg-white">
             <QRCode value="https://multica.ai" size={64} />
           </div>
           <span className="mt-2 text-caption text-muted-foreground">{t(($) => $.weixin.scan_hint)}</span>
@@ -616,7 +616,7 @@ const FOLDER_SAMPLE = { open: "Atlas", target: "Orbit", dragged: "API" };
 
 function FolderTreeRow({ icon, label, className }: { icon: ReactNode; label: string; className?: string }) {
   return (
-    <div className={cn("flex h-7 items-center gap-2.5 rounded-md px-3 text-label [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground", className)}>
+    <div className={cn("flex h-7 items-center gap-2 rounded-md px-3 text-label [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground", className)}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </div>
@@ -710,7 +710,7 @@ function ProjectOverviewArt() {
           <TextLine words={[40, 28, 30]} />
           <TextLine words={[30, 44]} />
         </div>
-        <div className="w-[9.5rem] shrink-0 border-l border-surface-border px-3 pt-2.5 pb-4">
+        <div className="w-[9.5rem] shrink-0 border-l border-surface-border px-3 pt-3 pb-4">
           <div className="text-caption font-medium text-muted-foreground">{t(($) => $.detail.section_progress)}</div>
           <div className="mt-0.5 truncate text-label font-medium tabular-nums">
             {t(($) => $.detail.progress_panel.summary, { count: PROJECT_SCOPE, completed: done })}
@@ -719,7 +719,7 @@ function ProjectOverviewArt() {
             <span className="bg-info" style={{ width: `${(done / PROJECT_SCOPE) * 100}%` }} />
             <span className="bg-warning" style={{ width: `${(2 / PROJECT_SCOPE) * 100}%` }} />
           </div>
-          <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-2.5 h-8 w-full overflow-visible text-info">
+          <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-3 h-8 w-full overflow-visible text-info">
             <polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           </svg>
         </div>
@@ -884,7 +884,7 @@ function DocsArt() {
           <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.doc} className="bg-accent pl-5" />
           <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.other} className="px-2" />
         </div>
-        <div className="min-w-0 flex-1 px-3 pt-2.5">
+        <div className="min-w-0 flex-1 px-3 pt-3">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-label font-medium">{DOCS_SAMPLE.doc}</span>
             <span className="ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-success/10 px-1.5 text-micro font-medium text-success">
@@ -892,7 +892,7 @@ function DocsArt() {
               {t(($) => $.editor.live)}
             </span>
           </div>
-          <div className="mt-2.5">
+          <div className="mt-3">
             <TextLine words={[30, 42, 24]} />
             <TextLine words={[40, 26, 32]} />
             <TextLine words={[22, 36, 28, 18]} selected={[1, 2]} />
@@ -1020,7 +1020,7 @@ function MulticaMcpArt() {
               {t(($) => $.multica_mcp.oauth_badge)}
             </span>
           </div>
-          <div className="mt-2.5 flex items-center gap-2">
+          <div className="mt-3 flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-2.5 py-1.5 font-mono text-caption">
               {SAMPLE.mcpUrl}
             </span>
@@ -1132,7 +1132,7 @@ function BillingPlansArt() {
 
 function QuestionOptionArt({ selected, children }: { selected?: boolean; children: ReactNode }) {
   return (
-    <div className={cn("flex h-6 items-center gap-2.5 rounded-md px-2", selected && "bg-brand/7 dark:bg-brand/12")}>
+    <div className={cn("flex h-6 items-center gap-2 rounded-md px-2", selected && "bg-brand/7 dark:bg-brand/12")}>
       <span
         className={cn(
           "grid size-4 shrink-0 place-items-center rounded-full border",
@@ -1150,7 +1150,7 @@ function AgentQuestionArt() {
   const { t } = useT("issues");
   return (
     <Surface className="top-5 left-6 w-[21.5rem]">
-      <div className="px-2 pt-2.5 pb-1.5">
+      <div className="px-2 pt-3 pb-1.5">
         <div className="px-1">
           <TextLine words={[52, 36, 44]} />
         </div>

@@ -567,7 +567,7 @@ export function BillingPlanCard({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-caption text-muted-foreground tabular-nums">
-              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
@@ -714,7 +714,7 @@ export function BillingPlanCard({
                     {TRIAL_FEATURES.map((feature) => {
                       const Icon = TRIAL_FEATURE_ICONS[feature];
                       return (
-                        <div key={feature} className="flex items-start gap-2.5">
+                        <div key={feature} className="flex items-start gap-2">
                           <Icon
                             aria-hidden="true"
                             className="mt-0.5 size-4 shrink-0 text-muted-foreground"

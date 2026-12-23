@@ -240,7 +240,7 @@ const CONTROLS: Entry[] = [
   ["input-radius", "Inputs, textareas and select triggers.", "var(--radius)"],
   ["card-radius", "Cards.", "calc(var(--radius) * 1.5)"],
   ["menu-radius", "Dropdown, context and select menus.", "calc(var(--radius) * 1.5)"],
-  ["menu-item-radius", "Items inside a menu.", "max(0px, calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem))"],
+  ["menu-item-radius", "Items inside a menu.", "max(min(0.25rem, var(--menu-radius, calc(var(--radius) * 1.5))), calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem))"],
   ["menu-item-hover-background", "Highlighted menu item.", "var(--accent)"],
   ["menu-item-hover-color", "Text of the highlighted menu item.", "var(--accent-foreground)"],
   ["display-chip-pressed-background", "Fill of a pressed on/off chip in the Display and sidebar settings popovers.", "var(--input)"],

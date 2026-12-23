@@ -102,7 +102,7 @@ export function OnboardingStarterCards({
               <div className="mt-0.5 text-caption text-muted-foreground">
                 {card.desc}
               </div>
-              <div className="mt-auto flex items-center gap-1 pt-2.5 text-label font-medium text-brand">
+              <div className="mt-auto flex items-center gap-1 pt-3 text-label font-medium text-brand">
                 {t(($) => $.onboarding_cards.cta)}
                 <ArrowUpRight aria-hidden="true" className="size-3.5" />
               </div>

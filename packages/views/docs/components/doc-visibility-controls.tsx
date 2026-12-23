@@ -115,7 +115,7 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
         <span>{t(($) => $.visibility.private)}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-3">
-        <div className="flex items-start gap-2.5 border-b border-surface-border pb-3">
+        <div className="flex items-start gap-2 border-b border-surface-border pb-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover text-foreground">
             <Lock className="size-4" />
           </div>
@@ -184,7 +184,7 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
           })}
         </div>
 
-        <p className="mt-2.5 text-caption leading-4 text-muted-foreground">
+        <p className="mt-3 text-caption leading-4 text-muted-foreground">
           {t(($) => $.visibility.publish_note)}
         </p>
 

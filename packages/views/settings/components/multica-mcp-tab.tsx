@@ -549,7 +549,7 @@ export function MulticaMcpTab({
               <>
                 <pre
                   data-slot="mcp-oauth-snippet"
-                  className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-muted/50 px-3 py-2.5 font-mono text-caption leading-5 select-all"
+                  className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-muted/50 p-3 font-mono text-caption leading-5 select-all"
                 >
                   {oauthSnippet}
                 </pre>
@@ -687,7 +687,7 @@ export function MulticaMcpTab({
                       <>
                         <pre
                           data-slot="mcp-setup-snippet"
-                          className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-background px-3 py-2.5 font-mono text-caption leading-5 select-all"
+                          className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-background p-3 font-mono text-caption leading-5 select-all"
                         >
                           {staticSnippet}
                         </pre>

@@ -443,8 +443,8 @@ export function ImportSquadModal({
                 )}
               >
                 {prepared?.ok ? (
-                  <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex items-center justify-between gap-3 p-3">
+                    <div className="flex min-w-0 items-center gap-2">
                       <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground">
                         <FileArchive className="size-4" />
                       </div>
@@ -546,7 +546,7 @@ export function ImportSquadModal({
             </div>
 
             {!availabilityLoading && onlineAgents.length === 0 ? (
-              <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-caption text-muted-foreground">
+              <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/30 p-3 text-caption text-muted-foreground">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                   <span>

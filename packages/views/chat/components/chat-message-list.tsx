@@ -1869,7 +1869,7 @@ function QuickActions({
   return (
     <div
       data-slot="chat-quick-actions"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-label={t(($) => $.message_list.quick_actions_aria)}
     >
       {actions.slice(0, 3).map((action, index) => (
@@ -1961,7 +1961,7 @@ function QuickActionsSkeleton() {
   return (
     <div
       data-slot="chat-quick-actions-skeleton"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-hidden="true"
     >
       <Skeleton className="h-7 w-28 rounded-button" />
@@ -2333,7 +2333,7 @@ function FailureBubble({
               </p>
 
               {showActionBar && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {hasPrimaryAgentSettings && agentSettingsHref && (
                     <Button
                       variant="outline"

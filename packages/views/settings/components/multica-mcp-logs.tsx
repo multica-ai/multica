@@ -268,7 +268,7 @@ export function MulticaMcpLogs({
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {canViewWorkspace ? (
               <div
@@ -520,7 +520,7 @@ export function MulticaMcpLogs({
 
                   {expanded ? (
                     <div className="px-4 pb-3 pl-9.5">
-                      <div className="grid grid-cols-1 gap-x-5 gap-y-2.5 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-x-5 gap-y-2 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
                         <div>
                           <div className="text-micro text-muted-foreground">
                             {t(($) => $.multica_mcp.logs.detail.client)}

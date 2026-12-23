@@ -31,7 +31,7 @@ export function PinnedComments({
           type="button"
           onClick={() => onJump(entry.id)}
           className={cn(
-            "flex w-full items-center gap-2.5 px-4 py-2.5 text-left transition-colors cursor-pointer hover:bg-muted/50",
+            "flex w-full items-center gap-2 px-4 py-3 text-left transition-colors cursor-pointer hover:bg-muted/50",
             i > 0 && "border-t border-border/50",
           )}
         >

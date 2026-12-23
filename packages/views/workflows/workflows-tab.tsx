@@ -365,7 +365,7 @@ function WorkflowUsage({ name, projects, isDefault }: { name: string; projects: 
           )}
         </div>
         {isDefault && (
-          <p className="flex items-center gap-2 border-t border-surface-border px-3 py-2.5 text-caption text-muted-foreground">
+          <p className="flex items-center gap-2 border-t border-surface-border p-3 text-caption text-muted-foreground">
             <Info aria-hidden className="size-3.5 shrink-0" />
             {t(($) => $.workflows.settings.default_covers_no_project)}
           </p>
