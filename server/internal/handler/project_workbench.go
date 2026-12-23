@@ -798,6 +798,43 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 	chatSessionID pgtype.UUID,
 	excludeIDs []pgtype.UUID,
 ) string {
+	return h.buildRecentChatHandoffPrefix(ctx, chatSessionID, excludeIDs, chatHandoffLabels{
+		header:    "[Project Lead Handoff Context — recent conversation in this Project before you took over]\n",
+		user:      "User",
+		assistant: "Previous Lead",
+		system:    "System",
+	})
+}
+
+// buildFreshSessionHandoffPrefix gives a fresh provider session a bounded
+// digest of the conversation so starting over drops only the old provider
+// session, not the user's context.
+func (h *Handler) buildFreshSessionHandoffPrefix(
+	ctx context.Context,
+	chatSessionID pgtype.UUID,
+	excludeIDs []pgtype.UUID,
+) string {
+	return h.buildRecentChatHandoffPrefix(ctx, chatSessionID, excludeIDs, chatHandoffLabels{
+		header:    "[Recent conversation context — compact summary before this fresh session]\n",
+		user:      "User",
+		assistant: "Assistant",
+		system:    "System",
+	})
+}
+
+type chatHandoffLabels struct {
+	header    string
+	user      string
+	assistant string
+	system    string
+}
+
+func (h *Handler) buildRecentChatHandoffPrefix(
+	ctx context.Context,
+	chatSessionID pgtype.UUID,
+	excludeIDs []pgtype.UUID,
+	labels chatHandoffLabels,
+) string {
 	rows, err := h.Queries.ListRecentChatMessagesForHandoff(ctx, db.ListRecentChatMessagesForHandoffParams{
 		ChatSessionID: chatSessionID,
 		Limit:         projectLeadHandoffMessageLimit + int32(len(excludeIDs)),
@@ -833,14 +870,14 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 	}
 
 	var b strings.Builder
-	b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
+	b.WriteString(labels.header)
 	totalRunes := utf8.RuneCountInString(b.String())
 	for _, row := range filtered {
-		label := "User"
+		label := labels.user
 		if row.MessageKind == protocol.ChatMessageKindProjectNotice {
-			label = "System"
+			label = labels.system
 		} else if row.Role == "assistant" {
-			label = "Previous Lead"
+			label = labels.assistant
 		}
 		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), 800)
 		line := fmt.Sprintf("- %s: %s\n", label, snippet)

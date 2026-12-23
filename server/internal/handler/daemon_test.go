@@ -4054,6 +4054,95 @@ func TestClaimTask_ChatForceFreshSessionSkipsPriorSession(t *testing.T) {
 	}
 }
 
+func TestClaimTask_SessionPolicyFreshSkipsIssueSessionAndKeepsWorkdir(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	agentID, runtimeID, daemonID := createRuntimeGuardAgent(t, ctx)
+	dbfx.Exec(t, `UPDATE agent SET runtime_config = '{"session_policy":"fresh"}'::jsonb WHERE id = $1`, agentID)
+
+	issueID := dbfx.Issue(t, "session policy fresh issue", testutil.Cols{"status": "in_progress"})
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id,
+			status, priority, started_at, completed_at,
+			session_id, work_dir
+		)
+		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'policy-prior-session', '/tmp/policy-prior-workdir')
+	`, agentID, runtimeID, issueID)
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority)
+		VALUES ($1, $2, $3, 'queued', 0)
+	`, agentID, runtimeID, issueID)
+
+	task := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
+	if task.PriorSessionID != "" {
+		t.Fatalf("session_policy=fresh: expected empty PriorSessionID, got %q", task.PriorSessionID)
+	}
+	if task.PriorWorkDir != "/tmp/policy-prior-workdir" {
+		t.Fatalf("session_policy=fresh: PriorWorkDir = %q, want /tmp/policy-prior-workdir", task.PriorWorkDir)
+	}
+	if task.PriorSessionResumeUnavailable {
+		t.Fatal("session_policy=fresh: intentional fresh session must not report resume unavailable")
+	}
+}
+
+func TestClaimTask_SessionPolicyFreshChatSkipsSessionAndAddsHandoff(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	agentID, runtimeID, daemonID := createRuntimeGuardAgent(t, ctx)
+	dbfx.Exec(t, `UPDATE agent SET runtime_config = '{"session_policy":"fresh"}'::jsonb WHERE id = $1`, agentID)
+
+	chatSessionID := dbfx.ChatSession(t, agentID, testutil.Cols{
+		"title":      "session policy fresh chat",
+		"session_id": "policy-chat-pointer-session",
+		"work_dir":   "/tmp/policy-chat-workdir",
+		"runtime_id": runtimeID,
+	})
+	// The handoff query only includes already-settled user messages, so tie the
+	// earlier user turn to a completed task just as a real conversation would.
+	dbfx.Exec(t, `
+		WITH prior_task AS (
+			INSERT INTO agent_task_queue (
+				agent_id, runtime_id, chat_session_id, status, priority, started_at, completed_at
+			)
+			VALUES ($1, $2, $3, 'completed', 0, now() - interval '3 minutes', now() - interval '2 minutes')
+			RETURNING id
+		)
+		INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at)
+		SELECT $3, 'user', 'We are building widget X', prior_task.id, now() - interval '3 minutes'
+		FROM prior_task
+	`, agentID, runtimeID, chatSessionID)
+	dbfx.Exec(t, `
+		INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES
+			($1, 'assistant', 'Plan Y is approved', now() - interval '2 minutes'),
+			($1, 'user', 'Please continue in a fresh session', now())
+	`, chatSessionID)
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, chat_session_id, status, priority)
+		VALUES ($1, $2, $3, 'queued', 2)
+	`, agentID, runtimeID, chatSessionID)
+
+	task := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
+	if task.PriorSessionID != "" {
+		t.Fatalf("session_policy=fresh chat: expected empty PriorSessionID, got %q", task.PriorSessionID)
+	}
+	if task.PriorWorkDir != "/tmp/policy-chat-workdir" {
+		t.Fatalf("session_policy=fresh chat: PriorWorkDir = %q, want /tmp/policy-chat-workdir", task.PriorWorkDir)
+	}
+	if !strings.Contains(task.ChatMessage, "[Recent conversation context") ||
+		!strings.Contains(task.ChatMessage, "We are building widget X") ||
+		!strings.Contains(task.ChatMessage, "Plan Y is approved") ||
+		!strings.Contains(task.ChatMessage, "Please continue in a fresh session") {
+		t.Fatalf("session_policy=fresh chat: ChatMessage missing bounded handoff or current input: %q", task.ChatMessage)
+	}
+}
+
 // Locks the legacy-row fallback: chat_session.runtime_id IS NULL (e.g. a row
 // the migration left untouched because no prior task matched the cs pointer)
 // but a completed task on the claiming runtime exists. ClaimTaskByRuntime

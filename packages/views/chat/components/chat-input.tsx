@@ -359,6 +359,12 @@ export function ChatInput({
   const setInputDraftAttachments = useChatStore((s) => s.setInputDraftAttachments);
   const clearInputDraft = useChatStore((s) => s.clearInputDraft);
   const [isEmpty, setIsEmpty] = useState(!inputDraft.trim());
+  // One-shot explicit fresh-session request. It resets on session switch and
+  // after an accepted send, so it can never leak into an unrelated turn.
+  const [freshSession, setFreshSession] = useState(false);
+  useEffect(() => {
+    setFreshSession(false);
+  }, [draftKey]);
   // `isEmpty` tracks the LIVE editor, which the persisted draft lags by a
   // debounce, so the send affordance cannot be derived from `inputDraft` alone.
   // But `isEmpty` is never re-derived when the composer switches draft slots
@@ -899,6 +905,7 @@ export function ChatInput({
       // looks idle. Queue opts out of steering even then. An idle session
       // still starts its first turn immediately.
       const skill = hasActiveSkillRef(content);
+      const freshSessionAtSend = freshSession;
       const queue = (isRunning && (canSteerWhileRunning !== true || skill)) ||
         (forcedMode ? forcedMode === "after_run" : queueByDefault);
 
@@ -984,6 +991,7 @@ export function ChatInput({
         onSend(...sendArgs, {
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+          freshSession: freshSessionAtSend || undefined,
         }),
       );
 
@@ -996,7 +1004,10 @@ export function ChatInput({
         void sendPromise.then(
           (accepted) => {
             if (accepted === false) handleRejectedSend();
-            else if (!committed) commitInput();
+            else {
+              if (freshSessionAtSend) setFreshSession(false);
+              if (!committed) commitInput();
+            }
           },
           () => {
             handleRejectedSend();
@@ -1015,6 +1026,7 @@ export function ChatInput({
         handleRejectedSend();
         return false;
       }
+      if (freshSessionAtSend) setFreshSession(false);
       if (!committed) commitInput();
       return true;
     },
@@ -1474,6 +1486,8 @@ export function ChatInput({
                   projectId={projectId}
                   onSelectProject={projectSelectionEnabled ? onProjectChange : undefined}
                   projectContextUnsupported={projectContextUnsupported}
+                  freshSession={freshSession}
+                  onToggleFreshSession={activeSessionId ? () => setFreshSession((v) => !v) : undefined}
                 />
               </div>
             )}

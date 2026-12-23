@@ -5,6 +5,8 @@
 // schema in `server/internal/daemon/openclaw_runtime_config.go` — keep both
 // sides in lockstep when changing field names.
 
+import type { AgentSessionPolicy } from "./session-policy";
+
 export type OpenclawRoutingMode = "local" | "gateway";
 
 export interface OpenclawGatewayPin {
@@ -21,6 +23,9 @@ export interface OpenclawRuntimeConfig {
   // identity; this setting selects the underlying LLM for all runs claimed
   // until it is changed or cleared. Each claim receives the current value.
   modelOverride?: string;
+  // Shared across providers. Parsed here so saving the OpenClaw tab never
+  // drops a session_policy configured through the API or CLI.
+  sessionPolicy?: AgentSessionPolicy;
 }
 
 // Sentinel the API substitutes for a non-empty `gateway.token` on every read.
@@ -45,6 +50,13 @@ export function parseOpenclawRuntimeConfig(
   if (typeof root.model_override === "string" && root.model_override.trim() !== "") {
     out.modelOverride = root.model_override.trim();
   }
+  if (
+    root.session_policy === "auto" ||
+    root.session_policy === "fresh" ||
+    root.session_policy === "resume"
+  ) {
+    out.sessionPolicy = root.session_policy;
+  }
   if (root.gateway && typeof root.gateway === "object" && !Array.isArray(root.gateway)) {
     const gw = root.gateway as Record<string, unknown>;
     const pin: OpenclawGatewayPin = {};
@@ -67,6 +79,7 @@ export function serializeOpenclawRuntimeConfig(
   const out: Record<string, unknown> = {};
   if (cfg.mode) out.mode = cfg.mode;
   if (cfg.modelOverride) out.model_override = cfg.modelOverride;
+  if (cfg.sessionPolicy) out.session_policy = cfg.sessionPolicy;
   if (cfg.gateway) {
     const gw: Record<string, unknown> = {};
     if (cfg.gateway.host) gw.host = cfg.gateway.host;
@@ -93,6 +106,7 @@ export function openclawRuntimeConfigEquals(
 ): boolean {
   if ((a.mode ?? "local") !== (b.mode ?? "local")) return false;
   if ((a.modelOverride ?? "") !== (b.modelOverride ?? "")) return false;
+  if ((a.sessionPolicy ?? "auto") !== (b.sessionPolicy ?? "auto")) return false;
   const aGw = a.gateway ?? {};
   const bGw = b.gateway ?? {};
   if ((aGw.host ?? "") !== (bGw.host ?? "")) return false;

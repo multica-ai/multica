@@ -17,6 +17,7 @@ export * from "./visibility-label";
 export * from "./use-workspace-agent-availability";
 export * from "./mcp-support";
 export * from "./openclaw-runtime-config";
+export * from "./session-policy";
 export * from "./runtime-binding";
 
 export * from "./qoder-runtime-config";

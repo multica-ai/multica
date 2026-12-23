@@ -159,6 +159,8 @@ multica issue rerun-task <run-id>
 
 Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para iniciar uma sessão e um diretório de trabalho novos.
 
+A configuração **Contexto da sessão** do agente também se aplica às novas tentativas: **Sempre nova** ignora a sessão anterior mantendo o diretório de trabalho, e **Preferir retomar** retoma uma sessão segura sempre que existir. Uma nova tentativa manual com `--fresh` ainda inicia uma sessão e um diretório de trabalho novos.
+
 O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma sessão e um diretório de trabalho novos.
 
 ## Conclusão da execução e conclusão da tarefa

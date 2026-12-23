@@ -274,7 +274,8 @@
     "discard_dialog_title": "Descartar alterações não salvas?",
     "discard_dialog_description": "Você tem alterações não salvas nesta aba. Sair agora vai descartá-las.",
     "discard_keep": "Continuar editando",
-    "discard_confirm": "Descartar alterações"
+    "discard_confirm": "Descartar alterações",
+    "session_policy": "Contexto da sessão"
   },
   "creation_studio": {
     "title": "Criar um agente",
@@ -792,6 +793,17 @@
       "account_for": "Conta para {{app}}",
       "connect_hint": "Conecte outra conta em Configurações se você não vir o app de que precisa.",
       "available_personal": "Sua conta"
+    },
+    "session_policy": {
+      "description": "Escolha se cada execução continua a sessão anterior do provedor ou começa uma nova. Arquivos de código e o histórico de tarefas ou do chat continuam disponíveis nos dois casos.",
+      "auto_label": "Automático",
+      "auto_hint": "Retoma a sessão anterior quando é segura e começa uma nova quando ela não está disponível ou foi contaminada por um erro.",
+      "fresh_label": "Sempre nova",
+      "fresh_hint": "Inicia cada execução em uma nova sessão do provedor. O chat recebe um resumo compacto das mensagens recentes; o histórico continua disponível.",
+      "resume_label": "Preferir retomar",
+      "resume_hint": "Continua retomando uma sessão anterior segura sempre que existir.",
+      "saved_toast": "Contexto da sessão salvo",
+      "save_failed_toast": "Falha ao salvar o contexto da sessão"
     }
   },
   "char_counter": {

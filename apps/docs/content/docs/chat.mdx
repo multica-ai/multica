@@ -90,6 +90,8 @@ A conversation tries to continue the original session in the AI coding tool, so 
 
 If the local session no longer exists, the context can't be continued, or the previous error shouldn't be reused, the runtime starts from a fresh session. The conversation's message history is kept either way.
 
+You can choose the agent's session policy under **Agent settings → Session context**: **Auto** resumes a safe session and starts fresh when continuity is unavailable, **Always fresh** starts every run in a new provider session, and **Prefer resume** keeps resuming whenever a safe session exists. A chat turn that starts fresh receives a compact digest of recent messages. You can start a single fresh turn from the chat composer's **+** menu with **Start a fresh session** (or send `fresh_session: true` through the chat API); the conversation history stays in the chat.
+
 ## Watch and stop a run
 
 On Web and Desktop, Chat shows the latest six steps as the agent works. Expand earlier steps to see more. By default, the list folds when the final answer starts. Click the elapsed time or step count to reopen it.

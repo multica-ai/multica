@@ -274,7 +274,8 @@
     "discard_dialog_title": "Abandonner les modifications non enregistrées ?",
     "discard_dialog_description": "Cet onglet contient des modifications non enregistrées. Les quitter maintenant les abandonnera.",
     "discard_keep": "Continuer à modifier",
-    "discard_confirm": "Abandonner les modifications"
+    "discard_confirm": "Abandonner les modifications",
+    "session_policy": "Contexte de session"
   },
   "creation_studio": {
     "title": "Créer un agent",
@@ -792,6 +793,17 @@
       "account_for": "Compte pour {{app}}",
       "connect_hint": "Vous ne trouvez pas l’app souhaitée ? Connectez un compte dans les paramètres.",
       "available_personal": "Votre compte"
+    },
+    "session_policy": {
+      "description": "Choisissez si chaque exécution reprend la session fournisseur précédente ou en démarre une nouvelle. Les fichiers de code et l'historique des tâches ou des discussions sont conservés dans les deux cas.",
+      "auto_label": "Automatique",
+      "auto_hint": "Reprend la session précédente lorsqu'elle est sûre, et en démarre une nouvelle si elle est indisponible ou corrompue par une erreur.",
+      "fresh_label": "Toujours nouvelle",
+      "fresh_hint": "Démarre chaque exécution dans une nouvelle session fournisseur. La discussion reçoit un résumé compact des messages récents ; l'historique reste disponible.",
+      "resume_label": "Privilégier la reprise",
+      "resume_hint": "Reprend toujours une session précédente sûre lorsqu'elle existe.",
+      "saved_toast": "Contexte de session enregistré",
+      "save_failed_toast": "Échec de l'enregistrement du contexte de session"
     }
   },
   "char_counter": {

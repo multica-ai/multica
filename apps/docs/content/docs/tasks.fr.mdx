@@ -159,6 +159,8 @@ multica issue rerun-task <run-id>
 
 Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour démarrer une nouvelle session dans un nouveau répertoire de travail.
 
+Le réglage **Contexte de session** de l'agent s'applique aussi aux relances : **Toujours nouvelle** ignore la session précédente tout en conservant le répertoire de travail, et **Privilégier la reprise** reprend une session sûre dès qu'elle existe. Une relance manuelle avec `--fresh` démarre toujours à la fois une nouvelle session et un nouveau répertoire de travail.
+
 L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session et un nouveau répertoire de travail.
 
 ## Fin d'exécution et fin de tâche

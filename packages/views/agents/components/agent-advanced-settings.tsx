@@ -30,6 +30,7 @@ import { McpConfigTab } from "./tabs/mcp-config-tab";
 import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
+import { SessionPolicyTab } from "./tabs/session-policy-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
@@ -40,6 +41,7 @@ export type AdvancedSection =
   | "access"
   | "env"
   | "custom_args"
+  | "session_policy"
   | "runtime_config"
   | "skills"
   | "mcp_config"
@@ -50,6 +52,7 @@ type SectionLabelKey =
   | "access"
   | "environment"
   | "custom_args"
+  | "session_policy"
   | "runtime_config"
   | "qoder_agent"
   | "skills"
@@ -63,6 +66,7 @@ const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "access", labelKey: "access" },
   { id: "env", labelKey: "environment" },
   { id: "custom_args", labelKey: "custom_args" },
+  { id: "session_policy", labelKey: "session_policy" },
   { id: "runtime_config", labelKey: "runtime_config" },
 ];
 
@@ -300,6 +304,13 @@ export function AgentAdvancedSettings({
                     <CustomArgsTab
                       agent={agent}
                       runtimeDevice={runtime ?? undefined}
+                      onSave={save}
+                      onDirtyChange={setDirty}
+                    />
+                  )}
+                  {active.id === "session_policy" && (
+                    <SessionPolicyTab
+                      agent={agent}
                       onSave={save}
                       onDirtyChange={setDirty}
                     />

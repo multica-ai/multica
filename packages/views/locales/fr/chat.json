@@ -55,7 +55,8 @@
     "run_mode_queue_reason_skill": "Les messages incluant une skill explicite s’exécutent dans un nouveau tour.",
     "run_mode_queue_reason_unsupported": "Le guidage est indisponible pour le moment. Le message sera traité après cette exécution.",
     "send_failed_copy_hint": "Échec de l’envoi — votre nouveau brouillon a été conservé.",
-    "steer_waiting": "Guider · En attente de lecture"
+    "steer_waiting": "Guider · En attente de lecture",
+    "fresh_session": "Démarrer une nouvelle session"
   },
   "queue": {
     "title_one": "{{count}} message en file d'attente",

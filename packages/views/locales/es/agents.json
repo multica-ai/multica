@@ -249,7 +249,8 @@
     "discard_dialog_description": "Hay cambios sin guardar en esta pestaña. Si sales ahora, se descartarán.",
     "discard_keep": "Seguir editando",
     "discard_confirm": "Descartar cambios",
-    "qoder_agent": "Qoder Cloud Agents"
+    "qoder_agent": "Qoder Cloud Agents",
+    "session_policy": "Contexto de sesión"
   },
   "creation_studio": {
     "title": "Crear un agente",
@@ -767,6 +768,17 @@
       "account_for": "Cuenta de {{app}}",
       "connect_hint": "¿No encuentras la app que necesitas? Conecta una cuenta en Ajustes.",
       "available_personal": "Tu cuenta"
+    },
+    "session_policy": {
+      "description": "Elige si las ejecuciones continúan la sesión anterior del proveedor o empiezan de nuevo. Los archivos de código y el historial de tareas o chat se conservan en ambos casos.",
+      "auto_label": "Automático",
+      "auto_hint": "Reanuda la sesión anterior cuando es segura y empieza de nuevo si no está disponible o está contaminada por un error.",
+      "fresh_label": "Siempre nueva",
+      "fresh_hint": "Inicia cada ejecución en una nueva sesión del proveedor. El chat recibe un resumen compacto de los mensajes recientes; el historial sigue disponible.",
+      "resume_label": "Preferir reanudar",
+      "resume_hint": "Sigue reanudando una sesión anterior segura siempre que exista.",
+      "saved_toast": "Contexto de sesión guardado",
+      "save_failed_toast": "No se pudo guardar el contexto de sesión"
     }
   },
   "char_counter": {
