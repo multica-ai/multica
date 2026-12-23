@@ -293,11 +293,14 @@ func projectIssueDetailPayload(resp IssueResponse, fields []string, compact bool
 }
 
 // projectIssueListPayloads renders a page of issue list responses narrowed to
-// the requested top-level fields.
-func projectIssueListPayloads(resp []IssueResponse, fields []string) []map[string]any {
+// the requested top-level fields, with optional compact projection applied.
+func projectIssueListPayloads(resp []IssueResponse, fields []string, compact bool) []map[string]any {
 	out := make([]map[string]any, len(resp))
 	for i := range resp {
 		out[i] = keepOnlyJSONFields(issueResponseMap(resp[i]), fields)
+		if compact {
+			out[i] = compactJSONValue(out[i]).(map[string]any)
+		}
 	}
 	return out
 }

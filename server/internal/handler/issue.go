@@ -1567,6 +1567,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
+	compact := parseBoolQuery(r, "compact")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -2075,8 +2076,8 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
 	var issuesPayload any = resp
-	if len(fields) > 0 {
-		issuesPayload = projectIssueListPayloads(resp, fields)
+	if len(fields) > 0 || compact {
+		issuesPayload = projectIssueListPayloads(resp, fields, compact)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
