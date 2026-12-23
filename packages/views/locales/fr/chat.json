@@ -431,6 +431,13 @@
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
   },
+  "quote": {
+    "reply": "Citer et répondre",
+    "clear": "Retirer la citation",
+    "you": "Vous",
+    "unavailable": "Message d'origine indisponible",
+    "send_failed_toast": "Le message cité n'est plus disponible. Retirez la citation pour envoyer."
+  },
   "minimap": {
     "aria_label": "Plan de conversation",
     "heading": "Conversation · {{count}} tours",

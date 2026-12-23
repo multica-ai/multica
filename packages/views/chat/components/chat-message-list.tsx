@@ -103,6 +103,7 @@ import {
 } from "../lib/copy-text";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
+import { commentHighlightQuietRowClass } from "../../issues/components/comment-highlight";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import {
   ChatWakeupCards,
@@ -111,6 +112,7 @@ import {
   wakeupReportState,
 } from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
+import { ChatQuoteContext, QuotedMessageLine, QuoteReplyButton } from "./chat-quote";
 import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
@@ -684,13 +686,16 @@ export function ChatMessageList({
     return { minimapTurns: turns, retryTargetByIndex: retryTargets };
   }, [renderItems, wakeupById, wakeups]);
 
+  const quote = use(ChatQuoteContext);
   const revealSourceRef = annotations?.revealSourceRef;
   useEffect(() => {
     if (!revealSourceRef) return;
     revealSourceRef.current = (messageId) => {
+      // Even when the message still has to load: a list that follows the live
+      // end takes the older page for new output and scrolls back down.
+      disengage();
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
-      disengage();
       runExplicitScroll(() => {
         virtuosoRef.current?.scrollToIndex({ index, align: "center" });
       });
@@ -904,7 +909,13 @@ export function ChatMessageList({
                 CHAT_COLUMN,
                 prevIsUser ? "pt-0.5" : "pt-[var(--chat-message-padding-y,0.5rem)]",
                 nextIsUser ? "pb-0.5" : "pb-[var(--chat-message-padding-y,0.5rem)]",
+                quote && commentHighlightQuietRowClass,
               )}
+              data-comment-highlighted={
+                quote?.highlightedId && item.kind === "message" && item.message.id === quote.highlightedId
+                  ? "true"
+                  : undefined
+              }
               data-mc="chat-message"
               data-role={item.kind === "live" ? "assistant" : item.message.role}
               data-turn-anchor={isUserRow && item.kind === "message" ? item.message.id : undefined}
@@ -1385,6 +1396,7 @@ function UserMessageBubble({
         </TooltipTrigger>
         <TooltipContent side="top">{t(($) => $.message_list.copy_action)}</TooltipContent>
       </Tooltip>
+      <QuoteReplyButton message={message} className="size-6" />
       {onResend && (
         <Tooltip>
           <TooltipTrigger
@@ -1438,6 +1450,7 @@ function UserMessageBubble({
           {actionsBar}
         </div>
         <div className="flex min-w-0 max-w-[82%] flex-col items-end gap-1.5">
+          <QuotedMessageLine quoted={message.quoted_message} />
           {media.length > 0 && (
             <AttachmentDownloadProvider attachments={message.attachments ?? []}>
               <div
@@ -2024,6 +2037,7 @@ function MessageFooter({
       {showCopy && (
         <MessageCopyButton content={copyContent} />
       )}
+      {!isPending && <QuoteReplyButton message={message} />}
     </div>
   );
 }
