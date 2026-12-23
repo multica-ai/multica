@@ -1440,7 +1440,11 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		}
 		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a wakeup run whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
-		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		if askQuestionsInBrief(ctx) {
+			b.WriteString(askQuestionFileDeliveryLine)
+		} else {
+			b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		}
 		writeInlineBlocksPolicy(b)
 		writeDocsBoundary(b, kind, ctx)
 	}

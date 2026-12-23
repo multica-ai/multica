@@ -17,6 +17,12 @@ const askQuestionCommandLine = "- `multica issue question ask <issue-id> --file 
 // the question section.
 const askQuestionStep4Line = "   When the result hinges on a choice `### Asking for a decision` covers, a question card is this reply.\n"
 
+// askQuestionFileDeliveryLine replaces the file line of `## Output` when the
+// reply can be a card. The plain line calls the comment command the only way a
+// file reaches the reader, which sends an agent back to a second comment for
+// the proposal's screenshots (MUL-12055).
+const askQuestionFileDeliveryLine = "**Delivering files here:** files go on the reply itself, with `--attachment <path>` (repeatable) on the command that posts it: `multica issue comment add` for a comment, `multica issue question ask` for a question card — the only way a screenshot or artifact reaches the reader.\n"
+
 func askQuestionsInBrief(ctx TaskContextForEnv) bool {
 	return ctx.AgentQuestionsEnabled && classifyTask(ctx) == kindIssue
 }
