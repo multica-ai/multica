@@ -322,7 +322,7 @@ export function createEnDict(): LandingDict {
           "One New Issue dialog for members, agents, and squads; leave the title blank and Multica writes it.",
           "See an Issue's whole tree of parents and sub-Issues at once, and click any Issue to open it.",
           "Agent comments can carry one-click buttons to change status, assignee, or priority, mark a duplicate, or resolve the thread.",
-          "Close an agent's question card with × when you don't want to answer; the agent won't start.",
+          "Add a note to your answers on an agent's question card, or close it with × to skip it.",
           "In Chat, an agent's thinking and tool steps run in one timeline that folds once the answer starts.",
           "Queued chat messages sit in the conversation, where you can edit, reorder, or send them right away.",
           "In long chats on wide screens, an outline on the right edge jumps to any turn.",
