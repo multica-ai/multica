@@ -5144,7 +5144,7 @@ func (q *Queries) SetChatMessageQuickActionsByTask(ctx context.Context, arg SetC
 const setChatSessionArchived = `-- name: SetChatSessionArchived :one
 UPDATE chat_session
 SET status = CASE WHEN $2::bool THEN 'archived' ELSE 'active' END,
-    is_agent_main = CASE WHEN $2::bool THEN FALSE ELSE is_agent_main END,
+    is_agent_main = CASE WHEN $2::bool AND is_agent_main THEN NULL ELSE is_agent_main END,
     updated_at = now()
 WHERE id = $1
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, is_agent_main
@@ -5159,6 +5159,8 @@ type SetChatSessionArchivedParams struct {
 // 'archived'. Bumps updated_at so the row re-sorts on the receiving list. The
 // send-message path refuses archived sessions (see SendChatMessage), so the
 // conversation is effectively read-only until it is unarchived.
+// Release the main slot but allow re-adoption after undo. Explicit side
+// chats stay FALSE so restoring one can never make it the main chat.
 func (q *Queries) SetChatSessionArchived(ctx context.Context, arg SetChatSessionArchivedParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, setChatSessionArchived, arg.ID, arg.Archived)
 	var i ChatSession

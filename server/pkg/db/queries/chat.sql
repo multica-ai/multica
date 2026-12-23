@@ -583,9 +583,11 @@ RETURNING *;
 -- 'archived'. Bumps updated_at so the row re-sorts on the receiving list. The
 -- send-message path refuses archived sessions (see SendChatMessage), so the
 -- conversation is effectively read-only until it is unarchived.
+-- Release the main slot but allow re-adoption after undo. Explicit side
+-- chats stay FALSE so restoring one can never make it the main chat.
 UPDATE chat_session
 SET status = CASE WHEN @archived::bool THEN 'archived' ELSE 'active' END,
-    is_agent_main = CASE WHEN @archived::bool THEN FALSE ELSE is_agent_main END,
+    is_agent_main = CASE WHEN @archived::bool AND is_agent_main THEN NULL ELSE is_agent_main END,
     updated_at = now()
 WHERE id = $1
 RETURNING *;

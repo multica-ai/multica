@@ -59,6 +59,22 @@ func TestAgentMainChat(t *testing.T) {
 	if got := create("main"); got.ID != main.ID {
 		t.Fatal("side chat replaced main")
 	}
+	undoArchive := func(id string) {
+		t.Helper()
+		archiveChatSession(t, id)
+		req := newRequest("PATCH", "/api/chat/sessions/"+id+"/archived", map[string]any{"archived": false})
+		w := httptest.NewRecorder()
+		h.SetChatSessionArchived(w, withChatTestWorkspaceCtx(t, withURLParam(req, "sessionId", id)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("unarchive returned %d: %s", w.Code, w.Body.String())
+		}
+	}
+	undoArchive(main.ID)
+	// A more recently restored side chat must never become the main chat.
+	undoArchive(side.ID)
+	if got := create("main"); got.ID != main.ID || !got.IsAgentMain {
+		t.Fatalf("expected restored main chat %s, got %s", main.ID, got.ID)
+	}
 	archiveChatSession(t, main.ID)
 	// Two devices arrive after archival, with only side and channel chats left.
 	result := make(chan *httptest.ResponseRecorder, 2)
