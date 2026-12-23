@@ -5115,7 +5115,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   <ContentEditor
                     ref={descEditorRef}
                     key={id}
-                    value={descUnsaved?.text ?? issue.description ?? ""}
+                    value={descUnsaved?.text ?? descSave.sending ?? issue.description ?? ""}
                     placeholder={t(($) => $.detail.desc_placeholder)}
                     enableSlashCommands
                     slashCommandMode="blocks"

@@ -1032,17 +1032,18 @@ describe("IssueDetail (shared)", () => {
       if (next === "issue-2") await screen.findByDisplayValue("Second issue description");
       expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
 
-      return async () => {
+      const finishFirstSave = async () => {
         await act(async () => {
           resolveFirst();
           await firstSave;
           await new Promise((done) => setTimeout(done, 0));
         });
       };
+      return { finishFirstSave, reopen: () => rerender(ui("issue-1")) };
     }
 
     it.each(["nothing", "issue-2"] as const)("is sent once, to that issue (then shows %s)", async (next) => {
-      const finishFirstSave = await leaveWithQueuedEdit(next);
+      const { finishFirstSave } = await leaveWithQueuedEdit(next);
       await finishFirstSave();
 
       expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
@@ -1055,8 +1056,25 @@ describe("IssueDetail (shared)", () => {
       );
     });
 
+    it("is what the issue shows, and goes on from, when reopened before it is sent", async () => {
+      const { finishFirstSave, reopen } = await leaveWithQueuedEdit("nothing");
+      reopen();
+      const editor = await screen.findByDisplayValue("Second local description");
+      fireEvent.change(editor, { target: { value: "Second local description, continued" } });
+      await finishFirstSave();
+
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({
+          description: "Second local description, continued",
+          description_base: "First local description",
+        }),
+      );
+    });
+
     it("is dropped once someone else is signed in", async () => {
-      const finishFirstSave = await leaveWithQueuedEdit("nothing");
+      const { finishFirstSave } = await leaveWithQueuedEdit("nothing");
       const signedIn = vi.spyOn(useAuthStore, "getState").mockReturnValue({
         ...useAuthStore.getState(),
         user: { id: "someone-else" },

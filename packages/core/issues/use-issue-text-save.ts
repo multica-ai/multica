@@ -64,6 +64,12 @@ export interface IssueTextSave {
   status: "saved" | "offline" | "failed" | "conflict";
   /** A write of this field is on its way. */
   saving: boolean;
+  /**
+   * The latest edit while its save is on its way. The issue does not show a
+   * new description before that lands, so an issue reopened meanwhile would
+   * otherwise offer the old text to type over.
+   */
+  sending: string | undefined;
   /** Saves an edit, one at a time, always ending with the latest. */
   save: (edit: { text: string; base: string; attachmentIds?: string[] }) => void;
   /** Keeps text that something else is responsible for sending. */
@@ -259,10 +265,12 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
     );
   }, [issueId, field, key, start]);
 
+  const queue = pending ? queues.get(key) : undefined;
+  const sending = (queue?.next ?? queue?.sending)?.text;
   const firstTry = pending && !unsaved?.failed;
   const status = !unsaved ? "saved" : paused ? "offline" : unsaved.conflict ? "conflict" : firstTry ? "saved" : "failed";
   return useMemo(
-    () => ({ unsaved, status, saving: pending && !paused, save, keep, retry, discard, overwrite }),
-    [unsaved, status, pending, paused, save, keep, retry, discard, overwrite],
+    () => ({ unsaved, status, saving: pending && !paused, sending, save, keep, retry, discard, overwrite }),
+    [unsaved, status, pending, paused, sending, save, keep, retry, discard, overwrite],
   );
 }

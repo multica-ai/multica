@@ -356,6 +356,32 @@ describe("useIssueTextSave", () => {
     expect(updateIssue.mock.calls.map(([id, data]) => [id, data.description])).toEqual([["issue-1", "One"], ["issue-1", "Two"]]);
   });
 
+  it("offers the edit on its way to an issue reopened before it lands", async () => {
+    const held = holdSaves();
+    const first = render();
+    act(() => first.result.current.save({ text: "One", base: "Saved text" }));
+    await flush();
+    expect(first.result.current.sending).toBe("One");
+    act(() => first.result.current.save({ text: "One two", base: "Saved text" }));
+    first.unmount();
+
+    const again = render();
+    await flush();
+    expect(again.result.current).toMatchObject({ sending: "One two", status: "saved" });
+    act(() => again.result.current.save({ text: "One two three", base: "One two" }));
+    again.unmount();
+    act(() => held[0]!.land());
+    await flush();
+    act(() => held[1]!.land());
+    await flush();
+    // The edit queued by the first visit never follows the newer one.
+    expect(held.map(({ data }) => [data.description_base, data.description])).toEqual([
+      ["Saved text", "One"],
+      ["One", "One two three"],
+    ]);
+    expect(render().result.current.sending).toBeUndefined();
+  });
+
   it("neither sends nor keeps text in another person's session", async () => {
     const held = holdSaves();
     const { result } = render();
