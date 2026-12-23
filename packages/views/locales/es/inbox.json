@@ -138,6 +138,7 @@
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "app_action_requested": "Necesita tu confirmación",
     "agent_question": "Espera tu respuesta",
+    "question_follow_up": "Pendiente de seguimiento",
     "app_action_reminder": "La confirmación caduca pronto",
     "app_connect_requested": "Conectar una aplicación",
     "app_action_result": "Resultado de la acción de la aplicación",

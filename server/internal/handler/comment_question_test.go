@@ -568,7 +568,7 @@ func dismissQuestion(t *testing.T, commentID string) *testutil.Response {
 }
 
 // Dismissing closes the question without an answer (MUL-11760): nothing is
-// posted, the asking agent is not started, the reminder is retired, and the
+// posted, the asking agent is not started, the inbox row stays, and the
 // question takes no answer afterwards. A reply under it is then ordinary
 // discussion with the agent that asked.
 func TestAgentQuestionDismissClosesWithoutStartingTheAgent(t *testing.T) {
@@ -593,8 +593,8 @@ func TestAgentQuestionDismissClosesWithoutStartingTheAgent(t *testing.T) {
 	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
 		t.Fatalf("dismissing must not start the agent, got %d runs", n)
 	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
-		t.Fatalf("the question's reminder should be archived, %d still open", n)
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'question_follow_up' AND read AND NOT archived`, f.issueID); n != 1 {
+		t.Fatalf("expected a read follow-up in the inbox, got %d", n)
 	}
 
 	// Closed for good: neither a second dismissal nor an answer lands.
@@ -612,6 +612,74 @@ func TestAgentQuestionDismissClosesWithoutStartingTheAgent(t *testing.T) {
 	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
 		t.Fatalf("a reply under a dismissed question should reach the agent that asked, got %d runs", n)
 	}
+}
+
+func TestDismissedQuestionKeepsPersonalInboxState(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	other := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	peer := dbfx.User(t, "Peer", "dismiss-peer@multica.test")
+	dbfx.Member(t, testWorkspaceID, peer, "member")
+	reader := dbfx.User(t, "Reader", "dismiss-reader@multica.test")
+	dbfx.Member(t, testWorkspaceID, reader, "member")
+	archivedBy := dbfx.User(t, "Archived", "dismiss-archived@multica.test")
+	dbfx.Member(t, testWorkspaceID, archivedBy, "member")
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+	seed := func(user, commentID string, archived, snoozed bool) string {
+		t.Helper()
+		id := uuidToString(dbid.NewV7())
+		dbfx.Exec(t, `
+			INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, details, archived, snoozed_until, snoozed_at)
+			VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', jsonb_build_object('comment_id', $5::text),
+				$6, CASE WHEN $7 THEN now() + interval '1 day' END, CASE WHEN $7 THEN now() END)
+		`, id, testWorkspaceID, user, f.issueID, commentID, archived, snoozed)
+		return id
+	}
+	mine := seed(testUserID, q.ID, false, false)
+	sibling := seed(testUserID, other.ID, false, false)
+	snoozed := seed(peer, q.ID, false, true)
+	alreadyRead := seed(reader, q.ID, false, false)
+	dbfx.Exec(t, `UPDATE inbox_item SET read = true WHERE id = $1`, alreadyRead)
+	archived := seed(archivedBy, q.ID, true, false)
+	dismissQuestion(t, q.ID).Want(http.StatusOK)
+	check := func(id, kind string, read, archived, snoozed bool) {
+		t.Helper()
+		if dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND type = $2 AND read = $3 AND archived = $4
+			AND (snoozed_until IS NOT NULL) = $5 AND (snoozed_at IS NOT NULL) = $5`, id, kind, read, archived, snoozed) != 1 {
+			t.Fatalf("expected %s to be %s read=%v archived=%v snoozed=%v", id, kind, read, archived, snoozed)
+		}
+	}
+	check(mine, "question_follow_up", true, false, false)
+	check(sibling, "agent_question", false, false, false)
+	check(snoozed, "question_follow_up", false, false, true)
+	check(alreadyRead, "question_follow_up", true, false, false)
+	check(archived, "agent_question", false, true, false)
+
+	// An ordinary follow-up supports archive and undo without reopening the card.
+	for _, action := range []string{"archive", "unarchive"} {
+		req := newRequest(http.MethodPost, "/api/inbox/"+mine+"/"+action, nil)
+		handler := testHandler.ArchiveInboxItem
+		if action == "unarchive" {
+			handler = testHandler.UnarchiveInboxItem
+		}
+		testutil.Call(t, handler, withURLParam(req, "id", mine)).Want(http.StatusOK)
+		check(mine, "question_follow_up", true, action == "archive", false)
+		check(snoozed, "question_follow_up", false, false, true)
+	}
+	// Another member's run respects their own opt-out and cannot archive mine.
+	dbfx.Exec(t, `INSERT INTO notification_preference (workspace_id, user_id, preferences)
+		VALUES ($1, $2, '{"auto_archive_on_agent_trigger": "muted"}')`, testWorkspaceID, reader)
+	dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, reader)
+	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", reader)
+	check(alreadyRead, "question_follow_up", true, false, false)
+	check(mine, "question_follow_up", true, false, false)
+
+	// A subsequent agent trigger settles the follow-up but not the open card.
+	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", testUserID)
+	check(mine, "question_follow_up", true, true, false)
+	check(sibling, "agent_question", false, false, false)
+	check(snoozed, "question_follow_up", false, false, true)
 }
 
 // Dismissing follows the answer's permission rule for as long as the asking
@@ -658,7 +726,7 @@ func TestAgentQuestionDismissNeedsPermissionWhileTheAgentExists(t *testing.T) {
 // delete request get to its notifications. The reminder is restored inside
 // the delete's commit and retired inside the dismissal's, so the late
 // notification step cannot bring it back for a closed question (MUL-11760).
-func TestAgentQuestionDismissAfterAnswerDeleteKeepsReminderArchived(t *testing.T) {
+func TestAgentQuestionDismissAfterAnswerDeleteKeepsFollowUp(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
 	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
 	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
@@ -699,7 +767,10 @@ func TestAgentQuestionDismissAfterAnswerDeleteKeepsReminderArchived(t *testing.T
 	del := newRequest(http.MethodDelete, "/api/comments/"+answered.Answer.ID, nil)
 	testHandler.announceReopenedQuestions(del, deleted, "member", testUserID)
 	if n := openReminders(); n != 0 {
-		t.Fatalf("a closed question's reminder must stay archived, %d open", n)
+		t.Fatalf("a closed question cannot ask for answers again, %d open", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'question_follow_up' AND NOT archived AND read`, f.issueID); n != 1 {
+		t.Fatalf("the dismissed question must stay in the inbox, got %d follow-ups", n)
 	}
 }
 

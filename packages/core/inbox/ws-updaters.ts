@@ -397,8 +397,11 @@ function patchUnreadSummaryDelta(
 
 const CLOSED_QUESTION_GUARD_TTL_MS = 30_000;
 
+export type QuestionClosure = "answered" | "dismissed" | "dismissedByMe";
+type ClosedQuestions = Map<string, { expiresAt: number; outcome: QuestionClosure }>;
+
 interface ClosedQuestionGuardState {
-  byWorkspace: Map<string, Map<string, number>>;
+  byWorkspace: Map<string, ClosedQuestions>;
   reconciling: boolean;
 }
 
@@ -412,10 +415,10 @@ function pruneClosedQuestionsForWorkspace(
   state: ClosedQuestionGuardState,
   wsId: string,
   now = Date.now(),
-): Map<string, number> | undefined {
+): ClosedQuestions | undefined {
   const wsMap = state.byWorkspace.get(wsId);
   if (!wsMap) return undefined;
-  for (const [key, expiresAt] of wsMap) {
+  for (const [key, { expiresAt }] of wsMap) {
     if (expiresAt <= now) wsMap.delete(key);
   }
   if (wsMap.size === 0) {
@@ -425,32 +428,26 @@ function pruneClosedQuestionsForWorkspace(
   return wsMap;
 }
 
-function retireGuardedQuestionsInList(
-  items: InboxItem[],
-  wsMap: Map<string, number>,
-): { next: InboxItem[]; changed: boolean } {
+// Only rewrite stale open reminders. An authoritative follow-up row may have
+// since been marked unread, archived or restored by its recipient.
+function applyClosedQuestions(items: InboxItem[], wsMap: ClosedQuestions): InboxItem[] {
   let changed = false;
-  const next = items.map((item) => {
-    if (
-      !item.archived &&
-      item.type === "agent_question" &&
-      item.issue_id &&
-      item.details?.comment_id &&
-      wsMap.has(closedQuestionKey(item.issue_id, item.details.comment_id))
-    ) {
-      changed = true;
-      return { ...item, archived: true };
-    }
-    return item;
+  const next = items.map((item): InboxItem => {
+    if (item.archived || item.type !== "agent_question" || !item.issue_id || !item.details?.comment_id) return item;
+    const entry = wsMap.get(closedQuestionKey(item.issue_id, item.details.comment_id));
+    if (!entry) return item;
+    changed = true;
+    if (entry.outcome === "answered") return { ...item, archived: true };
+    return { ...item, type: "question_follow_up", read: item.read || entry.outcome === "dismissedByMe" };
   });
-  return { next: changed ? next : items, changed };
+  return changed ? next : items;
 }
 
 function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
   let state = closedQuestionGuardByClient.get(qc);
   if (state) return state;
   state = {
-    byWorkspace: new Map<string, Map<string, number>>(),
+    byWorkspace: new Map(),
     reconciling: false,
   };
   closedQuestionGuardByClient.set(qc, state);
@@ -486,8 +483,8 @@ function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
     if (!wsMap) return;
     const items = event.query.state.data as InboxItem[] | undefined;
     if (!Array.isArray(items)) return;
-    const { next, changed } = retireGuardedQuestionsInList(items, wsMap);
-    if (!changed) return;
+    const next = applyClosedQuestions(items, wsMap);
+    if (next === items) return;
     guard.reconciling = true;
     try {
       const invalidated = event.query.state.isInvalidated === true;
@@ -501,21 +498,6 @@ function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
   });
 
   return guard;
-}
-
-function recordClosedQuestionGuard(
-  qc: QueryClient,
-  wsId: string,
-  issueId: string,
-  questionCommentId: string,
-): void {
-  const guard = ensureClosedQuestionGuard(qc);
-  let wsMap = guard.byWorkspace.get(wsId);
-  if (!wsMap) {
-    wsMap = new Map<string, number>();
-    guard.byWorkspace.set(wsId, wsMap);
-  }
-  wsMap.set(closedQuestionKey(issueId, questionCommentId), Date.now() + CLOSED_QUESTION_GUARD_TTL_MS);
 }
 
 /**
@@ -555,39 +537,31 @@ export function onInboxQuestionReopened(
 }
 
 /**
- * Retires active `agent_question` inbox rows for a question comment that has
- * just been answered or dismissed. Mirrors the server's
- * `ArchiveInboxByIssueTypeAndComment` so the inbox list, V1 `Needs me`/`Working`
- * split, and unread badge update immediately and stay retired across lagging
- * read-replica refetches. Returns whether a loaded row was retired; the unread
- * delta is then an estimate that `refreshInboxFromPrimary` must confirm.
+ * An answer retires the request. A dismissal leaves a personal action, read
+ * only for the dismisser. The primary refresh confirms each recipient's state
+ * and unread count, including when another client closed the card.
  */
 export function onInboxQuestionClosed(
   qc: QueryClient,
   wsId: string,
   issueId: string,
   questionCommentId: string,
+  outcome: QuestionClosure = "answered",
 ): boolean {
   if (!wsId || !issueId || !questionCommentId) return false;
   markInboxReadFresh(qc, wsId);
-  recordClosedQuestionGuard(qc, wsId, issueId, questionCommentId);
+  const guard = ensureClosedQuestionGuard(qc);
+  const wsMap: ClosedQuestions = pruneClosedQuestionsForWorkspace(guard, wsId) ?? new Map();
+  const key = closedQuestionKey(issueId, questionCommentId);
+  // A broadcast (including a later pin) carries no personal read state.
+  if (outcome === "dismissed" && wsMap.get(key)?.outcome === "dismissedByMe") return false;
+  wsMap.set(key, { outcome, expiresAt: Date.now() + CLOSED_QUESTION_GUARD_TTL_MS });
+  guard.byWorkspace.set(wsId, wsMap);
   const listKey = inboxKeys.list(wsId);
   const prev = qc.getQueryData<InboxItem[]>(listKey);
   if (!prev) return false;
-  let changed = false;
-  const next = prev.map((item) => {
-    if (
-      !item.archived &&
-      item.type === "agent_question" &&
-      item.issue_id === issueId &&
-      item.details?.comment_id === questionCommentId
-    ) {
-      changed = true;
-      return { ...item, archived: true };
-    }
-    return item;
-  });
-  if (!changed) return false;
+  const next = applyClosedQuestions(prev, wsMap);
+  if (next === prev) return false;
   const invalidated = qc.getQueryState(listKey)?.isInvalidated === true;
   qc.setQueryData<InboxItem[]>(listKey, next);
   if (invalidated) {

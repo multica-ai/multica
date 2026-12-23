@@ -151,7 +151,7 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     useQuestionDraftStore.setState({ cards: {} });
   });
 
-  it("retires cached agent_question inbox items when comment:updated marks a question closed and lifts the guard on reopen", async () => {
+  it("archives answers, keeps dismissed cards for follow-up and lifts the guard on reopen", async () => {
     const qInbox = (id: string, commentId: string): InboxItem => ({
       id,
       workspace_id: "ws-1",
@@ -172,6 +172,7 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     });
     const staleList = [
       qInbox("n-answered", "q-answered"),
+      qInbox("n-dismissed", "q-dismissed"),
       qInbox("n-open", "q-open"),
     ];
     qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), staleList);
@@ -183,17 +184,28 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
       comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
     });
 
+    handlers["comment:updated"]?.({
+      comment: { id: "q-dismissed", issue_id: "issue-1", question_dismissed: true, question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+
     const after = qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))!;
     expect(after.find((item) => item.id === "n-answered")?.archived).toBe(true);
     expect(after.find((item) => item.id === "n-open")?.archived).toBe(false);
 
-    // A stale WS-triggered refetch keeps the closed question archived.
+    expect(after.find((item) => item.id === "n-dismissed")).toMatchObject({
+      type: "question_follow_up", archived: false, read: false,
+    });
+    // A stale WS-triggered refetch keeps only the answered question archived.
     const fetchStale = vi.fn(async () => staleList);
     await qc.fetchQuery({ queryKey: inboxKeys.list("ws-1"), queryFn: fetchStale, staleTime: 0 });
     expect(fetchStale).toHaveBeenCalledTimes(1);
     expect(
       qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-answered")?.archived,
     ).toBe(true);
+
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-dismissed")).toMatchObject({
+      type: "question_follow_up", archived: false, read: false,
+    });
 
     // Reopening the question (answer deleted) lifts the guard so a refetch brings it back.
     handlers["comment:updated"]?.({
