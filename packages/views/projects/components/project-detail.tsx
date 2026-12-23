@@ -6,15 +6,16 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { isFeatureLockedError } from "@multica/core/billing";
 import type { ProjectStatus } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
-import { projectDetailOptions, projectSubscriptionOptions } from "@multica/core/projects/queries";
+import { projectDetailOptions, projectKeys, projectSubscriptionOptions } from "@multica/core/projects/queries";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useUpdateProject, useDeleteProject, useSetProjectSubscription, ProjectDeletionOfflineError } from "@multica/core/projects/mutations";
 import { pinListOptions } from "@multica/core/pins";
@@ -240,10 +241,22 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { requestArchive, dialog: archiveDialog } = useArchiveProjects();
   const restore = useRestoreProjects();
   const offerArchive = useOfferArchiveOnComplete();
-  const { data: project, isLoading } = useQuery({
+  const qc = useQueryClient();
+  const { data: cachedProject, isLoading, error } = useQuery({
     ...projectDetailOptions(wsId, projectId),
     enabled: !deleted,
   });
+  const unavailable = error instanceof ApiError && (error.status === 403 || error.status === 404);
+  const project = unavailable ? undefined : cachedProject;
+  useEffect(() => {
+    if (!unavailable || !cachedProject) return;
+    // Keep the error for other observers, but discard the previous read so
+    // a later network failure cannot bring the project back. Do not refetch.
+    const query = qc.getQueryCache().find({ queryKey: projectKeys.detail(wsId, projectId) });
+    if (query?.state.error === error) {
+      query.setState({ data: undefined, dataUpdatedAt: 0 });
+    }
+  }, [qc, wsId, projectId, unavailable, cachedProject, error]);
   useRegisterCommandBarContext(
     useMemo(() => (project ? { kind: "project", project } : null), [project]),
   );

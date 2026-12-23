@@ -3044,6 +3044,11 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
 		}
+		if task.IssueID.Valid {
+			if err := requireClaimIssueAccess(ctx, qtx, task, agent, response); err != nil {
+				return err
+			}
+		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
@@ -3080,7 +3085,7 @@ func (h *Handler) finalizeClaimDelivery(
 	// Authorization rejected at the delivery boundary: settle through the
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
-	case "error_task_starter_not_member":
+	case "error_task_starter_not_member", "error_issue_project_access_denied":
 		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, authzErr.Reason, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
@@ -3319,6 +3324,33 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 		}
 	}
 	return &claimBuildFailure{outcome: outcome, status: status, message: claimMessage, settled: true}
+}
+
+// Check both the issue's current project and the context already prepared for
+// delivery. A move during claim preparation can make them different.
+func requireClaimIssueAccess(ctx context.Context, qtx *db.Queries, task *db.AgentTaskQueue, agent db.Agent, response *AgentTaskResponse) error {
+	projectID, err := qtx.GetIssueProjectID(ctx, task.IssueID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read issue project for delivery: %w", err)
+	}
+	denied := &service.ClaimDeliveryAuthzError{
+		Reason: "error_issue_project_access_denied",
+		Detail: "the run can no longer access the issue",
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return denied
+	}
+	hidden, err := projectaccess.ForPrincipals(ctx, qtx, agent.WorkspaceID, projectaccess.RunPrincipals(*task, agent.OwnerID)...)
+	if err != nil {
+		return fmt.Errorf("check project access for delivery: %w", err)
+	}
+	if !hidden.CanSeeProject(projectID) {
+		return denied
+	}
+	if response != nil && response.ProjectID != "" && !hidden.CanSeeProject(parseUUID(response.ProjectID)) {
+		return denied
+	}
+	return nil
 }
 
 // requireTaskStartersAreMembers rejects delivery of a task whose initiator or
