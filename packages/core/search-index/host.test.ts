@@ -338,4 +338,59 @@ describe("SearchIndexHost", () => {
       }),
     });
   });
+
+  it("names issues with the tab's current workspace prefix, not the one they were stored with", async () => {
+    const server = new FakeServer();
+    const original = { id: "issue-1", identifier: "LRO-1", title: "Original", status: "todo" as const };
+    server.apply({
+      kind: "issue",
+      record: {
+        ...issueRecord(42, "Renumbered target"),
+        identifier: "LRO-42",
+        duplicate_of: original,
+        blocked_by: [{ ...original, via: "manual", closed: false }],
+      },
+    });
+    const { connect, stores } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "LRO" } });
+    await settle();
+    // A prefix change rewrites no issue, so catch-up never resends this record.
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "AIWORK" } });
+    await settle();
+    expect(stores.get("user:ws")!.issues.get("issue-42")?.identifier).toBe("LRO-42");
+
+    const renamed = {
+      id: "issue-42",
+      identifier: "AIWORK-42",
+      duplicate_of: { ...original, identifier: "AIWORK-1" },
+    };
+    const search = async (kind: "issues" | "issues-lite", q: string) => {
+      tab.send({ type: "search", id: 1, kind, params: { q } });
+      await settle();
+      return tab.last("search-result")?.result;
+    };
+    expect(await search("issues", "renumbered")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues", "AIWORK-42")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues-lite", "renumbered")).toMatchObject({ issues: [renamed] });
+    // Pickers also match part of an identifier: the new prefix finds it, the old one does not.
+    expect(await search("issues-lite", "aiwork-4")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues-lite", "lro-4")).toEqual({ issues: [] });
+
+    tab.send({ type: "get-issue", id: 2, issueId: "issue-42" });
+    await settle();
+    expect(tab.last("issue-result")?.issue).toMatchObject({ ...renamed, blocked_by: [{ identifier: "AIWORK-1" }] });
+  });
+
+  it("keeps stored identifiers when the tab does not know the prefix", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(7, "Unprefixed workspace") });
+    const { connect } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "" } });
+    await settle();
+    tab.send({ type: "search", id: 1, kind: "issues-lite", params: { q: "mul-7" } });
+    await settle();
+    expect(tab.last("search-result")?.result).toMatchObject({ issues: [{ identifier: "MUL-7" }] });
+  });
 });
