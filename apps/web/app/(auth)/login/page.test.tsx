@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/errors";
 import { configStore } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { peekGoogleOAuthState } from "@multica/views/auth";
 import enCommon from "@multica/views/locales/en/common.json";
 import enAuth from "@multica/views/locales/en/auth.json";
 import enSettings from "@multica/views/locales/en/settings.json";
@@ -404,6 +405,49 @@ describe("LoginPage", () => {
       expect(authStateRef.state.user).toEqual({ id: "u-a", email: "a@multica.ai" });
       expect(mockPush).not.toHaveBeenCalled();
       expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    // The hand-off must not wait on the sign-in form reporting back: a
+    // session for another account than the one found here was signed in to
+    // on this page.
+    it("hands over a different account signed in to here even when the form never reports back", async () => {
+      authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };
+      mockListWorkspaces.mockRejectedValue(new Error("workspace list unavailable"));
+      const { rerender } = render(<LoginPage />, { wrapper: createWrapper() });
+
+      await userEvent.setup().click(await screen.findByRole("button", { name: "Use a different account" }));
+      await signInAs({ id: "u-a", email: "a@multica.ai" });
+      await waitFor(() => expect(mockListWorkspaces).toHaveBeenCalled());
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
+      // The mocked store is not reactive; a real one re-renders the page here.
+      rerender(<LoginPage />);
+
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith("multica://auth/callback?token=handoff-jwt&nonce=nonce-pk");
+      });
+      expect(mockIssueCliToken).toHaveBeenCalledTimes(1);
+    });
+
+    // Google sends the person away and back; on return the sign-in page still
+    // has to know the session found here was turned down.
+    it("keeps the passkey sign-in in the state sent through Google", async () => {
+      configStore.setState({ googleClientId: "google-client-1" });
+      authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };
+      render(<LoginPage />, { wrapper: createWrapper() });
+
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Use a different account" }));
+      await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+      expect(hrefSetter).toHaveBeenCalledTimes(1);
+      const googleUrl = new URL(hrefSetter.mock.calls[0]![0] as string);
+      expect(googleUrl.origin).toBe("https://accounts.google.com");
+      expect(peekGoogleOAuthState(googleUrl.searchParams.get("state"))).toMatchObject({
+        platform: "desktop",
+        desktopNonce: "nonce-pk",
+        desktopMethod: "passkey",
+      });
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
     });
 
     it("hands over a sign-in made here without asking, when the browser had no session", async () => {

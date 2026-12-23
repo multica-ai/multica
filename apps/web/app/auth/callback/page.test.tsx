@@ -1043,6 +1043,17 @@ describe("CallbackPage", () => {
         state: { platform: "desktop" as const, desktopNonce: "desktop-nonce-999" },
         login: "/login?platform=desktop&desktop_nonce=desktop-nonce-999",
       },
+      {
+        // Dropping the method would let the sign-in page hand Desktop a
+        // session the person had already turned down.
+        flow: "a Desktop sign-in that asked for a passkey",
+        state: {
+          platform: "desktop" as const,
+          desktopNonce: "desktop-nonce-999",
+          desktopMethod: "passkey" as const,
+        },
+        login: "/login?platform=desktop&desktop_nonce=desktop-nonce-999&method=passkey",
+      },
     ])("for $flow", ({ state, login }) => {
       const challengeExpired = () =>
         new ApiError("challenge expired", 400, "Bad Request", { code: "two_factor_challenge_expired" });

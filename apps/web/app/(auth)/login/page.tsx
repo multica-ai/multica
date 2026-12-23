@@ -103,21 +103,28 @@ function LoginPageContent() {
   // cannot bounce the user off-origin after a successful login.
   const nextUrl = sanitizeNextUrl(searchParams.get("next"));
 
-  // Whether this browser already had a session when the page settled; null
-  // until that is known.
-  const [arrivedSignedIn, setArrivedSignedIn] = useState<boolean | null>(null);
-  if (!isLoading && arrivedSignedIn === null) {
-    setArrivedSignedIn(Boolean(user));
+  // The account this browser was already signed in to when the page settled:
+  // false for none, null until that is known.
+  const [arrivalUserId, setArrivalUserId] = useState<string | false | null>(
+    null,
+  );
+  if (!isLoading && arrivalUserId === null) {
+    setArrivalUserId(user?.id ?? false);
   }
   // What to do with a session that was already here when Desktop asked for a
   // passkey sign-in. It may belong to another account than the passkey the
   // person means to use, so it is handed to Desktop only once they say so:
   // "ask" shows whose it is, "switch" signs in again, "continue" hands over.
+  // A session for any other account was signed in to on this page, and is
+  // the person's choice already.
   const [existingSession, setExistingSession] = useState<
     "ask" | "switch" | "continue"
   >("ask");
   const holdsExistingSession =
-    passkeyIntent && arrivedSignedIn === true && existingSession !== "continue";
+    passkeyIntent &&
+    existingSession !== "continue" &&
+    typeof arrivalUserId === "string" &&
+    user?.id === arrivalUserId;
 
   const [desktopToken, setDesktopToken] = useState<string | null>(null);
   const [desktopError, setDesktopError] = useState("");
@@ -197,8 +204,8 @@ function LoginPageContent() {
 
   const handleSuccess = async () => {
     if (isDesktopHandoff) {
-      // The effect above hands the session over. A sign-in that replaced the
-      // session found on arrival is the account the person chose.
+      // The effect above hands the session over. Signing in again to the
+      // account that was already here is the person choosing it.
       if (holdsExistingSession) setExistingSession("continue");
       return;
     }
@@ -220,6 +227,7 @@ function LoginPageContent() {
   const googleStatePayload: GoogleOAuthStateMetadata = {
     ...(platform === "desktop" ? { platform: "desktop" as const } : {}),
     ...(platform === "desktop" && desktopNonce ? { desktopNonce } : {}),
+    ...(passkeyIntent ? { desktopMethod: "passkey" as const } : {}),
     ...(nextUrl ? { next: nextUrl } : {}),
     ...(cliCallbackRaw && isValidCliCallback
       ? { cliCallback: cliCallbackRaw }

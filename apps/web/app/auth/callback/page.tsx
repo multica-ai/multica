@@ -57,7 +57,7 @@ interface PendingTwoFactor {
   challenge: TwoFactorChallenge;
   flow:
     | { kind: "cli"; callbackUrl: string; cliState: string }
-    | { kind: "desktop"; nonce?: string }
+    | { kind: "desktop"; nonce?: string; method?: "passkey" }
     | { kind: "web"; nextUrl: string | null };
 }
 
@@ -75,6 +75,9 @@ function loginUrlFor(flow: PendingTwoFactor["flow"]): string {
   } else if (flow.kind === "desktop") {
     params.set("platform", "desktop");
     if (flow.nonce) params.set("desktop_nonce", flow.nonce);
+    // Without it the sign-in page would hand Desktop whatever session this
+    // browser still has, which the person may already have turned down.
+    if (flow.method) params.set("method", flow.method);
   } else if (flow.nextUrl) {
     params.set("next", flow.nextUrl);
   }
@@ -210,6 +213,7 @@ function CallbackContent() {
 
     const isDesktop = oauthState.platform === "desktop";
     const desktopNonce = oauthState.desktopNonce;
+    const desktopMethod = oauthState.desktopMethod;
     const nextUrl = sanitizeNextUrl(oauthState.next ?? null);
     const cliCallback = oauthState.cliCallback ?? null;
     const cliState = oauthState.cliState ?? "";
@@ -262,7 +266,10 @@ function CallbackContent() {
         .catch((err) => {
           const challenge = twoFactorChallengeFromError(err);
           if (challenge) {
-            setTwoFactor({ challenge, flow: { kind: "desktop", nonce: desktopNonce } });
+            setTwoFactor({
+              challenge,
+              flow: { kind: "desktop", nonce: desktopNonce, method: desktopMethod },
+            });
             return;
           }
           authLogger.error("Desktop Google OAuth callback failed", err);
