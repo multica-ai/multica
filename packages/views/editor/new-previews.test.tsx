@@ -488,50 +488,89 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     expect(rule).not.toContain("text-decoration");
   });
 
-  it("DocxPreview fills a right-aligned tab up to its stop with the leader", async () => {
-    const rect = (left: number, width: number) =>
-      ({ left, width, right: left + width, top: 0, bottom: 20, height: 20 }) as DOMRect;
-    // jsdom has no layout: the paragraph is 600px wide, the tab starts at
-    // 100px and the page number after it is 10px wide.
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return this.nodeName === "P" ? rect(0, 600) : rect(100, 16);
-    });
-    const install = () => {
-      const win = (screen.getByTestId("docx-preview") as HTMLIFrameElement)
-        .contentWindow as unknown as typeof globalThis;
-      win.Range.prototype.getClientRects = () => [rect(116, 10)] as unknown as DOMRectList;
-    };
-    document.addEventListener("load", install, true);
-    const tab = `<w:r><w:t>Overview</w:t><w:tab/><w:t>3</w:t></w:r>`;
-    const stops = `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="6000"/></w:tabs>`;
-    render(
-      <DocxPreview
-        data={buildDocx({ body: `<w:p><w:pPr>${stops}</w:pPr>${tab}</w:p><w:p>${tab}</w:p>` })}
-        onBackdropClick={() => {}}
-        onErrorFallback={() => <div>err</div>}
-      />,
-    );
-    const doc = await renderedDocxFrame();
-    document.removeEventListener("load", install, true);
+  describe("DocxPreview tab stops", () => {
+    // jsdom has no layout: tabs start at 100px and are 16px wide, the text
+    // after them is 10px per character, and "Methods" sits on the next line.
+    const rect = (left: number, width: number, top = 0) =>
+      ({ left, width, right: left + width, top, bottom: top + 20, height: 20 }) as DOMRect;
+    async function renderTabs(body: string, paragraphWidth: number): Promise<Document> {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return this.nodeName === "P" ? rect(0, paragraphWidth) : rect(100, 16);
+      });
+      const install = () => {
+        const win = (screen.getByTestId("docx-preview") as HTMLIFrameElement)
+          .contentWindow as unknown as typeof globalThis;
+        win.Range.prototype.getClientRects = function (this: Range) {
+          const [line, next] = this.toString().split("Methods");
+          const rects = [rect(116, line!.length * 10)];
+          if (next !== undefined) rects.push(rect(0, 100, 20));
+          return rects as unknown as DOMRectList;
+        };
+      };
+      document.addEventListener("load", install, true);
+      try {
+        render(
+          <DocxPreview data={buildDocx({ body })} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />,
+        );
+        return await renderedDocxFrame();
+      } finally {
+        document.removeEventListener("load", install, true);
+      }
+    }
+    const tabbed = (runs: string, align: string, pos: number) =>
+      `<w:p><w:pPr><w:tabs><w:tab w:val="${align}" w:leader="dot" w:pos="${pos}"/></w:tabs></w:pPr>${runs}</w:p>`;
+    const entry = (title: string, page: string) => `<w:r><w:t>${title}</w:t><w:tab/><w:t>${page}</w:t></w:r>`;
+    const widths = (doc: Document) =>
+      [...doc.querySelectorAll<HTMLElement>("[data-leader]")].map((tab) => tab.style.width);
 
-    const [listed, plain] = [...doc.querySelectorAll("p")];
-    const filled = listed!.querySelector<HTMLElement>("[data-leader]");
-    // Stop at 6000 twips = 400px, minus the 100px before and 10px after it.
-    expect(filled?.style.width).toBe("290px");
-    expect(filled?.dataset.leader).toBe("dot");
-    expect(listed!.textContent).toBe("Overview\u20033");
-    expect(plain!.querySelector("[data-leader]")).toBeNull();
+    it("fills a right-aligned tab up to its stop with the leader", async () => {
+      const doc = await renderTabs(
+        tabbed(entry("Overview", "3"), "right", 6000) + `<w:p>${entry("Overview", "3")}</w:p>`,
+        600,
+      );
+      const [listed, plain] = [...doc.querySelectorAll("p")];
+      // Stop at 6000 twips = 400px, minus the 100px before and 10px after it.
+      expect(widths(doc)).toEqual(["290px"]);
+      expect(listed!.querySelector<HTMLElement>("[data-leader]")?.dataset.leader).toBe("dot");
+      expect(listed!.textContent).toBe("Overview\u20033");
+      expect(plain!.querySelector("[data-leader]")).toBeNull();
+    });
+
+    it("aligns each line of a paragraph split by manual line breaks", async () => {
+      const lines = `${entry("Overview", "3")}<w:r><w:br/></w:r>${entry("Methods", "12")}`;
+      const doc = await renderTabs(tabbed(lines, "right", 6000), 600);
+      expect(widths(doc)).toEqual(["290px", "280px"]);
+    });
+
+    // A 624px stop in a 240px cell: a right tab ends at the cell's edge, the
+    // others have no room for the text after them and keep the plain space.
+    it.each([
+      ["left", []],
+      ["center", []],
+      ["right", ["120px"]],
+    ])("does not widen a narrow cell with a %s tab", async (align, expected) => {
+      const doc = await renderTabs(tabbed(entry("Cell", "12"), align, 9360), 240);
+      expect(widths(doc)).toEqual(expected);
+    });
   });
 
+  // An 800px page with its 600px text from 100px, and a 650px table.
   it.each([
-    ["centers", `<w:jc w:val="center"/>`, "-50px"],
-    ["centers a floating", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin"/>`, "-50px"],
-    ["leaves a left-aligned", "", ""],
-  ])("DocxPreview %s table wider than the text over it", async (_, tableProps, marginLeft) => {
+    ["centered", `<w:jc w:val="center"/>`, "-25px"],
+    ["left-aligned", "", ""],
+    ["floating, centered", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin" w:tblpXSpec="center"/>`, "-25px"],
+    ["floating, left", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin"/>`, "0px"],
+    ["floating, right", `<w:tblpPr w:horzAnchor="margin" w:tblpXSpec="right"/>`, "-50px"],
+    ["floating, offset", `<w:tblpPr w:horzAnchor="text" w:tblpX="-300"/>`, "-20px"],
+    ["floating, offset from the page", `<w:tblpPr w:horzAnchor="page" w:tblpX="900"/>`, "-40px"],
+    ["floating, beyond the page", `<w:tblpPr w:horzAnchor="page" w:tblpX="-900"/>`, "-100px"],
+  ])("DocxPreview places a table wider than the text: %s", async (_, tableProps, marginLeft) => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return { width: this.nodeName === "TABLE" ? 650 : 550, height: 20 } as DOMRect;
+      if (this.nodeName === "SECTION") return { left: 0, right: 800, width: 800 } as DOMRect;
+      if (this.nodeName === "TABLE") return { left: 100, right: 750, width: 650 } as DOMRect;
+      return { left: 100, right: 700, width: 600, height: 20 } as DOMRect;
     });
-    const table = `<w:tbl><w:tblPr>${tableProps}</w:tblPr><w:tr><w:tc>${docxParagraph("Cell")}</w:tc></w:tr></w:tbl><w:sectPr><w:pgMar w:left="1440" w:right="1440"/></w:sectPr>`;
+    const table = `<w:tbl><w:tblPr>${tableProps}</w:tblPr><w:tr><w:tc>${docxParagraph("Cell")}</w:tc></w:tr></w:tbl>`;
     render(
       <DocxPreview data={buildDocx({ body: table })} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />,
     );
