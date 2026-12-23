@@ -95,11 +95,11 @@ type Outbound struct {
 // *db.Queries satisfies it.
 type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
+	// GetChannelStreamDelivery is the same route, for progress: no row once the
+	// run is over, or when a wakeup started it.
+	GetChannelStreamDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
 	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
-	// GetChatWakeupInputForTask finds the hidden input of a turn the agent was
-	// woken for; no row means someone in the chat asked.
-	GetChatWakeupInputForTask(ctx context.Context, taskID pgtype.UUID) (db.ChatMessage, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
@@ -472,16 +472,6 @@ func (o *Outbound) streamTarget(ctx context.Context, e events.Event) (*replyTarg
 		// Treating the task as its own turn here would open a second reply
 		// beside the one a previous attempt is still holding.
 		o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; reply turn unresolved", "error", err)
-		return nil, replyTurn{}, false
-	}
-	// Nobody in the chat is waiting on a run a wakeup started, and most of them
-	// end with nothing to say. Its answer is sent when there is one; a reply
-	// opened now would notify the chat about a message that is then deleted.
-	switch _, err := o.q.GetChatWakeupInputForTask(ctx, turn.id); {
-	case err == nil:
-		return nil, replyTurn{}, false
-	case !errors.Is(err, pgx.ErrNoRows):
-		o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; turn input unresolved", "error", err)
 		return nil, replyTurn{}, false
 	}
 	return target, turn, true
@@ -1765,12 +1755,21 @@ type replyTarget struct {
 // credentials. A missing snapshot means the task came from Web/Desktop/Mobile
 // and must not reach an external conversation, even if its Chat once had a
 // Telegram route.
-func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, _ bool) (*replyTarget, error) {
+//
+// progress asks where to show a run at work rather than where its answer goes.
+// Nobody in the chat is waiting on a run a wakeup started, and most of them end
+// with nothing to say: a reply opened for one would notify the chat about a
+// message that is then deleted. Such a run has no target until it has an answer.
+func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, progress bool) (*replyTarget, error) {
 	taskID, hasTaskID := eventTaskID(e)
 	if !hasTaskID {
 		return nil, nil
 	}
-	delivery, err := o.q.GetChannelTaskDelivery(ctx, taskID)
+	lookup := o.q.GetChannelTaskDelivery
+	if progress {
+		lookup = o.q.GetChannelStreamDelivery
+	}
+	delivery, err := lookup(ctx, taskID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

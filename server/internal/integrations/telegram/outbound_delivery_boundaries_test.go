@@ -36,6 +36,10 @@ func (q *review8545Queries) GetChannelTaskDelivery(ctx context.Context, id pgtyp
 	return q.routing.GetChannelTaskDelivery(ctx, id)
 }
 
+func (q *review8545Queries) GetChannelStreamDelivery(ctx context.Context, id pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.routing.GetChannelStreamDelivery(ctx, id)
+}
+
 func (q *review8545Queries) GetChannelInstallation(ctx context.Context, p db.GetChannelInstallationParams) (db.ChannelInstallation, error) {
 	return q.routing.GetChannelInstallation(ctx, p)
 }
@@ -634,6 +638,10 @@ func TestDeliveryCallBudgetFitsTheLease(t *testing.T) {
 type review8545SlowRouting struct {
 	*review8545Queries
 	delay time.Duration
+}
+
+func (q *review8545SlowRouting) GetChannelStreamDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.GetChannelTaskDelivery(ctx, taskID)
 }
 
 func (q *review8545SlowRouting) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {

@@ -314,6 +314,10 @@ func (q *auditGatedQueries) GetChannelTaskDelivery(ctx context.Context, id pgtyp
 	return q.fakeTelegramOutboundQueries.GetChannelTaskDelivery(ctx, id)
 }
 
+func (q *auditGatedQueries) GetChannelStreamDelivery(ctx context.Context, id pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.GetChannelTaskDelivery(ctx, id)
+}
+
 func TestAuditPartialResolutionOverlapsCompletion(t *testing.T) {
 	bot := &auditBot{}
 	o, base, c, _ := auditSetup(t, bot)
