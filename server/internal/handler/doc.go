@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -19,6 +22,8 @@ import (
 )
 
 const (
+	docsEnabledSettingKey = "docs_enabled"
+
 	docTitleMaxLen   = 300
 	docMessageMaxLen = 500
 	// docBodyMaxBytes still fits a doc saved before fieldlimit.DocContentMaxChars
@@ -244,6 +249,63 @@ func validateDocMessage(w http.ResponseWriter, message string) bool {
 		return false
 	}
 	return true
+}
+
+// workspaceDocsEnabled reports whether Workspace Docs is enabled in the
+// workspace's settings JSONB. Absent or malformed values default to true so
+// workspaces predating MUL-11949 keep Docs enabled; newly created workspaces
+// explicitly store `"docs_enabled": false` until an admin opts in.
+func workspaceDocsEnabled(settings []byte) bool {
+	if len(settings) == 0 {
+		return true
+	}
+	var parsed struct {
+		DocsEnabled *bool `json:"docs_enabled"`
+	}
+	if err := json.Unmarshal(settings, &parsed); err != nil {
+		return true
+	}
+	if parsed.DocsEnabled == nil {
+		return true
+	}
+	return *parsed.DocsEnabled
+}
+
+func validateDocsEnabledSetting(incoming map[string]any) error {
+	raw, exists := incoming[docsEnabledSettingKey]
+	if !exists || raw == nil {
+		return nil
+	}
+	if _, ok := raw.(bool); !ok {
+		return fmt.Errorf("%s must be a boolean", docsEnabledSettingKey)
+	}
+	return nil
+}
+
+// RequireDocsEnabled rejects requests to Workspace Docs endpoints when the
+// target workspace has disabled Docs (`settings.docs_enabled === false`).
+func (h *Handler) RequireDocsEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		workspaceID := h.resolveWorkspaceID(r)
+		wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+		if !ok {
+			return
+		}
+		ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load workspace")
+			return
+		}
+		if !workspaceDocsEnabled(ws.Settings) {
+			writeFeatureDisabled(w, "docs_disabled", "docs are disabled for this workspace")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) docWorkspace(w http.ResponseWriter, r *http.Request) (string, pgtype.UUID, string, bool) {

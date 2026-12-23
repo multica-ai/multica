@@ -9,6 +9,7 @@ import {
   useRecentVisitsStore,
   type CommandBarContext,
 } from "@multica/core/command-bar";
+import { useDocsEnabled } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
@@ -218,8 +219,10 @@ export function useRootModel(
   const searching = active && scope !== "commands" && scope !== "people" ? text : "";
   const server = useServerSearch(searching, { projects: scope === "all" });
   // A guest (MUL-9420) has no docs; the server refuses doc search.
+  // Workspaces with Docs turned off (MUL-11949) skip doc search too.
   const guest = useIsGuest(wsId);
-  const docSearch = useDocSearch(searching, scope === "all" && !guest);
+  const docsEnabled = useDocsEnabled();
+  const docSearch = useDocSearch(searching, scope === "all" && !guest && docsEnabled);
   const objects = useObjectSearch(scope === "issues" || scope === "commands" ? "" : q, active);
   const settings = useSettingsSearch(scope === "all" ? q : "", active);
   const recent = useRecentItems(active && !rawQuery.trim());
@@ -230,12 +233,14 @@ export function useRootModel(
   const appsAvailable = useComposioAvailable();
   const navPages = useMemo<NavPage[]>(
     () =>
-      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({
+      NAV_PAGE_KEYS.filter(
+        (key) => (key !== "apps" || appsAvailable) && (key !== "docs" || docsEnabled),
+      ).map((key) => ({
         key,
         label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
         keywords: PAGE_KEYWORDS[key],
       })),
-    [tNav, appsAvailable],
+    [tNav, appsAvailable, docsEnabled],
   );
 
   return useMemo<RootModel>(() => {

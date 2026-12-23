@@ -1253,7 +1253,10 @@
     "prefix_new_label": "新しいプレフィックス",
     "prefix_rule": "英字と数字のみ、最大 10 文字です。",
     "prefix_confirm_action": "{{prefix}} に変更",
-    "prefix_external_warning": "PR タイトル、ブランチ名、ドキュメント、チャット内の古いキー（{{oldExample}} など）は更新されないため、それらのリンクは機能しなくなります。"
+    "prefix_external_warning": "PR タイトル、ブランチ名、ドキュメント、チャット内の古いキー（{{oldExample}} など）は更新されないため、それらのリンクは機能しなくなります。",
+    "features_title": "機能",
+    "docs_label": "ドキュメント",
+    "docs_description": "メンバーとエージェントで共有するナレッジベース。オフにするとドキュメントが非表示になりますが、既存のページは削除されません。"
   },
   "delete_workspace_dialog": {
     "title": "このワークスペースを削除しますか？",

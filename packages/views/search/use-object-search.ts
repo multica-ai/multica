@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
-import { docTreeOptions } from "@multica/core/docs";
+import { docTreeOptions, useDocsEnabled } from "@multica/core/docs";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
@@ -110,6 +110,7 @@ export function useObjectSearch(
   const typing = open && query.length > 0;
   // A guest (MUL-9420) has no autopilots, skills or docs; the server refuses the lists.
   const guest = useIsGuest(wsId);
+  const docsEnabled = useDocsEnabled();
   const builtinLabel = useBuiltinViewLabel();
   const { data: savedViews = EMPTY_VIEWS } = useQuery({ ...issueViewEverywhereOptions(wsId), enabled: typing && !!wsId });
   const { data: autopilots = EMPTY_AUTOPILOTS } = useQuery({ ...autopilotListOptions(wsId), enabled: typing && !guest });
@@ -117,15 +118,16 @@ export function useObjectSearch(
   const { data: skills = EMPTY_SKILLS } = useQuery({ ...skillListOptions(wsId), enabled: typing && !guest });
   const { data: docTree = EMPTY_DOC_TREE } = useQuery({
     ...docTreeOptions(wsId),
-    enabled: typing && !!wsId && !guest,
+    enabled: typing && !!wsId && !guest && docsEnabled,
   });
   const docFolders = useMemo(() => new Map(docTree.folders.map((f) => [f.id, f.title])), [docTree]);
   const docs = useMemo<PaletteDoc[]>(() => {
+    if (!docsEnabled) return [];
     const folders = docFolders;
     return docTree.docs
       .filter((doc) => doc.title.trim() !== "")
       .map((doc) => ({ doc, folder: doc.folderId ? (folders.get(doc.folderId) ?? null) : null }));
-  }, [docFolders, docTree]);
+  }, [docFolders, docTree, docsEnabled]);
   // Account-level cache entry the sidebar's workspace switcher already
   // holds, so the Workspaces group adds no request of its own.
   const { data: workspaces = EMPTY_WORKSPACES } = useQuery(workspaceListOptions());

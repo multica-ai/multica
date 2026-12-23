@@ -44,6 +44,7 @@ import {
   folderAncestry,
   holdLiveDoc,
   isDocNotFound,
+  useDocsEnabled,
 } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
 import { useRecentVisitsStore } from "@multica/core/command-bar";
@@ -94,6 +95,7 @@ import {
 } from "./doc-visibility-controls";
 import { DeleteDocDialog } from "./doc-tree";
 import { useCanDeleteDoc, useCanReclaimDoc } from "./use-can-delete-doc";
+import { DocsDisabledState } from "./docs-disabled-state";
 import { DocNotFound } from "./doc-not-found";
 
 /** How long the page waits for the doc's live session info before showing
@@ -135,6 +137,26 @@ function useLiveInfoSettled(docId: string): boolean {
 }
 
 export function DocPage({
+  docId,
+  restoreScroll = false,
+  onDelete,
+}: {
+  docId: string;
+  restoreScroll?: boolean;
+  onDelete?: () => void;
+}) {
+  const docsEnabled = useDocsEnabled();
+  if (!docsEnabled) return <DocsDisabledState />;
+  return (
+    <DocPageContent
+      docId={docId}
+      restoreScroll={restoreScroll}
+      onDelete={onDelete}
+    />
+  );
+}
+
+function DocPageContent({
   docId,
   restoreScroll = false,
   onDelete,

@@ -1263,7 +1263,10 @@
     "prefix_new_label": "New prefix",
     "prefix_rule": "Letters and numbers only, up to 10 characters.",
     "prefix_confirm_action": "Change to {{prefix}}",
-    "prefix_external_warning": "Old keys such as {{oldExample}} in PR titles, branch names, docs, and chat are not updated, so those links stop working."
+    "prefix_external_warning": "Old keys such as {{oldExample}} in PR titles, branch names, docs, and chat are not updated, so those links stop working.",
+    "features_title": "Features",
+    "docs_label": "Docs",
+    "docs_description": "Workspace knowledge base for members and agents. Turning it off hides Docs without deleting existing pages."
   },
   "delete_workspace_dialog": {
     "title": "Delete this workspace?",

@@ -196,5 +196,12 @@
     "make_private_confirm": "나만 보기로 이동",
     "published_toast": "워크스페이스에 공개됨",
     "made_private_toast": "나만 보기로 이동됨"
+  },
+  "disabled": {
+    "title": "문서 기능이 꺼져 있습니다",
+    "description_admin": "이 워크스페이스에서는 문서 기능이 꺼져 있습니다. 워크스페이스 설정에서 켜면 문서를 만들고 공유할 수 있습니다.",
+    "description_member": "이 워크스페이스에서는 문서 기능이 꺼져 있습니다. 워크스페이스 소유자나 관리자에게 설정에서 켜 달라고 요청하세요.",
+    "open_settings": "워크스페이스 설정 열기",
+    "back_to_inbox": "받은 편지함으로 돌아가기"
   }
 }

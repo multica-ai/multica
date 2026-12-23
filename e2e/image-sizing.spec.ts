@@ -31,6 +31,7 @@ test.beforeEach(async ({ page }) => {
   await api.login(`image-sizing-${suffix}@multica.ai`, "Image Sizing");
   const workspace = await api.ensureWorkspace("Image sizing", `image-sizing-${suffix}`);
   slug = workspace.slug;
+  await api.enableDocs();
   await api.markUserOnboarded();
   await page.addInitScript((token) => {
     localStorage.setItem("multica_token", token!);

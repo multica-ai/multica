@@ -11,6 +11,9 @@ import type { NavigationAdapter } from "../../navigation/types";
 const TEST_RESOURCES = { en: { common: enCommon, docs: enDocs } };
 
 const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
+const mockWorkspace = vi.hoisted(() => ({
+  current: { id: "ws-1", slug: "acme", settings: {} as Record<string, unknown> },
+}));
 const mockTree = vi.hoisted(() => ({
   current: {
     folders: [],
@@ -24,6 +27,7 @@ vi.mock("@multica/core/hooks", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => mockWorkspace.current,
   useWorkspacePaths: () => ({
     docDetail: (id: string) => `/acme/docs/${id}`,
   }),
@@ -75,6 +79,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
   mockViewer.role = "member";
+  mockWorkspace.current = { id: "ws-1", slug: "acme", settings: {} };
   seenQueryOptions.enabled = undefined;
   mockTree.current = {
     folders: [],
@@ -103,6 +108,20 @@ describe("DocMentionCard", () => {
     expect(seenQueryOptions.enabled).toBe(false);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     // Uses the markdown fallback label rather than stale cached tree titles.
+    const chipText = screen.getByText("Architecture Spec");
+    expect(chipText).toBeInTheDocument();
+
+    fireEvent.click(chipText);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("skips doc-tree queries and renders a static chip when Docs is disabled for the workspace", () => {
+    mockWorkspace.current = { id: "ws-1", slug: "acme", settings: { docs_enabled: false } };
+    const push = vi.fn();
+    renderCard(makeAdapter({ push }), "Architecture Spec");
+
+    expect(seenQueryOptions.enabled).toBe(false);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     const chipText = screen.getByText("Architecture Spec");
     expect(chipText).toBeInTheDocument();
 

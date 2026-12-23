@@ -11,6 +11,7 @@ import {
   docVersionsOptions,
   docVersionOptions,
   isDocNotFound,
+  useDocsEnabled,
   useUpdateDoc,
 } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -20,9 +21,16 @@ import { ReadonlyContent } from "../../editor";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
+import { DocsDisabledState } from "./docs-disabled-state";
 import { DocNotFound } from "./doc-not-found";
 
 export function DocHistoryPage({ docId }: { docId: string }) {
+  const docsEnabled = useDocsEnabled();
+  if (!docsEnabled) return <DocsDisabledState />;
+  return <DocHistoryPageContent docId={docId} />;
+}
+
+function DocHistoryPageContent({ docId }: { docId: string }) {
   const { t } = useT("docs");
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();

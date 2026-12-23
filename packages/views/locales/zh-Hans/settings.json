@@ -1253,7 +1253,10 @@
     "prefix_new_label": "新前缀",
     "prefix_rule": "只能使用字母和数字，最多 10 个字符。",
     "prefix_confirm_action": "修改为 {{prefix}}",
-    "prefix_external_warning": "PR 标题、分支名、文档和聊天里的旧编号（如 {{oldExample}}）不会自动更新，这些链接会失效。"
+    "prefix_external_warning": "PR 标题、分支名、文档和聊天里的旧编号（如 {{oldExample}}）不会自动更新，这些链接会失效。",
+    "features_title": "功能",
+    "docs_label": "文档",
+    "docs_description": "供成员与智能体共用的知识库。关闭后会隐藏文档入口，不会删除已有文档。"
   },
   "delete_workspace_dialog": {
     "title": "确定删除此工作区？",

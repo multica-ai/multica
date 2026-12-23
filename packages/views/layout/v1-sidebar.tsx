@@ -62,6 +62,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
+import { deriveDocsEnabled } from "@multica/core/docs";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import {
@@ -578,6 +579,7 @@ function V1CustomizeSidebarPopover({
   onOpenChange,
   anchorRef,
   prefs,
+  docsEnabled,
   onSetTopItemVisible,
   onSetSectionVisible,
   onReorderSections,
@@ -587,6 +589,7 @@ function V1CustomizeSidebarPopover({
   onOpenChange: (open: boolean) => void;
   anchorRef: RefObject<HTMLDivElement | null>;
   prefs: V1WorkspaceSidebarPrefs;
+  docsEnabled: boolean;
   onSetTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) => void;
   onSetSectionVisible: (section: V1SidebarSectionKey, visible: boolean) => void;
   onReorderSections: (ordered: V1SidebarSectionKey[]) => void;
@@ -678,18 +681,20 @@ function V1CustomizeSidebarPopover({
               {t(($) => $.v1.always_shown)}
             </span>
           </div>
-          <div className="flex h-8 items-center justify-between rounded-md px-1.5 text-label">
-            <div className="flex items-center gap-2 text-foreground">
-              <FileText aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              <span>{t(($) => $.nav.docs)}</span>
+          {docsEnabled ? (
+            <div className="flex h-8 items-center justify-between rounded-md px-1.5 text-label">
+              <div className="flex items-center gap-2 text-foreground">
+                <FileText aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                <span>{t(($) => $.nav.docs)}</span>
+              </div>
+              <Switch
+                size="sm"
+                checked={prefs.showDocs}
+                aria-label={t(($) => $.v1.toggle_item_visibility, { name: t(($) => $.nav.docs) })}
+                onCheckedChange={(checked) => onSetTopItemVisible("docs", checked)}
+              />
             </div>
-            <Switch
-              size="sm"
-              checked={prefs.showDocs}
-              aria-label={t(($) => $.v1.toggle_item_visibility, { name: t(($) => $.nav.docs) })}
-              onCheckedChange={(checked) => onSetTopItemVisible("docs", checked)}
-            />
-          </div>
+          ) : null}
           <div className="flex h-8 items-center justify-between rounded-md px-1.5 text-label">
             <div className="flex items-center gap-2 text-foreground">
               <Zap aria-hidden="true" className="size-3.5 text-muted-foreground" />
@@ -897,7 +902,9 @@ function V1WorkspaceSidebarContent({
   const p = useWorkspacePaths();
   const { pathname, searchParams, push, getShareableUrl } = useNavigation();
   const shell = useAppShell();
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const docsEnabled = deriveDocsEnabled(workspace);
   const userId = useAuthStore((s) => s.user?.id);
   const guest = useIsGuest(wsId || undefined);
   const memberWsId = !guest && wsId ? wsId : undefined;
@@ -1640,6 +1647,7 @@ function V1WorkspaceSidebarContent({
           onOpenChange={setCustomizeOpen}
           anchorRef={headerAnchorRef}
           prefs={prefs}
+          docsEnabled={docsEnabled}
           onSetTopItemVisible={v1Actions.setTopItemVisible}
           onSetSectionVisible={v1Actions.setSectionVisible}
           onReorderSections={v1Actions.reorderSections}
@@ -1746,7 +1754,7 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !guest && prefs.showDocs ? (
+          {wsId && !guest && docsEnabled && prefs.showDocs ? (
             <li>
               <AppLink
                 href={p.docs()}
@@ -1976,6 +1984,7 @@ function V1CollapsedRailContent({
   const shell = useAppShell();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
+  const docsEnabled = deriveDocsEnabled(workspace);
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const guest = useIsGuest(wsId || undefined);
   const inSettingsMode = isV1SettingsPath(pathname, p);
@@ -2365,7 +2374,7 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !guest && prefs.showDocs ? (
+        {wsId && !guest && docsEnabled && prefs.showDocs ? (
           <TooltipHint label={t(($) => $.nav.docs)} side="right">
             <AppLink
               href={p.docs()}
@@ -2610,12 +2619,14 @@ export function V1CompactNavSheet({
 } = {}) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
   const guest = useIsGuest(wsId || undefined);
+  const docsEnabled = deriveDocsEnabled(workspace);
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
   const { pathname, searchParams } = useNavigation();
   const searchKey = searchParams?.toString() ?? "";
-  const onDocs = !guest && isPathWithin(pathname, p.docs());
+  const onDocs = !guest && docsEnabled && isPathWithin(pathname, p.docs());
   const [compactDocsMode, setCompactDocsMode] = useState<"docs" | "workspace">("docs");
 
   useEffect(() => {

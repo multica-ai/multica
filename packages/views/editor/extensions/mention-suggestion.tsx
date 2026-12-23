@@ -21,7 +21,7 @@ import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { projectKeys } from "@multica/core/projects/queries";
-import { docKeys, docTreeOptions } from "@multica/core/docs";
+import { deriveDocsEnabled, docKeys, docTreeOptions } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { isAgentRuntimeBound } from "@multica/core/agents";
@@ -49,6 +49,7 @@ import type {
   DocTree,
   ProjectStatus,
   SearchIssueResult,
+  Workspace,
 } from "@multica/core/types";
 import { FileText, ListTodo, Users } from "@multica/ui/icons";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -1575,6 +1576,12 @@ export function createMentionSuggestion(
     return myRole === "guest";
   }
 
+  function isDocsEnabledForWorkspace(wsId: string): boolean {
+    const workspaces = qc.getQueryData<Workspace[]>(workspaceKeys.list());
+    const workspace = workspaces?.find((w) => w.id === wsId);
+    return deriveDocsEnabled(workspace);
+  }
+
   function buildSyncItems(query: string): MentionItem[] {
     const wsId = getCurrentWsId();
     if (!wsId) return [];
@@ -1692,9 +1699,10 @@ export function createMentionSuggestion(
       )
       .map(projectToMention);
 
-    // Guests cannot access /api/docs (MUL-9420): skip doc prefetch and listing for them.
+    // Guests cannot access /api/docs (MUL-9420) and workspaces with Docs turned
+    // off (MUL-11949) skip doc prefetch and listing.
     let docItems: MentionItem[] = [];
-    if (!guest) {
+    if (!guest && isDocsEnabledForWorkspace(wsId)) {
       const docTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
       if (!docTree) void qc.prefetchQuery(docTreeOptions(wsId));
       const recentDocIds = getRecentDocIdSet(wsId);
@@ -1706,7 +1714,7 @@ export function createMentionSuggestion(
 
   function withCachedDocs(items: MentionItem[], query: string): MentionItem[] {
     const wsId = getCurrentWsId();
-    if (!wsId || isCurrentUserGuest(wsId)) return items;
+    if (!wsId || isCurrentUserGuest(wsId) || !isDocsEnabledForWorkspace(wsId)) return items;
     const docTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
     if (!docTree) return items;
     const listed = new Set(items.filter((item) => item.type === "doc").map((item) => item.id));

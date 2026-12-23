@@ -4,6 +4,7 @@ import { DocTree } from "../docs/components/doc-tree";
 import { useEffect, useRef } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { useDocsEnabled } from "@multica/core/docs";
 import { useCurrentWorkspace, type AppSpaceId } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -24,9 +25,14 @@ function WorkSpacePanel() {
   return guest ? <GuestWorkPanel /> : <WorkPanel />;
 }
 
+function DocsSpacePanel() {
+  const docsEnabled = useDocsEnabled();
+  return docsEnabled ? <DocTree /> : null;
+}
+
 const PANELS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
   work: WorkSpacePanel,
-  docs: DocTree,
+  docs: DocsSpacePanel,
   team: TeamPanel,
   autopilots: AutopilotsPanel,
 };
@@ -110,18 +116,25 @@ export function SpacePanel() {
     root.classList.toggle("is-sidebar-collapsed", !open);
     return () => root.classList.remove("is-sidebar-collapsed");
   }, [open]);
+  const docsEnabled = useDocsEnabled();
   if (!shell) return null;
   if (isCompact) return <KeptRowsRelease />;
 
   const { space, hasPanel, peekSpace, navCollapsed } = shell;
+  const effectiveHasPanel = hasPanel && (space !== "docs" || docsEnabled);
   // The current space's own list column floats itself (`ListColumn`).
   const Peek =
-    navCollapsed && peekSpace && (hasPanel || peekSpace !== space) ? PEEKS[peekSpace] : undefined;
+    navCollapsed &&
+    peekSpace &&
+    (peekSpace !== "docs" || docsEnabled) &&
+    (effectiveHasPanel || peekSpace !== space)
+      ? PEEKS[peekSpace]
+      : undefined;
 
   return (
     <>
       <KeptRowsRelease />
-      {hasPanel && (
+      {effectiveHasPanel && (
         <aside
           // A new space mounts at its final width; only toggling animates.
           key={space}
@@ -142,7 +155,7 @@ export function SpacePanel() {
           </div>
         </aside>
       )}
-      {hasPanel && open && (
+      {effectiveHasPanel && open && (
         <div className="relative hidden w-0 shrink-0 md:block">
           <PanelResizeHandle panelRef={panelRef} onToggle={shell.toggleNav} />
         </div>

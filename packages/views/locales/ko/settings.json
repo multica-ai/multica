@@ -1253,7 +1253,10 @@
     "prefix_new_label": "새 접두사",
     "prefix_rule": "영문자와 숫자만, 최대 10자까지 사용할 수 있습니다.",
     "prefix_confirm_action": "{{prefix}}(으)로 변경",
-    "prefix_external_warning": "PR 제목, 브랜치 이름, 문서, 채팅에 있는 이전 키({{oldExample}} 등)는 업데이트되지 않으므로 해당 링크가 작동하지 않습니다."
+    "prefix_external_warning": "PR 제목, 브랜치 이름, 문서, 채팅에 있는 이전 키({{oldExample}} 등)는 업데이트되지 않으므로 해당 링크가 작동하지 않습니다.",
+    "features_title": "기능",
+    "docs_label": "문서",
+    "docs_description": "멤버와 에이전트가 함께 쓰는 지식 베이스입니다. 끄면 문서가 숨겨지며 기존 페이지는 삭제되지 않습니다."
   },
   "delete_workspace_dialog": {
     "title": "이 워크스페이스를 삭제할까요?",

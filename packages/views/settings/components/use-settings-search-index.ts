@@ -437,6 +437,13 @@ export function useSettingsSearchIndex(
         anchor: "issue-prefix",
         title: tr(($) => $.workspace.issue_prefix_label),
       },
+      {
+        tab: "workspace",
+        anchor: "docs",
+        title: tr(($) => $.workspace.docs_label),
+        description: tr(($) => $.workspace.docs_description),
+        keywords: [enSettings.workspace.docs_label, "docs", "knowledge base"],
+      },
       ...(showPrivateProjects
         ? [
             {

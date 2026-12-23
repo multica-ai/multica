@@ -7,6 +7,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Label } from "@multica/ui/components/ui/label";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import {
   Dialog,
@@ -31,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
+import { deriveDocsEnabled } from "@multica/core/docs";
 import { isImeComposing } from "@multica/core/utils";
 import { useLeaveWorkspace, useDeleteWorkspace } from "@multica/core/workspace/mutations";
 import {
@@ -153,6 +155,9 @@ export function WorkspaceTab() {
   const [prefixDraft, setPrefixDraft] = useState<string | null>(null);
   const [prefixSaveStatus, setPrefixSaveStatus] =
     useState<SettingsSaveStatus>("idle");
+  const [docsSaveStatus, setDocsSaveStatus] =
+    useState<SettingsSaveStatus>("idle");
+  const [savingDocs, setSavingDocs] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
@@ -177,6 +182,7 @@ export function WorkspaceTab() {
 
   useEffect(() => {
     setPrefixDraft(null);
+    setDocsSaveStatus("idle");
     setContextExpanded(false);
     setDeleteConfirmOpen(false);
     setDeleteTyped("");
@@ -243,6 +249,36 @@ export function WorkspaceTab() {
     enabled: !!workspace && canManageWorkspace && !!name.trim(),
     isEqual: workspaceDetailsEqual,
   });
+
+  const docsEnabled = deriveDocsEnabled(workspace);
+
+  const persistDocsEnabled = async (next: boolean) => {
+    if (!workspace || savingDocs) return;
+    setSavingDocs(true);
+    setDocsSaveStatus("saving");
+    try {
+      const merged = {
+        ...((workspace.settings as Record<string, unknown>) ?? {}),
+        docs_enabled: next,
+      };
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: merged,
+      });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+      setDocsSaveStatus("saved");
+    } catch (error) {
+      setDocsSaveStatus("error");
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t(($) => $.workspace.toast_save_failed),
+      );
+    } finally {
+      setSavingDocs(false);
+    }
+  };
 
   const performPrefixSave = async (nextPrefix: string) => {
     if (!workspace) return;
@@ -328,9 +364,13 @@ export function WorkspaceTab() {
   const saveStatus =
     prefixSaveStatus === "saving" || prefixSaveStatus === "error"
       ? prefixSaveStatus
-      : detailsAutoSave.status === "idle"
-        ? prefixSaveStatus
-        : detailsAutoSave.status;
+      : docsSaveStatus === "saving" || docsSaveStatus === "error"
+        ? docsSaveStatus
+        : detailsAutoSave.status !== "idle"
+          ? detailsAutoSave.status
+          : prefixSaveStatus !== "idle"
+            ? prefixSaveStatus
+            : docsSaveStatus;
 
   return (
     <SettingsTab
@@ -528,6 +568,26 @@ export function WorkspaceTab() {
             </IconButton>
           </div>
         )}
+      </SettingsSection>
+
+      <SettingsSection
+        anchor="features"
+        title={t(($) => $.workspace.features_title)}
+      >
+        <SettingsCard>
+          <SettingsRow
+            anchor="docs"
+            label={t(($) => $.workspace.docs_label)}
+            description={t(($) => $.workspace.docs_description)}
+          >
+            <Switch
+              checked={docsEnabled}
+              disabled={!canManageWorkspace || savingDocs}
+              aria-label={t(($) => $.workspace.docs_label)}
+              onCheckedChange={(checked) => void persistDocsEnabled(checked)}
+            />
+          </SettingsRow>
+        </SettingsCard>
       </SettingsSection>
 
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}

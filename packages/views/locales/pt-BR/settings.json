@@ -1263,7 +1263,10 @@
     "prefix_new_label": "Novo prefixo",
     "prefix_rule": "Apenas letras e números, até 10 caracteres.",
     "prefix_confirm_action": "Alterar para {{prefix}}",
-    "prefix_external_warning": "Chaves antigas como {{oldExample}} em títulos de PR, nomes de branch, documentos e chat não são atualizadas, portanto esses links deixam de funcionar."
+    "prefix_external_warning": "Chaves antigas como {{oldExample}} em títulos de PR, nomes de branch, documentos e chat não são atualizadas, portanto esses links deixam de funcionar.",
+    "features_title": "Recursos",
+    "docs_label": "Docs",
+    "docs_description": "Base de conhecimento do espaço de trabalho para membros e agentes. Desativá-la oculta Docs sem excluir páginas existentes."
   },
   "delete_workspace_dialog": {
     "title": "Excluir este espaço de trabalho?",

@@ -197,5 +197,12 @@
     "make_private_confirm": "Mover para Somente eu",
     "published_toast": "Publicado no espaço de trabalho",
     "made_private_toast": "Movido para Somente eu"
+  },
+  "disabled": {
+    "title": "Docs está desativado",
+    "description_admin": "Docs está desativado neste espaço de trabalho. Ative-o nas Configurações do espaço de trabalho para criar e compartilhar páginas.",
+    "description_member": "Docs está desativado neste espaço de trabalho. Peça a um proprietário ou administrador para ativá-lo nas configurações.",
+    "open_settings": "Abrir configurações do espaço de trabalho",
+    "back_to_inbox": "Voltar para a caixa de entrada"
   }
 }

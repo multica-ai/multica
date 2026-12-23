@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import type { AppSpaceId } from "@multica/core/paths";
 import {
   Sheet,
   SheetContent,
@@ -8,6 +9,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@multica/ui/components/ui/sheet";
+import { useDocsEnabled } from "@multica/core/docs";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
@@ -15,6 +17,37 @@ import { AppRail } from "./app-rail";
 import { useAppShell } from "./app-shell-context";
 import { PanelScrollFadeContext } from "./panel-nav";
 import { SpacePanelContent } from "./space-panel";
+
+function CompactDocsPanel({ coarsePointer }: { coarsePointer: boolean }) {
+  const docsEnabled = useDocsEnabled();
+  if (!docsEnabled) return null;
+  return (
+    <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
+      <PanelScrollFadeContext.Provider value={!coarsePointer}>
+        <SpacePanelContent space="docs" />
+      </PanelScrollFadeContext.Provider>
+    </div>
+  );
+}
+
+function CompactSpacePanel({
+  space,
+  coarsePointer,
+}: {
+  space: AppSpaceId | null;
+  coarsePointer: boolean;
+}) {
+  if (space === "docs") {
+    return <CompactDocsPanel coarsePointer={coarsePointer} />;
+  }
+  return (
+    <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
+      <PanelScrollFadeContext.Provider value={!coarsePointer}>
+        <SpacePanelContent space={space} />
+      </PanelScrollFadeContext.Provider>
+    </div>
+  );
+}
 
 /**
  * Below `md` the rail and the current space's panel move into one sheet,
@@ -54,11 +87,10 @@ export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode
         </SheetHeader>
         <AppRail showLabels footerSlot={railFooterSlot} />
         {hasPanel && (
-          <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
-            <PanelScrollFadeContext.Provider value={!coarsePointer}>
-              <SpacePanelContent space={shell?.space ?? null} />
-            </PanelScrollFadeContext.Provider>
-          </div>
+          <CompactSpacePanel
+            space={shell?.space ?? null}
+            coarsePointer={coarsePointer}
+          />
         )}
       </SheetContent>
     </Sheet>

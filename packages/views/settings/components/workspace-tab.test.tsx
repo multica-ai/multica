@@ -20,6 +20,16 @@ const workspaceRef = vi.hoisted(() => ({
     context: "",
     issue_prefix: "TES",
     repos: [] as { url: string }[],
+    settings: {} as Record<string, unknown> | undefined,
+  } as {
+    id: string;
+    name: string;
+    slug: string;
+    description: string;
+    context: string;
+    issue_prefix: string;
+    repos: { url: string }[];
+    settings?: Record<string, unknown>;
   },
 }));
 const membersRef = vi.hoisted(() => ({
@@ -323,6 +333,31 @@ describe("WorkspaceTab — automatic updates", () => {
     expect(screen.queryByDisplayValue("Test Workspace")).toBeNull();
     expect(screen.getByText("Test Workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change prefix..." })).toBeNull();
+    expect(screen.getByRole("switch", { name: enSettings.workspace.docs_label })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("toggles Docs and preserves existing workspace settings", async () => {
+    workspaceRef.current = {
+      ...workspaceRef.current,
+      settings: { agent_git_identity_mode: "bot", docs_enabled: false },
+    };
+    mockUpdateWorkspace.mockResolvedValueOnce({
+      ...workspaceRef.current,
+      settings: { agent_git_identity_mode: "bot", docs_enabled: true },
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    const docsSwitch = screen.getByRole("switch", { name: enSettings.workspace.docs_label });
+    expect(docsSwitch).not.toBeChecked();
+
+    await user.click(docsSwitch);
+
+    await waitFor(() =>
+      expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        settings: { agent_git_identity_mode: "bot", docs_enabled: true },
+      }),
+    );
   });
 });
 

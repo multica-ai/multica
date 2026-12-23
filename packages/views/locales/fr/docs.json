@@ -197,5 +197,12 @@
     "make_private_confirm": "Déplacer vers Moi uniquement",
     "published_toast": "Publié dans l'espace de travail",
     "made_private_toast": "Déplacé vers Moi uniquement"
+  },
+  "disabled": {
+    "title": "Docs est désactivé",
+    "description_admin": "Docs est désactivé pour cet espace de travail. Activez-le dans les paramètres de l’espace de travail pour créer et partager des pages.",
+    "description_member": "Docs est désactivé pour cet espace de travail. Demandez à un propriétaire ou administrateur de l’activer dans les paramètres.",
+    "open_settings": "Ouvrir les paramètres de l’espace de travail",
+    "back_to_inbox": "Retour à la boîte de réception"
   }
 }
