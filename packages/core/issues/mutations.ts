@@ -24,6 +24,7 @@ import {
   onInboxQuestionClosed,
   onInboxQuestionReopened,
   onInboxSummaryInvalidate,
+  type QuestionClosure,
   refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import {
@@ -1460,19 +1461,22 @@ export function hasPendingQuestionRequest(qc: QueryClient, commentId: string): b
   return qc.isMutating(pendingQuestionRequests(commentId)) > 0;
 }
 
-function isClosedQuestionConflict(err: unknown): boolean {
-  if (!(err instanceof ApiError) || err.status !== 409) return false;
+function closedQuestionConflict(err: unknown): QuestionClosure | undefined {
+  if (!(err instanceof ApiError) || err.status !== 409) return;
   const body = err.body;
-  if (typeof body !== "object" || body === null || !("question" in body)) return false;
-  const question = (body as { question?: { question_answered_at?: unknown; question_dismissed?: unknown } }).question;
-  return Boolean(question?.question_answered_at || question?.question_dismissed);
+  if (typeof body !== "object" || body === null || !("question" in body)) return;
+  const question = body.question;
+  if (typeof question !== "object" || question === null) return;
+  if ("question_dismissed" in question && question.question_dismissed) return "dismissed";
+  if ("question_answered_at" in question && question.question_answered_at) return "answered";
+  return undefined;
 }
 
-function retireQuestionInbox(qc: QueryClient, wsId: string, issueId: string, commentId: string) {
+function settleQuestionInbox(qc: QueryClient, wsId: string, issueId: string, commentId: string, outcome: QuestionClosure) {
   if (!wsId) return;
   void qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
   void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
-  onInboxQuestionClosed(qc, wsId, issueId, commentId);
+  onInboxQuestionClosed(qc, wsId, issueId, commentId, outcome);
   void refreshInboxFromPrimary(qc, wsId);
 }
 
@@ -1499,7 +1503,7 @@ export function useAnswerCommentQuestion(issueId: string) {
       // subscribes the member to the issue. Patch the active inbox cache
       // immediately so Inbox rows and V1 Needs me / Working split converge
       // without waiting on a debounced WS refetch.
-      retireQuestionInbox(qc, wsId, issueId, commentId);
+      settleQuestionInbox(qc, wsId, issueId, commentId, "answered");
       if (wsId) refreshSubscribedIssues(qc, wsId);
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
@@ -1520,9 +1524,8 @@ export function useAnswerCommentQuestion(issueId: string) {
       refreshAgentRunsAfterDispatch(qc, wsId, [issueId]);
     },
     onError: (err, { commentId }) => {
-      if (isClosedQuestionConflict(err)) {
-        retireQuestionInbox(qc, wsId, issueId, commentId);
-      }
+      const outcome = closedQuestionConflict(err);
+      if (outcome) settleQuestionInbox(qc, wsId, issueId, commentId, outcome);
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
     },
   });
@@ -1541,7 +1544,7 @@ export function useDismissCommentQuestion(issueId: string) {
     mutationKey: [...questionRequestKey, "dismiss"],
     mutationFn: (commentId: string) => api.dismissCommentQuestion(commentId),
     onSuccess: (question, commentId) => {
-      retireQuestionInbox(qc, wsId, issueId, commentId);
+      settleQuestionInbox(qc, wsId, issueId, commentId, "dismissedByMe");
       if (!question.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
         return;
@@ -1556,9 +1559,8 @@ export function useDismissCommentQuestion(issueId: string) {
       );
     },
     onError: (err, commentId) => {
-      if (isClosedQuestionConflict(err)) {
-        retireQuestionInbox(qc, wsId, issueId, commentId);
-      }
+      const outcome = closedQuestionConflict(err);
+      if (outcome) settleQuestionInbox(qc, wsId, issueId, commentId, outcome);
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
     },
   });

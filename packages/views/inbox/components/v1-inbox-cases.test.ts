@@ -112,6 +112,7 @@ function look({ items, runs = [], waits = false, extra }: Omit<Case, "name" | "s
 }
 
 const QUESTION = { type: "agent_question", severity: "action_required" } as const;
+const FOLLOW_UP = { type: "question_follow_up", severity: "action_required", read: true } as const;
 const RESULT = { details: { squad_result: "true" } };
 const APPROVED_WAITING_FOR_CI = { details: { squad_result: "true", request_waiting: "true" } };
 
@@ -128,6 +129,12 @@ const CASES: Case[] = [
   { name: "every sub-issue of the viewer's issue is done", items: [{ type: "children_done" }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "an issue comes back from a snooze", items: [{ ...RESULT, read: true, snoozed_until: at(20) }], runs: ["other"], shown: "Needs me" },
   { name: "creating an issue in the background failed", items: [{ type: "quick_create_failed", issue_id: null }], shown: "Needs me", unread: { needsMe: 1 } },
+
+  { name: "dismissed without answering", items: [FOLLOW_UP], shown: "Needs me" },
+  { name: "a teammate runs after dismissal", items: [FOLLOW_UP], runs: ["other"], shown: "Needs me" },
+  { name: "a teammate dismissed an unread card", items: [{ ...FOLLOW_UP, read: false }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "I started a run after dismissal", items: [FOLLOW_UP], runs: ["me"], shown: "Working" },
+  { name: "a separate question is still open", items: [FOLLOW_UP, QUESTION], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
 
   // Finished, or simply news: shown once in Updates.
   { name: "the agent is done and nothing else runs", items: [RESULT], shown: "Updates", unread: { updates: 1 } },

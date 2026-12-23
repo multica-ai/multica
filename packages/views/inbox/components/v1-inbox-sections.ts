@@ -106,6 +106,7 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   autopilot_quota_exceeded: "ask",
   app_tool_calls_quota_exceeded: "ask",
   // The issue is the viewer's own, and it is their turn.
+  question_follow_up: "ask",
   issue_assigned: "ask",
   children_done: "ask",
   blockers_done: "ask",
@@ -203,8 +204,8 @@ export function buildV1InboxPlacement({
     if (!item.issue_id || item.archived || isInboxItemSnoozed(item, now)) continue;
     liveIssueIds.add(item.issue_id);
     if (V1_APP_ACTION_INBOX_TYPES.has(item.type) && pendingAppRequests) continue;
-    // The server archives a question once it is answered or dismissed, so a new
-    // run does not settle one that is still here.
+    // Only a still-answerable question survives a new run unconditionally.
+    // A dismissed card is an ordinary personal follow-up.
     if (item.type !== "agent_question" && askedAgain(item, activityByIssueId.get(item.issue_id))) continue;
     if (isV1NeedsMeInboxItem(item, now)) {
       needsMeIssueIds.add(item.issue_id);

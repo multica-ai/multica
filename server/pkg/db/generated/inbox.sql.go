@@ -791,6 +791,49 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 	return result.RowsAffected(), nil
 }
 
+const followUpDismissedQuestion = `-- name: FollowUpDismissedQuestion :many
+UPDATE inbox_item
+SET type = 'question_follow_up', read = read OR recipient_id = $1
+WHERE workspace_id = $2 AND issue_id = $3
+  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_id
+`
+
+type FollowUpDismissedQuestionParams struct {
+	DismissedBy pgtype.UUID `json:"dismissed_by"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   string      `json:"comment_id"`
+}
+
+// Keep each existing reminder's rank and snooze. Only mark the dismisser's
+// reminder read. Leave previously archived or deleted reminders alone.
+func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDismissedQuestionParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, followUpDismissedQuestion,
+		arg.DismissedBy,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at FROM inbox_item
 WHERE id = $1 AND workspace_id = $2

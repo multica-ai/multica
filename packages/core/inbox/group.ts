@@ -85,8 +85,8 @@ export function sortInboxNewestFirst(items: InboxItem[]): InboxItem[] {
 
 /**
  * Whether a restore brought anything back. The server accepts one for an
- * answered or dismissed question but keeps it archived; its issue's other
- * notifications may still have returned.
+ * archived request to answer a closed question but leaves it archived.
+ * Other notifications, including personal follow-ups, can still return.
  */
 export function restoredFromArchive({ archived, count }: InboxUnarchiveResult): boolean {
   return !(archived && count === 0);

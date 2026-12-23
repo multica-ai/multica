@@ -63,10 +63,10 @@ func deliverAgentQuestion(
 
 // writeAgentQuestionCards writes one question's cards together, holding the
 // question so it cannot close halfway through: an answer or a dismissal either
-// waits and then archives every card, or came first and is seen here. In the
+// waits and updates existing rows, or came first and is seen here. In the
 // second case the cards are written already archived and nobody is told, which
-// leaves what closing a moment later would have, including a card to bring back
-// if the answer is deleted. Such a card names the answer, because an answer can
+// avoids creating a follow-up for a card nobody received. A card to bring back
+// if the answer is deleted names that answer, because an answer can
 // also be taken back before anyone hears of it, and then these recipients are
 // still waiting for their first notification.
 func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *events.Bus, workspaceID, issueID, questionID pgtype.UUID, cards []inbox.Notification) (map[string]bool, error) {
