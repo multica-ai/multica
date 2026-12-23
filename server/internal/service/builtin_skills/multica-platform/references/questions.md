@@ -59,6 +59,9 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   directly, and if their reply already settled the choice or changed direction, carry on from the discussion
   without mechanically re-asking the old card. Only someone who may start you
   can answer; if the answer is deleted, the question opens again.
+- `multica issue comment list` tells you where a question stands in every read
+  mode: `question_open: true` still waits, `question_answer_comment_id` names
+  the answer.
 - People can also dismiss a question without answering it. It then shows
   `question_dismissed: true`, takes no answer, and does not start you: carry
   on from the discussion, and ask a new card if the choice is still theirs
