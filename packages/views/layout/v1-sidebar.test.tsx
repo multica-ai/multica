@@ -1381,7 +1381,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   it("counts an active agent_question toward Needs me unread and excludes it from the Working badge in both scopes", async () => {
     navState.inboxItems = [
       { id: "n-q", issue_id: "iss-question", type: "agent_question", read: false, archived: false },
-      { id: "n-w", issue_id: "iss-working", type: "new_comment", read: false, archived: false },
+      { id: "n-w", issue_id: "iss-working", type: "status_changed", read: false, archived: false },
     ];
     navState.activeTasks = [
       { id: "t-q", issue_id: "iss-question", status: "running" },
@@ -1410,7 +1410,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     second.unmount();
   });
 
-  it("keeps sidebar Needs me unread and Working counts synced across question -> newer comment -> question archived", async () => {
+  it("keeps sidebar Needs me unread and Working counts synced across question -> newer update -> question archived", async () => {
     navState.activeTasks = [
       { id: "t-q", issue_id: "iss-question", status: "running" },
     ];
@@ -1418,7 +1418,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 1;
     navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
 
-    // 1. Older unarchived agent_question + newer comment on the same active issue -> Needs me=1, Working=0.
+    // 1. Older unarchived agent_question + newer update on the same active issue -> Needs me=1, Working=0.
     navState.inboxItems = [
       {
         id: "n-q",
@@ -1431,7 +1431,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       {
         id: "n-c",
         issue_id: "iss-question",
-        type: "new_comment",
+        type: "status_changed",
         read: false,
         archived: false,
         created_at: "2026-12-23T10:05:00Z",
@@ -1444,7 +1444,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(inboxLink1?.textContent).toContain("1");
     first.unmount();
 
-    // 2. Question is archived while the newer comment & running task remain -> Needs me=0, Working=1.
+    // 2. Question is archived while the newer update & running task remain -> Needs me=0, Working=1.
     navState.inboxItems = [
       {
         id: "n-q",
@@ -1457,7 +1457,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       {
         id: "n-c",
         issue_id: "iss-question",
-        type: "new_comment",
+        type: "status_changed",
         read: false,
         archived: false,
         created_at: "2026-12-23T10:05:00Z",

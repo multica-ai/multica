@@ -114,13 +114,11 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
   combineV1WorkingIssueIds,
   countV1InboxWorkingBreakdown,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
+import { useV1NeedsMeIssueIds } from "../inbox/components/use-v1-needs-me-issue-ids";
 import { useV1WaitingIssues } from "../inbox/components/use-v1-waiting-issues";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
@@ -784,12 +782,13 @@ function useV1InboxSidebarCounts({
     ...snoozedInboxOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const activeWorkingIssueIds = useMemo(
-    () =>
-      memberWsId && taskSnapshot
-        ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
-        : new Set<string>(),
+  const { activityByIssueId } = useMemo(
+    () => deriveIssueSurfaceActivity(memberWsId && taskSnapshot ? taskSnapshot : []),
     [memberWsId, taskSnapshot],
+  );
+  const activeWorkingIssueIds = useMemo(
+    () => new Set(activityByIssueId.keys()),
+    [activityByIssueId],
   );
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedIssueList),
@@ -803,9 +802,10 @@ function useV1InboxSidebarCounts({
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
   );
-  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
+  const heldInNeedsMeInboxIssueIds = useV1NeedsMeIssueIds(
     memberWsId,
     rawInboxItems,
+    activityByIssueId,
     !!memberWsId,
   );
   const { waitingIssueIds: waitingInboxIssueIds } = useV1WaitingIssues(
@@ -815,25 +815,6 @@ function useV1InboxSidebarCounts({
   const inFlightInboxIssueIds = useMemo(
     () => combineV1WorkingIssueIds(activeWorkingIssueIds, waitingInboxIssueIds),
     [activeWorkingIssueIds, waitingInboxIssueIds],
-  );
-  const heldInNeedsMeInboxIssueIds = useMemo(
-    () =>
-      combineV1NeedsMeHeldIssueIds(
-        actionRequiredInboxIssueIds,
-        rawInboxItems
-          ? collectV1WaitingHeldIssueIds(
-              rawInboxItems,
-              activeWorkingIssueIds,
-              waitingInboxIssueIds,
-            )
-          : undefined,
-      ),
-    [
-      actionRequiredInboxIssueIds,
-      rawInboxItems,
-      activeWorkingIssueIds,
-      waitingInboxIssueIds,
-    ],
   );
   const inboxWorkingBreakdown = useMemo(() => {
     if (
@@ -848,7 +829,7 @@ function useV1InboxSidebarCounts({
       waitingIssueIds: waitingInboxIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
-      actionRequiredIssueIds: heldInNeedsMeInboxIssueIds,
+      heldIssueIds: heldInNeedsMeInboxIssueIds,
       scope: guest ? "mine" : inboxWorkingScope,
     });
   }, [

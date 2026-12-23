@@ -119,8 +119,6 @@ import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "
 import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WorkingEntries,
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
   combineV1WorkingIssueIds,
   countV1NeedsMeUnread,
   nextV1InboxRow,
@@ -128,7 +126,7 @@ import {
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "./use-v1-action-required-issue-ids";
+import { useV1NeedsMeIssueIds } from "./use-v1-needs-me-issue-ids";
 import { useV1WaitingIssues } from "./use-v1-waiting-issues";
 import {
   V1InboxSplitList,
@@ -403,9 +401,10 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
-  const v1ActionRequiredIssueIds = useV1ActionRequiredIssueIds(
+  const v1HeldInNeedsMeIssueIds = useV1NeedsMeIssueIds(
     wsId,
     activeRows,
+    activityByIssueId,
     v1Enabled,
   );
   const {
@@ -420,18 +419,6 @@ export function InboxPage() {
   const v1InFlightIssueIds = useMemo(
     () => combineV1WorkingIssueIds(activeIssueIds, effectiveV1WaitingIssueIds),
     [activeIssueIds, effectiveV1WaitingIssueIds],
-  );
-  const v1HeldInNeedsMeIssueIds = useMemo(
-    () =>
-      combineV1NeedsMeHeldIssueIds(
-        v1ActionRequiredIssueIds,
-        collectV1WaitingHeldIssueIds(
-          activeRows,
-          activeIssueIds,
-          effectiveV1WaitingIssueIds,
-        ),
-      ),
-    [v1ActionRequiredIssueIds, activeRows, activeIssueIds, effectiveV1WaitingIssueIds],
   );
   const v1LiveSplit = useMemo(
     () =>
@@ -715,24 +702,16 @@ export function InboxPage() {
         ? countV1NeedsMeUnread(
             items,
             combineV1WorkingIssueIds(activeIssueIds, v1WaitingIssueIds),
-            combineV1NeedsMeHeldIssueIds(
-              v1ActionRequiredIssueIds,
-              collectV1WaitingHeldIssueIds(
-                activeRows,
-                activeIssueIds,
-                v1WaitingIssueIds,
-              ),
-            ),
+            v1HeldInNeedsMeIssueIds,
           )
         : unreadCount,
     [
       v1Enabled,
       inboxQuery.data,
       items,
-      activeRows,
       activeIssueIds,
       v1WaitingIssueIds,
-      v1ActionRequiredIssueIds,
+      v1HeldInNeedsMeIssueIds,
       unreadCount,
     ],
   );
@@ -952,7 +931,7 @@ export function InboxPage() {
   ): InboxItem | null => {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
-      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1ActionRequiredIssueIds)
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1HeldInNeedsMeIssueIds)
       : nextV1InboxRow(list, key, v1InFlightIssueIds, leaving, v1HeldInNeedsMeIssueIds);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {

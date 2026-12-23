@@ -37,13 +37,11 @@ import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import {
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
   combineV1WorkingIssueIds,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
 } from "../../inbox/components/v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "../../inbox/components/use-v1-action-required-issue-ids";
+import { useV1NeedsMeIssueIds } from "../../inbox/components/use-v1-needs-me-issue-ids";
 import { useV1WaitingIssues } from "../../inbox/components/use-v1-waiting-issues";
 import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
@@ -69,9 +67,10 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
       isSnoozedView ? null : issueId,
       !isSnoozedView,
     );
-  const actionRequiredIssueIds = useV1ActionRequiredIssueIds(
+  const heldInNeedsMeIssueIds = useV1NeedsMeIssueIds(
     wsId,
     notifications,
+    activityByIssueId,
     v1Enabled && !isSnoozedView,
   );
   const { waitingIssueIds } = useV1WaitingIssues(
@@ -79,10 +78,6 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     v1Enabled && !isSnoozedView,
   );
   const inFlightIssueIds = combineV1WorkingIssueIds(activeIssueIds, waitingIssueIds);
-  const heldInNeedsMeIssueIds = combineV1NeedsMeHeldIssueIds(
-    actionRequiredIssueIds,
-    collectV1WaitingHeldIssueIds(notifications, activeIssueIds, waitingIssueIds),
-  );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
   // A row kept after it left the Inbox on its own is no longer there to act on.
@@ -91,7 +86,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const next = row
     ? v1Enabled
       ? agentFilter === "running"
-        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, undefined, actionRequiredIssueIds)
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, undefined, heldInNeedsMeIssueIds)
         : nextV1InboxRow(rows, issueId, inFlightIssueIds, undefined, heldInNeedsMeIssueIds)
       : nextInboxRow(rows, issueId)
     : null;
