@@ -1686,7 +1686,7 @@ function V1WorkspaceSidebarContent({
                   >
                     <Loader2
                       aria-hidden="true"
-                      className="size-3 shrink-0 text-muted-foreground/75"
+                      className="size-3 shrink-0 text-faint-foreground"
                       strokeWidth={2.2}
                     />
                     {inboxWorkingCount}
