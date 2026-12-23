@@ -687,6 +687,7 @@ export function InboxPage() {
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
     if (store.leftRowKeyByWorkspace[wsId] === selectedKey) return;
+    if (store.restoringRow?.wsId === wsId && store.restoringRow.key === selectedKey) return;
     if (store.lastResolvedKeyByWorkspace[wsId] === selectedKey) {
       setSelectedKey("");
       return;

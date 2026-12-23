@@ -105,7 +105,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 let qc: QueryClient;
 beforeEach(() => {
   workspaceId = "workspace-1";
-  useInboxSelectionStore.setState({ lastResolvedKeyByWorkspace: {}, leftRowKeyByWorkspace: {} });
+  useInboxSelectionStore.setState({ lastResolvedKeyByWorkspace: {}, leftRowKeyByWorkspace: {}, restoringRow: null });
   qc = new QueryClient({ defaultOptions: {
     queries: { retry: false, staleTime: Infinity, gcTime: 0 },
     mutations: { retry: false },

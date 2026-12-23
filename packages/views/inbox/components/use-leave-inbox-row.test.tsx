@@ -77,6 +77,7 @@ function setup<T>(hook: () => T, items: InboxItem[] = []) {
 
 const undoOf = () =>
   (vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } }).action;
+const restoring = () => useInboxSelectionStore.getState().restoringRow;
 const left = () => useInboxSelectionStore.getState().leftRowKeyByWorkspace.ws;
 
 beforeEach(() => {
@@ -145,14 +146,14 @@ describe("useRestoreArchivedInboxRow", () => {
     };
   }
 
-  beforeEach(() => useInboxSelectionStore.setState({ leftRowKeyByWorkspace: {} }));
+  beforeEach(() => useInboxSelectionStore.setState({ leftRowKeyByWorkspace: {}, restoringRow: null }));
 
   it("moves on only once the restore is confirmed", async () => {
     const view = setupArchive();
     await view.restore();
     expect(view.open).not.toHaveBeenCalled();
     // Holds the page on the row should a realtime refresh drop it first.
-    expect(left()).toBe("issue-x");
+    expect(restoring()).toEqual({ wsId: "ws", key: "issue-x" });
     await view.settle({ archived: false, count: 1 });
     expect(view.open).toHaveBeenCalledExactlyOnceWith("issue-y");
   });
@@ -162,6 +163,7 @@ describe("useRestoreArchivedInboxRow", () => {
     await view.restore();
     await view.settle({ archived: true, count: 0 });
     expect(view.open).not.toHaveBeenCalled();
+    expect(restoring()).toBeNull();
     expect(left()).toBeUndefined();
   });
 
@@ -170,6 +172,7 @@ describe("useRestoreArchivedInboxRow", () => {
     await view.restore();
     await view.reject();
     expect(view.open).not.toHaveBeenCalled();
+    expect(restoring()).toBeNull();
     expect(left()).toBeUndefined();
     expect(toast.error).toHaveBeenCalledWith("offline");
   });
@@ -183,20 +186,20 @@ describe("useRestoreArchivedInboxRow", () => {
     expect(view.open).not.toHaveBeenCalled();
   });
 
-  it("follows the shell's release once this surface has unmounted", async () => {
-    const gone = setupArchive();
-    await gone.restore();
-    gone.unmount();
-    // What `KeptRowsRelease` does when the user navigates away.
-    useInboxSelectionStore.getState().releaseRows("ws", []);
-    await gone.settle({ archived: false, count: 1 });
-    expect(gone.open).not.toHaveBeenCalled();
-
-    const collapsed = setupArchive();
-    await collapsed.restore();
-    collapsed.unmount();
-    await collapsed.settle({ archived: false, count: 1 });
-    expect(collapsed.open).toHaveBeenCalledExactlyOnceWith("issue-y");
+  it.each([
+    ["stays on the row", "ws", "issue-x", 1],
+    ["leaves Archived", "ws", null, 0],
+    ["opens another archived row", "ws", "issue-z", 0],
+    ["switches to a workspace showing the same key", "ws-2", "issue-x", 0],
+  ])("goes by the shell once this surface has unmounted: the user %s", async (_case, openWsId, openKey, moves) => {
+    const view = setupArchive();
+    await view.restore();
+    view.unmount();
+    // What `KeptRowsRelease` reports on navigation.
+    useInboxSelectionStore.getState().releaseRestoringRow(openWsId, openKey);
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).toHaveBeenCalledTimes(moves);
+    expect(restoring()).toBeNull();
   });
 
   it("still finds the next row when a realtime refresh already dropped this one", async () => {
@@ -213,6 +216,7 @@ describe("useRestoreArchivedInboxRow", () => {
     await view.restore();
     await view.restore();
     expect(api.unarchiveInbox).toHaveBeenCalledTimes(1);
+    expect(restoring()).toBeNull();
     expect(left()).toBeUndefined();
     await view.settle({ archived: false, count: 1 });
     expect(view.open).not.toHaveBeenCalled();

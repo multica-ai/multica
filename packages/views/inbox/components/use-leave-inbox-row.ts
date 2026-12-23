@@ -424,10 +424,11 @@ export function useRestoreInbox() {
  * Work panel's row button and menu.
  *
  * The row stays open until the server confirms, since a restore can bring
- * nothing back, and the page moves on only if the user is still there. Marking
- * it left meanwhile keeps the page from treating it as gone should a realtime
- * refresh drop it first; the shell clears that mark once the user moves away
- * (`KeptRowsRelease`), which holds even after this surface has unmounted.
+ * nothing back, and the page moves on only if the user is still there. The
+ * `restoringRow` mark says so: the shell ends it once the user moves away
+ * (`KeptRowsRelease`), which holds even after this surface has unmounted. It
+ * also keeps the page from treating the row as gone should a realtime refresh
+ * drop it before the answer.
  */
 export function useRestoreArchivedInboxRow({
   rows,
@@ -455,16 +456,15 @@ export function useRestoreArchivedInboxRow({
       const key = inboxRowKey(item);
       const rowsBefore = latest.current.rows;
       const store = useInboxSelectionStore.getState();
-      if (latest.current.openKey === key) store.leaveRow(wsId, key);
+      if (latest.current.openKey === key) store.beginRestoringRow(wsId, key);
       const restored = await restore(item.id);
       pending.current.delete(item.id);
+      const { restoringRow } = useInboxSelectionStore.getState();
       const stillOpen =
-        latest.current.openKey === key &&
-        useInboxSelectionStore.getState().leftRowKeyByWorkspace[wsId] === key;
-      if (!restored || !stillOpen) {
-        store.returnRow(wsId, key);
-        return;
-      }
+        latest.current.openKey === key && restoringRow?.wsId === wsId && restoringRow.key === key;
+      store.endRestoringRow(wsId, key);
+      if (!restored || !stillOpen) return;
+      store.leaveRow(wsId, key);
       const rowsNow = latest.current.rows;
       const next = nextInboxRow(rowsNow.some((row) => inboxRowKey(row) === key) ? rowsNow : rowsBefore, key);
       const nextKey = next ? inboxRowKey(next) : "";
