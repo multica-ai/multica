@@ -51,8 +51,8 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Previous notification | `K` | `K` | On the Inbox page, moves to the previous notification in the current tab without archiving. |
 | Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action (`⌘Z` / `Ctrl+Z` also works). Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
 | Undo last issue change | `⌘Z` or `Z` | `Ctrl+Z` or `Z` | Within 8 seconds, reverts the latest status, assignee, priority, project, drag-and-drop, or batch change on issues from any page, without starting agent runs. Doesn't fire in text fields or dialogs; while an Inbox undo confirmation shows, `Z` undoes that instead. |
-| Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. |
-| Send in the other chat mode | `⌥⌘↵` | `Alt+Ctrl+Enter` | When both **Steer** and **Queue** are available, hold `Option` / `Alt` with your **Send** shortcut to use the other mode for just this message. |
+| Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. While a suggestion list (`@`, `#`, `$`, or `/`) is open, it picks the highlighted item instead; press `Esc` first to send the text as typed. |
+| Send in the other chat mode | `⌥⌘↵` | `Alt+Ctrl+Enter` | When both **Steer** and **Queue** are available, hold `Option` / `Alt` with your **Send** shortcut to use the other mode for just this message. An open suggestion list takes this shortcut first too. |
 | Voice input | Unassigned | Unassigned | Desktop only; turn it on first under Settings → Voice input. See [Voice input](/desktop-app#voice-input). |
 | Go back | `⌘[` | `Ctrl+[` | |
 | Go forward | `⌘]` | `Ctrl+]` | |
@@ -178,7 +178,7 @@ Recording rejects a few kinds of combinations and says why under the keys:
 - **Send** can only be `↵` or `⌘↵`.
 
 <Callout>
-If you set **Send** to `↵`, use `Shift+Enter` for a new line: it inserts a paragraph, continues a list, or adds a line break in a code block.
+If you set **Send** to `↵`, use `Shift+Enter` for a new line: it inserts a paragraph, continues a list, or adds a line break in a code block. While a suggestion list is open, `Shift+Enter` picks the highlighted item instead.
 </Callout>
 
 ## Find in issue
