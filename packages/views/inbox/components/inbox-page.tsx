@@ -410,7 +410,7 @@ export function InboxPage() {
     waitingByIssueId: v1WaitingByIssueId,
     waitingIssueIds: v1WaitingIssueIds,
     isLoading: v1WaitingLoading,
-  } = useV1WaitingIssues(wsId, v1Enabled && tab === "inbox");
+  } = useV1WaitingIssues(wsId, v1Enabled);
   const effectiveV1WaitingByIssueId =
     effectiveFilters.agent === "running" ? undefined : v1WaitingByIssueId;
   const effectiveV1WaitingIssueIds =

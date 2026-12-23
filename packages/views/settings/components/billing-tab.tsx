@@ -18,6 +18,7 @@ import {
   capturePricingViewed,
   isFlatRatePlan,
   isPaidPlan,
+  invalidatePlanReads,
   isScaleCheaperThan,
   planMonthlyTotalMinorAmount,
   planTotalMinorAmount,
@@ -34,15 +35,12 @@ import {
   listCheckoutHeldInvites,
   memberLimitKeys,
   memberLimitOptions,
-  appCallUsageKeys,
   appCallUsageOptions,
   resolveAppCallRow,
   resolveStorageRow,
-  storageUsageKeys,
   storageUsageOptions,
   readUpgradeInvite,
   type HeldInvite,
-  workspaceFeatureKeys,
   workspaceSubscriptionPricesOptions,
   workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
@@ -518,17 +516,16 @@ function BillingTabContent() {
   const dashboardHistoryLimit = entitlements?.limits.dashboardHistoryDays;
   const dashboardHistoryDays =
     dashboardHistoryLimit?.mode === "limited" ? dashboardHistoryLimit.limit : null;
-  // A confirmed upgrade or seat purchase changes the storage and app call
+  // A confirmed upgrade, plan switch or seat purchase changes the plan's
   // limits; the entitlement already carries the new ones, and this refreshes
-  // the usage reads behind them.
+  // the usage and feature reads behind them.
   const subscriptionVersion = summaryQuery.data?.entitlement.version;
   const seenSubscriptionVersionRef = useRef(subscriptionVersion);
   useEffect(() => {
     const seen = seenSubscriptionVersionRef.current;
     seenSubscriptionVersionRef.current = subscriptionVersion;
     if (seen === undefined || subscriptionVersion === undefined || seen === subscriptionVersion) return;
-    void queryClient.invalidateQueries({ queryKey: storageUsageKeys.all(wsId) });
-    void queryClient.invalidateQueries({ queryKey: appCallUsageKeys.all(wsId) });
+    invalidatePlanReads(queryClient, wsId);
   }, [queryClient, subscriptionVersion, wsId]);
   // Checkout is done once paid seats are in effect — or, for flat-rate Scale
   // (which intentionally has no seat capacity), once the active Scale plan is
@@ -808,7 +805,7 @@ function BillingTabContent() {
       checkoutIntentRef.current = null;
       // The paid plan is now recorded: re-read the paid features and plan
       // limits so nothing stays locked under the plan the user just left.
-      void queryClient.invalidateQueries({ queryKey: workspaceFeatureKeys.all(wsId) });
+      invalidatePlanReads(queryClient, wsId);
     }
   }, [isCheckoutConfirmed, isSyncingCheckout, queryClient, wsId]);
 

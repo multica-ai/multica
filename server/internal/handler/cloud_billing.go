@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -315,13 +316,14 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 
 // ReconcileCloudWorkspaceSubscriptionSeats is a hint only: neither this
 // handler nor its caller supplies a seat quantity. Cloud re-counts human
-// members from its least-privilege product-database connection.
+// members from its least-privilege product-database connection. It also settles
+// a plan change that is still confirming, so the plan may differ afterwards.
 func (h *Handler) ReconcileCloudWorkspaceSubscriptionSeats(w http.ResponseWriter, r *http.Request) {
 	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", userID, nil, nil)
+	h.proxyCloudPlanWrite(w, r, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", workspaceID, userID, nil, nil)
 }
 
 // StartCloudWorkspaceSubscriptionTrial starts the Business trial of a
@@ -345,11 +347,7 @@ func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r 
 	}
 	started := resp.StatusCode >= 200 && resp.StatusCode < 300
 	if started {
-		if refresher, ok := h.Entitlements.(entitlement.PolicyRefresher); ok {
-			if wsUUID, err := uuid.Parse(workspaceID); err == nil {
-				refresher.RefreshPolicy(r.Context(), wsUUID)
-			}
-		}
+		h.refreshCloudPolicy(r.Context(), workspaceID)
 	}
 	writeCloudUserResponse(w, r, resp)
 	if started {
@@ -497,9 +495,36 @@ func (h *Handler) ChangeCloudWorkspaceSubscriptionPlan(w http.ResponseWriter, r 
 		writeError(w, http.StatusInternalServerError, "failed to build plan change request")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost,
-		"/api/v1/subscriptions/"+workspaceID+"/plan-changes", userID, upstreamBody,
-		http.Header{idempotencyKeyHeader: []string{key}})
+	h.proxyCloudPlanWrite(w, r, "/api/v1/subscriptions/"+workspaceID+"/plan-changes",
+		workspaceID, userID, upstreamBody, http.Header{idempotencyKeyHeader: []string{key}})
+}
+
+// proxyCloudPlanWrite forwards a POST that can change the workspace's plan and,
+// when Cloud accepts it, refreshes the cached policy before answering.
+func (h *Handler) proxyCloudPlanWrite(w http.ResponseWriter, r *http.Request, path, workspaceID, userID string, body []byte, headers http.Header) {
+	resp := h.callCloudSubscription(w, r, http.MethodPost, path, userID, body, headers)
+	if resp == nil {
+		return
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.refreshCloudPolicy(r.Context(), workspaceID)
+	}
+	writeCloudUserResponse(w, r, resp)
+}
+
+// refreshCloudPolicy re-reads the workspace's policy after a request that
+// changed its plan. Call it before answering: the client refetches its limits
+// and paid features as soon as it hears back.
+func (h *Handler) refreshCloudPolicy(ctx context.Context, workspaceID string) {
+	refresher, ok := h.Entitlements.(entitlement.PolicyRefresher)
+	if !ok {
+		return
+	}
+	wsUUID, err := uuid.Parse(workspaceID)
+	if err != nil {
+		return
+	}
+	refresher.RefreshPolicy(ctx, wsUUID)
 }
 
 func isASCIICurrency(value string) bool {

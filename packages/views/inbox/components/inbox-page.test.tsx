@@ -2438,4 +2438,70 @@ describe("InboxPage", () => {
     const needsMe = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
     expect(within(needsMe).getByText("inbox-mention-wait")).toBeTruthy();
   });
+
+  it("keeps the Needs me unread badge consistent across inbox, snoozed, and archived tabs for waiting issues", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({
+        id: "inbox-wait-status",
+        issue_id: "issue-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:00:00Z",
+      }),
+    ];
+    listData.waiting = [
+      {
+        id: "w-pr-tab",
+        issue_id: "issue-pr-wait",
+        waiting_source: "self",
+        agent_id: "agent-1",
+        agent_name: "Xeon",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        filter_task_id: null,
+        filter_agent_name: null,
+        filter_actor_type: null,
+        filter_actor_id: null,
+        filter_actor_name: null,
+        interval_seconds: null,
+        cron_expression: null,
+        timezone: "UTC",
+        next_fire_at: null,
+        expires_at: null,
+        condition: { type: "pull_request", event: "checks_finished" },
+        created_by_agent: true,
+        created_at: "2026-12-23T10:00:00Z",
+        waiting_until: null,
+        issue_title: "PR waiting for CI",
+        issue_identifier: "DEV-42",
+        issue_status: "in_review",
+      },
+    ];
+
+    const view = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    // An unread status_changed on a waiting issue belongs in Working, so Needs me unread stays 0 across all 3 tabs.
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    fireEvent.click(view.container.querySelector('[data-inbox-tab="snoozed"]') as HTMLElement);
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    fireEvent.click(view.container.querySelector('[data-inbox-tab="archived"]') as HTMLElement);
+    expect(
+      (view.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement).textContent,
+    ).not.toContain("1");
+    view.unmount();
+  });
 });

@@ -5,6 +5,7 @@ export * from "./workspace-subscription-mutations";
 export * from "./recovery";
 export * from "./plan-pricing";
 export * from "./paid-features";
+export * from "./plan-reads";
 export * from "./trial";
 export * from "./trial-notice-store";
 export * from "./member-limit";
