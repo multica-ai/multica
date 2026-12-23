@@ -1052,6 +1052,7 @@
       "remove_passkey": "移除 {{name}}",
       "set_up": "設定",
       "not_set_up": "未設定",
+      "authenticator_unavailable": "已設定，但此伺服器無法驗證它的驗證碼。",
       "toast_totp_added": "已新增驗證器應用",
       "toast_totp_removed": "已移除驗證器應用",
       "toast_passkey_removed": "已移除通行密鑰",

@@ -1062,6 +1062,7 @@
       "remove_passkey": "Remove {{name}}",
       "set_up": "Set up",
       "not_set_up": "Not set up",
+      "authenticator_unavailable": "Set up, but this server can't check its codes.",
       "toast_totp_added": "Authenticator app added",
       "toast_totp_removed": "Authenticator app removed",
       "toast_passkey_removed": "Passkey removed",

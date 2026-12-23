@@ -1062,6 +1062,7 @@
       "remove_passkey": "Remover {{name}}",
       "set_up": "Configurar",
       "not_set_up": "Não configurado",
+      "authenticator_unavailable": "Configurado, mas este servidor não consegue verificar os códigos.",
       "toast_totp_added": "Aplicativo autenticador adicionado",
       "toast_totp_removed": "Aplicativo autenticador removido",
       "toast_passkey_removed": "Chave de acesso removida",

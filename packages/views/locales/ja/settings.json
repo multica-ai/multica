@@ -1052,6 +1052,7 @@
       "remove_passkey": "{{name}} を削除",
       "set_up": "設定する",
       "not_set_up": "未設定",
+      "authenticator_unavailable": "設定済みですが、このサーバーではコードを確認できません。",
       "toast_totp_added": "認証アプリを追加しました",
       "toast_totp_removed": "認証アプリを削除しました",
       "toast_passkey_removed": "パスキーを削除しました",

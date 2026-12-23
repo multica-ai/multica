@@ -43,6 +43,21 @@ function syncStatusFromError(qc: QueryClient, userId: string, err: unknown) {
   }
 }
 
+/**
+ * Reads the status again when a recovery code authorized a setup that has
+ * only started. The code is spent the moment the server accepts it, so the
+ * count on screen is one too high whether or not the setup is ever finished.
+ */
+function syncSpentRecoveryCode(
+  qc: QueryClient,
+  userId: string,
+  authorization: TwoFactorSetupAuthorization,
+) {
+  if ("method" in authorization && authorization.method === "recovery_code") {
+    refreshStatus(qc, userId);
+  }
+}
+
 /** Emails the code that starts turning two-step verification on. */
 export function useSendTwoFactorEmailCode() {
   const qc = useQueryClient();
@@ -62,6 +77,7 @@ export function useSetupTwoFactorTotp() {
   return useMutation({
     mutationFn: ({ authorization }: { userId: string; authorization: TwoFactorSetupAuthorization }) =>
       api.setupTwoFactorTotp(authorization),
+    onSuccess: (_setup, { userId, authorization }) => syncSpentRecoveryCode(qc, userId, authorization),
     onError: (err, { userId }) => syncStatusFromError(qc, userId, err),
   });
 }
@@ -102,6 +118,7 @@ export function useBeginTwoFactorPasskeyRegistration() {
   return useMutation({
     mutationFn: ({ authorization }: { userId: string; authorization: TwoFactorSetupAuthorization }) =>
       api.beginTwoFactorPasskeyRegistration(authorization),
+    onSuccess: (_ceremony, { userId, authorization }) => syncSpentRecoveryCode(qc, userId, authorization),
     onError: (err, { userId }) => syncStatusFromError(qc, userId, err),
   });
 }

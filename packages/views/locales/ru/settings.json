@@ -1082,6 +1082,7 @@
       "remove_passkey": "Удалить {{name}}",
       "set_up": "Настроить",
       "not_set_up": "Не настроено",
+      "authenticator_unavailable": "Настроено, но этот сервер не может проверить коды.",
       "toast_totp_added": "Приложение-аутентификатор добавлено",
       "toast_totp_removed": "Приложение-аутентификатор удалено",
       "toast_passkey_removed": "Ключ доступа удалён",

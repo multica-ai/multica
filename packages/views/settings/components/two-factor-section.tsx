@@ -73,6 +73,11 @@ export function TwoFactorSection() {
   const passkeysAvailable = status?.passkeys_available ?? false;
   const totpAvailable = status?.totp_available ?? false;
   const totpEnabled = status?.totp_enabled ?? false;
+  // An authenticator app set up on a server that can no longer check its
+  // codes stays listed, and can be removed, but it proves nothing: it is not
+  // offered as a way to confirm a change, and it is not what lets the last
+  // passkey go. The server decides the same way.
+  const totpUsable = totpEnabled && totpAvailable;
   const remaining = status?.recovery_codes_remaining ?? 0;
   const low = enabled && remaining <= LOW_RECOVERY_CODES;
 
@@ -84,7 +89,7 @@ export function TwoFactorSection() {
       enabled,
       proofMethods: [
         ...(passkeysHere && passkeysAvailable && passkeys.length > 0 ? (["passkey"] as const) : []),
-        ...(totpEnabled ? (["totp"] as const) : []),
+        ...(totpUsable ? (["totp"] as const) : []),
         "recovery_code",
       ],
     }));
@@ -112,9 +117,9 @@ export function TwoFactorSection() {
   // A passkey is created on the page it will sign in to, so a window that
   // cannot use one says where to go instead of offering the button.
   const canAddPasskey = passkeysAvailable && passkeysHere;
-  // The last method cannot be removed; turning two-step verification off is
-  // the way to drop it.
-  const canRemovePasskey = totpEnabled || passkeys.length > 1;
+  // The last method that works cannot be removed; turning two-step
+  // verification off is the way to drop it.
+  const canRemovePasskey = totpUsable || passkeys.length > 1;
   const canRemoveTotp = passkeys.length > 0;
 
   return (
@@ -202,7 +207,11 @@ export function TwoFactorSection() {
                 {totpEnabled ? (
                   <SettingsRow
                     label={t(($) => $.account.two_factor.authenticator_label)}
-                    description={onSince(status?.totp_enabled_at ?? null)}
+                    description={
+                      totpUsable
+                        ? onSince(status?.totp_enabled_at ?? null)
+                        : t(($) => $.account.two_factor.authenticator_unavailable)
+                    }
                   >
                     {canRemoveTotp ? (
                       <Button

@@ -202,6 +202,30 @@ describe("two-step verification mutations", () => {
     expect(invalidated(A)).toBe(false);
   });
 
+  it("reads the status again when a recovery code authorized a setup, finished or not", async () => {
+    const recoveryProof = { method: "recovery_code" as const, code: "AAAA-BBBB-CCCC-DDDD" };
+    setupTwoFactorTotp.mockResolvedValue({ secret: "S", otpauth_url: "otpauth://totp/x", expires_in: 900 });
+    beginTwoFactorPasskeyRegistration.mockResolvedValue({
+      ceremony: "ceremony-2",
+      options: { challenge: "c" },
+      expires_in: 300,
+    });
+
+    // The code is spent once the server accepts it; the count shown is stale.
+    const begin = renderHook(() => useBeginTwoFactorPasskeyRegistration(), { wrapper: wrapper(qc) });
+    await act(async () => {
+      await begin.result.current.mutateAsync({ userId: A, authorization: recoveryProof });
+    });
+    expect(invalidated(A)).toBe(true);
+
+    qc.setQueryData(twoFactorKeys.status(A), on);
+    const setup = renderHook(() => useSetupTwoFactorTotp(), { wrapper: wrapper(qc) });
+    await act(async () => {
+      await setup.result.current.mutateAsync({ userId: A, authorization: recoveryProof });
+    });
+    expect(invalidated(A)).toBe(true);
+  });
+
   it("reads the status again once a passkey is stored or renamed", async () => {
     finishTwoFactorPasskeyRegistration.mockResolvedValue({ passkey, recovery_codes: [] });
     const finish = renderHook(() => useFinishTwoFactorPasskeyRegistration(), { wrapper: wrapper(qc) });

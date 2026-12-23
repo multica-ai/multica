@@ -672,6 +672,37 @@ describe("TwoFactorSection", () => {
         expect(screen.getAllByText(`On since ${mediumDate(on.enabled_at!)}`)).toHaveLength(1);
       });
 
+      it("does not count an authenticator app the server cannot check as a method", async () => {
+        // Set up while the server had the key that seals its secret; the key
+        // is gone, so its codes prove nothing here.
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue({
+          ...onPasskeyOnly,
+          totp_available: false,
+          totp_enabled: true,
+          totp_enabled_at: on.totp_enabled_at,
+        });
+        const user = userEvent.setup();
+        renderSection();
+
+        // Still listed, saying why it is no use, and still removable.
+        expect(
+          await screen.findByText("Set up, but this server can't check its codes."),
+        ).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Remove authenticator app" })).toBeInTheDocument();
+        // The passkey is the only method that works, so it stays.
+        expect(screen.getByText("Work laptop")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Remove Work laptop" })).not.toBeInTheDocument();
+
+        // A change is confirmed with the passkey or a recovery code, not a code
+        // from the app.
+        await user.click(screen.getByRole("button", { name: "Turn off" }));
+        expect(dialog().getByText("Confirm with your passkey to continue.")).toBeInTheDocument();
+        expect(dialog().getByRole("button", { name: "Use a recovery code" })).toBeInTheDocument();
+        expect(
+          dialog().queryByRole("button", { name: "Use your authenticator app" }),
+        ).not.toBeInTheDocument();
+      });
+
       it("asks for a code where a passkey cannot be used", async () => {
         vi.mocked(passkeysUsable).mockReturnValue(false);
         vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onWithBoth);
@@ -803,6 +834,35 @@ describe("TwoFactorSection", () => {
         expect(api.beginTwoFactorPasskeyRegistration).toHaveBeenCalledTimes(1);
         expect(createPasskey).toHaveBeenCalledTimes(2);
         expect(createPasskey).toHaveBeenLastCalledWith(CREATION.options);
+      });
+
+      it("shows one recovery code fewer once one starts a setup, even if the setup is abandoned", async () => {
+        // The code is spent when the server accepts it, not when the passkey
+        // is stored.
+        vi.mocked(api.getTwoFactorStatus)
+          .mockResolvedValueOnce(onAuthenticatorOnly)
+          .mockResolvedValue({ ...onAuthenticatorOnly, recovery_codes_remaining: 7 });
+        vi.mocked(createPasskey).mockRejectedValueOnce(promptDismissed());
+        const user = userEvent.setup();
+        renderSection();
+
+        expect(await screen.findByText("8 unused")).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Add passkey" }));
+        await user.click(dialog().getByRole("button", { name: "Use a recovery code" }));
+        await user.type(dialog().getByLabelText("Recovery code"), "AAAA-BBBB-CCCC-0001");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        await dialog().findByText("The passkey wasn't created. Try again when you're ready.");
+        expect(api.beginTwoFactorPasskeyRegistration).toHaveBeenCalledWith({
+          method: "recovery_code",
+          code: "AAAA-BBBB-CCCC-0001",
+        });
+        // Walk away without creating the passkey.
+        await user.click(dialog().getByRole("button", { name: "dismiss" }));
+
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
+        expect(await screen.findByText("7 unused")).toBeInTheDocument();
       });
 
       it("stops when this device already holds a passkey for the account", async () => {
