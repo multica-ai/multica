@@ -16,6 +16,16 @@ func TestPrivateProjectDaemonIssueGCChecks(t *testing.T) {
 		t.Skip("database not available")
 	}
 	f := newPrivateProjectFixture(t)
+	runtimeID := dbfx.Runtime(t, "GC visibility runtime")
+	agentID := dbfx.Agent(t, "GC visibility agent", runtimeID)
+	oldTasks := make(map[string]string)
+	var taskIDs []string
+	for _, issueID := range []string{f.secretIssue, f.publicIssue} {
+		oldID := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "status": "completed", "runtime_id": runtimeID, "created_at": testutil.Raw("now() - interval '2 hours'")})
+		newID := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "status": "completed", "runtime_id": runtimeID})
+		oldTasks[issueID] = oldID
+		taskIDs = append(taskIDs, oldID, newID)
+	}
 	missingID := "00000000-0000-0000-0000-000000000099"
 
 	for _, tc := range []struct {
@@ -60,7 +70,7 @@ func TestPrivateProjectDaemonIssueGCChecks(t *testing.T) {
 			})
 			t.Run("batch", func(t *testing.T) {
 				ids := []string{f.secretIssue, missingID, f.publicIssue, f.secretIssue}
-				r := withURLParam(request(http.MethodPost, "/api/daemon/workspaces/"+testWorkspaceID+"/issues/gc-check", map[string]any{"issue_ids": ids}), "workspaceId", testWorkspaceID)
+				r := withURLParam(request(http.MethodPost, "/api/daemon/workspaces/"+testWorkspaceID+"/issues/gc-check", map[string]any{"issue_ids": ids, "task_ids": taskIDs}), "workspaceId", testWorkspaceID)
 				var out struct {
 					Issues []batchIssueGCCheckItem `json:"issues"`
 				}
@@ -74,10 +84,13 @@ func TestPrivateProjectDaemonIssueGCChecks(t *testing.T) {
 						t.Errorf("result %d = %+v, want id %s, found %t", i, item, ids[i], wantFound)
 					}
 					if wantFound {
+						if len(item.SupersededTaskIDs) != 1 || item.SupersededTaskIDs[0] != oldTasks[item.ID] {
+							t.Errorf("visible issue missing its superseded task: %+v", item)
+						}
 						if item.Status == "" || item.Category == "" || item.UpdatedAt == nil {
 							t.Errorf("visible issue lacks lifecycle metadata: %+v", item)
 						}
-					} else if item.Status != "" || item.Category != "" || item.UpdatedAt != nil {
+					} else if item.Status != "" || item.Category != "" || item.UpdatedAt != nil || len(item.SupersededTaskIDs) != 0 {
 						t.Errorf("hidden/missing issue exposes lifecycle metadata: %+v", item)
 					}
 				}

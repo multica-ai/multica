@@ -336,6 +336,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_INTERVAL` | `2h` | 两轮清理之间的间隔；守护进程启动约 30 秒后先清理一次 |
 | `MULTICA_GC_TTL` | `24h` | `done` 或 `closed` 分类的任务和已归档的聊天从最后更新起算。文档讨论和未关闭任务的已合入分支从上次运行结束起算 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 运行完成后多久删除托管任务目录；本地目录运行只删除 `codex-home`，保留 daemon 日志、输出和外部会话存储，仍有本地会话记录的 home 不删除。`0` 表示关闭此到期清理 |
+| `MULTICA_GC_REQUIRE_PUSHED` | `false` | 设置 `true` 后，守护进程因 TTL 到期或空间配额限制而删除整个运行目录或单个检出目录前，会先检查 Git 状态。如果检测到未被忽略的未提交更改、stash、`HEAD` 或本地分支上未推送的提交、未完成的 Git 操作标记、`index.lock` 或 `HEAD.lock`，就会保留该目录。如果待删目录外已注册的工作树引用了目录内的 Git 元数据，即使注册记录已过期，也会保留该目录。构建产物、缓存和会话的清理规则不变。 |
+| `MULTICA_GC_SUPERSEDED_TASK_TTL` | `0` | 如果服务器确认同一智能体在同一任务上有更新的运行正在进行或已完成，可提前清理之前已完成的运行所用的托管目录。即使关闭上述开关，删除整个目录前也必须通过这些 Git 检查。`0` 表示关闭。 |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未关闭任务中干净且无改动的只读 `workdir/<repo>` 检出完成后多久回收（仅清代码目录，保留 `logs/` 与 `output/`）；`0` 表示关闭 |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 活跃聊天会话中干净且已推送的 `workdir/<repo>` 检出闲置多久后回收（保留聊天元数据与历史）；`0` 表示保留 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 找不到归属的目录多久没有改动后删除 |
