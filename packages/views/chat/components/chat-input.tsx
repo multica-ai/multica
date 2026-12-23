@@ -1345,7 +1345,16 @@ export function ChatInput({
               className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-surface-raised pr-1 pl-2 text-caption ring-1 ring-surface-border"
             >
               <Scan aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-medium text-foreground">{attachedPage.label}</span>
+              <span
+                className={cn(
+                  "font-medium text-foreground",
+                  attachedPage.type === "issue" && attachedPage.description
+                    ? "shrink-0"
+                    : "min-w-0 truncate",
+                )}
+              >
+                {attachedPage.label}
+              </span>
               {attachedPage.type === "issue" && attachedPage.description && (
                 <span className="min-w-0 truncate text-muted-foreground">{attachedPage.description}</span>
               )}

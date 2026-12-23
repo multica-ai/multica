@@ -968,6 +968,21 @@ describe("ChatInput page context", () => {
     expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
   });
 
+  it("truncates long single-label page context titles while keeping issue identifiers fixed beside descriptions", () => {
+    const projectTitle = "Q4 Multi-Region Production Deployment and Automated Rollback Readiness";
+    const { rerender } = renderInput({
+      pageContext: { id: "proj-1", type: "project", label: projectTitle, group: "current" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(screen.getByText(projectTitle)).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText(projectTitle)).not.toHaveClass("shrink-0");
+
+    rerender(element({ pageContext: page }));
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(screen.getByText("MUL-1")).toHaveClass("shrink-0");
+    expect(screen.getByText("Fix [the] cache")).toHaveClass("min-w-0", "truncate");
+  });
+
   it("Tab in the editor attaches the page and sends it ahead of the message, once", async () => {
     const onSend = vi.fn<ChatInputOnSend>((_content, _ids, commitInput) => {
       commitInput();
