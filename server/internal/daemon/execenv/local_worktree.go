@@ -328,6 +328,15 @@ type LocalWorktreeOutcome struct {
 	PreservedPath string
 }
 
+// materializeTimeout bounds how long a prepare spends reusing dependencies.
+// Reuse is an optimisation, so running out of time leaves the remaining paths
+// for the agent to install; without a bound a slow disk would run into the
+// daemon's prepare timeout and fail the task instead.
+const materializeTimeout = 60 * time.Second
+
+// Swapped by tests to observe the repository lock while dependencies are copied.
+var materializeWorktree = worktreemat.Materialize
+
 // PrepareLocalWorktree creates the task's worktree and replays the user's
 // uncommitted state into it. It never writes to the user's working tree: the
 // snapshot is built in a private index inside the task's env root, which leaves
@@ -549,21 +558,35 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// or `.worktreeinclude`) from the user's gitRoot using CoW or controlled
 	// shared links. Runs after the baseline commit so only gitignored paths are
 	// populated and git status stays clean.
-	if matRes, matErr := worktreemat.Materialize(context.Background(), worktreemat.MaterializeOptions{
+	//
+	// The repository lock is released first: this takes as long as the
+	// dependencies are big, and it writes nothing siblings share, only this
+	// worktree's own directory and its own entry under worktrees/. A sibling's
+	// prune leaves that entry alone because the directory exists. Reading the
+	// user's directory is covered by the daemon's per-path lock, which is held
+	// until this whole prepare returns.
+	lease.unlock()
+	matCtx, cancelMat := context.WithTimeout(context.Background(), materializeTimeout)
+	defer cancelMat()
+	matStart := time.Now()
+	matRes, matErr := materializeWorktree(matCtx, worktreemat.MaterializeOptions{
 		WorktreeDir:     worktreePath,
 		CowSourceDir:    gitRoot,
 		SharedSourceDir: gitRoot,
 		Logger:          logger,
-	}); matErr == nil && logger != nil && (len(matRes.Cloned) > 0 || len(matRes.Copied) > 0 || len(matRes.Linked) > 0 || len(matRes.BudgetExceeded) > 0) {
+	})
+	timedOut := matCtx.Err() != nil
+	if matErr == nil && logger != nil && (timedOut || len(matRes.Cloned) > 0 || len(matRes.Copied) > 0 || len(matRes.Linked) > 0 || len(matRes.BudgetExceeded) > 0) {
 		logger.Info("execenv: materialized worktree paths",
 			"path", worktreePath,
 			"cloned", len(matRes.Cloned),
 			"copied", len(matRes.Copied),
 			"linked", len(matRes.Linked),
 			"budget_exceeded", len(matRes.BudgetExceeded),
+			"took", time.Since(matStart).Round(time.Millisecond),
+			"timed_out", timedOut,
 		)
 	}
-	lease.mark("materialize")
 
 	if logger != nil {
 		logger.Info("execenv: local worktree ready",

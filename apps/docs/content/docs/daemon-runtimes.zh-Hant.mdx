@@ -250,7 +250,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 快取在三個條件同時滿足時刪除：已經沒有工作區或專案引用這個倉庫，沒有剩餘 worktree，並且 30 天內沒有執行從它檢出。之後需要時會重新克隆。新建快取預設使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，遠端不支援時自動回退完整克隆），拉取時執行 `git fetch --prune origin` 及時清理遠端已刪除分支。清理刪掉過期的 AI 代理分支後，守護程序會在該倉庫沒有活躍 worktree 或本地環境時按單倉粒度執行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可透過 `MULTICA_GC_REPO_PRUNE_AGE` 調整），前台操作到達時自動搶佔中止。
 
-倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
+倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。本地目錄的 `worktree` 模式下，這一步最多用 60 秒，逾時後執行照常開始，未處理完的路徑不會出現在 worktree 中。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
 
 ### 執行啟動的程序 [#run-processes]
 

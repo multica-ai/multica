@@ -184,7 +184,7 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 				}
 
 				if !opts.DisableCoW {
-					cloned, cloneErr := tryCloneTree(src, dst)
+					cloned, cloneErr := tryCloneTree(ctx, src, dst)
 					if cloned {
 						res.Cloned = append(res.Cloned, rel)
 						continue

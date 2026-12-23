@@ -864,7 +864,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 			}
 		}
 	}
-	for op, phase := range map[string]string{"prepare": "materialize=", "finalize": "detach_worktree="} {
+	for op, phase := range map[string]string{"prepare": "baseline=", "finalize": "detach_worktree="} {
 		line := released[op]
 		if !strings.Contains(line, "task="+taskID) {
 			t.Errorf("%s release log does not carry the task: %q", op, line)
