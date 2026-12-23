@@ -96,6 +96,18 @@ Cada runtime já corresponde a uma ferramenta de código com IA. Depois de escol
 
 As ferramentas diferem em modelos suportados, retomada de sessão, skills e recursos de MCP — consulte [Comparação de ferramentas de código com IA](/providers).
 
+## Continuação da sessão
+
+Por padrão, uma execução seguinte na mesma issue retoma a sessão mais recente do agente para manter a conversa anterior. Defina `runtime_config.max_resume_turns` com um inteiro de 1 a 100 para iniciar uma nova sessão depois que uma sessão tiver servido esse número de retomadas. A execução que criou a sessão não conta; por exemplo, `3` permite que três execuções seguintes a retomem antes de a próxima começar do zero. O diretório de trabalho anterior continua sendo reutilizado.
+
+Na CLI, atualize todo o objeto `runtime_config`:
+
+```bash
+multica agent update <agent-id> --runtime-config '{"max_resume_turns": 3}'
+```
+
+`runtime_config` é substituído por inteiro, então inclua no JSON as chaves específicas do runtime já existentes. Omitir `max_resume_turns` mantém as retomadas de sessão ilimitadas.
+
 ## Acesso
 
 O **Acesso** decide quais membros podem executar este agente (atribuir, mencionar com `@` ou conversar no chat):

@@ -96,6 +96,18 @@ Chaque runtime correspond déjà à un outil de codage IA. Après avoir choisi u
 
 Les outils diffèrent par les modèles pris en charge, la reprise de session, les skills et les capacités MCP — voir [Comparatif des outils de codage IA](/providers).
 
+## Continuité de session
+
+Par défaut, une exécution ultérieure sur la même issue reprend la session la plus récente de l'agent afin de conserver la conversation précédente. Définissez `runtime_config.max_resume_turns` sur un entier de 1 à 100 pour démarrer une nouvelle session une fois qu'une session a servi ce nombre de reprises. L'exécution qui a créé la session n'est pas comptée ; par exemple, `3` autorise trois exécutions ultérieures à la reprendre avant que la suivante ne reparte de zéro. Le répertoire de travail précédent est toujours réutilisé.
+
+En CLI, mettez à jour l'objet `runtime_config` entier :
+
+```bash
+multica agent update <agent-id> --runtime-config '{"max_resume_turns": 3}'
+```
+
+`runtime_config` est remplacé en entier : incluez dans le JSON les clés propres au runtime déjà présentes. Omettre `max_resume_turns` laisse les reprises de session illimitées.
+
 ## Accès
 
 L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@mentionner ou discuter avec lui) :

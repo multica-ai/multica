@@ -96,6 +96,18 @@ Each runtime already maps to one AI coding tool. After picking a runtime, you ca
 
 Tools differ in supported models, session resume, skills, and MCP capabilities — see [AI coding tools comparison](/providers).
 
+## Session continuation
+
+By default, a follow-up run on the same issue resumes the agent's most recent session so it keeps the earlier conversation. Set `runtime_config.max_resume_turns` to an integer from 1 to 100 to start a fresh session once one session has served that many resumed turns. The run that created the session is not counted; for example, `3` allows three follow-up runs to resume it before the next run starts clean. The prior work directory is still reused.
+
+From the CLI, update the whole `runtime_config` object:
+
+```bash
+multica agent update <agent-id> --runtime-config '{"max_resume_turns": 3}'
+```
+
+`runtime_config` is replaced as a whole, so include any existing provider-specific keys in the JSON you pass. Omitting `max_resume_turns` leaves session resumption unlimited.
+
 ## Access
 
 Access decides which members can run this agent (assign, @-mention, or chat):
