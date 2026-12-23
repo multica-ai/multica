@@ -114,8 +114,9 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
+  buildV1WaitingEntries,
   combineV1WorkingIssueIds,
-  countV1InboxWorkingBreakdown,
+  countV1InboxWorking,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
 import { useV1NeedsMeIssueIds } from "../inbox/components/use-v1-needs-me-issue-ids";
@@ -808,55 +809,65 @@ function useV1InboxSidebarCounts({
     activityByIssueId,
     !!memberWsId,
   );
-  const { waitingIssueIds: waitingInboxIssueIds } = useV1WaitingIssues(
-    memberWsId,
-    !!memberWsId,
-  );
+  const {
+    waitingByIssueId: waitingInboxByIssueId,
+    waitingIssueIds: waitingInboxIssueIds,
+  } = useV1WaitingIssues(memberWsId, !!memberWsId);
   const inFlightInboxIssueIds = useMemo(
     () => combineV1WorkingIssueIds(activeWorkingIssueIds, waitingInboxIssueIds),
     [activeWorkingIssueIds, waitingInboxIssueIds],
   );
-  const inboxWorkingBreakdown = useMemo(() => {
-    if (
-      !memberWsId ||
-      (activeWorkingIssueIds.size === 0 && waitingInboxIssueIds.size === 0)
-    ) {
-      return { total: 0, running: 0, waiting: 0 };
-    }
-    return countV1InboxWorkingBreakdown({
-      inboxItems: deduplicatedInboxItems,
-      activeIssueIds: activeWorkingIssueIds,
-      waitingIssueIds: waitingInboxIssueIds,
+  // Only what is running or queued counts here: a task waiting to resume moves
+  // to the Inbox's Waiting tab, and the tooltip says how many there are.
+  const inboxWorkingCount = useMemo(
+    () =>
+      countV1InboxWorking({
+        inboxItems: deduplicatedInboxItems,
+        activeIssueIds: activeWorkingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
+        scope: guest ? "mine" : inboxWorkingScope,
+      }),
+    [
+      deduplicatedInboxItems,
+      activeWorkingIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
-      heldIssueIds: heldInNeedsMeInboxIssueIds,
-      scope: guest ? "mine" : inboxWorkingScope,
-    });
-  }, [
-    memberWsId,
-    deduplicatedInboxItems,
-    activeWorkingIssueIds,
-    waitingInboxIssueIds,
-    subscribedIssueIds,
-    snoozedIssueIds,
-    heldInNeedsMeInboxIssueIds,
-    guest,
-    inboxWorkingScope,
-  ]);
-  const inboxWorkingCount = inboxWorkingBreakdown.total;
-  const inboxWorkingTooltip = useMemo(() => {
-    const { running, waiting } = inboxWorkingBreakdown;
-    if (running > 0 && waiting > 0) {
-      return t(($) => $.panels.team.running_and_waiting_tasks, {
-        running,
-        waiting,
-      });
-    }
-    if (waiting > 0) {
-      return t(($) => $.panels.team.waiting_tasks, { count: waiting });
-    }
-    return t(($) => $.panels.team.running_tasks, { count: running });
-  }, [inboxWorkingBreakdown, t]);
+      heldInNeedsMeInboxIssueIds,
+      guest,
+      inboxWorkingScope,
+    ],
+  );
+  const inboxWaitingCount = useMemo(
+    () =>
+      buildV1WaitingEntries({
+        waitingByIssueId: waitingInboxByIssueId,
+        inboxItems: deduplicatedInboxItems,
+        activeIssueIds: activeWorkingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
+        scope: guest ? "mine" : inboxWorkingScope,
+      }).length,
+    [
+      waitingInboxByIssueId,
+      deduplicatedInboxItems,
+      activeWorkingIssueIds,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      heldInNeedsMeInboxIssueIds,
+      guest,
+      inboxWorkingScope,
+    ],
+  );
+  const inboxWorkingTooltip =
+    inboxWaitingCount > 0
+      ? t(($) => $.panels.team.running_and_waiting_tasks, {
+          running: inboxWorkingCount,
+          waiting: inboxWaitingCount,
+        })
+      : t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount });
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
     return countV1NeedsMeUnread(

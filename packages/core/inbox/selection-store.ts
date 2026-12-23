@@ -62,11 +62,11 @@ export type LastInboxCleared =
 export type InboxTransitionDirection = "next" | "prev";
 
 /**
- * The Inbox's three tabs, in the Work panel's Inbox section and on the
- * phone's Inbox page: the live Inbox, the issues snoozed out of it, and the
- * archive.
+ * The Inbox's tabs, in the Work panel's Inbox section and on the Inbox page:
+ * the live Inbox, the issues an agent will pick back up on its own (Multica
+ * 1.0 only), the issues snoozed out of it, and the archive.
  */
-export type InboxTab = "inbox" | "snoozed" | "archived";
+export type InboxTab = "inbox" | "waiting" | "snoozed" | "archived";
 
 /**
  * Directional hint recorded right before the Inbox advances to the next item

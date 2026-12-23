@@ -56,6 +56,7 @@
       "days": "{{count}}d"
     },
     "archived_title": "Archived",
+    "waiting_title": "Waiting",
     "snoozed_title": "Snoozed",
     "archived_empty": "No archived notifications",
     "unarchive_tooltip": "Unarchive",
@@ -201,6 +202,7 @@
     "unarchive_failed": "Failed to unarchive",
     "archived_load_failed": "Failed to load archived notifications",
     "load_failed": "Failed to load notifications",
+    "waiting_load_failed": "Failed to load waiting issues",
     "filters_load_failed": "Could not load filters",
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
@@ -232,6 +234,11 @@
     "subtree_one": "This issue and its {{count}} sub-issue",
     "subtree_other": "This issue and its {{count}} sub-issues",
     "subtree_unknown": "This issue and its sub-issues"
+  },
+  "waiting": {
+    "resumes_at": "Resumes {{time}}",
+    "view_empty": "Nothing waiting",
+    "view_empty_description": "When an agent pauses until a PR merges, CI finishes, or a set time, the issue waits here."
   },
   "snooze": {
     "action": "Snooze",

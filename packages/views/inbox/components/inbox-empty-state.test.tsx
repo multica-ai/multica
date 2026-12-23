@@ -357,6 +357,12 @@ describe("InboxEmptyState", () => {
     expect(screen.queryByRole("heading", { name: "Inbox cleared" })).toBeNull();
   });
 
+  it("says nothing is waiting on an empty Waiting tab", () => {
+    renderEmpty({ tab: "waiting" });
+    expect(screen.getByText("Nothing waiting")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Inbox cleared" })).toBeNull();
+  });
+
   it("says nothing is snoozed on an empty Snoozed tab, without the Inbox Zero undo", async () => {
     useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
     renderEmpty({ tab: "snoozed" });

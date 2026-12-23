@@ -4,12 +4,12 @@ import { deduplicateInboxItems } from "@multica/core/inbox/queries";
 import type { AgentTask, AppRequest, InboxItem, IssueWaitingSummaryRow } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 import {
+  buildV1WaitingEntries,
   buildV1WorkingEntries,
   collectV1ActionRequiredIssueIds,
   collectV1ResultIssueIds,
   combineV1WorkingIssueIds,
   countV1InboxWorking,
-  countV1InboxWorkingBreakdown,
   countV1NeedsMeUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
@@ -1031,7 +1031,7 @@ describe("v1-inbox-sections", () => {
     expect(archivedAll.has("issue-app")).toBe(false);
   });
 
-  it("includes active continuation-waiting issues in Working below running tasks while holding mentions and member comments in Needs me", () => {
+  it("lists waiting issues apart from Working while holding mentions and member comments in Needs me", () => {
     const makeWaiting = (
       overrides: Partial<IssueWaitingSummaryRow> & { issue_id: string },
     ): IssueWaitingSummaryRow => ({
@@ -1106,17 +1106,17 @@ describe("v1-inbox-sections", () => {
     ]);
 
     const waitingByIssueId = new Map<string, IssueWaitingSummaryRow>([
-      // Also has an active running task -> running must win, never downgraded to waiting.
+      // Also has an active running task -> stays in Working.
       ["iss-running", makeWaiting({ issue_id: "iss-running", created_at: "2026-12-23T10:20:00Z" })],
       // Subscribed waiting-only PR checks issue with NO live inbox item (e.g. auto-archived on trigger).
       ["iss-pr-wait", makeWaiting({ issue_id: "iss-pr-wait", created_at: "2026-12-23T10:15:00Z" })],
-      // Waiting-only issue with an ordinary unarchived notification -> moves into Working as waiting.
+      // Waiting-only issue with an ordinary unarchived notification -> moves into Waiting.
       ["iss-wait-inbox", makeWaiting({ issue_id: "iss-wait-inbox", created_at: "2026-12-23T10:12:00Z" })],
-      // Waiting-only issue with a live @mention -> MUST stay in Needs me, excluded from Working.
+      // Waiting-only issue with a live @mention -> MUST stay in Needs me, excluded from Waiting.
       ["iss-wait-mention", makeWaiting({ issue_id: "iss-wait-mention", created_at: "2026-12-23T10:18:00Z" })],
-      // Waiting-only issue with a teammate's new_comment -> MUST stay in Needs me, excluded from Working.
+      // Waiting-only issue with a teammate's new_comment -> MUST stay in Needs me, excluded from Waiting.
       ["iss-wait-member-comment", makeWaiting({ issue_id: "iss-wait-member-comment", created_at: "2026-12-23T10:17:00Z" })],
-      // Waiting-only issue that the user explicitly snoozed -> excluded from Working.
+      // Waiting-only issue that the user explicitly snoozed -> stays on Snoozed.
       ["iss-wait-snoozed", makeWaiting({ issue_id: "iss-wait-snoozed", created_at: "2026-12-23T10:16:00Z" })],
       // Unsubscribed workspace teammate waiting on PR merge -> appears under Workspace others only when scope === "workspace".
       [
@@ -1171,18 +1171,18 @@ describe("v1-inbox-sections", () => {
       "iss-wait-mention",
     ]);
 
-    const split = partitionV1InboxItems(rawItems, inFlightIssueIds, heldInNeedsMe);
+    const split = partitionV1InboxItems(rawItems, activeIssueIds, heldInNeedsMe, waitingIssueIds);
     expect(split.needsMe.map((i) => i.issue_id)).toEqual([
       "iss-idle",
       "iss-wait-mention",
       "iss-wait-member-comment",
     ]);
-    expect(split.working.map((i) => i.issue_id)).toEqual(["iss-wait-inbox"]);
+    expect(split.working).toEqual([]);
 
-    // Unread count excludes iss-wait-inbox (in Working) and keeps iss-idle + iss-wait-member-comment.
+    // Unread count excludes iss-wait-inbox (in Waiting) and keeps iss-idle + iss-wait-member-comment.
     expect(countV1NeedsMeUnread(rawItems, inFlightIssueIds, heldInNeedsMe)).toBe(2);
 
-    // Triage advancement inside Needs me skips iss-wait-inbox (in Working) and visits mention + member comment.
+    // Triage advancement inside Needs me skips iss-wait-inbox (in Waiting) and visits mention + member comment.
     expect(nextV1InboxRow(rawItems, "iss-idle", inFlightIssueIds, undefined, heldInNeedsMe)?.issue_id).toBe(
       "iss-wait-mention",
     );
@@ -1198,71 +1198,82 @@ describe("v1-inbox-sections", () => {
     const snoozedIssueIds = new Set(["iss-wait-snoozed"]);
     const needsMeIssueIds = new Set(split.needsMe.map((i) => i.issue_id!));
 
-    // Mine scope: running comes FIRST (even though its timestamp is older than waiting rows),
-    // followed by personal waiting issues newest-first; mention/member-comment/snoozed/workspace-others excluded.
-    const mineEntries = buildV1WorkingEntries({
-      workingInboxItems: split.working,
-      activityByIssueId,
-      waitingByIssueId,
-      subscribedIssueIds,
-      snoozedIssueIds,
-      excludedIssueIds: needsMeIssueIds,
-      includeSubscribedActive: true,
-      scope: "mine",
-    });
-    expect(mineEntries.map((e) => [e.issueId, e.status, e.kind])).toEqual([
-      ["iss-running", "running", "issue"],
-      ["iss-pr-wait", "waiting", "issue"],
-      ["iss-wait-inbox", "waiting", "inbox"],
-    ]);
-    expect(mineEntries[1]?.waitingWakeup?.condition).toEqual({
-      type: "pull_request",
-      event: "checks_finished",
-    });
-    expect(mineEntries[1]?.issueTitle).toBe("Waiting iss-pr-wait");
-
-    // Workspace scope: appends workspace others with running BEFORE waiting.
-    const workspaceEntries = buildV1WorkingEntries({
-      workingInboxItems: split.working,
-      activityByIssueId,
-      waitingByIssueId,
-      subscribedIssueIds,
-      snoozedIssueIds,
-      excludedIssueIds: needsMeIssueIds,
-      includeSubscribedActive: true,
-      scope: "workspace",
-    });
-    expect(workspaceEntries.map((e) => [e.issueId, e.status])).toEqual([
-      ["iss-running", "running"],
-      ["iss-pr-wait", "waiting"],
-      ["iss-wait-inbox", "waiting"],
-      ["iss-other-running", "running"],
-      ["iss-other-wait", "waiting"],
-    ]);
-
-    // Sidebar breakdown matches shelf counts 1:1 in both scopes without double-counting iss-running.
-    expect(
-      countV1InboxWorkingBreakdown({
+    const lists = (scope: "mine" | "workspace") => ({
+      working: buildV1WorkingEntries({
+        workingInboxItems: split.working,
+        activityByIssueId,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        excludedIssueIds: needsMeIssueIds,
+        includeSubscribedActive: true,
+        scope,
+      }),
+      waiting: buildV1WaitingEntries({
+        waitingByIssueId,
         inboxItems: rawItems,
         activeIssueIds,
-        waitingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
         heldIssueIds: heldInNeedsMe,
-        scope: "mine",
+        scope,
       }),
-    ).toEqual({ total: 3, running: 1, waiting: 2 });
-
-    expect(
-      countV1InboxWorkingBreakdown({
+      sidebarCount: countV1InboxWorking({
         inboxItems: rawItems,
         activeIssueIds,
-        waitingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
         heldIssueIds: heldInNeedsMe,
-        scope: "workspace",
+        scope,
       }),
-    ).toEqual({ total: 5, running: 2, waiting: 3 });
+    });
+
+    // Mine scope: the user's own waits, latest first.
+    const mine = lists("mine");
+    expect(mine.working.map((e) => [e.issueId, e.status])).toEqual([["iss-running", "running"]]);
+    expect(mine.waiting.map((e) => [e.issue_id, e.scope])).toEqual([
+      ["iss-pr-wait", "mine"],
+      ["iss-wait-inbox", "mine"],
+    ]);
+    expect(mine.sidebarCount).toBe(1);
+
+    // Workspace scope: the rest of the team's waits come after, though newer.
+    const workspace = lists("workspace");
+    expect(workspace.working.map((e) => e.issueId)).toEqual(["iss-running", "iss-other-running"]);
+    expect(workspace.waiting.map((e) => [e.issue_id, e.scope])).toEqual([
+      ["iss-pr-wait", "mine"],
+      ["iss-wait-inbox", "mine"],
+      ["iss-other-wait", "workspace"],
+    ]);
+    expect(workspace.sidebarCount).toBe(2);
+
+    // No issue is in two lists.
+    const listed = [
+      ...needsMeIssueIds,
+      ...workspace.working.map((e) => e.issueId),
+      ...workspace.waiting.map((e) => e.issue_id),
+    ];
+    expect(new Set(listed).size).toBe(listed.length);
+  });
+
+  it("moves an issue back to Working the moment its wait ends in a queued run", () => {
+    const wait = { issue_id: "iss-1", created_at: "2026-12-23T10:00:00Z" } as IssueWaitingSummaryRow;
+    const item = makeItem({ id: "n-1", issue_id: "iss-1", type: "status_changed", actor_type: "agent" });
+    const waitingIssueIds = new Set(["iss-1"]);
+    const waiting = (activeIssueIds: Set<string>) =>
+      buildV1WaitingEntries({
+        waitingByIssueId: new Map([["iss-1", wait]]),
+        inboxItems: [item],
+        activeIssueIds,
+        subscribedIssueIds: new Set(),
+        snoozedIssueIds: new Set(),
+      }).map((e) => e.issue_id);
+
+    expect(waiting(new Set())).toEqual(["iss-1"]);
+    expect(partitionV1InboxItems([item], new Set(), undefined, waitingIssueIds)).toEqual({ needsMe: [], working: [] });
+
+    // The wait can outlive the run it started; the run still wins.
+    const active = new Set(["iss-1"]);
+    expect(waiting(active)).toEqual([]);
+    expect(partitionV1InboxItems([item], active, undefined, waitingIssueIds)).toEqual({ needsMe: [], working: [item] });
   });
 });

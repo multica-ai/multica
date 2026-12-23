@@ -56,6 +56,7 @@
       "days": "{{count}} d"
     },
     "archived_title": "Archivado",
+    "waiting_title": "En espera",
     "snoozed_title": "Pospuestos",
     "archived_empty": "No hay notificaciones archivadas",
     "unarchive_tooltip": "Desarchivar",
@@ -201,6 +202,7 @@
     "unarchive_failed": "No se ha podido desarchivar",
     "archived_load_failed": "No se han podido cargar las notificaciones archivadas",
     "load_failed": "No se han podido cargar las notificaciones",
+    "waiting_load_failed": "No se han podido cargar las tareas en espera",
     "filters_load_failed": "No se han podido cargar los filtros",
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
@@ -232,6 +234,11 @@
     "subtree_one": "Esta tarea y su {{count}} subtarea",
     "subtree_other": "Esta tarea y sus {{count}} subtareas",
     "subtree_unknown": "Esta tarea y sus subtareas"
+  },
+  "waiting": {
+    "resumes_at": "Se reanuda {{time}}",
+    "view_empty": "Nada en espera",
+    "view_empty_description": "Cuando un agente espera a que se fusione un PR, termine la CI o llegue una hora concreta, la tarea espera aquí."
   },
   "snooze": {
     "action": "Posponer",
