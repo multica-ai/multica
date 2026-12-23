@@ -3,6 +3,7 @@
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useDeferredValue,
   useMemo,
@@ -353,6 +354,7 @@ export function InboxPage() {
     () => () => {
       const store = useInboxSelectionStore.getState();
       store.dropRow(wsId, INBOX_PAGE_LIST);
+      store.clearWorkingIssue(wsId);
       store.clearManualUnread(wsId);
     },
     [wsId],
@@ -493,13 +495,60 @@ export function InboxPage() {
   // the shell's progress bar covers the swap on both platforms.
   useReportNavigating(detailSwapping);
 
-  const selectedIsV1WorkingIssue = v1WorkingIssueKeySet.has(selectedKey);
+  const keptV1WorkingIssueKey = useInboxSelectionStore((s) =>
+    v1Enabled && tab === "inbox" ? s.keptWorkingIssueKeyByWorkspace[wsId] : undefined,
+  );
+  const selectedIsLiveV1WorkingIssue = Boolean(selectedKey) && v1WorkingIssueKeySet.has(selectedKey);
+  const selectedIsV1WorkingIssue =
+    selectedIsLiveV1WorkingIssue ||
+    (Boolean(selectedKey) && keptV1WorkingIssueKey === selectedKey);
   const v1WorkingLoading =
     v1Enabled &&
     !isGuest &&
     tab === "inbox" &&
     includeSubscribedWorking &&
     (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+
+  // Decouple reading an opened non-notification Working issue from the live
+  // `Working` list: once opened, keep the detail readable after the agent task
+  // finishes and leaves `Working`, until the user navigates away, a real inbox
+  // notification takes over, or the issue is deleted (`forgetRows`).
+  useLayoutEffect(() => {
+    const store = useInboxSelectionStore.getState();
+    if (!v1Enabled || tab !== "inbox" || !wsId) {
+      if (wsId) store.clearWorkingIssue(wsId);
+      return;
+    }
+    if (selected) {
+      if (
+        keptV1WorkingIssueKey &&
+        (keptV1WorkingIssueKey === selectedKey || keptV1WorkingIssueKey !== detailKey)
+      ) {
+        store.clearWorkingIssue(wsId);
+      }
+      return;
+    }
+    if (selectedIsLiveV1WorkingIssue) {
+      store.holdWorkingIssue(wsId, selectedKey);
+      return;
+    }
+    if (
+      keptV1WorkingIssueKey &&
+      keptV1WorkingIssueKey !== selectedKey &&
+      keptV1WorkingIssueKey !== detailKey
+    ) {
+      store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
+    }
+  }, [
+    v1Enabled,
+    tab,
+    wsId,
+    selected,
+    selectedIsLiveV1WorkingIssue,
+    selectedKey,
+    detailKey,
+    keptV1WorkingIssueKey,
+  ]);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -529,6 +578,16 @@ export function InboxPage() {
     setSelectedKeyState(key);
     push(inboxTabHref(wsPaths, tab, key));
   }, [isCompact, setSelectedKey, push, wsPaths, tab]);
+
+  const handleSelectWorkingIssue = useCallback(
+    (issueId: string) => {
+      if (wsId) {
+        useInboxSelectionStore.getState().holdWorkingIssue(wsId, issueId);
+      }
+      openFromList(issueId);
+    },
+    [wsId, openFromList],
+  );
 
   // Switching tabs always clears the selection: the lists are mutually
   // exclusive, so a key carried across would never resolve, and the fallback
@@ -1287,7 +1346,7 @@ export function InboxPage() {
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           onSelect={handleSelect}
-          onSelectIssue={openFromList}
+          onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
@@ -1416,13 +1475,19 @@ export function InboxPage() {
     </PageHeader>
   ) : null;
 
-  // The issue the detail shows: the open notification's, a subscribed active
-  // issue selected from the V1 Working shelf, or on the Snoozed tab the
-  // snoozed issue itself.
-  const detailIssueId =
-    isSnoozedView || (detailKey && v1WorkingIssueKeySet.has(detailKey))
-      ? detailKey || null
-      : (detailItem?.issue_id ?? null);
+  // The issue the detail shows: on Snoozed the snoozed issue itself; otherwise
+  // a live or retained V1 Working issue, the open notification's issue, or a
+  // newly selected V1 Working issue when the deferred key is already stale.
+  const detailIsV1WorkingIssue =
+    Boolean(detailKey) &&
+    (v1WorkingIssueKeySet.has(detailKey) ||
+      (Boolean(selectedKey) && keptV1WorkingIssueKey === detailKey));
+  const detailIssueId = isSnoozedView
+    ? detailKey || null
+    : detailIsV1WorkingIssue
+      ? detailKey
+      : (detailItem?.issue_id ??
+        (detailKey && detailKey !== selectedKey && selectedIsV1WorkingIssue ? selectedKey : null));
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
     bar: (controls) =>
