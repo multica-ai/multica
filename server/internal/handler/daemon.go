@@ -1191,9 +1191,17 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		)
 		if err != nil {
 			_ = sp.Rollback(r.Context())
-			slog.Warn("failed to record runtime profile registration failure",
-				"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
-				"profile_id", profileID, "error", err)
+			if errors.Is(err, pgx.ErrNoRows) ||
+				errors.Is(err, errRuntimeProfileDisabled) ||
+				errors.Is(err, errRuntimeProfileMachine) {
+				slog.Debug("skipping stale runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			} else {
+				slog.Warn("failed to record runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			}
 			continue
 		}
 		if err := sp.Commit(r.Context()); err != nil {
@@ -3166,6 +3174,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 	}
 }
 
+// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
+// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
+// the daemon at once, so a read that keeps failing would loop without a pause
+// and never reach the delivery window.
+func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
+	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	failure.awaitStaleReclaim = true
+	return failure
+}
+
 // rejectClaimSkillLoad preserves a claim whose agent skills could not be read.
 // Like other transient source failures, the batch endpoint requeues it within
 // its response budget; the singular endpoint retains stale-dispatch recovery.
@@ -3927,9 +3945,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// task was enqueued, we never feed a stale briefing to a
 		// non-leader. It also doubles as the dangling-squad_id guard: a
 		// squad hard-deleted after enqueue makes GetSquadInWorkspace
-		// return no row (err != nil) — we skip injection silently, which
-		// is exactly the same observable result as "condition not
-		// matched". Claim still succeeds; no stale briefing is emitted.
+		// return no row — we skip injection silently, which is exactly
+		// the same observable result as "condition not matched". Claim
+		// still succeeds; no stale briefing is emitted. Any other read
+		// error on the squad or its members fails the claim for
+		// redelivery: a leader without its real roster would do the
+		// work itself.
 		// (No FK on squad_id — see migration 127.) We append (not replace)
 		// so per-agent instructions stay authoritative; the squad briefing
 		// stacks on top as task-specific squad context.
@@ -3955,10 +3976,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.IsLeaderTask {
 			injected := false
 			if resp.Agent != nil && task.SquadID.Valid {
-				if squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
+				squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
 					ID:          task.SquadID,
 					WorkspaceID: issue.WorkspaceID,
-				}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(task.SquadID))
+				}
+				if err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
 					// Parent-status authority is deliberately NARROWER than
 					// briefing injection. Injection is keyed off is_leader_task
 					// (see above) and therefore also fires on the MUL-3724 path,
@@ -3970,7 +3995,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					ownsIssueStatus := issue.AssigneeType.Valid &&
 						issue.AssigneeType.String == "squad" &&
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
-					briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					briefing, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					if err != nil {
+						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(squad.ID))
+					}
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
 					} else {
@@ -4004,13 +4032,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else if resp.Agent != nil {
 			// A member's run on its squad's issue carries the squad context the
 			// leader already gets: roster, rules, its role, and how to hand off.
-			if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
-				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent); brief != "" {
-					if strings.TrimSpace(resp.Agent.Instructions) == "" {
-						resp.Agent.Instructions = brief
-					} else {
-						resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
-					}
+			brief, err := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(issue.AssigneeID))
+			}
+			if brief != "" {
+				if strings.TrimSpace(resp.Agent.Instructions) == "" {
+					resp.Agent.Instructions = brief
+				} else {
+					resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
 				}
 			}
 		}
@@ -4483,7 +4513,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
 			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
@@ -4538,7 +4569,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Input ownership is the claim's fail-closed boundary. Resume-history
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
-		if !task.ForceFreshSession {
+		if !forceFresh {
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
@@ -4688,15 +4719,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
-		// starts a fresh provider session inside a Project main chat that
-		// already has prior conversation history — or inherits a retried turn
-		// with guidance already confirmed by the outgoing Lead — prepend a
-		// concise recent transcript so the incoming Lead picks up seamlessly
-		// with zero amnesia while keeping prior-Lead guidance in history.
+		// Project main chat continuity (MUL-11612, MUL-11913):
+		//  - Fresh provider session (idle rollover, manual compact, overflow
+		//    recovery, Lead swap, or isolated check-in): prepend rolling
+		//    summary + recent verbatim messages so the turn starts clean with
+		//    zero amnesia.
+		//  - Warm resumed main session: prepend any visible briefs posted by
+		//    isolated Project check-ins since the Lead's last main turn.
 		var handoff string
-		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
-			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) {
+			if resp.PriorSessionID == "" || len(otherAgentDelivered) > 0 {
+				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs, messageIDs)
+			} else if !service.IsIsolatedProjectCheckinTask(*task) {
+				handoff = h.buildProjectIsolatedCheckinPrefix(r.Context(), cs.ID, task.AgentID)
+			}
 			if handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage

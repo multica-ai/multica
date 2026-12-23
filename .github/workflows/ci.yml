@@ -1407,11 +1407,14 @@ jobs:
         #
         # Long repository URLs and the legacy cache upgrade.
         #
+        # Locale variables whose names Windows matches without regard to case.
+        #
         # Exact names keep unrelated package tests out of this Windows check.
         run: |
           $run = @(
             '^(TestIsolatedCheckoutIsCommittableOnWindows|TestIsolatedCheckoutAcrossVolumesOnWindows)$'
             '^(TestCheckoutLongRepoURL|TestMigrateUnusedLegacyCache|TestMigrationDoesNotOverwriteExistingDestination|TestMigrationKeepsLockedWorktree|TestMigrationFailureKeepsUsableLegacyCache|TestMigrationFailureRespectsCancellation|TestCreateWorktreeFailureDoesNotLeakBranch)$'
+            '^TestGitEnvForcesCMessagesOnly$'
           ) -join '|'
           go test ./internal/daemon/repocache -v -run $run -count=1 -timeout=10m
 

@@ -603,6 +603,14 @@ export function useStickToBottom(
     if (follow.onResize(scrollEl)) pin();
   }, [scrollEl, follow, pin]);
 
+  // Virtuoso reports a new height before React commits it, so at that moment the
+  // scroller still has the old extent and a pin would land a frame late. Decide
+  // again once the commit has run: a microtask later, ahead of this frame's paint.
+  const onContentHeightChanged = useCallback(() => {
+    onResize();
+    queueMicrotask(() => queueMicrotask(onResize));
+  }, [onResize]);
+
   useEffect(() => {
     if (!active || !scrollEl) return;
 
@@ -804,7 +812,7 @@ export function useStickToBottom(
       isFollowing,
       isLatched,
       following: active && !suppressed && followingState,
-      onContentHeightChanged: onResize,
+      onContentHeightChanged,
       disengage,
       engage,
       runExplicitScroll,
@@ -818,7 +826,7 @@ export function useStickToBottom(
       hasReachedLiveEnd,
       isFollowing,
       isLatched,
-      onResize,
+      onContentHeightChanged,
       runExplicitScroll,
       suppressed,
     ],

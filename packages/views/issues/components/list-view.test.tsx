@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -69,6 +69,7 @@ vi.mock("@multica/core/auth", () => ({
 // View store. `listCollapsedStatuses` is mutable so `toggleListCollapsed`
 // models the real store: the accordion's expanded set is derived from it.
 const mockViewState: {
+  listGrouping: "status" | "none";
   sortBy: string;
   sortDirection: string;
   cardProperties: Record<string, boolean>;
@@ -78,6 +79,7 @@ const mockViewState: {
   showStatus: (status: IssueStatus) => void;
   hiddenStatuses: IssueStatus[];
 } = {
+  listGrouping: "status",
   sortBy: "position",
   sortDirection: "asc",
   cardProperties: {},
@@ -245,6 +247,7 @@ function renderListView(
 
 describe("ListView status header collapse", () => {
   beforeEach(() => {
+    mockViewState.listGrouping = "status";
     mockViewState.sortBy = "position";
     mockViewState.sortDirection = "asc";
     mockViewState.listCollapsedStatuses = [];
@@ -660,6 +663,7 @@ describe("ListView live motion transitions", () => {
   }
 
   beforeEach(() => {
+    mockViewState.listGrouping = "status";
     mockViewState.sortBy = "position";
     mockViewState.sortDirection = "asc";
     mockViewState.listCollapsedStatuses = [];
@@ -1018,4 +1022,85 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
       ).toHaveLength(1);
     },
   );
+
+  it("renders a flat list without status headers or drag handlers when listGrouping is none", () => {
+    lastOnDragStart = null;
+    mockViewState.listGrouping = "none";
+    mockViewState.sortBy = "updated_at";
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const flatIssues: Issue[] = [
+      { ...ISSUES[0]!, id: "i-1", identifier: "MUL-1", title: "In progress item", status: "in_progress" },
+      { ...ISSUES[1]!, id: "i-2", identifier: "MUL-2", title: "Todo item", status: "todo" },
+    ];
+    const onLoadMore = vi.fn();
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <IssueContextMenuProvider>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <ListView
+                issues={flatIssues}
+                visibleStatuses={["in_progress", "todo"]}
+                flatPagination={{
+                  total: 3,
+                  loaded: 2,
+                  hasMore: true,
+                  isLoading: false,
+                  isFetching: false,
+                  isError: false,
+                  loadMore: onLoadMore,
+                  retry: vi.fn(),
+                }}
+                onMoveIssue={vi.fn()}
+              />
+            </ScrollRestorationProvider>
+          </IssueContextMenuProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="issue-flat-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="issue-group-header"]')).toBeNull();
+    expect(screen.getByText("In progress item")).toBeInTheDocument();
+    expect(screen.getByText("Todo item")).toBeInTheDocument();
+    const rows = container.querySelectorAll('[data-slot="issue-list-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute("data-parity", "even");
+    expect(rows[1]).toHaveAttribute("data-parity", "odd");
+    expect(lastOnDragStart).toBeNull();
+  });
+
+  it("renders flat error retry footer when flatPagination fails with zero rows", () => {
+    mockViewState.listGrouping = "none";
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRetry = vi.fn();
+    render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <IssueContextMenuProvider>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <ListView
+                issues={[]}
+                visibleStatuses={["todo"]}
+                flatPagination={{
+                  total: 0,
+                  loaded: 0,
+                  hasMore: false,
+                  isLoading: false,
+                  isFetching: false,
+                  isError: true,
+                  loadMore: vi.fn(),
+                  retry: onRetry,
+                }}
+              />
+            </ScrollRestorationProvider>
+          </IssueContextMenuProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const retryButton = screen.getByRole("button", { name: /Retry/i });
+    fireEvent.click(retryButton);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });

@@ -401,6 +401,9 @@ export function createSkillSuggestionExtension(
 
   return Extension.create({
     name: "skillSuggestion",
+    // Match @tiptap/extension-mention (101) so an open `$` skill picker gets
+    // first refusal on Enter before submitShortcut (100) and base editor keymaps.
+    priority: 101,
 
     addProseMirrorPlugins() {
       const suggestionOptions: SuggestionOptions<SkillPickerItem> = {

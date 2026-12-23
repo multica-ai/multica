@@ -135,6 +135,7 @@
         "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
         "business_dashboard": "365일 분석 기록",
         "business_secret_scanning": "댓글 비밀 정보 스캔",
+        "business_support": "우선 이메일 지원",
         "scale_everything": "Business의 모든 기능",
         "scale_members": "멤버 수 무제한, 고정 요금",
         "scale_autopilots": "월 {{limit}}회 오토파일럿 실행(공유)",

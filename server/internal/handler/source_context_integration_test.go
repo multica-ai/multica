@@ -136,6 +136,8 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 		return id
 	}
 	issueAttachmentID := insertAttachment(nil, "issue.txt", "source/issue.txt", "issue attachment")
+	// On the source issue's row but referenced nowhere, so never captured.
+	insertAttachment(nil, "unreferenced.txt", "source/unreferenced.txt", "unreferenced attachment")
 	selectedAttachmentID := insertAttachment(selectedID, "selected.txt", "source/selected.txt", "selected attachment")
 	earlierSiblingAttachmentID := insertAttachment(earlierSiblingID, "earlier-sibling.txt", "source/earlier-sibling.txt", "earlier sibling attachment")
 	laterSiblingAttachmentID := insertAttachment(laterSiblingID, "later-sibling.txt", "source/later-sibling.txt", "later sibling attachment")

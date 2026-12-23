@@ -48,7 +48,9 @@
     "copy_issue_link": "Copiar link da tarefa",
     "copy_identifier": "Copiar identificador ({{identifier}})",
     "fold_all_comments": "Recolher todos os comentários",
-    "unfold_all_comments": "Expandir todos os comentários"
+    "unfold_all_comments": "Expandir todos os comentários",
+    "switch_to_classic_layout": "Alternar para o layout clássico",
+    "switch_to_new_layout": "Alternar para o novo layout"
   },
   "issue": {
     "change_status": "Alterar status...",

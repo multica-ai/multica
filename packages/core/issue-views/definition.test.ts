@@ -225,3 +225,30 @@ describe("assignee type in a saved view (scope_variant)", () => {
     expect(isIssueViewModified(myView, myStore.getState()).filters).toBe(false);
   });
 });
+
+describe("listGrouping in a saved view", () => {
+  it("round-trips ungrouped list views and detects display edits cleanly", () => {
+    const view = {
+      query: {},
+      display: { viewMode: "list", listGrouping: "none", sortBy: "updated_at", sortDirection: "desc" },
+    };
+    const store = liveStateFor(view);
+    expect(store.getState().listGrouping).toBe("none");
+    expect(issueViewDefinitionFromState(store.getState()).display).toMatchObject({
+      viewMode: "list",
+      listGrouping: "none",
+    });
+    expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: false });
+    expect(isIssueViewUndefined({ ...view, scope_variant: null })).toBe(false);
+
+    store.getState().setListGrouping("status");
+    expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: true });
+  });
+
+  it("treats legacy saved views without listGrouping as status-grouped and unmodified", () => {
+    const legacy = { query: { statusFilters: ["todo"] }, display: { viewMode: "list" } };
+    const store = liveStateFor(legacy);
+    expect(store.getState().listGrouping).toBe("status");
+    expect(isIssueViewModified(legacy, store.getState())).toEqual({ filters: false, display: false });
+  });
+});

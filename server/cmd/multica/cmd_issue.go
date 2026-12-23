@@ -615,6 +615,13 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueListFields are the --fields values `issue list` accepts:
+// validIssueFields without description, which the list does not return
+// (`issue get` does).
+var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), func(f string) bool {
+	return f == "description"
+})
+
 // validIssueDetailFields are the top-level keys `multica issue get --fields`
 // accepts: the issue-list fields plus the detail-only sections GetIssue can
 // populate. `run_outcome` is intentionally absent: only the update response
@@ -728,7 +735,7 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter (and skips reading description when omitted), and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with `issue get`). Valid fields: "+strings.Join(validIssueListFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
@@ -769,7 +776,7 @@ func init() {
 	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page. To place it inline instead, reference the same path in the description (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file")
-	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue (can be specified multiple times)")
+	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue; one the description does not reference is appended to it (can be specified multiple times)")
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
@@ -937,6 +944,12 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if offset < 0 {
 		return fmt.Errorf("--offset must be zero or greater")
 	}
+	// Also before any request: the filters below resolve names over the API,
+	// and a failure there would hide what is wrong with --fields.
+	fields, err := parseIssueListFieldsFlag(cmd)
+	if err != nil {
+		return err
+	}
 
 	params := url.Values{}
 	params.Set("workspace_id", client.WorkspaceID)
@@ -1055,10 +1068,6 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		params.Set("direction", d)
 	}
 
-	fields, err := parseIssueFieldsFlag(cmd)
-	if err != nil {
-		return err
-	}
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter
 		// below still runs for older servers, but on a current server the
@@ -1799,7 +1808,7 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 		if descriptionReferencesAttachment(description, att) {
 			continue
 		}
-		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, att.MarkdownURL))
+		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, attachmentBodyURL(att)))
 	}
 	if len(snippets) == 0 {
 		return description
@@ -1812,21 +1821,35 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 }
 
 // descriptionReferencesAttachment reports whether a description body already
-// points at this attachment. It matches the durable `markdown_url` and the
-// `/api/attachments/<id>` path it is built from rather than the raw storage
-// `url`, which bodies never carry — the same rule the web composers use
-// (`contentReferencesAttachment`).
+// points at this attachment, by the rule the server uses to decide which files
+// are on an issue.
 func descriptionReferencesAttachment(description string, att cli.AttachmentResponse) bool {
-	if description == "" {
-		return false
+	return util.ContentReferencesAttachment(description, att.ID, att.MarkdownURL, att.URL)
+}
+
+// loadUnreferencedAttachments fetches the existing attachments a new issue's
+// description does not reference by id, so their references can be appended. An
+// attachment the server does not have (deleted, or not visible to the caller)
+// is skipped with a warning: a quick-create run gets its ids from the
+// environment and could never get past an error here.
+func loadUnreferencedAttachments(ctx context.Context, client *cli.APIClient, description string, ids []string) ([]cli.AttachmentResponse, error) {
+	var out []cli.AttachmentResponse
+	for _, id := range ids {
+		if util.ContentReferencesAttachment(description, id) {
+			continue
+		}
+		var att cli.AttachmentResponse
+		if err := client.GetJSON(ctx, "/api/attachments/"+url.PathEscape(id), &att); err != nil {
+			var httpErr *cli.HTTPError
+			if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+				fmt.Fprintf(os.Stderr, "Attachment %s was not found; the issue is created without it.\n", id)
+				continue
+			}
+			return nil, fmt.Errorf("load attachment %s (no issue created): %w", id, err)
+		}
+		out = append(out, att)
 	}
-	if att.MarkdownURL != "" && strings.Contains(description, att.MarkdownURL) {
-		return true
-	}
-	if att.ID != "" && strings.Contains(description, "/api/attachments/"+att.ID) {
-		return true
-	}
-	return false
+	return out, nil
 }
 
 func appendUniqueStrings(dst []string, values ...string) []string {
@@ -2041,6 +2064,12 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	// Loaded before the uploads so a failure leaves nothing uploaded.
+	referenced, err := loadUnreferencedAttachments(ctx, client, desc, attachmentIDs)
+	if err != nil {
+		return err
+	}
+
 	// Upload BEFORE creating the issue, and append each file's markdown to the
 	// description. A file is visible on an issue only when the description
 	// references it — every other writer honors that (the web create dialog and
@@ -2061,8 +2090,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
 	desc = applyAttachmentLinks(os.Stderr, desc, "issue description", pending, uploaded)
-	desc = appendAttachmentReferences(desc, uploaded)
-	if hasDesc || len(uploaded) > 0 {
+	referenced = append(referenced, uploaded...)
+	desc = appendAttachmentReferences(desc, referenced)
+	if hasDesc || len(referenced) > 0 {
 		body["description"] = desc
 	}
 	if len(attachmentIDs) > 0 {
@@ -2971,7 +3001,7 @@ func floatVal(m map[string]any, key string) float64 {
 	return 0
 }
 
-func issueTableTime(raw string) string {
+func tableTime(raw string) string {
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
 		return raw
@@ -3131,7 +3161,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 			runes := []rune(content)
 			content = string(runes[:77]) + "..."
 		}
-		created := issueTableTime(strVal(c, "created_at"))
+		created := tableTime(strVal(c, "created_at"))
 		parentID := strVal(c, "parent_id")
 		if parentID == "" {
 			parentID = "—"
@@ -3598,7 +3628,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 		headers := []string{"RUN", "ISSUE", "AGENT", "STATUS", "STARTED"}
 		rows := make([][]string, 0, len(runs))
 		for _, r := range runs {
-			started := issueTableTime(strVal(r, "started_at"))
+			started := tableTime(strVal(r, "started_at"))
 			rows = append(rows, []string{
 				displayID(strVal(r, "task_id"), fullID),
 				strVal(r, "issue_identifier"),
@@ -3614,8 +3644,8 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	headers := []string{"ID", "AGENT", "STATUS", "STARTED", "COMPLETED", "ERROR"}
 	rows := make([][]string, 0, len(runs))
 	for _, r := range runs {
-		started := issueTableTime(strVal(r, "started_at"))
-		completed := issueTableTime(strVal(r, "completed_at"))
+		started := tableTime(strVal(r, "started_at"))
+		completed := tableTime(strVal(r, "completed_at"))
 		errMsg := strVal(r, "error")
 		if utf8.RuneCountInString(errMsg) > 50 {
 			runes := []rune(errMsg)
@@ -3977,7 +4007,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	headers := []string{"USER", "REASON", "CREATED"}
 	rows := make([][]string, 0, len(subscribers))
 	for _, s := range subscribers {
-		created := issueTableTime(strVal(s, "created_at"))
+		created := tableTime(strVal(s, "created_at"))
 		rows = append(rows, []string{
 			actors.actor(strVal(s, "user_type"), strVal(s, "user_id")),
 			strVal(s, "reason"),
@@ -4413,9 +4443,9 @@ func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {
 	return actors.actor(aType, aID)
 }
 
-// parseIssueFieldsFlag validates --fields against validIssueFields; nil
-// means the flag was not given.
-func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
+// parseIssueFieldsFlag validates --fields against valid, the fields the
+// command's endpoint returns; nil means the flag was not given.
+func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
 	v, _ := cmd.Flags().GetString("fields")
 	if v == "" {
 		return nil, nil
@@ -4423,12 +4453,25 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 	var fields []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		if !slices.Contains(validIssueFields, f) {
-			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueFields, ", "))
+		if !slices.Contains(valid, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(valid, ", "))
 		}
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// parseIssueListFieldsFlag validates --fields for `issue list`. description
+// is a real issue field that only the list does not return, so it is refused
+// with a pointer to `issue get` rather than as an unknown value.
+func parseIssueListFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	for _, f := range strings.Split(v, ",") {
+		if strings.TrimSpace(f) == "description" {
+			return nil, fmt.Errorf("--fields cannot include description: issue list does not return it; read one issue's with `multica issue get <id> --fields description`")
+		}
+	}
+	return parseIssueFieldsFlag(cmd, validIssueListFields)
 }
 
 // checkResolvePropertiesFields rejects --resolve-properties combined with a

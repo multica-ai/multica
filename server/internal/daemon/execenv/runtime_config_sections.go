@@ -46,6 +46,10 @@ import (
 func writeHeader(b *strings.Builder) {
 	b.WriteString("# Multica Agent Runtime\n\n")
 	b.WriteString("You are a coding agent in the Multica platform. Use the `multica` CLI to interact with the platform.\n\n")
+	// A resumed session keeps the brief of every earlier run. Rosters, status
+	// maps and rules change between runs, so say once, for all of them, which
+	// copy counts. Worded so every copy in the history reads the same way.
+	b.WriteString("A resumed conversation can hold earlier copies of these instructions. Follow only the latest copy: it replaces the earlier ones, including their lists of members and statuses. What earlier runs did still stands, such as comments posted and work delegated.\n\n")
 	fmt.Fprintf(b, "The daemon sets `MULTICA_CLI_PATH` to its own CLI executable. For every `multica ...` command shown in this brief, user messages, or skills, invoke `%s ...` instead. This keeps CLI features aligned with the daemon even when a login shell reorders PATH to an older installed CLI. Keep the executable path quoted; do not resolve `multica` through PATH.\n\n", multicaCLICommand())
 	if runtimeGOOS == "windows" {
 		b.WriteString("The invocation above uses PowerShell. In Git Bash, use `\"$MULTICA_CLI_PATH\" ...`.\n\n")
@@ -925,6 +929,7 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
 	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
 	b.WriteString("- When you act toward someone else for the user (ask a person or agent something, hand off work, request a review, send an email or message) and they want the outcome back (a decision, an answer, a review, work done), or whenever you promise to report back later, create a chat wakeup before you reply — read `multica chat wakeup create --help` first. If they only wanted someone told, don't; when unsure, ask in your reply\n")
+	b.WriteString("- To recall an earlier detail from this conversation that is not in your current context window, search stored messages with `multica chat search \"<keywords>\"` and inspect nearby turns with `multica chat history --around <message_id>`\n")
 	b.WriteString("- Keep responses concise and direct\n\n")
 	if ctx.IsProjectMainChat {
 		b.WriteString("### Project Lead Agent Contract\n\n")

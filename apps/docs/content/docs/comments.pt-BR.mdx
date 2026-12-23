@@ -76,7 +76,7 @@ Em anotações de comentários, a primeira que você salvar fixa o destino da re
 <Accordion title="Edição, remoção e atalhos" id="annotation-editing">
 
 - Depois de editar uma anotação existente, clique em **Salvar** para aplicar a mudança.
-- No editor de anotação, Enter adiciona ou salva a anotação; Shift + Enter insere uma quebra de linha. Cmd + Enter (macOS) ou Ctrl + Enter (Windows/Linux) salva a anotação atual e envia todo o rascunho, incluindo anotações salvas, texto principal e anexos. Essas teclas não seguem sua preferência de atalho de envio. Esc ou clicar fora cancela alterações não confirmadas.
+- No editor de anotação, Enter adiciona ou salva a anotação; Shift + Enter insere uma quebra de linha. Cmd + Enter (macOS) ou Ctrl + Enter (Windows/Linux) salva a anotação atual e envia todo o rascunho, incluindo anotações salvas, texto principal e anexos. Essas teclas não seguem sua preferência de atalho de envio. Esc ou clicar fora cancela alterações não confirmadas. Com uma lista de sugestões (`@`, `#` ou `$`) aberta, Enter e Cmd / Ctrl + Enter escolhem primeiro o item destacado, e Esc fecha apenas a lista.
 - Clique no marcador numerado no texto original para editar a nota novamente. O botão de lixeira ao lado da nota remove a anotação junto com seu marcador e a entrada no rascunho.
 - Passar o mouse sobre a contagem de anotações abre um painel onde você pode revisar ou remover citações, ou clicar em uma citação para voltar e editar sua nota. Clicar ou usar o teclado também abre o painel.
 
@@ -152,9 +152,13 @@ Digitar `@nome` em texto simples não cria uma menção; selecione o item na lis
 @-mencionar um agente em um comentário não altera o responsável nem o status da tarefa. Para ver a pré-visualização de gatilhos, o roteamento automático de respostas simples e como comentários consecutivos são combinados, consulte [@-mencionar agentes em comentários](/mentioning-agents).
 </Callout>
 
+## Aplicar uma sugestão do agente [#reply-actions]
+
+Na Web e no aplicativo Desktop, o agente pode sugerir até três ações abaixo de um comentário. Você pode mudar o status, a prioridade ou o responsável, fechar a tarefa como duplicada ou resolver a discussão. Só a ação em que você clicar será aplicada. Os convidados não veem os botões e as transferências do fluxo de trabalho ainda pedem confirmação.
+
 ## Responder à pergunta de um agente [#answer-an-agents-question]
 
-Quando o resultado depende de uma escolha que cabe a você, como escopo, comportamento ou texto, o agente pergunta em vez de adivinhar: ele termina primeiro o que não depende da resposta e depois para e pergunta. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança.
+Quando o resultado depende de uma escolha que cabe a você, como escopo, comportamento ou texto, o agente pergunta em vez de adivinhar: ele termina primeiro o que não depende da resposta e depois para e pergunta. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma, adicione opcionalmente uma nota extra no campo acima do rodapé para o que não estiver coberto pelas opções e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança; no campo de nota, Enter quebra a linha e Cmd/Ctrl+Enter envia assim que todas as perguntas estiverem respondidas. As respostas ainda não enviadas ficam no cartão enquanto você consulta outras tarefas; recarregar a página, reiniciar o aplicativo ou sair da conta as apaga.
 
 O Multica publica sua resposta abaixo da pergunta e inicia uma nova execução para o agente continuar com a informação recebida. Vale a primeira resposta: depois que alguém responde, o cartão se recolhe mostrando o que foi escolhido. Uma resposta comum ou anotação diretamente abaixo de uma pergunta aberta também vai para o agente que perguntou, como qualquer outra resposta a um agente (o cartão continua aberto para você responder ou dispensar depois); use o chip de destinatário antes de enviar para não iniciar o agente, ou @-mencione um colega para discutir antes. Só quem pode iniciar o agente pode responder, e excluir a resposta reabre a pergunta.
 

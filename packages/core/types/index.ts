@@ -237,6 +237,7 @@ export type {
   ProjectProgress,
   CheckinQuietHours,
   ProjectCheckinStatus,
+  CompactProjectChatResponse,
   ProjectActivityEntry,
   ProjectActivityPage,
   ListProjectMembersResponse,

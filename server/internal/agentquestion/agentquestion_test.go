@@ -181,7 +181,7 @@ func TestRenderAnswerNamesChoices(t *testing.T) {
 	got := RenderAnswer(p, []Answer{
 		{QuestionID: "scope", OptionIDs: []string{"filtered"}},
 		{QuestionID: "fields", OptionIDs: []string{"refund"}, Other: "province"},
-	})
+	}, "")
 	for _, want := range []string{
 		"Answered the question:",
 		"\n\nWhich orders should the export include?\n- Current filter (`filtered`)",
@@ -191,24 +191,85 @@ func TestRenderAnswerNamesChoices(t *testing.T) {
 			t.Errorf("rendered answer missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "Additional note:") {
+		t.Errorf("empty note must not render an Additional note section:\n%s", got)
+	}
+}
+
+func TestNormalizeAndRenderNote(t *testing.T) {
+	note, err := NormalizeNote("  Line one.\r\nLine two.  ")
+	if err != nil {
+		t.Fatalf("NormalizeNote: %v", err)
+	}
+	if note != "Line one.\r\nLine two." {
+		t.Fatalf("unexpected normalized note: %q", note)
+	}
+	if _, err := NormalizeNote(strings.Repeat("a", MaxNoteRunes+1)); err == nil {
+		t.Fatal("expected error for over-limit note")
+	}
+
+	p := normalized(t, scopeQuestion())
+	got := RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"filtered"}}}, note)
+	wantSuffix := "\n\nAdditional note:\nLine one.\nLine two."
+	if !strings.HasSuffix(got, wantSuffix) {
+		t.Fatalf("rendered answer missing note suffix %q:\n%s", wantSuffix, got)
+	}
 }
 
 // An answer is routed to the asking agent only. Text that looks like a
-// mention, typed into "other" or written into a label, must stay inert.
+// mention, typed into "other", a supplemental note, or a label, must stay inert.
 func TestRenderAnswerNeutralizesMentions(t *testing.T) {
 	agentMention := "[@Other](mention://agent/00000000-0000-0000-0000-000000000001)"
 	q := scopeQuestion()
 	q.Options[1].Label = "ask " + agentMention
 	p := normalized(t, q)
-	got := RenderAnswer(p, []Answer{{QuestionID: "scope", Other: "ping " + agentMention + "\nplease"}})
+	got := RenderAnswer(p, []Answer{{QuestionID: "scope", Other: "ping " + agentMention + "\nplease"}}, "cc "+agentMention+"\nnext line")
 	if m := util.ParseMentions(got); len(m) != 0 {
 		t.Fatalf("answer body parsed mentions %+v:\n%s", m, got)
 	}
-	got = RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"all"}}})
+	got = RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"all"}}}, "")
 	if m := util.ParseMentions(got); len(m) != 0 {
 		t.Fatalf("label parsed as mention %+v:\n%s", m, got)
 	}
 	if strings.HasPrefix(strings.TrimSpace(got), "/note") {
 		t.Fatal("answer body must never read as a /note")
+	}
+}
+
+func TestRewriteAnswerCommentScansAndRewritesNote(t *testing.T) {
+	p := normalized(t, scopeQuestion())
+	qRaw := []byte(`{"questions":[{"id":"scope","type":"single","title":"Which orders should the export include?","options":[{"id":"filtered","label":"Current filter"},{"id":"all","label":"All orders"}],"allow_other":true}]}`)
+	aRaw := []byte(`{"question_comment_id":"q1","answers":[{"question_id":"scope","option_ids":["filtered"]}],"note":"secret=TOKEN123"}`)
+
+	var seen []string
+	VisitAnswerTexts(aRaw, func(s string) { seen = append(seen, s) })
+	if len(seen) != 1 || seen[0] != "secret=TOKEN123" {
+		t.Fatalf("VisitAnswerTexts missed note: %+v", seen)
+	}
+
+	var renderedSeen []string
+	VisitAnswerRenderedTexts(qRaw, aRaw, func(s string) { renderedSeen = append(renderedSeen, s) })
+	foundNote := false
+	for _, s := range renderedSeen {
+		if s == "secret=TOKEN123" {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatalf("VisitAnswerRenderedTexts missed note: %+v", renderedSeen)
+	}
+
+	existing := RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"filtered"}}}, "secret=TOKEN123")
+	content, nextAnswer, changed, ok := RewriteAnswerComment(existing, qRaw, aRaw, func(text string, _ int) string {
+		return strings.ReplaceAll(text, "TOKEN123", "[REDACTED]")
+	}, 0)
+	if !changed || !ok {
+		t.Fatalf("expected rewrite to succeed, changed=%v ok=%v", changed, ok)
+	}
+	if strings.Contains(content, "TOKEN123") || !strings.Contains(content, `\[REDACTED\]`) {
+		t.Fatalf("rendered content not redacted:\n%s", content)
+	}
+	if strings.Contains(string(nextAnswer), "TOKEN123") || !strings.Contains(string(nextAnswer), "[REDACTED]") {
+		t.Fatalf("answer JSON not redacted:\n%s", string(nextAnswer))
 	}
 }

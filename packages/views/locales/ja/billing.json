@@ -135,6 +135,7 @@
         "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
         "business_dashboard": "365 日間の分析履歴",
         "business_secret_scanning": "コメントのシークレットスキャン",
+        "business_support": "優先メールサポート",
         "scale_everything": "Business の全機能",
         "scale_members": "メンバー数無制限（定額）",
         "scale_autopilots": "月間 {{limit}} 回のオートパイロット実行（共有）",

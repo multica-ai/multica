@@ -17,8 +17,10 @@ import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
+  readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   readSavedWorkbenchTab,
+  saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
 } from "./workbench-storage";
@@ -308,5 +310,41 @@ describe("Project Workbench 4-block redesign", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
     expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
+  });
+
+  it("persists workbench list display settings (including no grouping) per project and sanitizes manual sort", () => {
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({});
+
+    saveWorkbenchDisplay("proj-a", {
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+    expect(readSavedWorkbenchDisplay("proj-b")).toEqual({});
+
+    // Persisted manual sort under ungrouped list normalizes to updated_at desc.
+    window.localStorage.setItem(
+      "multica_project_workbench_display:proj-manual",
+      JSON.stringify({ listGrouping: "none", sortBy: "position", sortDirection: "asc" }),
+    );
+    expect(readSavedWorkbenchDisplay("proj-manual")).toEqual({
+      listGrouping: "none",
+      sortBy: "updated_at",
+      sortDirection: "desc",
+    });
+
+    // Corrupted JSON falls back cleanly.
+    window.localStorage.setItem("multica_project_workbench_display:proj-bad", "{broken");
+    expect(readSavedWorkbenchDisplay("proj-bad")).toEqual({});
   });
 });

@@ -66,6 +66,7 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 // /api/comments/{commentId}/question-answer.
 type AnswerCommentQuestionRequest struct {
 	Answers []agentquestion.Answer `json:"answers"`
+	Note    string                 `json:"note,omitempty"`
 }
 
 // AnswerCommentQuestionResponse returns both sides of the exchange so the
@@ -166,13 +167,19 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid answer: "+err.Error())
 		return
 	}
-	content := agentquestion.RenderAnswer(payload, answers)
+	note, err := agentquestion.NormalizeNote(sanitizeNullBytes(req.Note))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid note: "+err.Error())
+		return
+	}
+	content := agentquestion.RenderAnswer(payload, answers, note)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
 	}
 	answerJSON, err := json.Marshal(agentquestion.AnswerPayload{
 		QuestionCommentID: uuidToString(question.ID),
 		Answers:           answers,
+		Note:              note,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode answer")

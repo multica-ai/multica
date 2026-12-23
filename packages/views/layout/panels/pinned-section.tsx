@@ -208,7 +208,11 @@ export function PinnedSection({
           <button
             type="button"
             aria-expanded={expanded}
-            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            className={cn(
+              PANEL_ROW_CLASS,
+              panelRowStateClass(false),
+              v1 ? "min-h-[26px] py-0 pr-2 pl-8 text-caption" : "pl-[2.375rem] text-caption",
+            )}
             onClick={() => setExpanded(!expanded)}
           >
             {expanded
@@ -227,7 +231,7 @@ export function PinnedSection({
         aria-labelledby={headingId}
         className="group/section mt-5 shrink-0"
       >
-        <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
+        <div className="mb-0.5 flex h-5 items-center justify-between pr-0.5 pl-2">
           <h3 id={headingId} className="flex min-w-0 items-center">
             <button
               type="button"
@@ -338,7 +342,7 @@ function SortablePinItem({
         {/* Holds the same right-edge slot as a tree row's avatars, and yields
             it to the unpin button on hover. */}
         {trailing && (
-          <span className="flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none group-hover/pin:opacity-0 group-focus-within/pin:opacity-0">
+          <span className="flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none group-hover/pin:opacity-0 group-focus-visible/pin:opacity-0 group-has-[:focus-visible]/pin:opacity-0 [@media(hover:none)]:group-focus-within/pin:opacity-0">
             {trailing}
           </span>
         )}
@@ -360,7 +364,7 @@ function SortablePinItem({
           type="button"
           aria-label={t(($) => $.sidebar.unpin_tooltip)}
           className={cn(
-            "pointer-events-none absolute top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground",
+            "pointer-events-none absolute top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-visible/pin:pointer-events-auto group-has-[:focus-visible]/pin:pointer-events-auto [@media(hover:none)]:group-focus-within/pin:pointer-events-auto group-focus-visible/pin:opacity-100 group-has-[:focus-visible]/pin:opacity-100 [@media(hover:none)]:group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground",
             v1 ? "right-0.5" : "right-1.5",
           )}
           onPointerDown={(event) => event.stopPropagation()}
@@ -424,9 +428,18 @@ function PinRow({
   }, [isIssue, issueQuery.error, onUnpin, projectQuery.error]);
 
   if (isIssue) {
-    if (issueQuery.isPending) return <PinSkeleton />;
+    if (issueQuery.isPending) return <PinSkeleton v1={v1} />;
     if (issueQuery.isError || !issueQuery.data) return null;
     const issue = issueQuery.data;
+    const statusNode = (
+      <SidebarIssueStatus
+        issue={issue}
+        color={statusCatalog.colorOf(issue.status)}
+        icon={statusCatalog.iconOf(issue.status)}
+        label={statusLabel(issue.status)}
+        className="size-3.5"
+      />
+    );
     return (
       <SortablePinItem
         pin={pin}
@@ -448,19 +461,17 @@ function PinRow({
         issue={issue}
         v1={v1}
         iconNode={
-          <SidebarIssueStatus
-            issue={issue}
-            color={statusCatalog.colorOf(issue.status)}
-            icon={statusCatalog.iconOf(issue.status)}
-            label={statusLabel(issue.status)}
-            className="size-3.5"
-          />
+          v1 ? (
+            <span className="flex size-4 shrink-0 items-center justify-center">{statusNode}</span>
+          ) : (
+            statusNode
+          )
         }
       />
     );
   }
 
-  if (projectQuery.isPending) return <PinSkeleton />;
+  if (projectQuery.isPending) return <PinSkeleton v1={v1} />;
   if (projectQuery.isError || !projectQuery.data) return null;
   const project = projectQuery.data;
   return (
@@ -482,16 +493,28 @@ function PinRow({
         ) : undefined
       }
       iconNode={
-        project.icon ? <ProjectIcon project={project} size="md" /> : <Folder className="size-4 shrink-0" />
+        v1 ? (
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <ProjectIcon
+              project={project}
+              size="sm"
+              className={cn(active ? "text-foreground" : "text-muted-foreground")}
+            />
+          </span>
+        ) : project.icon ? (
+          <ProjectIcon project={project} size="md" />
+        ) : (
+          <Folder className="size-4 shrink-0" />
+        )
       }
     />
   );
 }
 
-function PinSkeleton() {
+function PinSkeleton({ v1 = false }: { v1?: boolean }) {
   return (
-    <li className="flex h-8 items-center gap-2.5 px-3">
-      <div className="size-3.5 shrink-0 rounded-sm bg-muted" />
+    <li className={cn("flex items-center", v1 ? "h-7 gap-2 px-2" : "h-8 gap-2.5 px-3")}>
+      <div className={cn("shrink-0 rounded-sm bg-muted", v1 ? "size-4" : "size-3.5")} />
       <div className="h-3 w-24 rounded-xs bg-muted" />
     </li>
   );

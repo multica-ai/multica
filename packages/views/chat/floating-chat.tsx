@@ -2,10 +2,11 @@
 
 import { useEffect } from "react";
 import { useChatStore } from "@multica/core/chat";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useIsTouchWeb, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
+import { useAppShell } from "../layout/app-shell-context";
 import { useNavigation } from "../navigation";
 import { ChatFab } from "./components/chat-fab";
 import { ChatWindow } from "./components/chat-window";
@@ -40,7 +41,9 @@ export function FloatingChat() {
   const wsPaths = useWorkspacePaths();
   const workspace = useCurrentWorkspace();
   const guest = useIsGuest(workspace?.id);
-  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const shell = useAppShell();
+  const { v1LayoutEnabled } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
   // `useMobileBreakpoint()` stays `undefined` during SSR/hydration so a
   // portrait phone never trips `surfaceSuppressed` and clears persisted
   // `isOpen` before the viewport width resolves.

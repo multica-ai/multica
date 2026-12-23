@@ -204,7 +204,8 @@
     },
     "retry_fresh_context": "在全新上下文中重试",
     "project_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会在保留项目上下文的前提下开启新的模型会话继续。",
-    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。"
+    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。",
+    "context_compacted_notice": "已整理早期上下文"
   },
   "session_history": {
     "untitled": "无标题",

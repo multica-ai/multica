@@ -157,12 +157,24 @@ vi.mock("@multica/core/chat", () => ({
     { getState: () => h.store },
   ),
 }));
+vi.mock("@multica/core/navigation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/navigation")>();
+  return {
+    ...actual,
+    useV1SidebarPrefs: () => ({ ...actual.DEFAULT_V1_SIDEBAR_PREFS, loaded: false }),
+    useV1SidebarActions: () => ({ addAgent: vi.fn(), removeAgent: vi.fn(), reorderAgents: vi.fn() }),
+  };
+});
 vi.mock("@multica/core/realtime", () => ({
   removeChatMessageFromCaches: h.removeFromCaches,
 }));
-vi.mock("@multica/core/logger", () => ({
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
-}));
+vi.mock("@multica/core/logger", () => {
+  const noop = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  return {
+    createLogger: () => noop,
+    noopLogger: noop,
+  };
+});
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "x" }) }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 

@@ -355,15 +355,22 @@ func runToResponse(r db.AutopilotRun) AutopilotRunResponse {
 	}
 }
 
-// runToResponseSlim mirrors runToResponse but omits TriggerPayload, intended
-// for list endpoints where echoing the full webhook envelope (up to
-// 256 KiB × N rows) would dominate response size. Clients fetch the full
-// payload via GET /api/autopilots/{id}/runs/{runId} when the user opens
-// the run detail dialog.
-func runToResponseSlim(r db.AutopilotRun) AutopilotRunResponse {
-	resp := runToResponse(r)
-	resp.TriggerPayload = nil
-	return resp
+func runToResponseSlim(r db.ListAutopilotRunsRow) AutopilotRunResponse {
+	return runToResponse(db.AutopilotRun{
+		ID:            r.ID,
+		AutopilotID:   r.AutopilotID,
+		TriggerID:     r.TriggerID,
+		Source:        r.Source,
+		Status:        r.Status,
+		IssueID:       r.IssueID,
+		TaskID:        r.TaskID,
+		TriggeredAt:   r.TriggeredAt,
+		CompletedAt:   r.CompletedAt,
+		FailureReason: r.FailureReason,
+		ReasonCode:    r.ReasonCode,
+		Result:        r.Result,
+		CreatedAt:     r.CreatedAt,
+	})
 }
 
 // ── Request types ───────────────────────────────────────────────────────────
@@ -2582,10 +2589,6 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]AutopilotRunResponse, len(runs))
 	for i, run := range runs {
-		// Omit trigger_payload in the list response — a webhook envelope
-		// can be up to 256 KiB and `limit` defaults to 20, so the full
-		// list would be a ~5 MB worst case. Detail dialog fetches the
-		// full payload from GetAutopilotRun.
 		resp[i] = runToResponseSlim(run)
 	}
 	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)

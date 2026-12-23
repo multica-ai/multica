@@ -24,6 +24,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
@@ -445,6 +446,94 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
     expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
+  });
+
+  it("names the parent from its list row without storing that row as the parent's detail", async () => {
+    // A list row has no description. Under the parent's detail key it would be
+    // read as a hydrated issue by the parent's page and hover card.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      description: null,
+    };
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [parentRow], total: 1 });
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-1" });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Parent issue/ })).length).toBeGreaterThan(0);
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "parent-1"])).toBeUndefined();
+    expect(mockApiObj.getIssue).not.toHaveBeenCalledWith("parent-1", expect.anything());
+  });
+
+  it("refreshes a parent it already holds in detail when the caches are invalidated", async () => {
+    // The parent's page was open earlier, so its detail entry exists, and its
+    // title changed while the socket was down. Reconnecting invalidates every
+    // issue query; the parent link must follow, not keep the cached title.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Old parent title",
+      description: null,
+    };
+    // staleTime matches the app's client: cached entries are only refetched
+    // once they are invalidated, never just because a component mounted.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    queryClient.setQueryData(["issues", "ws-1", "detail", "parent-1"], {
+      ...parentRow,
+      description: "Parent description",
+    });
+    let parentTitle = "Old parent title";
+    mockApiObj.listIssues.mockImplementation(() =>
+      Promise.resolve({ issues: [{ ...parentRow, title: parentTitle }], total: 1 }),
+    );
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(
+        issueId === "parent-1"
+          ? { ...parentRow, title: parentTitle, description: "Parent description" }
+          : { ...mockIssue, parent_issue_id: "parent-1" },
+      ),
+    );
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
+
+    parentTitle = "New parent title";
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+    });
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*New parent title/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
   });
 
   it("opts the description editor into the unmount flush", async () => {

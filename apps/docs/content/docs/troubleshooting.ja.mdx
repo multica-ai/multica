@@ -199,6 +199,21 @@ Homebrew でインストールした `multica` CLI が `brew upgrade`、`multica
 CLI をアップグレードするたびにこの手順を繰り返してください。自動更新がデフォルトで有効なのは Multica Cloud に接続したデーモンだけです。`--no-auto-update` を付けてデーモンを起動すると、手動で実行したときだけアップグレードされます。[Multica Desktop](/desktop-app) に同梱の CLI は Developer ID で署名されているため、アップグレード後も許可が維持されます。
 
 </Accordion>
+<Accordion title="Hermes が名前付きプロファイルのログインを見つけられない" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+エージェントが名前付きの Hermes プロファイルを使っている場合、ターミナルでは `hermes -p <name>` が動作するのに、実行が `No Codex credentials stored` で失敗することがあります。エージェントに個別のモデルを設定している場合は、`model_resolution_failed` と表示されることもあります。
+
+Hermes を直接起動すると、名前付きプロファイルはデフォルトプロファイルに保存されたログインを使えます。Multica は実行ごとに独立した Hermes ホームを用意し、名前付きプロファイル自身のログインだけを使います。デフォルトプロファイルにしかないログインは使いません。Codex に限らず、デフォルトプロファイルでのみログインしたほかのプロバイダーも同様です。名前付きプロファイル自身の `.env` にある API キーは引き続き使えます。
+
+名前付きプロファイルで一度ログインしてから、新しく実行してください。
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+`<name>` と `openai-codex` は、使用するプロファイルとプロバイダーに置き換えてください。`-p <name>` は省略しないでください。Hermes のメッセージにあるコマンドには含まれていないため、そのまま実行しても名前付きプロファイルにはログインできません。
+
+</Accordion>
 <Accordion title="Hermes CLI を使った後に依存関係が再インストールされる" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 Hermes CLI または Hermes デスクトップアプリと Multica の Hermes 実行を切り替えると、共有 Python 環境の再構築で起動に 30〜60 秒余分にかかることがあります。再構築するたびに新しい環境がディスクに作られ、Hermes がクリーンアップするまで残ります。

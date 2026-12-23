@@ -107,19 +107,22 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := 600000 + int(time.Now().UnixNano()%100000)*10
 			secret := dbfx.Issue(t, marker+" secret blocker", testutil.Cols{"project_id": projectID, "number": base})
+			fileURL := "https://cdn.example.com/" + marker + "/"
 			issueID := dbfx.Issue(t, marker+" assigned issue", testutil.Cols{
 				"number":      base + 1,
-				"description": "Fix the `login` page <b>now</b> & keep \"quotes\"\n```\nnot a fence\n```",
+				"description": "Fix the `login` page <b>now</b> & keep \"quotes\"\n```\nnot a fence\n```\n[spec.txt](" + fileURL + "spec.txt)",
 				"metadata":    testutil.Raw(`'{"external_issue_url":"https://example.com/1"}'::jsonb`),
 			})
 			dbfx.InsertNoID(t, "issue_blocker", testutil.Cols{
 				"workspace_id": testWorkspaceID, "issue_id": issueID, "blocker_issue_id": secret,
 				"created_by_type": "member", "created_by_id": testUserID,
 			}, "issue_id = $1 AND blocker_issue_id = $2", issueID, secret)
-			dbfx.Insert(t, "attachment", testutil.Cols{
-				"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "member", "uploader_id": testUserID,
-				"filename": "spec.txt", "url": "https://cdn.example.com/" + marker + "/spec.txt", "content_type": "text/plain", "size_bytes": 4,
-			})
+			for _, name := range []string{"spec.txt", "unreferenced.txt"} {
+				dbfx.Insert(t, "attachment", testutil.Cols{
+					"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "member", "uploader_id": testUserID,
+					"filename": name, "url": fileURL + name, "content_type": "text/plain", "size_bytes": 4,
+				})
+			}
 
 			runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime "+tc.name)
 			agentID := dbfx.Agent(t, marker+" agent "+tc.name, runtimeID)
@@ -142,6 +145,10 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 			read := readIssueAsRun(t, claim.AuthToken, issueID)
 			if !reflect.DeepEqual(carried, read) {
 				t.Fatalf("first_turn_issue differs from the run's own read:\n  claim %s\n  read  %v", claim.FirstTurnIssue, read)
+			}
+			attachments, _ := carried["attachments"].([]any)
+			if len(attachments) != 1 || attachments[0].(map[string]any)["filename"] != "spec.txt" {
+				t.Fatalf("attachments = %v, want only the referenced spec.txt", carried["attachments"])
 			}
 			blockedBy, _ := carried["blocked_by"].([]any)
 			if len(blockedBy) != tc.wantBlockedBy {

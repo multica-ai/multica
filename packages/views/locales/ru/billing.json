@@ -138,6 +138,7 @@
         "business_storage": "100 ГБ для вложений на участника",
         "business_dashboard": "365 дней истории аналитики",
         "business_secret_scanning": "Поиск секретов в комментариях",
+        "business_support": "Приоритетная поддержка по электронной почте",
         "scale_everything": "Все возможности Business",
         "scale_members": "Безлимит участников по фиксированной цене",
         "scale_autopilots": "{{limit}} запусков автопилотов в месяц (общие)",

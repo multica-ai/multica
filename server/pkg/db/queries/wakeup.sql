@@ -55,26 +55,20 @@ LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.
 SELECT issue_id,id,agent_id,agent_name,kind,mode,event_types,filter_actor_type,filter_actor_id,filter_actor_name,filter_task_id,filter_agent_name,interval_seconds,cron_expression,timezone,next_fire_at,expires_at,condition,created_by_agent,created_at,active_count,event_count
 FROM ranked WHERE rank<=3 ORDER BY issue_id,rank;
 
--- name: ListWorkspaceWaitingSummaryRows :many
--- One waiting signal per open issue whose autonomous work is actively waiting
--- on a continuation wakeup, matching IssueHasActiveWork (MUL-10815, MUL-11687):
---   1. Self continuation wakeup (any rank, not truncated by the top-3 preview
---      limit of ListWorkspaceWakeupSummaryRows):
---      - enabled one-shot user/agent wakeup with expires_at > now();
---      - enabled one-shot scheduled time wakeup (kind='at') with next_fire_at > now();
---      - enabled agent-created one-shot platform condition wakeup without expires_at.
---   2. Enabled child_done system rule while at least one open child issue has
---      an active task (online/no runtime for queued/dispatched/deferred) or an
---      active continuation wakeup.
---   3. Enabled blockers_done system rule while at least one open blocker issue
---      has an active task or an active continuation wakeup.
--- Respects hidden_project_ids and redacts private agent/task filters and
--- blocker metadata.
+-- name: ListWorkspaceSelfWaitingSummaryRows :many
+-- One row per open issue that has its own active continuation wakeup, for
+-- service.ListWorkspaceWaitingSummaries (any rank, not truncated by the top-3
+-- preview limit of ListWorkspaceWakeupSummaryRows):
+--   - enabled one-shot user/agent wakeup with expires_at > now();
+--   - enabled one-shot scheduled time wakeup (kind='at') with next_fire_at > now();
+--   - enabled agent-created one-shot platform condition wakeup without expires_at.
+-- waiting_until covers all of the issue's active continuation wakeups: the
+-- latest deadline, or null when one of them has none.
+-- Respects hidden_project_ids and redacts private agent/task filters.
 WITH candidates AS (
     SELECT
         w.issue_id,
         w.id,
-        'self'::text AS waiting_source,
         w.agent_id,
         a.name::text AS agent_name,
         w.kind,
@@ -101,8 +95,7 @@ WITH candidates AS (
             WHEN w.expires_at IS NOT NULL THEN w.expires_at
             WHEN w.kind = 'at' AND w.next_fire_at IS NOT NULL THEN w.next_fire_at
             ELSE NULL
-        END)::timestamptz AS candidate_until,
-        1 AS priority
+        END)::timestamptz AS candidate_until
     FROM issue_wakeup w
     JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
     JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
@@ -126,179 +119,89 @@ WITH candidates AS (
           SELECT 1 FROM issue_status s
           WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
       )
-
-    UNION ALL
-
-    SELECT
-        w.issue_id,
-        w.id,
-        'child_done'::text AS waiting_source,
-        w.agent_id,
-        ''::text AS agent_name,
-        w.kind,
-        w.mode,
-        w.event_types,
-        NULL::text AS filter_actor_type,
-        NULL::uuid AS filter_actor_id,
-        ''::text AS filter_actor_name,
-        NULL::uuid AS filter_task_id,
-        NULL::text AS filter_agent_name,
-        NULL::bigint AS interval_seconds,
-        NULL::text AS cron_expression,
-        w.timezone,
-        NULL::timestamptz AS next_fire_at,
-        NULL::timestamptz AS expires_at,
-        COALESCE(w.condition, jsonb_build_object('type', 'children_done')) AS condition,
-        false::bool AS created_by_agent,
-        w.created_at,
-        NULL::timestamptz AS candidate_until,
-        2 AS priority
-    FROM issue_wakeup w
-    JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
-    WHERE w.workspace_id = @workspace_id
-      AND w.enabled
-      AND w.system_rule = 'child_done'
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND i.status NOT IN ('done', 'cancelled')
-      AND NOT EXISTS (
-          SELECT 1 FROM issue_status s
-          WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
-      )
-      AND (
-          EXISTS (
-              SELECT 1
-              FROM issue child
-              JOIN agent_task_queue ct ON ct.issue_id = child.id
-              LEFT JOIN agent_runtime rt ON rt.id = ct.runtime_id
-              WHERE child.parent_issue_id = i.id
-                AND child.workspace_id = i.workspace_id
-                AND child.status NOT IN ('done', 'cancelled')
-                AND NOT EXISTS (
-                    SELECT 1 FROM issue_status s
-                    WHERE s.workspace_id = child.workspace_id AND s.key = child.status AND s.category IN ('done', 'closed')
-                )
-                AND (
-                    ct.status IN ('running', 'waiting_local_directory')
-                    OR (ct.status IN ('queued', 'dispatched', 'deferred') AND (ct.runtime_id IS NULL OR rt.status = 'online'))
-                )
-          )
-          OR EXISTS (
-              SELECT 1
-              FROM issue child
-              JOIN issue_wakeup cw ON cw.issue_id = child.id AND cw.workspace_id = child.workspace_id
-              WHERE child.parent_issue_id = i.id
-                AND child.workspace_id = i.workspace_id
-                AND child.status NOT IN ('done', 'cancelled')
-                AND NOT EXISTS (
-                    SELECT 1 FROM issue_status s
-                    WHERE s.workspace_id = child.workspace_id AND s.key = child.status AND s.category IN ('done', 'closed')
-                )
-                AND cw.enabled
-                AND cw.system_rule IS NULL
-                AND cw.mode = 'once'
-                AND (
-                    (cw.expires_at IS NOT NULL AND cw.expires_at > now())
-                    OR (cw.kind = 'at' AND cw.next_fire_at IS NOT NULL AND cw.next_fire_at > now())
-                    OR (cw.kind = 'event' AND cw.condition IS NOT NULL AND cw.expires_at IS NULL AND cw.source_task_id IS NOT NULL)
-                )
-          )
-      )
-
-    UNION ALL
-
-    SELECT
-        w.issue_id,
-        w.id,
-        'blockers_done'::text AS waiting_source,
-        w.agent_id,
-        ''::text AS agent_name,
-        w.kind,
-        w.mode,
-        w.event_types,
-        NULL::text AS filter_actor_type,
-        NULL::uuid AS filter_actor_id,
-        ''::text AS filter_actor_name,
-        NULL::uuid AS filter_task_id,
-        NULL::text AS filter_agent_name,
-        NULL::bigint AS interval_seconds,
-        NULL::text AS cron_expression,
-        w.timezone,
-        NULL::timestamptz AS next_fire_at,
-        NULL::timestamptz AS expires_at,
-        jsonb_build_object('type', 'blockers_done') AS condition,
-        false::bool AS created_by_agent,
-        w.created_at,
-        NULL::timestamptz AS candidate_until,
-        3 AS priority
-    FROM issue_wakeup w
-    JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
-    WHERE w.workspace_id = @workspace_id
-      AND w.enabled
-      AND w.system_rule = 'blockers_done'
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND i.status NOT IN ('done', 'cancelled')
-      AND NOT EXISTS (
-          SELECT 1 FROM issue_status s
-          WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
-      )
-      AND (
-          EXISTS (
-              SELECT 1
-              FROM effective_issue_blocker b
-              JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
-              JOIN agent_task_queue bt ON bt.issue_id = blocker.id
-              LEFT JOIN agent_runtime rt ON rt.id = bt.runtime_id
-              WHERE b.issue_id = i.id
-                AND b.workspace_id = i.workspace_id
-                AND blocker.status NOT IN ('done', 'cancelled')
-                AND NOT EXISTS (
-                    SELECT 1 FROM issue_status s
-                    WHERE s.workspace_id = blocker.workspace_id AND s.key = blocker.status AND s.category IN ('done', 'closed')
-                )
-                AND (
-                    bt.status IN ('running', 'waiting_local_directory')
-                    OR (bt.status IN ('queued', 'dispatched', 'deferred') AND (bt.runtime_id IS NULL OR rt.status = 'online'))
-                )
-          )
-          OR EXISTS (
-              SELECT 1
-              FROM effective_issue_blocker b
-              JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
-              JOIN issue_wakeup bw ON bw.issue_id = blocker.id AND bw.workspace_id = blocker.workspace_id
-              WHERE b.issue_id = i.id
-                AND b.workspace_id = i.workspace_id
-                AND blocker.status NOT IN ('done', 'cancelled')
-                AND NOT EXISTS (
-                    SELECT 1 FROM issue_status s
-                    WHERE s.workspace_id = blocker.workspace_id AND s.key = blocker.status AND s.category IN ('done', 'closed')
-                )
-                AND bw.enabled
-                AND bw.system_rule IS NULL
-                AND bw.mode = 'once'
-                AND (
-                    (bw.expires_at IS NOT NULL AND bw.expires_at > now())
-                    OR (bw.kind = 'at' AND bw.next_fire_at IS NOT NULL AND bw.next_fire_at > now())
-                    OR (bw.kind = 'event' AND bw.condition IS NOT NULL AND bw.expires_at IS NULL AND bw.source_task_id IS NOT NULL)
-                )
-          )
-      )
 ),
 ranked AS (
     SELECT *,
            bool_or(candidate_until IS NULL) OVER (PARTITION BY issue_id) AS has_unbounded_wait,
            max(candidate_until) OVER (PARTITION BY issue_id) AS max_waiting_until,
-           row_number() OVER (PARTITION BY issue_id ORDER BY priority ASC, next_fire_at NULLS LAST, expires_at NULLS LAST, created_at ASC, id ASC) AS rank
+           row_number() OVER (PARTITION BY issue_id ORDER BY next_fire_at NULLS LAST, expires_at NULLS LAST, created_at ASC, id ASC) AS rank
     FROM candidates
 )
 SELECT
-    issue_id, id, waiting_source, agent_id, agent_name, kind, mode, event_types,
+    issue_id, id, 'self'::text AS waiting_source, agent_id, agent_name, kind, mode, event_types,
     filter_actor_type, filter_actor_id, filter_actor_name, filter_task_id, filter_agent_name,
     interval_seconds, cron_expression, timezone, next_fire_at, expires_at, condition,
     created_by_agent, created_at,
     (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until
 FROM ranked
-WHERE rank = 1
-ORDER BY issue_id;
+WHERE rank = 1;
+
+-- name: ListWorkspaceWaitingSystemRules :many
+-- The enabled child_done and blockers_done rules on open issues: the rules
+-- that may be waiting, before anyone checks the sub-issues and blockers they
+-- wait on. At most one of each per issue (issue_wakeup_system_rule_idx);
+-- child_done, which takes precedence, sorts first.
+-- The blockers_done condition is rebuilt because the stored one holds the
+-- blockers' titles, which the caller may not be allowed to see.
+SELECT
+    w.issue_id, w.id, w.system_rule::text AS system_rule, w.agent_id, w.kind, w.mode, w.event_types, w.timezone,
+    (CASE WHEN w.system_rule = 'child_done' THEN COALESCE(w.condition, jsonb_build_object('type', 'children_done'))
+          ELSE jsonb_build_object('type', 'blockers_done') END)::jsonb AS condition,
+    w.created_at
+FROM issue_wakeup w
+JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
+WHERE w.workspace_id = @workspace_id
+  AND w.enabled
+  AND w.system_rule IN ('child_done', 'blockers_done')
+  -- MUL-8472: private projects the caller cannot see.
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+  AND i.status NOT IN ('done', 'cancelled')
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_status s
+      WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
+  )
+ORDER BY (w.system_rule = 'blockers_done');
+
+-- name: ListOpenChildIDsByParents :many
+SELECT child.parent_issue_id, child.id
+FROM issue child
+WHERE child.workspace_id = @workspace_id
+  AND child.parent_issue_id = ANY(@parent_ids::uuid[])
+  AND child.status NOT IN ('done', 'cancelled')
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_status s
+      WHERE s.workspace_id = child.workspace_id AND s.key = child.status AND s.category IN ('done', 'closed')
+  );
+
+-- name: ListIssuesWithActiveWork :many
+-- Which of these issues have an active task (queued / dispatched / deferred
+-- count only with an online or no runtime) or an active continuation wakeup:
+-- conditions 1 and 2 of IssueHasActiveWork, without its system rules.
+-- The runtime check is an EXISTS because joining agent_runtime makes the
+-- statement about ten times slower to plan (MUL-11906).
+SELECT t.issue_id
+FROM agent_task_queue t
+WHERE t.issue_id = ANY(@issue_ids::uuid[])
+  AND (
+      t.status IN ('running', 'waiting_local_directory')
+      OR (t.status IN ('queued', 'dispatched', 'deferred') AND (
+          t.runtime_id IS NULL
+          OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
+      ))
+  )
+UNION
+SELECT w.issue_id
+FROM issue_wakeup w
+WHERE w.issue_id = ANY(@issue_ids::uuid[])
+  AND w.workspace_id = @workspace_id
+  AND w.enabled
+  AND w.system_rule IS NULL
+  AND w.mode = 'once'
+  AND (
+      (w.expires_at IS NOT NULL AND w.expires_at > now())
+      OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+      OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL AND w.source_task_id IS NOT NULL)
+  );
 -- name: GetIssueWakeup :one
 SELECT * FROM issue_wakeup WHERE id= @id AND workspace_id= @workspace_id;
 -- name: LockIssueWakeup :one
@@ -496,10 +399,18 @@ SELECT * FROM issue_wakeup WHERE id= @id;
 UPDATE agent_task_queue SET handoff_note=sqlc.narg(handoff_note), context=COALESCE(context,'{}'::jsonb) || jsonb_build_object('wakeup_evidence', @wakeup_evidence::jsonb) WHERE id= @id AND status='queued' RETURNING *;
 -- name: NoteWakeupFailure :exec
 UPDATE issue_wakeup SET last_error=sqlc.narg(last_error),updated_at=clock_timestamp() WHERE id= @id;
--- name: TouchWakeupDispatch :exec
--- Move blocked configurations to the back of the scan so one noisy issue
--- cannot monopolize the bounded batch.
-UPDATE issue_wakeup SET updated_at=clock_timestamp() WHERE id= @id;
+-- name: TouchWakeupDispatches :exec
+-- Move the rules a pass visited to the back of the scan so one noisy issue
+-- cannot monopolize the bounded batches. Most dispatches already set
+-- updated_at with their outcome; only rules left unwritten since the pass
+-- started are written here. A row someone else holds is skipped, not waited
+-- for: it keeps its place until a later pass.
+WITH batch AS MATERIALIZED (
+ SELECT w.id FROM issue_wakeup w
+ WHERE w.id=ANY(@ids::uuid[]) AND w.updated_at < @pass_started_at
+ FOR NO KEY UPDATE SKIP LOCKED
+)
+UPDATE issue_wakeup w SET updated_at=clock_timestamp() FROM batch WHERE w.id=batch.id;
 
 -- name: MarkWakeupTimedOut :exec
 -- The deadline ended the rule. disabled_at stays NULL: a timeout run created in

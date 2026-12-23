@@ -37,11 +37,11 @@ func writeCgroupFixture(t *testing.T, content string) {
 }
 
 // TestSystemdOwnUnitDetection pins the matcher behind BOTH systemd decisions:
-// the `daemon start` refresh gate and the binary-update handoff. systemd
-// embeds the unit name in the cgroup path of a user service, so a daemon
-// started by our own unit matches, while one started by the user's own
-// differently-named unit does not — that is what keeps the spawn handoff and
-// the no-refresh rule pointed at foreign supervisors only.
+// the `daemon start` refresh gate and the restart receipt of an older daemon.
+// systemd embeds the unit name in the cgroup path of a user service, so a
+// daemon started by our own unit matches, while one started by the user's own
+// differently-named unit does not — that is what keeps the no-refresh rule
+// pointed at foreign supervisors only.
 func TestSystemdOwnUnitDetection(t *testing.T) {
 	ownCgroup := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/multica-daemon.service\n"
 	ownProfileCgroup := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/multica-daemon-staging.service\n"
@@ -112,8 +112,8 @@ func TestSystemdOwnUnitDetectionBoundaries(t *testing.T) {
 }
 
 // TestSystemdSupervisorGates pins the two env-gated decisions: outside
-// systemd (no INVOCATION_ID) both the refresh and the spawn handoff behave
-// as they always have; under systemd only our own unit keeps them.
+// systemd (no INVOCATION_ID) the refresh is always allowed and no unit is
+// ours; under systemd only our own unit passes both.
 func TestSystemdSupervisorGates(t *testing.T) {
 	own := "0::/app.slice/multica-daemon.service\n"
 	foreign := "0::/app.slice/user-service.service-1.service\n"

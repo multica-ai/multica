@@ -228,6 +228,44 @@ func TestManagerAdoptsEnvironmentsAfterRestart(t *testing.T) {
 	}
 }
 
+// A daemon that replaced itself in place is still the parent of the start
+// command, so nothing but the new image can collect its exit.
+func TestManagerNoticesTheExitOfAnInheritedEnvironment(t *testing.T) {
+	m, task := newTestManager(t)
+	cmd := shellCommand("exec sleep 600")
+	setProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = signalGroup(cmd.Process.Pid, syscall.SIGKILL) })
+	previous := &entry{rec: record{
+		ID: "inherited", TaskID: task.TaskID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
+		Name: "web", RepoRoot: task.RootDir, PID: cmd.Process.Pid, State: StateRunning,
+		StartedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
+	}}
+	if err := os.MkdirAll(filepath.Join(m.dir, previous.rec.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.persistLocked(previous)
+	if err := m.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := m.List(task); len(got) != 1 || got[0].State != StateRunning {
+		t.Fatalf("adopted = %+v, want the running environment", got)
+	}
+
+	if err := signalGroup(cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		m.Tick()
+		if m.List(task)[0].State == StateExited {
+			return
+		}
+	}
+	t.Fatalf("environment whose process exited is still %+v", m.List(task)[0])
+}
+
 func TestManagerScopesEnvironmentsToTheIssue(t *testing.T) {
 	m, task := newTestManager(t)
 	env, err := m.Start(task, task.RootDir, "web", "")

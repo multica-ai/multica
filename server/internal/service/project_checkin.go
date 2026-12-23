@@ -138,12 +138,13 @@ type ProjectCheckinStatus struct {
 // Save the upper bound of the scan on the input owner, not on the project.
 // Completion may happen long after other project edits have arrived.
 type checkinSnapshot struct {
-	ProjectCheckin bool      `json:"project_checkin"`
-	ProjectID      string    `json:"project_id"`
-	Manual         bool      `json:"manual"`
-	ScannedAt      time.Time `json:"scanned_at"`
-	OverviewHash   string    `json:"overview_hash"`
-	ResourcesHash  string    `json:"resources_hash"`
+	ProjectCheckin  bool      `json:"project_checkin"`
+	ProjectID       string    `json:"project_id"`
+	Manual          bool      `json:"manual"`
+	IsolatedSession bool      `json:"isolated_session,omitempty"`
+	ScannedAt       time.Time `json:"scanned_at"`
+	OverviewHash    string    `json:"overview_hash"`
+	ResourcesHash   string    `json:"resources_hash"`
 }
 
 func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, now time.Time) (ProjectCheckinStatus, checkinSnapshot, error) {
@@ -454,19 +455,25 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		changes.Manual = manual
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
-			ProjectCheckin: true, ProjectID: util.UUIDToString(proj.ID), Manual: manual, ScannedAt: now,
-			OverviewHash: changes.OverviewHash, ResourcesHash: changes.ResourcesHash,
+			ProjectCheckin:  true,
+			ProjectID:       util.UUIDToString(proj.ID),
+			Manual:          manual,
+			IsolatedSession: true,
+			ScannedAt:       now,
+			OverviewHash:    changes.OverviewHash,
+			ResourcesHash:   changes.ResourcesHash,
 		})
 		if err != nil {
 			return err
 		}
 		task, err := s.Tasks.EnqueueAutomatedChatTurnTx(ctx, qtx, AutomatedChatTurnParams{
-			ChatSessionID: proj.ChatSessionID,
-			RequesterID:   session.CreatorID,
-			Content:       prompt,
-			MessageKind:   protocol.ChatMessageKindProjectCheckin,
-			TaskContext:   ctxMeta,
-			Priority:      1,
+			ChatSessionID:     proj.ChatSessionID,
+			RequesterID:       session.CreatorID,
+			Content:           prompt,
+			MessageKind:       protocol.ChatMessageKindProjectCheckin,
+			TaskContext:       ctxMeta,
+			Priority:          1,
+			ForceFreshSession: true,
 		})
 		if err != nil {
 			return err

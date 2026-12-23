@@ -160,7 +160,15 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
 
-`issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、タスク、親コメント、内容、`--steer` と `--steer-active` の指定、添付ファイルのパスと内容から冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
+コメントに[操作ボタン](/comments#reply-actions)を追加できるのは実行中のエージェントだけです。異なる操作を `--action` で最大 3 回指定できます。次の例では、メンバーがタスクの完了と議論の解決を個別に選べます。
+
+```bash
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**指定できる形式** `status=<key>`、`duplicate=<issue-id>`、`assign=<name|id|none>`、`priority=<urgent|high|medium|low|none>`、`resolve`。
+
+`issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、タスク、親コメント、内容、`--steer` と `--steer-active` の指定、解決済みの `--action` の値、添付ファイルのパスと内容から冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
 
 人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--parent` は `issue comment add` と同じです。質問はそのスレッドへの返信にあたります。エージェントはこの実行で答える他のスレッドにも返信してからターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
 
@@ -232,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` は最近動きのあった N 件のスレッドを、すべての返信付きで返します。返信が多いと出力は長くなります。
 - 解決済みのスレッドは既定で最初のコメントと結論に折りたたまれます。全文が必要なら `--full` を付けます。
 
-一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。
+一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。一覧にタスクの説明は含まれません。各行の `description` は `null` で、ここでは `--fields` にも指定できません。タスクの説明は `multica issue get` で取得してください。
 
 最終更新日時でタスクを絞り込むには、RFC3339 形式の `--updated-since` と `--updated-until` を両方指定します。サーバーは、現在の `updated_at` が `since` 以上、`until` 未満のタスクを返します：`[since, until)`。既存のフィルター、並べ替え、ページネーションと組み合わせて使えます。ページ間で同じ期間を指定してください。ページネーションはスナップショットを提供しないため、同時に更新が行われると結果が変わる場合があります。
 
@@ -515,6 +523,8 @@ CLI の設定ファイルには、あなたとして Multica にアクセスで�
 
 以下の表は、現在のすべてのトップレベルコマンドを CLI 自身のグループ分けに沿って掲載しています。すべてのコマンドがグローバルフラグ `--server-url`、`--workspace-id`、`--profile`、`--debug` を受け付けます。`--output` はコマンドごとに登録されるフラグで、デフォルトの形式はコマンドによって異なります: `list` 系は表、`get` や `create` 系は多くが JSON です。完全なフラグは `multica <command> --help` が正です。
 
+API で HTTP 401、403、5xx のエラーが発生し、末尾に `(HTTP 401, request_id=…)` のような診断情報が表示された場合は、その部分だけを共有してください。プロキシが CLI の生成したリクエスト ID を書き換えると、サーバーログの ID と異なる場合があります。`--debug` の出力には URL パスやレスポンス本文が含まれることがあるため、公開しないでください。
+
 ### タスクの添付ファイル
 
 `issue create`、`issue update`、`issue comment add` の各 `--attachment` は 1 つのリテラルファイルパスを受け取り、ファイル名に含まれるカンマや二重引用符もそのまま扱います。複数ファイルを添付するときは `--attachment 'report,final.csv' --attachment notes.txt` のようにフラグを繰り返します。フラグを省略すると添付なしになり、空のパスを明示するとエラーになります。ローカルパスはすべて検証してからアップロードを開始します。
@@ -542,7 +552,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |
 | | `pull-requests link <id> <pr-url>` | タイトルとブランチにタスクキーがない同期済み PR を関連付け | `unlink` で外した PR の復元にも使えます |
 | | `pull-requests unlink <id> <pr>` | 関連付けた PR を外し、以後自動で関連付けない | `<pr>` は PR の URL、番号、または id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
 | | `question ask <issue-id>` | エージェントの次の実行が待つ質問カードを投稿；[エージェントの質問に答える](/comments#エージェントの質問に答える)を参照 | `--file`（必須、JSON の質問）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--idempotency-key` |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | タスクのウェイクアップを管理。詳しくは[タスクのウェイクアップ](/issue-wakeups) | `create` / `update`: `--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`: `--note` |
