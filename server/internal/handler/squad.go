@@ -1503,11 +1503,16 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list squad members")
 		return
 	}
+	leaderBrief, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+		return
+	}
 	resp := SquadBriefsResponse{HandoffMode: squad.HandoffMode, Briefs: []SquadBriefResponse{{
 		MemberType: "agent",
 		MemberID:   uuidToString(squad.LeaderID),
 		IsLeader:   true,
-		Brief:      buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true),
+		Brief:      leaderBrief,
 	}}}
 	for _, m := range members {
 		if m.MemberType != "agent" || m.MemberID == squad.LeaderID {
@@ -1517,10 +1522,15 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 		if err != nil || agent.ArchivedAt.Valid {
 			continue
 		}
+		brief, err := buildSquadMemberBriefing(r.Context(), h.Queries, squad, agent)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+			return
+		}
 		resp.Briefs = append(resp.Briefs, SquadBriefResponse{
 			MemberType: "agent",
 			MemberID:   uuidToString(m.MemberID),
-			Brief:      buildSquadMemberBriefing(r.Context(), h.Queries, squad, agent),
+			Brief:      brief,
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)

@@ -3,13 +3,16 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -369,5 +372,90 @@ func TestClaim_LeaderSwappedAfterEnqueue_NoBriefingAndNoLeaderRole(t *testing.T)
 	}
 	if isLeader {
 		t.Fatalf("skipped injection must clear is_leader_task on the claim response: %s", raw)
+	}
+}
+
+// A squad whose rows cannot be read fails the claim instead of starting the
+// agent with an empty roster, or a leader as an ordinary agent (GH #12787).
+// The task goes back to the queue and the next claim carries the full roster.
+func TestClaim_SquadReadFailureRequeuesTask(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	f := newSquadHandoffFixture(t, service.SquadHandoffModeLeader)
+
+	for _, seat := range []struct {
+		name, agentID, runtimeID string
+		leader                   bool
+	}{
+		{"leader", f.leaderID, f.leaderRuntime, true},
+		{"member", f.memberB, f.runtimeB, false},
+	} {
+		for _, query := range []string{"GetSquadInWorkspace", "ListSquadMembers"} {
+			t.Run(seat.name+"/"+query, func(t *testing.T) {
+				cols := testutil.Cols{
+					"runtime_id": seat.runtimeID, "issue_id": f.issueID, "status": "queued",
+					"originator_user_id": testUserID, "accountable_user_id": testUserID,
+				}
+				if seat.leader {
+					cols["is_leader_task"] = true
+					cols["squad_id"] = f.squadID
+				}
+				taskID := dbfx.Task(t, seat.agentID, cols)
+				broken := *testHandler
+				broken.Queries = db.New(failQueryDBTX{
+					DBTX: testPool, failOn: "-- name: " + query + " :", err: errors.New("simulated read failure"),
+				})
+				claim := func(h *Handler) []AgentTaskResponse {
+					var resp struct {
+						Tasks []AgentTaskResponse `json:"tasks"`
+					}
+					testutil.Call(t, h.ClaimTasksByRuntime, batchClaimRequest(testWorkspaceID, []string{seat.runtimeID}, 1, "")).
+						Want(http.StatusOK).JSON(&resp)
+					return resp.Tasks
+				}
+
+				if tasks := claim(&broken); len(tasks) != 0 {
+					t.Fatalf("claim delivered a run without its squad roster: %+v", tasks[0].Agent)
+				}
+				var status string
+				dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status)
+				if status != "queued" {
+					t.Fatalf("task status = %q, want queued for the next claim", status)
+				}
+
+				tasks := claim(testHandler)
+				if len(tasks) != 1 || tasks[0].ID != taskID || tasks[0].IsLeaderTask != seat.leader || tasks[0].Agent == nil {
+					t.Fatalf("reclaim = %+v, want task %s with leader=%v", tasks, taskID, seat.leader)
+				}
+				if !strings.Contains(tasks[0].Agent.Instructions, "mention://agent/"+f.memberA) {
+					t.Fatalf("reclaimed run is missing its roster:\n%s", tasks[0].Agent.Instructions)
+				}
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, taskID)
+			})
+		}
+	}
+}
+
+// The per-runtime endpoint answers a failed roster read with an error and keeps
+// the task dispatched, where stale-dispatch reclaim picks it up.
+func TestClaimTaskByRuntime_SquadReadFailurePreservesTask(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	fx := newSquadBriefingClaimFixture(t, ctx, "Roster read failure")
+	taskID := enqueueClaimTask(t, ctx, fx, true /*isLeader*/, true /*withSquadID*/)
+	broken := *testHandler
+	broken.Queries = db.New(failQueryDBTX{
+		DBTX: testPool, failOn: "-- name: ListSquadMembers :", err: errors.New("simulated read failure"),
+	})
+
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/tasks/claim", nil), "runtimeId", fx.RuntimeID)
+	testutil.Call(t, broken.ClaimTaskByRuntime, req).Want(http.StatusInternalServerError)
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status)
+	if status != "dispatched" {
+		t.Fatalf("task status = %q, want dispatched for stale reclaim", status)
 	}
 }
