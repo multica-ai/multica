@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -933,5 +934,105 @@ func TestAnswerCommentQuestionArchivesQuestionInboxBeforeResponse(t *testing.T) 
 
 	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
 		t.Fatalf("answered question reminder must be archived before 201 returns, %d still open", n)
+	}
+}
+
+// Every way of reading comments returns the same comment, so a question card
+// reads as open, answered or dismissed whichever one the reader picked
+// (MUL-12066). The thread-aware reads used to copy columns by hand and left the
+// question's out.
+func TestListCommentsReportQuestionStateInEveryReadMode(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+
+	list := func(t *testing.T, query string) map[string]map[string]any {
+		t.Helper()
+		var rows []map[string]any
+		req := newRequest(http.MethodGet, "/api/issues/"+f.issueID+"/comments?"+query, nil)
+		testutil.Call(t, testHandler.ListComments, withURLParam(req, "id", f.issueID)).Want(http.StatusOK).JSON(&rows)
+		byID := make(map[string]map[string]any, len(rows))
+		for _, row := range rows {
+			byID[row["id"].(string)] = row
+		}
+		return byID
+	}
+
+	// Three cards in one thread, then three that start threads of their own,
+	// which is where roots_only can see them.
+	type cards struct{ open, answered, answer, dismissed string }
+	ask := func(body map[string]any) cards {
+		c := cards{
+			open:      postAgentComment(t, f.issueID, f.agentID, f.taskID, body).ID,
+			answered:  postAgentComment(t, f.issueID, f.agentID, f.taskID, body).ID,
+			dismissed: postAgentComment(t, f.issueID, f.agentID, f.taskID, body).ID,
+		}
+		answerQuestion(t, c.answered, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated)
+		dbfx.QueryRow(t, `SELECT id FROM comment WHERE parent_id = $1`, c.answered).Scan(&c.answer)
+		dismissQuestion(t, c.dismissed).Want(http.StatusOK)
+		return c
+	}
+	replies := ask(exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET trigger_comment_id = NULL WHERE id = $1`, f.taskID)
+	rootBody := exportQuestionBody("")
+	delete(rootBody, "parent_id")
+	roots := ask(rootBody)
+
+	full := list(t, "")
+	assertStates := func(t *testing.T, rows map[string]map[string]any, c cards) {
+		t.Helper()
+		for id, want := range map[string]map[string]any{
+			c.open:      {"question_open": true},
+			c.answered:  {"question_answer_comment_id": c.answer, "question_answered_at": full[c.answered]["question_answered_at"]},
+			c.dismissed: {"question_dismissed": true, "question_answered_at": full[c.dismissed]["question_answered_at"]},
+		} {
+			got := map[string]any{}
+			for _, key := range []string{"question_open", "question_answered_at", "question_answer_comment_id", "question_dismissed"} {
+				if v, ok := rows[id][key]; ok {
+					got[key] = v
+				}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("card %s state = %v, want %v", id, got, want)
+			}
+		}
+	}
+	assertStates(t, full, replies)
+	assertStates(t, full, roots)
+
+	for _, mode := range []struct {
+		query string
+		cards cards
+	}{
+		{"thread=" + f.triggerID, replies},
+		{"thread=" + f.triggerID + "&tail=30", replies},
+		{"recent=10", replies},
+		{"recent=10", roots},
+		{"roots_only=true", roots},
+		{"roots_only=true&since=2000-01-01T00:00:00Z", roots},
+	} {
+		t.Run(mode.query, func(t *testing.T) {
+			rows := list(t, mode.query)
+			assertStates(t, rows, mode.cards)
+			for id, row := range rows {
+				// The roots reads add these two; the rest is the same comment.
+				delete(row, "reply_count")
+				delete(row, "last_activity_at")
+				if !reflect.DeepEqual(row, full[id]) {
+					t.Errorf("comment %s differs from the default read:\n got %v\nwant %v", id, row, full[id])
+				}
+			}
+
+			// Content repeats the whole card, so the smaller projections keep
+			// only its state.
+			for _, projection := range []string{"compact", "summary"} {
+				rows := list(t, mode.query+"&"+projection+"=true")
+				assertStates(t, rows, mode.cards)
+				for id, row := range rows {
+					if row["question"] != nil || row["question_answer"] != nil {
+						t.Errorf("%s=true still returns the structured card on comment %s", projection, id)
+					}
+				}
+			}
+		})
 	}
 }
