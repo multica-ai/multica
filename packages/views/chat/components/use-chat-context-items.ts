@@ -1,7 +1,7 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
@@ -126,7 +126,17 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
   });
   // A refresh that fails in passing keeps the cached document, as DocPage does:
   // dropping it here would silently detach it from the message being written.
-  const currentDoc = currentRoute?.type === "doc" && !isInaccessible(doc.error) ? doc.data : undefined;
+  // A refused one rules out the read it was cached from until a later read
+  // succeeds, since the next passing failure would replace the refusal.
+  const docKey = `${wsId}:${currentRoute?.id ?? ""}`;
+  const [refusedReads, setRefusedReads] = useState<Record<string, number>>({});
+  const refused = isInaccessible(doc.error);
+  if (refused && refusedReads[docKey] !== doc.dataUpdatedAt) {
+    setRefusedReads({ ...refusedReads, [docKey]: doc.dataUpdatedAt });
+  }
+  const currentDoc = currentRoute?.type === "doc" && !refused && refusedReads[docKey] !== doc.dataUpdatedAt
+    ? doc.data
+    : undefined;
 
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({

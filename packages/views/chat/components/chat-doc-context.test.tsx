@@ -34,15 +34,14 @@ describe("document page context", () => {
 
     const loadDoc = (title: string, visibility: "workspace" | "private") =>
       client.setQueryData<unknown>(queryKey, { id: "doc-1", title, visibility });
-    const failRefresh = (error: Error) =>
+    const refresh = (queryFn: () => Promise<unknown>) =>
       act(async () => {
-        await client
-          .fetchQuery<unknown>({ queryKey, queryFn: () => Promise.reject(error), retry: false })
-          .catch(() => undefined);
+        await client.fetchQuery<unknown>({ queryKey, queryFn, retry: false }).catch(() => undefined);
         // Observers hear about the result on the next macrotask.
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    return { ...view, loadDoc, client, failRefresh };
+    const failRefresh = (error: Error) => refresh(() => Promise.reject(error));
+    return { ...view, loadDoc, client, refresh, failRefresh };
   }
 
   it("observes the open document without fetching it and clears it on navigation", async () => {
@@ -82,6 +81,33 @@ describe("document page context", () => {
 
     await failRefresh(new ApiError("gone", status, ""));
     expect(result.current).toEqual([]);
+  });
+
+  it.each([403, 404])("keeps a document dropped by %s out until it is read again", async (status) => {
+    const { result, rerender, loadDoc, refresh, failRefresh } = renderDocContext();
+    loadDoc("Release notes", "workspace");
+    await waitFor(() => expect(result.current).toHaveLength(1));
+
+    await failRefresh(new ApiError("gone", status, ""));
+    expect(result.current).toEqual([]);
+    // The cache still holds the last good read, and this error hides the refusal.
+    await failRefresh(new ApiError("unavailable", 503, "Service Unavailable"));
+    expect(result.current).toEqual([]);
+
+    // Leaving the page and coming back does not make it available either.
+    route.pathname = "/ws/docs";
+    rerender();
+    route.pathname = "/ws/docs/doc-1";
+    rerender();
+    expect(result.current).toEqual([]);
+
+    const reread = { id: "doc-1", title: "Release notes", visibility: "private" };
+    await refresh(() => Promise.resolve(reread));
+    expect(result.current).toEqual([]);
+    await refresh(() => Promise.resolve({ ...reread, visibility: "workspace" }));
+    expect(result.current).toEqual([
+      { id: "doc-1", label: "Release notes", type: "doc", group: "current" },
+    ]);
   });
 
   it.each([
