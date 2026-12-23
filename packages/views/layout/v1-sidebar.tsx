@@ -848,7 +848,6 @@ function useV1InboxSidebarCounts({
         subscribedIssueIds,
         snoozedIssueIds,
         heldIssueIds: heldInNeedsMeInboxIssueIds,
-        scope: guest ? "mine" : inboxWorkingScope,
       }).length,
     [
       waitingInboxByIssueId,
@@ -857,8 +856,6 @@ function useV1InboxSidebarCounts({
       subscribedIssueIds,
       snoozedIssueIds,
       heldInNeedsMeInboxIssueIds,
-      guest,
-      inboxWorkingScope,
     ],
   );
   const inboxWorkingTooltip =

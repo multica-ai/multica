@@ -24,8 +24,6 @@ export interface V1InboxPartition {
 export type V1InboxWaitingEntry = IssueWaitingSummaryRow & {
   /** The issue's live notification, whose actions the row offers. */
   item: InboxItem | null;
-  /** `"mine"` for issues the user follows; `"workspace"` for the rest of the team's. */
-  scope: V1InboxWorkingScope;
 };
 
 export type V1InboxWorkingEntry =
@@ -479,11 +477,11 @@ export function buildV1WorkingEntries(input: {
  * happens (CI finishing, a PR merging, a set time) and will pick them back up
  * on its own, latest wait first.
  *
- * Under `scope: "mine"` these are the issues the user holds a live
- * notification on or subscribes to; `"workspace"` adds the rest of the team's
- * after them. A running issue belongs to `Working`, one still holding
- * something for the user (`heldIssueIds`) to `Needs me`, and a
- * snoozed one to the Snoozed tab, so no issue is listed twice.
+ * Only issues the user holds a live notification on or subscribes to: the rest
+ * of the team's waits need nothing from them, so `inboxWorkingScope` does not
+ * apply here. A running issue belongs to `Working`, one still holding something
+ * for the user (`heldIssueIds`) to `Needs me`, and a snoozed one to the Snoozed
+ * tab, so no issue is listed twice.
  */
 export function buildV1WaitingEntries(input: {
   waitingByIssueId: ReadonlyMap<string, IssueWaitingSummaryRow>;
@@ -492,34 +490,21 @@ export function buildV1WaitingEntries(input: {
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
   heldIssueIds?: ReadonlySet<string>;
-  scope?: V1InboxWorkingScope;
 }): V1InboxWaitingEntry[] {
-  const {
-    waitingByIssueId,
-    inboxItems,
-    activeIssueIds,
-    subscribedIssueIds,
-    snoozedIssueIds,
-    heldIssueIds,
-    scope = "mine",
-  } = input;
+  const { waitingByIssueId, inboxItems, activeIssueIds, subscribedIssueIds, snoozedIssueIds, heldIssueIds } = input;
   const itemByIssueId = new Map(inboxItems.map((item) => [item.issue_id, item]));
   const entries: V1InboxWaitingEntry[] = [];
   for (const [issueId, wait] of waitingByIssueId) {
     if (activeIssueIds.has(issueId) || heldIssueIds?.has(issueId)) continue;
     const item = itemByIssueId.get(issueId) ?? null;
-    if (!item && snoozedIssueIds.has(issueId)) continue;
-    const mine = !!item || subscribedIssueIds.has(issueId);
-    if (!mine && scope !== "workspace") continue;
-    entries.push({ ...wait, item, scope: mine ? "mine" : "workspace" });
+    if (!item && (snoozedIssueIds.has(issueId) || !subscribedIssueIds.has(issueId))) continue;
+    entries.push({ ...wait, item });
   }
-  return entries.sort((a, b) => {
-    if (a.scope !== b.scope) return a.scope === "mine" ? -1 : 1;
-    return (
+  return entries.sort(
+    (a, b) =>
       parseTimestampMs(b.created_at ?? "") - parseTimestampMs(a.created_at ?? "") ||
-      a.issue_id.localeCompare(b.issue_id)
-    );
-  });
+      a.issue_id.localeCompare(b.issue_id),
+  );
 }
 
 /**

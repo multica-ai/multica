@@ -1560,8 +1560,10 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       ...overrides,
     });
 
+    // The whole workspace's runs count here; a teammate's wait still does not.
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
     navState.activeTasks = [{ id: "t-1", issue_id: "iss-run", status: "running" }];
-    navState.subscribedIssueIds = ["iss-run", "iss-pr-wait", "iss-at-wait", "iss-mention-wait"];
+    navState.subscribedIssueIds = ["iss-pr-wait", "iss-at-wait", "iss-mention-wait"];
     navState.inboxUnread = 2;
     navState.inboxItems = [
       {
@@ -1592,6 +1594,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         waiting_until: "2099-12-23T18:30:00Z",
       }),
       makeWaiting("iss-mention-wait"),
+      makeWaiting("iss-other-wait"),
     ];
 
     // 1. Expanded sidebar: 1 running (2 more waiting), Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
@@ -1612,8 +1615,10 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await screen.findByText("Inbox");
     const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     const railInbox = rail.querySelector('a[href="/acme/inbox"]');
-    expect(railInbox?.getAttribute("aria-label")).toBe(
-      "Inbox · Needs me 1 · 1 running · 2 waiting",
+    await waitFor(() =>
+      expect(railInbox?.getAttribute("aria-label")).toBe(
+        "Inbox · Needs me 1 · 1 running · 2 waiting",
+      ),
     );
     expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
     collapsed.unmount();
