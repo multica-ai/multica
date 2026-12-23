@@ -420,13 +420,13 @@ export function HandoffFoldBar({
     <div
       ref={containerRef}
       data-handoff-fold-bar=""
-      className={cn("border-t border-border/50 py-2.5", FOLD_BAR_PX)}
+      className={cn("border-t border-border/50 py-2", FOLD_BAR_PX)}
     >
       <button
         type="button"
         aria-expanded={false}
         onClick={() => onExpand(containerRef.current?.getBoundingClientRect().height)}
-        className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg bg-muted/45 px-3 py-2 text-left text-label text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg bg-muted/45 px-3 py-2 text-left text-label text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronsUpDown className="size-3.5 shrink-0 text-faint-foreground" aria-hidden />
         <HandoffActorStack actors={summary.actors} ringClass="ring-muted" />
@@ -464,7 +464,7 @@ export function HandoffCollapseBar({
       data-handoff-collapse-bar=""
       onClick={onCollapse}
       className={cn(
-        "flex w-full cursor-pointer items-center gap-2.5 border-t border-border/50 bg-muted/35 py-2 text-left text-caption text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex w-full cursor-pointer items-center gap-2 border-t border-border/50 bg-muted/35 py-2 text-left text-caption text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         FOLD_BAR_PX,
       )}
     >
@@ -501,7 +501,7 @@ export function TopLevelHandoffFoldBar({
         type="button"
         aria-expanded={false}
         onClick={onExpand}
-        className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left text-label text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-label text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ChevronsUpDown className="size-3.5 shrink-0 text-faint-foreground" aria-hidden />
         <HandoffActorStack actors={summary.actors} ringClass="ring-card" />
@@ -537,7 +537,7 @@ export function TopLevelHandoffCollapseBar({
         type="button"
         aria-expanded={true}
         onClick={onCollapse}
-        className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-caption text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-caption text-muted-foreground transition-colors motion-reduce:transition-none hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ListChevronsDownUp className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate">

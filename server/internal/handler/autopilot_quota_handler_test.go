@@ -43,7 +43,7 @@ func TestAutopilotQuotaManualAndWebhookEnforcement(t *testing.T) {
 
 	agentID := createWebhookTestAgent(t, "Quota Handler Agent")
 	autopilotID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, autopilotID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), autopilotID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
 
 	memberReq := newRequest("POST", "/api/autopilots/"+autopilotID+"/trigger", nil)
@@ -155,7 +155,7 @@ func TestAutopilotQuotaRequestKeySharedAcrossMeteredAndUnmeteredRuns(t *testing.
 
 			agentID := createWebhookTestAgent(t, "Quota Key Agent "+string(action))
 			autopilotID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, autopilotID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), autopilotID)
 			dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
 			taskID := callerTask(t, agentID, testUserID)
 
@@ -319,7 +319,7 @@ func TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations(t *testing
 		t.Fatalf("load archive agent runtime: %v", err)
 	}
 	archiveAutopilotID := createWebhookTestAutopilot(t, archiveAgentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, archiveAutopilotID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), archiveAutopilotID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, archiveAutopilotID)
 	archiveRunID, _ := seedActiveMeteredRun(t, archiveAutopilotID, archiveAgentID, archiveRuntimeID, testUserID, "handler-archive")
 
@@ -345,7 +345,7 @@ func TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations(t *testing
 	}
 	dbfx.Cleanup(t, testutil.DeleteAgentByID, nonOwnerAgentID)
 	nonOwnerAutopilotID := createWebhookTestAutopilot(t, nonOwnerAgentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, nonOwnerAutopilotID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), nonOwnerAutopilotID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, nonOwnerAutopilotID)
 	revokeRunID, revokeTaskID := seedActiveMeteredRun(t, nonOwnerAutopilotID, nonOwnerAgentID, sharedRuntimeID, otherMemberID, "handler-runtime-revoke")
 
@@ -366,7 +366,7 @@ func TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations(t *testing
 	}
 	dbfx.Cleanup(t, testutil.DeleteAgentByID, ownerAgentID)
 	ownerAutopilotID := createWebhookTestAutopilot(t, ownerAgentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, ownerAutopilotID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), ownerAutopilotID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ownerAutopilotID)
 	memberRevokeRunID, _ := seedActiveMeteredRun(t, ownerAutopilotID, ownerAgentID, sharedRuntimeID, runtimeOwnerID, "handler-member-revoke")
 
@@ -443,7 +443,7 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, departingUserID).Scan(&ownRuntimeID); err != nil {
 		t.Fatalf("create own runtime: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, ownRuntimeID)
+	dbfx.Cleanup(t, testutil.DeleteRuntimeByID, ownRuntimeID)
 
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, owner_id, visibility, device_info, metadata, last_seen_at)
@@ -452,7 +452,7 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, colleagueUserID).Scan(&colleagueRuntimeID); err != nil {
 		t.Fatalf("create colleague runtime: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, colleagueRuntimeID)
+	dbfx.Cleanup(t, testutil.DeleteRuntimeByID, colleagueRuntimeID)
 
 	var ownAgentID, colleagueAgentID string
 	if err := testPool.QueryRow(ctx, `
@@ -474,11 +474,11 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 	dbfx.Cleanup(t, testutil.DeleteAgentByID, colleagueAgentID)
 
 	ownAPID := createWebhookTestAutopilot(t, ownAgentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, ownAPID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), ownAPID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ownAPID)
 
 	colleagueAPID := createWebhookTestAutopilot(t, colleagueAgentID, "active", "run_only")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, colleagueAPID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), colleagueAPID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, colleagueAPID)
 
 	seedTask := func(autopilotID, agentID, runtimeID, originatorID, status, key string) (runID, taskID, resID string) {
@@ -691,7 +691,7 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, departingUserID).Scan(&ownRuntimeID); err != nil {
 		t.Fatalf("create own runtime: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, ownRuntimeID)
+	dbfx.Cleanup(t, testutil.DeleteRuntimeByID, ownRuntimeID)
 
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, owner_id, visibility, device_info, metadata, last_seen_at)
@@ -700,7 +700,7 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, rtOwnerUserID).Scan(&sharedRuntimeID); err != nil {
 		t.Fatalf("create shared runtime: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, sharedRuntimeID)
+	dbfx.Cleanup(t, testutil.DeleteRuntimeByID, sharedRuntimeID)
 
 	var ownAgentID, nonOwnerAgentID string
 	if err := testPool.QueryRow(ctx, `
@@ -732,9 +732,9 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, ownAgentID, departingUserID).Scan(&ownAPID); err != nil {
 		t.Fatalf("create own autopilot: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, ownAPID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), ownAPID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ownAPID)
-	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, ownAPID)
+	dbfx.Cleanup(t, testutil.DeleteAutopilotByID, ownAPID)
 
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO autopilot (workspace_id, title, assignee_type, assignee_id, status, execution_mode, created_by_type, created_by_id)
@@ -743,9 +743,9 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 	`, testWorkspaceID, nonOwnerAgentID, departingUserID).Scan(&sharedAPID); err != nil {
 		t.Fatalf("create shared autopilot: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, sharedAPID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), sharedAPID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, sharedAPID)
-	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, sharedAPID)
+	dbfx.Cleanup(t, testutil.DeleteAutopilotByID, sharedAPID)
 
 	seedQueued := func(autopilotID, agentID, runtimeID, originatorID, key string) (runID, taskID, resID string) {
 		t.Helper()

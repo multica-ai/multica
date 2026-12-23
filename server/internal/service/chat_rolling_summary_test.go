@@ -82,7 +82,7 @@ func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rol
 		pool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id=$1)`, sid)
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id=$1`, sid)
 		pool.Exec(context.Background(), `DELETE FROM chat_session_agent_state WHERE chat_session_id=$1`, sid)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id=$1`, sid)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id=$1`), sid)
 	})
 
 	bus := events.New()

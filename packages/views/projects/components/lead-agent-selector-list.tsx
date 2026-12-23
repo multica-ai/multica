@@ -154,7 +154,7 @@ export function LeadAgentSelectorList({
         onMouseMove={() => setHighlighted(item.agent.id)}
         onClick={() => choose(item.agent.id)}
         className={cn(
-          "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors cursor-pointer",
+          "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors cursor-pointer",
           selected && "bg-surface-selected",
           highlighted === item.agent.id && "bg-surface-hover",
         )}
@@ -249,7 +249,7 @@ export function LeadAgentSelectorList({
       </div>
 
       {(onCreateAgent || options.length > 0) && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 px-4 py-3">
           {onCreateAgent ? (
             <button
               type="button"

@@ -1224,7 +1224,7 @@ function PreviewPanel({
             files={files}
           />
         ) : (
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
                 <ArrowLeft className="size-4" />

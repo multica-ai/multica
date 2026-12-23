@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // insertRunningIssueTask inserts an in-flight (running) task for the given agent
@@ -19,7 +21,7 @@ func insertRunningIssueTask(t *testing.T, agentID, issueID string) string {
 	`, agentID, issueID).Scan(&taskID); err != nil {
 		t.Fatalf("insert running task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return taskID
 }
 
@@ -35,7 +37,7 @@ func insertAgentAssignedIssue(t *testing.T, agentID string, number int, title st
 	`, testWorkspaceID, title, testUserID, number, agentID).Scan(&issueID); err != nil {
 		t.Fatalf("insert issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 	return issueID
 }
 

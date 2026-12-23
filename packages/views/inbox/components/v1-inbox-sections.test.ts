@@ -1,13 +1,18 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { deduplicateInboxItems } from "@multica/core/inbox/queries";
-import type { AgentTask, AppRequest, InboxItem } from "@multica/core/types";
+import type { AgentTask, AppRequest, InboxItem, IssueWaitingSummaryRow } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 import {
   buildV1WorkingEntries,
   collectV1ActionRequiredIssueIds,
+  collectV1WaitingHeldIssueIds,
+  combineV1NeedsMeHeldIssueIds,
+  combineV1WorkingIssueIds,
   countV1InboxWorking,
+  countV1InboxWorkingBreakdown,
   countV1NeedsMeUnread,
+  isV1WaitingHeldInboxItem,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
@@ -977,5 +982,241 @@ describe("v1-inbox-sections", () => {
       { pendingAppRequests: [makePending({})] },
     );
     expect(archivedAll.has("issue-app")).toBe(false);
+  });
+
+  it("includes active continuation-waiting issues in Working below running tasks while holding mentions and member comments in Needs me", () => {
+    const makeWaiting = (
+      overrides: Partial<IssueWaitingSummaryRow> & { issue_id: string },
+    ): IssueWaitingSummaryRow => ({
+      id: `wk-${overrides.issue_id}`,
+      waiting_source: "self",
+      agent_id: "agent-xeon",
+      agent_name: "Xeon",
+      kind: "event",
+      mode: "once",
+      event_types: [],
+      filter_task_id: null,
+      filter_agent_name: null,
+      filter_actor_type: null,
+      filter_actor_id: null,
+      filter_actor_name: null,
+      interval_seconds: null,
+      cron_expression: null,
+      timezone: "UTC",
+      next_fire_at: null,
+      expires_at: null,
+      condition: { type: "pull_request", event: "checks_finished" },
+      created_by_agent: true,
+      created_at: "2026-12-23T10:10:00Z",
+      waiting_until: null,
+      issue_title: `Waiting ${overrides.issue_id}`,
+      issue_identifier: `MUL-${overrides.issue_id}`,
+      issue_status: "in_review",
+      ...overrides,
+    });
+
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "iss-running",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            {
+              id: "t-run",
+              issue_id: "iss-running",
+              agent_id: "agent-lambda",
+              status: "running",
+              created_at: "2026-12-23T10:00:00Z",
+              started_at: "2026-12-23T10:01:00Z",
+              issue_title: "Running task",
+              issue_identifier: "MUL-1",
+            } as AgentTask,
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "iss-other-running",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            {
+              id: "t-other",
+              issue_id: "iss-other-running",
+              agent_id: "agent-emacs",
+              status: "running",
+              created_at: "2026-12-23T10:00:00Z",
+              started_at: "2026-12-23T10:02:00Z",
+              issue_title: "Teammate running",
+              issue_identifier: "MUL-2",
+            } as AgentTask,
+          ],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    const waitingByIssueId = new Map<string, IssueWaitingSummaryRow>([
+      // Also has an active running task -> running must win, never downgraded to waiting.
+      ["iss-running", makeWaiting({ issue_id: "iss-running", created_at: "2026-12-23T10:20:00Z" })],
+      // Subscribed waiting-only PR checks issue with NO live inbox item (e.g. auto-archived on trigger).
+      ["iss-pr-wait", makeWaiting({ issue_id: "iss-pr-wait", created_at: "2026-12-23T10:15:00Z" })],
+      // Waiting-only issue with an ordinary unarchived notification -> moves into Working as waiting.
+      ["iss-wait-inbox", makeWaiting({ issue_id: "iss-wait-inbox", created_at: "2026-12-23T10:12:00Z" })],
+      // Waiting-only issue with a live @mention -> MUST stay in Needs me, excluded from Working.
+      ["iss-wait-mention", makeWaiting({ issue_id: "iss-wait-mention", created_at: "2026-12-23T10:18:00Z" })],
+      // Waiting-only issue with a teammate's new_comment -> MUST stay in Needs me, excluded from Working.
+      ["iss-wait-member-comment", makeWaiting({ issue_id: "iss-wait-member-comment", created_at: "2026-12-23T10:17:00Z" })],
+      // Waiting-only issue that the user explicitly snoozed -> excluded from Working.
+      ["iss-wait-snoozed", makeWaiting({ issue_id: "iss-wait-snoozed", created_at: "2026-12-23T10:16:00Z" })],
+      // Unsubscribed workspace teammate waiting on PR merge -> appears under Workspace others only when scope === "workspace".
+      [
+        "iss-other-wait",
+        makeWaiting({
+          issue_id: "iss-other-wait",
+          condition: { type: "pull_request", event: "merged" },
+          created_at: "2026-12-23T10:19:00Z",
+        }),
+      ],
+    ]);
+
+    const activeIssueIds = new Set(activityByIssueId.keys());
+    const waitingIssueIds = new Set(waitingByIssueId.keys());
+    const inFlightIssueIds = combineV1WorkingIssueIds(activeIssueIds, waitingIssueIds);
+
+    const rawItems: InboxItem[] = [
+      makeItem({
+        id: "n-idle",
+        issue_id: "iss-idle",
+        type: "new_comment",
+        actor_type: "agent",
+        read: false,
+      }),
+      makeItem({
+        id: "n-wait-inbox",
+        issue_id: "iss-wait-inbox",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+      }),
+      makeItem({
+        id: "n-wait-mention",
+        issue_id: "iss-wait-mention",
+        type: "mentioned",
+        actor_type: "agent",
+        read: true, // Even after clicking to read, stays in Needs me until archived!
+      }),
+      makeItem({
+        id: "n-wait-member",
+        issue_id: "iss-wait-member-comment",
+        type: "new_comment",
+        actor_type: "member",
+        read: false,
+      }),
+    ];
+
+    expect(isV1WaitingHeldInboxItem(rawItems[2]!)).toBe(true);
+    expect(isV1WaitingHeldInboxItem(rawItems[3]!)).toBe(true);
+    expect(isV1WaitingHeldInboxItem(rawItems[1]!)).toBe(false);
+
+    const waitingHeld = collectV1WaitingHeldIssueIds(rawItems, activeIssueIds, waitingIssueIds);
+    expect([...waitingHeld].sort()).toEqual(["iss-wait-member-comment", "iss-wait-mention"]);
+
+    const heldInNeedsMe = combineV1NeedsMeHeldIssueIds(new Set(), waitingHeld);
+    const split = partitionV1InboxItems(rawItems, inFlightIssueIds, heldInNeedsMe);
+    expect(split.needsMe.map((i) => i.issue_id)).toEqual([
+      "iss-idle",
+      "iss-wait-mention",
+      "iss-wait-member-comment",
+    ]);
+    expect(split.working.map((i) => i.issue_id)).toEqual(["iss-wait-inbox"]);
+
+    // Unread count excludes iss-wait-inbox (in Working) and keeps iss-idle + iss-wait-member-comment.
+    expect(countV1NeedsMeUnread(rawItems, inFlightIssueIds, heldInNeedsMe)).toBe(2);
+
+    // Triage advancement inside Needs me skips iss-wait-inbox (in Working) and visits mention + member comment.
+    expect(nextV1InboxRow(rawItems, "iss-idle", inFlightIssueIds, undefined, heldInNeedsMe)?.issue_id).toBe(
+      "iss-wait-mention",
+    );
+
+    const subscribedIssueIds = new Set([
+      "iss-running",
+      "iss-pr-wait",
+      "iss-wait-inbox",
+      "iss-wait-mention",
+      "iss-wait-member-comment",
+      "iss-wait-snoozed",
+    ]);
+    const snoozedIssueIds = new Set(["iss-wait-snoozed"]);
+    const needsMeIssueIds = new Set(split.needsMe.map((i) => i.issue_id!));
+
+    // Mine scope: running comes FIRST (even though its timestamp is older than waiting rows),
+    // followed by personal waiting issues newest-first; mention/member-comment/snoozed/workspace-others excluded.
+    const mineEntries = buildV1WorkingEntries({
+      workingInboxItems: split.working,
+      activityByIssueId,
+      waitingByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      excludedIssueIds: needsMeIssueIds,
+      includeSubscribedActive: true,
+      scope: "mine",
+    });
+    expect(mineEntries.map((e) => [e.issueId, e.status, e.kind])).toEqual([
+      ["iss-running", "running", "issue"],
+      ["iss-pr-wait", "waiting", "issue"],
+      ["iss-wait-inbox", "waiting", "inbox"],
+    ]);
+    expect(mineEntries[1]?.waitingWakeup?.condition).toEqual({
+      type: "pull_request",
+      event: "checks_finished",
+    });
+    expect(mineEntries[1]?.issueTitle).toBe("Waiting iss-pr-wait");
+
+    // Workspace scope: appends workspace others with running BEFORE waiting.
+    const workspaceEntries = buildV1WorkingEntries({
+      workingInboxItems: split.working,
+      activityByIssueId,
+      waitingByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      excludedIssueIds: needsMeIssueIds,
+      includeSubscribedActive: true,
+      scope: "workspace",
+    });
+    expect(workspaceEntries.map((e) => [e.issueId, e.status])).toEqual([
+      ["iss-running", "running"],
+      ["iss-pr-wait", "waiting"],
+      ["iss-wait-inbox", "waiting"],
+      ["iss-other-running", "running"],
+      ["iss-other-wait", "waiting"],
+    ]);
+
+    // Sidebar breakdown matches shelf counts 1:1 in both scopes without double-counting iss-running.
+    expect(
+      countV1InboxWorkingBreakdown({
+        inboxItems: rawItems,
+        activeIssueIds,
+        waitingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        actionRequiredIssueIds: heldInNeedsMe,
+        scope: "mine",
+      }),
+    ).toEqual({ total: 3, running: 1, waiting: 2 });
+
+    expect(
+      countV1InboxWorkingBreakdown({
+        inboxItems: rawItems,
+        activeIssueIds,
+        waitingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        actionRequiredIssueIds: heldInNeedsMe,
+        scope: "workspace",
+      }),
+    ).toEqual({ total: 5, running: 2, waiting: 3 });
   });
 });

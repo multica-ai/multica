@@ -67,7 +67,7 @@ export function useIssueSidebarSectionLabels(): Record<IssueSidebarSection, stri
 
 // A rule above every rendered section that follows another rendered one.
 const SECTION_DIVIDER =
-  "[[data-issue-sidebar-section]:not(:empty)~&]:before:mx-4 [[data-issue-sidebar-section]:not(:empty)~&]:before:mb-3.5 [[data-issue-sidebar-section]:not(:empty)~&]:before:block [[data-issue-sidebar-section]:not(:empty)~&]:before:h-px [[data-issue-sidebar-section]:not(:empty)~&]:before:bg-border [[data-issue-sidebar-section]:not(:empty)~&]:before:content-['']";
+  "[[data-issue-sidebar-section]:not(:empty)~&]:before:mx-4 [[data-issue-sidebar-section]:not(:empty)~&]:before:mb-3 [[data-issue-sidebar-section]:not(:empty)~&]:before:block [[data-issue-sidebar-section]:not(:empty)~&]:before:h-px [[data-issue-sidebar-section]:not(:empty)~&]:before:bg-border [[data-issue-sidebar-section]:not(:empty)~&]:before:content-['']";
 
 /**
  * The issue sidebar's sections in the reader's order, minus the ones they

@@ -1470,7 +1470,7 @@ function UserMessageBubble({
             <div
               data-mc="chat-bubble"
               className={cn(
-                "relative max-w-full rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
+                "relative max-w-full rounded-2xl bg-muted/85 px-4 py-2 text-body break-words",
                 prevIsUser && media.length === 0 && "rounded-tr-md",
                 nextIsUser && "rounded-br-md",
               )}
@@ -1869,7 +1869,7 @@ function QuickActions({
   return (
     <div
       data-slot="chat-quick-actions"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-label={t(($) => $.message_list.quick_actions_aria)}
     >
       {actions.slice(0, 3).map((action, index) => (
@@ -1961,7 +1961,7 @@ function QuickActionsSkeleton() {
   return (
     <div
       data-slot="chat-quick-actions-skeleton"
-      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      className="mt-3 flex flex-wrap items-center gap-1.5"
       aria-hidden="true"
     >
       <Skeleton className="h-7 w-28 rounded-button" />
@@ -2299,7 +2299,7 @@ function FailureBubble({
             data-failure-category={meta.category}
             className="overflow-hidden rounded-xl border border-surface-border bg-surface shadow-surface"
           >
-            <div className="px-3.5 py-3">
+            <div className="px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
@@ -2333,7 +2333,7 @@ function FailureBubble({
               </p>
 
               {showActionBar && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {hasPrimaryAgentSettings && agentSettingsHref && (
                     <Button
                       variant="outline"
@@ -2426,7 +2426,7 @@ function FailureBubble({
 
             {cleanedRawError && (
               <CollapsibleContent>
-                <div className="border-t border-surface-border bg-muted/45 px-3.5 py-2.5">
+                <div className="border-t border-surface-border bg-muted/45 p-3">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <span className="text-micro font-medium text-muted-foreground">
                       {t(($) => $.message_list.raw_error_heading)}

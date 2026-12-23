@@ -3560,7 +3560,9 @@ export class ApiClient {
       "/api/cloud-subscriptions/plan-changes/preview",
       {
         method: "POST",
-        body: JSON.stringify({ plan: data.plan }),
+        // This client shows effective_at and echoes it, so Cloud may quote a
+        // downgrade for the end of the paid period.
+        body: JSON.stringify({ plan: data.plan, accept_period_end: true }),
         extraHeaders: { "Content-Type": "application/json" },
       },
     );
@@ -3585,6 +3587,7 @@ export class ApiClient {
         accepted_proration_amount: data.acceptedProrationAmount,
         currency: data.currency,
         idempotency_key: data.idempotencyKey,
+        ...(data.effectiveAt ? { effective_at: data.effectiveAt } : {}),
       }),
       extraHeaders: {
         "Content-Type": "application/json",
@@ -3598,6 +3601,12 @@ export class ApiClient {
       null,
       { endpoint: "POST /api/cloud-subscriptions/plan-changes" },
     );
+  }
+
+  async cancelScheduledWorkspacePlanChange(): Promise<void> {
+    await this.fetchRaw("/api/cloud-subscriptions/plan-changes/scheduled", {
+      method: "DELETE",
+    });
   }
 
   // Starts the Business trial of a workspace that predates automatic trials.

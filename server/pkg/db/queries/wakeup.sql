@@ -91,12 +91,16 @@ WITH candidates AS (
         w.condition,
         (w.source_task_id IS NOT NULL)::bool AS created_by_agent,
         w.created_at,
+        i.title::text AS issue_title,
+        (ws.issue_prefix || '-' || i.number)::text AS issue_identifier,
+        i.status::text AS issue_status,
         (CASE
             WHEN w.expires_at IS NOT NULL THEN w.expires_at
             WHEN w.kind = 'at' AND w.next_fire_at IS NOT NULL THEN w.next_fire_at
             ELSE NULL
         END)::timestamptz AS candidate_until
     FROM issue_wakeup w
+    JOIN workspace ws ON ws.id = w.workspace_id
     JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
     JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
     LEFT JOIN agent actor_agent ON w.filter_actor_type = 'agent' AND actor_agent.id = w.filter_actor_id AND actor_agent.workspace_id = w.workspace_id AND actor_agent.id = ANY(@agent_ids::uuid[])
@@ -132,7 +136,8 @@ SELECT
     filter_actor_type, filter_actor_id, filter_actor_name, filter_task_id, filter_agent_name,
     interval_seconds, cron_expression, timezone, next_fire_at, expires_at, condition,
     created_by_agent, created_at,
-    (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until
+    (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until,
+    issue_title, issue_identifier, issue_status
 FROM ranked
 WHERE rank = 1;
 
@@ -147,8 +152,12 @@ SELECT
     w.issue_id, w.id, w.system_rule::text AS system_rule, w.agent_id, w.kind, w.mode, w.event_types, w.timezone,
     (CASE WHEN w.system_rule = 'child_done' THEN COALESCE(w.condition, jsonb_build_object('type', 'children_done'))
           ELSE jsonb_build_object('type', 'blockers_done') END)::jsonb AS condition,
-    w.created_at
+    w.created_at,
+    i.title::text AS issue_title,
+    (ws.issue_prefix || '-' || i.number)::text AS issue_identifier,
+    i.status::text AS issue_status
 FROM issue_wakeup w
+JOIN workspace ws ON ws.id = w.workspace_id
 JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
 WHERE w.workspace_id = @workspace_id
   AND w.enabled

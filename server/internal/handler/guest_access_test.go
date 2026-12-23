@@ -405,7 +405,7 @@ func TestGuestCannotReadWorkspaceConfigThroughDaemonRoutes(t *testing.T) {
 
 	// A daemon token whose owner is now a guest still registers its runtimes
 	// but gets none of the workspace's repositories or settings.
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE daemon_id = $1`, marker)
+	dbfx.Cleanup(t, testutil.DeleteRuntimesWhere(`daemon_id = $1`), marker)
 	var registered map[string]any
 	rec := testutil.Call(t, testHandler.DaemonRegister, guestToken(http.MethodPost, "/api/daemon/register", map[string]any{
 		"workspace_id": testWorkspaceID,

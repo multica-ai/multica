@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestCreateIssue_SquadPrivateLeader_PlainMemberBlocked verifies that a
@@ -28,7 +30,7 @@ func TestCreateIssue_SquadPrivateLeader_PlainMemberBlocked(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	w := httptest.NewRecorder()
@@ -62,7 +64,7 @@ func TestUpdateIssue_SquadPrivateLeader_PlainMemberBlocked(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create an unassigned issue as workspace owner.
@@ -75,7 +77,7 @@ func TestUpdateIssue_SquadPrivateLeader_PlainMemberBlocked(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	w := httptest.NewRecorder()
@@ -112,7 +114,7 @@ func TestCreateIssue_SquadPrivateLeader_OwnerAllowed(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// The AGENT OWNER assigns — allowed. (MUL-3963: workspace owner/admin no
@@ -133,8 +135,8 @@ func TestCreateIssue_SquadPrivateLeader_OwnerAllowed(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, created.ID)
 	})
 }
 
@@ -158,7 +160,7 @@ func TestComment_SquadPrivateLeader_PlainMemberNoEnqueue(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create issue assigned to the squad as workspace owner.
@@ -171,9 +173,9 @@ func TestComment_SquadPrivateLeader_PlainMemberNoEnqueue(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Plain member posts a plain comment (not a @mention).
@@ -225,7 +227,7 @@ func TestChildDone_SquadPrivateLeader_PlainMemberWakesLeader(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create parent issue assigned to the squad (as the AGENT OWNER, who is
@@ -245,14 +247,14 @@ func TestChildDone_SquadPrivateLeader_PlainMemberWakesLeader(t *testing.T) {
 		t.Fatalf("decode parent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), parent.ID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, parent.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE parent_issue_id = $1`, parent.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`parent_issue_id = $1`), parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parent.ID)
 	})
 
 	// Clear any tasks enqueued by the create.
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, parent.ID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), parent.ID)
 
 	// Create a child issue via API (as workspace owner, with member assignee).
 	w = httptest.NewRecorder()
@@ -272,7 +274,7 @@ func TestChildDone_SquadPrivateLeader_PlainMemberWakesLeader(t *testing.T) {
 		t.Fatalf("decode child: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, child.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, child.ID)
 	})
 
 	// Plain member moves child to done.
@@ -325,7 +327,7 @@ func TestChildDone_SquadPrivateLeader_AgentActorWakesLeader(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Parent assigned to the squad by the agent owner (allowed under MUL-3963).
@@ -344,15 +346,15 @@ func TestChildDone_SquadPrivateLeader_AgentActorWakesLeader(t *testing.T) {
 		t.Fatalf("decode parent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), parent.ID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, parent.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE parent_issue_id = $1`, parent.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`parent_issue_id = $1`), parent.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parent.ID)
 	})
 
 	// Clear the leader task the assign enqueued so the child-done wake is the
 	// only thing that can create one.
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, parent.ID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), parent.ID)
 
 	// Child assigned to the worker agent, in progress.
 	w = httptest.NewRecorder()
@@ -372,8 +374,8 @@ func TestChildDone_SquadPrivateLeader_AgentActorWakesLeader(t *testing.T) {
 		t.Fatalf("decode child: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, child.ID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, child.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), child.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, child.ID)
 	})
 
 	// The worker agent's running task on the CHILD. Its originator is the plain
@@ -388,7 +390,7 @@ func TestChildDone_SquadPrivateLeader_AgentActorWakesLeader(t *testing.T) {
 		t.Fatalf("create worker task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, workerTaskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, workerTaskID)
 	})
 
 	// Worker agent moves the child to done (agent actor via X-Agent-ID/X-Task-ID).
@@ -437,7 +439,7 @@ func TestComment_SquadPrivateLeader_AgentActorAllowed(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create issue assigned to the squad.
@@ -450,9 +452,9 @@ func TestComment_SquadPrivateLeader_AgentActorAllowed(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Create a task for the other agent whose top-of-chain originator is the
@@ -468,7 +470,7 @@ func TestComment_SquadPrivateLeader_AgentActorAllowed(t *testing.T) {
 		t.Fatalf("create agent task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 
 	// Agent posts a comment with an explicit squad mention.

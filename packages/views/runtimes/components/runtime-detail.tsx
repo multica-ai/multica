@@ -253,7 +253,7 @@ export function RuntimeDetail({
           {registrationFailure && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-caption"
+              className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-caption"
             >
               <AlertTriangle
                 aria-hidden="true"
@@ -513,7 +513,7 @@ export function ServingAgentList({
           <AppLink
             key={agent.id}
             href={agentHref(agent.id)}
-            className="group flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
+            className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
           >
             <ActorAvatar actorType="agent" actorId={agent.id} size="sm" enableHoverCard showStatusDot />
             <span className="min-w-0 flex-1 truncate text-body font-medium">

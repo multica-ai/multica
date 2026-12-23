@@ -549,7 +549,7 @@ function ActiveChip({
       <PopoverContent
         align="end"
         keepMounted
-        className="w-[min(21rem,calc(100vw-2rem))] rounded-2xl p-3.5 shadow-floating"
+        className="w-[min(21rem,calc(100vw-2rem))] rounded-2xl p-4 shadow-floating"
       >
         {isSingleTask && singleTask ? (
           <SingleRunPanel
@@ -679,7 +679,7 @@ function SingleRunPanel({
       </div>
 
       {/* Actions — Jump, Full log, Switch (queued), Stop (with confirmation) */}
-      <div className="mt-3 flex items-center gap-1.5 border-t border-border/60 pt-2.5">
+      <div className="mt-3 flex items-center gap-1.5 border-t border-border/60 pt-3">
         {onJump && (
           <button
             type="button"
@@ -800,7 +800,7 @@ function MultiRunPanel({
           and let this container scroll cleanly when a squad has many tasks. */}
       <div
         data-testid="multi-run-scroll-area"
-        className="mt-2.5 max-h-72 space-y-2 overflow-y-auto overscroll-contain"
+        className="mt-3 max-h-72 space-y-2 overflow-y-auto overscroll-contain"
       >
         {groupedActors.map((group) =>
           group.type === "squad" ? (

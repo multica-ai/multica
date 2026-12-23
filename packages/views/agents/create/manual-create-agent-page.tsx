@@ -340,7 +340,7 @@ function RuntimeSummaryCard({
       <p className="mb-1.5 text-label font-medium">
         {t(($) => $.creation_studio.runtime_label)}
       </p>
-      <div className="flex min-h-10 items-center gap-2.5 rounded-lg border bg-muted/30 px-3 py-2">
+      <div className="flex min-h-10 items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2">
         {runtime ? (
           <>
             <ProviderLogo provider={runtime.provider} className="size-4 shrink-0" />

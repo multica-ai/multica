@@ -43,6 +43,7 @@ const allowed = (overrides: Record<string, boolean> = {}) => ({
   purchaseSeats: false,
   changePlan: false,
   checkPlanChange: false,
+  cancelScheduledPlanChange: false,
   purchaseAutopilotRuns: false,
   startTrial: false,
   ...overrides,

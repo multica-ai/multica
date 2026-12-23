@@ -498,10 +498,9 @@ type DeleteIssueParams struct {
 // but a future loader bypass or a new caller skipping the loader would be
 // silently catastrophic without this guard. See incident #1661.
 //
-// Rows that name the issue through a legacy foreign key are not left to it:
-// the caller deletes the issue's tasks and runs DeleteIssueDependents first,
-// in the same transaction (deleteIssueRows). That also clears the issue's
-// wakeups.
+// No foreign key cleans up after the issue (MUL-11577): the caller deletes the
+// issue's tasks and runs DeleteIssueDependents first, in the same transaction
+// (deleteIssueRows). That also clears the issue's wakeups.
 //
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -591,8 +590,8 @@ type DeleteIssueDependentsParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-// Does what the legacy foreign keys to the issue do when it is deleted
-// (MUL-11573), so the delete no longer depends on them: every row that names
+// Does what the dropped foreign keys to the issue did when it was deleted
+// (MUL-11573, MUL-11577): every row that names
 // the issue is deleted, except autopilot runs, which keep their history with
 // issue_id cleared. The issue's comments go with what hangs off them: their
 // reactions and attachments, and the trigger_comment_id of any task they

@@ -74,7 +74,7 @@ export function ProjectResultRow({
       onSelect={onSelect}
       className={cn(ROW_CLASS, "flex-col items-stretch gap-0.5")}
     >
-      <div className="flex min-h-7 items-center gap-2.5">
+      <div className="flex min-h-7 items-center gap-2">
         <ProjectIcon project={project} size="md" />
         <span className="min-w-0 flex-1 truncate">
           <HighlightText text={project.title} query={query} />
@@ -130,7 +130,7 @@ export function IssueResultRow({
       onSelect={onSelect}
       className={cn(ROW_CLASS, "flex-col items-stretch gap-0.5")}
     >
-      <div className="flex min-h-7 items-center gap-2.5">
+      <div className="flex min-h-7 items-center gap-2">
         <StatusIcon
           status={issue.status}
           color={colorOf(issue.status)}

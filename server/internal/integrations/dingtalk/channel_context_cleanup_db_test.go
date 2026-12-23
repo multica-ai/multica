@@ -72,7 +72,7 @@ func seedDingTalkContextCleanupOwner(
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, owner.chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_installation WHERE id = $1`, owner.installationID)
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteAgentByID, owner.agentID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, owner.runtimeID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteRuntimeByID, owner.runtimeID)
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, owner.workspaceID)
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteUserByID, owner.creatorID)
 	})

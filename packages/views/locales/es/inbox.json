@@ -73,6 +73,8 @@
     "working_compact_hint": "Filas de una línea para ver más tareas",
     "working_workspace_label": "Mostrar todo el espacio",
     "working_workspace_hint": "Incluir asuntos activos del equipo sin suscripción",
+    "working_sidebar_label": "Mostrar contador en la barra lateral",
+    "working_sidebar_hint": "Mostrar las tareas en curso junto a la bandeja de entrada",
     "working_scope_all_badge": "Todo",
     "working_workspace_others": "Otros del espacio",
     "working_collapse_aria": "Contraer sección",
