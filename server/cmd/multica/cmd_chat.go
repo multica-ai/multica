@@ -79,7 +79,7 @@ func init() {
 	chatHistoryCmd.Flags().Int("window", 0, "Messages to include on each side of --around (default 4, server clamps to 1–10)")
 
 	chatSearchCmd.Flags().Int("limit", 0, "Maximum number of matching messages to return (default 10, server clamps to 1–20)")
-	chatSearchCmd.Flags().Bool("exclude-checkins", false, "Exclude automated isolated check-in briefs from search results")
+	chatSearchCmd.Flags().Bool("exclude-checkins", false, "Exclude automated check-in briefs from search results")
 	chatSearchCmd.Flags().String("output", "json", "Output format: table or json")
 
 	chatCmd.AddCommand(chatHistoryCmd)

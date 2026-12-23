@@ -1836,11 +1836,11 @@ FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.id = $1
   AND message.chat_session_id = $2
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (
-    $3::bigint IS NOT NULL
-    AND (
+    $3::bigint IS NULL
+    OR (
       (
         message.role = 'user'
         AND (
@@ -1856,35 +1856,32 @@ WHERE message.id = $1
         )
       )
     )
-    OR (
-      $3::bigint IS NULL
-      AND NOT (
-        message.role = 'user'
-        AND EXISTS (
-          SELECT 1
-          FROM agent_task_queue AS task
-          WHERE task.chat_session_id = message.chat_session_id
-            AND task.status = 'queued'
-            AND task.id = message.task_id
-            AND task.id <> (
-              SELECT head.id
-              FROM agent_task_queue AS head
-              WHERE head.chat_session_id = $2
-                AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-                AND head.regenerate_quick_actions_for IS NULL
-              ORDER BY
-                CASE
-                  WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
-                  WHEN head.status = 'deferred' THEN 1
-                  ELSE 2
-                END,
-                head.priority DESC,
-                head.created_at ASC,
-                head.id ASC
-              LIMIT 1
-            )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $2
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
         )
-      )
     )
   )
 `
@@ -1897,7 +1894,9 @@ type GetVisibleChatMessageInSessionParams struct {
 
 // Loads a single visible message scoped strictly to chat_session_id (and
 // channel_context_revision when pinned) as the anchor for
-// `multica chat history --around <message_id>`.
+// `multica chat history --around <message_id>`. Uses the exact same visibility
+// filter as SearchChatSessionMessages so hidden inputs and queued future user
+// turns fail closed with pgx.ErrNoRows (404).
 func (q *Queries) GetVisibleChatMessageInSession(ctx context.Context, arg GetVisibleChatMessageInSessionParams) (ChatMessage, error) {
 	row := q.db.QueryRow(ctx, getVisibleChatMessageInSession, arg.ID, arg.ChatSessionID, arg.ChannelContextRevision)
 	var i ChatMessage
@@ -2650,12 +2649,12 @@ SELECT message.id, message.chat_session_id, message.role, message.content, messa
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (message.created_at, message.id) > ($2::timestamptz, $3::uuid)
   AND (
-    $4::bigint IS NOT NULL
-    AND (
+    $4::bigint IS NULL
+    OR (
       (
         message.role = 'user'
         AND (
@@ -2671,35 +2670,32 @@ WHERE message.chat_session_id = $1
         )
       )
     )
-    OR (
-      $4::bigint IS NULL
-      AND NOT (
-        message.role = 'user'
-        AND EXISTS (
-          SELECT 1
-          FROM agent_task_queue AS task
-          WHERE task.chat_session_id = message.chat_session_id
-            AND task.status = 'queued'
-            AND task.id = message.task_id
-            AND task.id <> (
-              SELECT head.id
-              FROM agent_task_queue AS head
-              WHERE head.chat_session_id = $1
-                AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-                AND head.regenerate_quick_actions_for IS NULL
-              ORDER BY
-                CASE
-                  WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
-                  WHEN head.status = 'deferred' THEN 1
-                  ELSE 2
-                END,
-                head.priority DESC,
-                head.created_at ASC,
-                head.id ASC
-              LIMIT 1
-            )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
         )
-      )
     )
   )
 ORDER BY message.created_at ASC, message.id ASC
@@ -2715,7 +2711,8 @@ type ListChatMessagesAfterAnchorParams struct {
 }
 
 // Returns visible messages strictly after an anchor (nearest-to-anchor first)
-// for `multica chat history --around <message_id>`.
+// for `multica chat history --around <message_id>`, applying the exact same
+// visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
 func (q *Queries) ListChatMessagesAfterAnchor(ctx context.Context, arg ListChatMessagesAfterAnchorParams) ([]ChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatMessagesAfterAnchor,
 		arg.ChatSessionID,
@@ -2767,12 +2764,12 @@ SELECT message.id, message.chat_session_id, message.role, message.content, messa
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (message.created_at, message.id) < ($2::timestamptz, $3::uuid)
   AND (
-    $4::bigint IS NOT NULL
-    AND (
+    $4::bigint IS NULL
+    OR (
       (
         message.role = 'user'
         AND (
@@ -2788,35 +2785,32 @@ WHERE message.chat_session_id = $1
         )
       )
     )
-    OR (
-      $4::bigint IS NULL
-      AND NOT (
-        message.role = 'user'
-        AND EXISTS (
-          SELECT 1
-          FROM agent_task_queue AS task
-          WHERE task.chat_session_id = message.chat_session_id
-            AND task.status = 'queued'
-            AND task.id = message.task_id
-            AND task.id <> (
-              SELECT head.id
-              FROM agent_task_queue AS head
-              WHERE head.chat_session_id = $1
-                AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-                AND head.regenerate_quick_actions_for IS NULL
-              ORDER BY
-                CASE
-                  WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
-                  WHEN head.status = 'deferred' THEN 1
-                  ELSE 2
-                END,
-                head.priority DESC,
-                head.created_at ASC,
-                head.id ASC
-              LIMIT 1
-            )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
         )
-      )
     )
   )
 ORDER BY message.created_at DESC, message.id DESC
@@ -2832,7 +2826,8 @@ type ListChatMessagesBeforeAnchorParams struct {
 }
 
 // Returns visible messages strictly before an anchor (nearest-to-anchor first)
-// for `multica chat history --around <message_id>`.
+// for `multica chat history --around <message_id>`, applying the exact same
+// visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
 func (q *Queries) ListChatMessagesBeforeAnchor(ctx context.Context, arg ListChatMessagesBeforeAnchorParams) ([]ChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatMessagesBeforeAnchor,
 		arg.ChatSessionID,
@@ -4743,15 +4738,22 @@ SELECT
   message.content,
   message.message_kind,
   message.created_at,
-  COALESCE((owner.context->>'isolated_session')::boolean, FALSE)::boolean AS is_checkin
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  )::boolean AS is_checkin
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (
-    $2::bigint IS NOT NULL
-    AND (
+    $2::bigint IS NULL
+    OR (
       (
         message.role = 'user'
         AND (
@@ -4767,40 +4769,44 @@ WHERE message.chat_session_id = $1
         )
       )
     )
-    OR (
-      $2::bigint IS NULL
-      AND NOT (
-        message.role = 'user'
-        AND EXISTS (
-          SELECT 1
-          FROM agent_task_queue AS task
-          WHERE task.chat_session_id = message.chat_session_id
-            AND task.status = 'queued'
-            AND task.id = message.task_id
-            AND task.id <> (
-              SELECT head.id
-              FROM agent_task_queue AS head
-              WHERE head.chat_session_id = $1
-                AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-                AND head.regenerate_quick_actions_for IS NULL
-              ORDER BY
-                CASE
-                  WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
-                  WHEN head.status = 'deferred' THEN 1
-                  ELSE 2
-                END,
-                head.priority DESC,
-                head.created_at ASC,
-                head.id ASC
-              LIMIT 1
-            )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
         )
-      )
     )
   )
   AND (
     NOT $3::boolean
-    OR NOT COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+    OR NOT (
+      message.role = 'assistant'
+      AND (
+        COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+        OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+        OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+      )
+    )
   )
   AND NOT EXISTS (
     SELECT 1
@@ -4808,7 +4814,14 @@ WHERE message.chat_session_id = $1
     WHERE message.content NOT ILIKE pat ESCAPE '\'
   )
 ORDER BY
-  COALESCE((owner.context->>'isolated_session')::boolean, FALSE) ASC,
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  ) ASC,
   message.created_at DESC,
   message.id DESC
 LIMIT $5
@@ -4834,10 +4847,12 @@ type SearchChatSessionMessagesRow struct {
 // Session-scoped keyword search over visible conversation messages for
 // `multica chat search`. Uses the existing (chat_session_id, created_at) index
 // to scan only this session's transcript, matches all supplied ILIKE patterns
-// (escaped by the caller with '\'), excludes channel commands, compaction
-// dividers, and queued future user turns behind the active head, respects
-// channel_context_revision when pinned, and demotes isolated automated
-// check-in briefs below interactive discussion unless excluded outright.
+// (escaped by the caller with '\'), excludes all hidden/internal inputs
+// (project_checkin, wakeup, project_kickoff, onboarding_kickoff,
+// channel_command, no_response), compaction dividers, and queued future user
+// turns behind the active head (regardless of whether channel_context_revision
+// is pinned), and demotes visible automated check-in briefs (isolated, manual,
+// and autopilot chat_turn) below interactive discussion unless excluded.
 func (q *Queries) SearchChatSessionMessages(ctx context.Context, arg SearchChatSessionMessagesParams) ([]SearchChatSessionMessagesRow, error) {
 	rows, err := q.db.Query(ctx, searchChatSessionMessages,
 		arg.ChatSessionID,

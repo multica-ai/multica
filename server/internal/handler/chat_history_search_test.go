@@ -368,4 +368,178 @@ func TestSearchAndAround_ChannelContextRevisionIsolation(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("rev2 around rev1 status = %d, want 404", w.Code)
 	}
+
+	// Same revision 2: a running turn must NOT see a queued next user turn in
+	// search, in --around neighbors, or via direct --around lookup.
+	runningRev2Task := insertSearchTestTask(t, sessionID, "running", false, &rev2)
+	queuedRev2Task := insertSearchTestTask(t, sessionID, "queued", false, &rev2)
+	runningRev2Msg := insertSearchTestMessage(t, sessionID, "user", "rev2-running-turn shared-token", "", &runningRev2Task, &rev2, base.Add(2*time.Minute))
+	queuedRev2Msg := insertSearchTestMessage(t, sessionID, "user", "rev2-queued-future-turn shared-token", "", &queuedRev2Task, &rev2, base.Add(3*time.Minute))
+
+	w = httptest.NewRecorder()
+	testHandler.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q=rev2-queued-future-turn", runningRev2Task))
+	if w.Code != http.StatusOK {
+		t.Fatalf("rev2 running search status = %d, want 200", w.Code)
+	}
+	resp = ChatHistorySearchResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Matches) != 0 {
+		t.Fatalf("rev2 running task leaked queued future turn in search: %+v", resp.Matches)
+	}
+
+	w = httptest.NewRecorder()
+	testHandler.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+runningRev2Msg+"&window=4", runningRev2Task))
+	if w.Code != http.StatusOK {
+		t.Fatalf("rev2 around running msg status = %d, want 200", w.Code)
+	}
+	var aroundResp ChatChannelHistoryResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &aroundResp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, m := range aroundResp.Messages {
+		if m.ID == queuedRev2Msg {
+			t.Fatalf("rev2 around running msg leaked queued future turn %s: %+v", queuedRev2Msg, aroundResp.Messages)
+		}
+	}
+
+	w = httptest.NewRecorder()
+	testHandler.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+queuedRev2Msg, runningRev2Task))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("rev2 direct around queued future turn status = %d, want 404", w.Code)
+	}
+}
+
+func insertSearchTestTaskWithContext(t *testing.T, sessionID, status, ctxJSON string) string {
+	t.Helper()
+	agentID := createHandlerTestAgent(t, "ChatSearchCtxAgent-"+uuid.NewString(), []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	var taskID string
+	if err := testPool.QueryRow(context.Background(), `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, chat_session_id, context)
+		VALUES ($1, $2, $3, 0, $4, $5::jsonb)
+		RETURNING id
+	`, agentID, runtimeID, status, sessionID, ctxJSON).Scan(&taskID); err != nil {
+		t.Fatalf("insert agent_task_queue: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+	})
+	return taskID
+}
+
+func TestSearchAndAround_ExcludesHiddenInputsAndDemotesAutopilotCheckins(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("requires test database")
+	}
+	agentID := createHandlerTestAgent(t, "HiddenInputAgent-"+uuid.NewString(), []byte("[]"))
+	sessionID := createHandlerTestChatSession(t, agentID)
+
+	callerTaskID := insertSearchTestTask(t, sessionID, "completed", false, nil)
+	// Autopilot chat_turn check-in carries autopilot_chat_turn=true with NO isolated_session flag.
+	autopilotTaskID := insertSearchTestTaskWithContext(t, sessionID, "completed", `{"autopilot_chat_turn":true,"autopilot_id":"ap-1","project_id":"proj-1"}`)
+	// Manual project check-in carries project_checkin=true with NO isolated_session flag.
+	manualCheckinTaskID := insertSearchTestTaskWithContext(t, sessionID, "completed", `{"project_checkin":true,"manual":true,"project_id":"proj-1"}`)
+
+	base := time.Now().UTC().Add(-15 * time.Minute)
+	// Hidden kickoff inputs & onboarding opening
+	hiddenOnboardingKickoff := insertSearchTestMessage(t, sessionID, "user", "[Hidden Onboarding] MUL-8401 internal kickoff", protocol.ChatMessageKindOnboardingKickoff, &callerTaskID, nil, base)
+	visibleOnboardingOpening := insertSearchTestMessage(t, sessionID, "assistant", "你好，我是项目主理人。", protocol.ChatMessageKindOnboardingOpening, &callerTaskID, nil, base.Add(1*time.Minute))
+	hiddenProjectKickoff := insertSearchTestMessage(t, sessionID, "user", "[Hidden Project Kickoff] MUL-8401 bootstrap", protocol.ChatMessageKindProjectKickoff, &callerTaskID, nil, base.Add(2*time.Minute))
+
+	// Real user decision message
+	userMsg := insertSearchTestMessage(t, sessionID, "user", "MUL-8401 只灰度 5%", "", &callerTaskID, nil, base.Add(3*time.Minute))
+
+	// Hidden autopilot project_checkin trigger prompt + visible assistant brief
+	hiddenAutopilotPrompt := insertSearchTestMessage(t, sessionID, "user", "[Scheduled Project Check-In: MUL-8401]\nInstructions: check MUL-8401 status.", protocol.ChatMessageKindProjectCheckin, &autopilotTaskID, nil, base.Add(4*time.Minute))
+	visibleAutopilotBrief := insertSearchTestMessage(t, sessionID, "assistant", "Autopilot 巡检简报：MUL-8401 进展正常。", "", &autopilotTaskID, nil, base.Add(5*time.Minute))
+
+	// Hidden wakeup prompt + hidden no_response marker + visible manual check-in brief
+	hiddenWakeupPrompt := insertSearchTestMessage(t, sessionID, "user", "[Chat Wakeup] MUL-8401 condition fired", protocol.ChatMessageKindWakeup, &callerTaskID, nil, base.Add(6*time.Minute))
+	hiddenNoResponse := insertSearchTestMessage(t, sessionID, "assistant", "MUL-8401 silent no_response", protocol.ChatMessageKindNoResponse, &manualCheckinTaskID, nil, base.Add(7*time.Minute))
+	visibleManualBrief := insertSearchTestMessage(t, sessionID, "assistant", "手动巡检简报：MUL-8401 无阻塞。", "", &manualCheckinTaskID, nil, base.Add(8*time.Minute))
+
+	// Follow-up visible user message after hidden inputs
+	followUpUserMsg := insertSearchTestMessage(t, sessionID, "user", "收到，继续推进下一步。", "", &callerTaskID, nil, base.Add(9*time.Minute))
+
+	// 1. search MUL-8401 --exclude-checkins --limit 1 must return ONLY the real user message,
+	// never the autopilot project_checkin prompt, wakeup, kickoffs, or no_response.
+	w := httptest.NewRecorder()
+	testHandler.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q=MUL-8401&exclude_checkins=true&limit=1", callerTaskID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var resp ChatHistorySearchResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Matches) != 1 || resp.Matches[0].ID != userMsg || resp.Matches[0].IsCheckin {
+		t.Fatalf("exclude_checkins limit=1 got %+v, want only userMsg %s", resp.Matches, userMsg)
+	}
+	if resp.Truncated {
+		t.Fatalf("expected truncated=false when only 1 non-checkin visible match exists, got %+v", resp)
+	}
+
+	// 2. Default search (without exclude_checkins) returns interactive userMsg FIRST,
+	// then visible check-in briefs (manual + autopilot, newest first) tagged is_checkin=true,
+	// and zero hidden inputs.
+	w = httptest.NewRecorder()
+	testHandler.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q=MUL-8401", callerTaskID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	resp = ChatHistorySearchResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Matches) != 3 {
+		t.Fatalf("default search matches = %d, want 3: %+v", len(resp.Matches), resp.Matches)
+	}
+	if resp.Matches[0].ID != userMsg || resp.Matches[0].IsCheckin {
+		t.Fatalf("matches[0] = %+v, want interactive userMsg %s", resp.Matches[0], userMsg)
+	}
+	if resp.Matches[1].ID != visibleManualBrief || !resp.Matches[1].IsCheckin {
+		t.Fatalf("matches[1] = %+v, want demoted manual check-in brief %s", resp.Matches[1], visibleManualBrief)
+	}
+	if resp.Matches[2].ID != visibleAutopilotBrief || !resp.Matches[2].IsCheckin {
+		t.Fatalf("matches[2] = %+v, want demoted autopilot check-in brief %s", resp.Matches[2], visibleAutopilotBrief)
+	}
+
+	// 3. Direct --around on any hidden input UUID must fail closed with 404.
+	for name, hiddenID := range map[string]string{
+		"onboarding_kickoff": hiddenOnboardingKickoff,
+		"project_kickoff":    hiddenProjectKickoff,
+		"project_checkin":    hiddenAutopilotPrompt,
+		"wakeup":             hiddenWakeupPrompt,
+		"no_response":        hiddenNoResponse,
+	} {
+		w = httptest.NewRecorder()
+		testHandler.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+hiddenID, callerTaskID))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("around hidden %s (%s) status = %d, want 404", name, hiddenID, w.Code)
+		}
+	}
+
+	// 4. Expanding --around visibleAutopilotBrief with window=2 skips ALL interleaved hidden
+	// inputs (project_checkin, project_kickoff, wakeup, no_response) and returns contiguous
+	// visible messages: [visibleOnboardingOpening, userMsg, visibleAutopilotBrief, visibleManualBrief, followUpUserMsg].
+	w = httptest.NewRecorder()
+	testHandler.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+visibleAutopilotBrief+"&window=2", callerTaskID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("around visibleAutopilotBrief status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var aroundResp ChatChannelHistoryResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &aroundResp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	wantWindow := []string{visibleOnboardingOpening, userMsg, visibleAutopilotBrief, visibleManualBrief, followUpUserMsg}
+	if len(aroundResp.Messages) != len(wantWindow) {
+		t.Fatalf("around window len = %d, want %d: %+v", len(aroundResp.Messages), len(wantWindow), aroundResp.Messages)
+	}
+	for i, wantID := range wantWindow {
+		if aroundResp.Messages[i].ID != wantID {
+			t.Errorf("around messages[%d].ID = %q, want %q", i, aroundResp.Messages[i].ID, wantID)
+		}
+	}
 }
