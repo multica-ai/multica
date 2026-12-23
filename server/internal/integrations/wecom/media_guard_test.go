@@ -86,6 +86,13 @@ func TestPublicAddrOnlyRefusesEverythingInward(t *testing.T) {
 		"64:ff9b:1:ffff::c0a8:1", // anywhere else in that /48
 		"2002:a9fe:a9fe::1",      // 6to4 → 169.254.169.254 through a relay
 		"2002:7f00:1::1",         // 6to4 → 127.0.0.1
+		"::127.0.0.1",            // deprecated IPv4-compatible
+		"::169.254.169.254",      // deprecated IPv4-compatible
+		// Zoned IPv6 literals: Prefix.Contains never matches a zoned address,
+		// so a %zone suffix must be rejected before any range check.
+		"64:ff9b::7f00:1%0", "64:ff9b::a9fe:a9fe%eth0", "64:ff9b:1::a9fe:a9fe%0",
+		"2002:a9fe:a9fe::1%0", "2001::1%0", "fec0::1%0", "2001:db8::1%0",
+		"2001:4860:4860::8888%eth0",
 		// IETF protocol assignments, 2001::/23 end to end
 		"2001::1",     // Teredo, which also carries an IPv4 endpoint
 		"2001:2::1",   // benchmarking — the twin of 198.18.0.0/15

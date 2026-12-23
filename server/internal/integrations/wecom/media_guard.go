@@ -124,6 +124,7 @@ var reservedMediaPrefixes = []netip.Prefix{
 // and no deployment lives in translation space, so there is no shape to
 // accommodate here the way there is for a fake-IP proxy.
 var translationMediaPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
 	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64, well-known prefix
 	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64, local-use prefix (RFC 8215)
 	netip.MustParsePrefix("2002::/16"),      // 6to4 — the last 112 bits open with an IPv4 address
@@ -182,12 +183,16 @@ func SetMediaAllowedPrefixes(cidrs []string) []error {
 // publicAddrOnly is the production policy: everything that is not routable
 // public internet is refused.
 func publicAddrOnly(a netip.Addr) bool {
+	// A zone only scopes an IPv6 address, and netip.Prefix.Contains never
+	// matches a zoned address, so any prefix rule below would be bypassed by
+	// appending %0 or %eth0. Refuse zoned addresses before Unmap can discard
+	// the zone from an IPv4-mapped form.
+	if !a.IsValid() || a.Zone() != "" {
+		return false
+	}
 	// An IPv4-mapped IPv6 address (::ffff:127.0.0.1) reports none of the IPv4
 	// predicates until it is unmapped, which is the whole trick.
 	a = a.Unmap()
-	if !a.IsValid() {
-		return false
-	}
 	if a.IsLoopback() || a.IsPrivate() || a.IsUnspecified() ||
 		a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsInterfaceLocalMulticast() || a.IsMulticast() {
