@@ -281,6 +281,7 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealPostedComment } from "../utils/reveal-posted-comment";
+import { holdTimelinePosition } from "../utils/hold-timeline-position";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
@@ -2774,7 +2775,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [holdingWithoutTarget, releaseLandingChrome, releaseLandingOverscan]);
   // Capture the initial target. Consuming a highlight updates the memento
   // synchronously, while its virtual row may still be settling.
-  const [opensOnComment] = useState(() => desktopPage && (landingAtMount || !!readingAnchor));
+  const [landsOnComment] = useState(() => landingAtMount || !!readingAnchor);
+  const opensOnComment = desktopPage && landsOnComment;
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
   // Virtuoso can spend a frame with no rows. If the timeline fits above
   // the composer, show the column immediately. The normal landing still
@@ -2844,6 +2846,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onComplete: completeAnchorRestore,
     });
   }, [readingAnchor, scrollContainerEl, issueLoading, timelineLoading, commentTasksLoading, replyToRoot, commentRuns, items, timelineSized, timelineView.threadReplies, completeAnchorRestore, releaseLandingChrome]);
+  // Once landed, the overscan grows back; the rows it mounts above the target
+  // must not push it away. A layout effect, so the hold is in place before the
+  // first step, which waits for an idle period.
+  useLayoutEffect(() => {
+    const timeline = virtualTimelineRef.current;
+    if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
+    return holdTimelinePosition(scrollContainerEl, timeline);
+  }, [landsOnComment, landingSettled, scrollContainerEl]);
   // Reveal a freshly posted comment or reply only if it sits outside the
   // unobstructed viewport, using a single measured scroll instead of forcing
   // visible threads down to the composer or running a blind 100ms second jump.
