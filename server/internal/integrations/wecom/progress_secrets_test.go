@@ -74,6 +74,30 @@ func TestACredentialNeverReachesTheBubble(t *testing.T) {
 			gone:   "abc123def456ghi789",
 			intact: "read",
 		},
+		{
+			name:   "bare multica member token",
+			in:     `multica status --header mat_0123456789abcdef0123456789abcdef01234567 --json`,
+			gone:   "mat_0123456789abcdef0123456789abcdef01234567",
+			intact: "--json",
+		},
+		{
+			name:   "bare multica token in a pipe",
+			in:     `echo mul_0123456789abcdef0123456789abcdef01234567 | pbcopy`,
+			gone:   "mul_0123456789abcdef0123456789abcdef01234567",
+			intact: "pbcopy",
+		},
+		{
+			name:   "slack rotated token",
+			in:     `curl -H xoxe-1-a1b2c3d4e5f6g7h8i9j0 https://slack.com/api/auth.test`,
+			gone:   "xoxe-1-a1b2c3d4e5f6g7h8i9j0",
+			intact: "slack.com/api/auth.test",
+		},
+		{
+			name:   "slack legacy token",
+			in:     `echo xoxs-1234567890-abcdefghijk`,
+			gone:   "xoxs-1234567890-abcdefghijk",
+			intact: "echo",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := safeFragment(tc.in)
@@ -109,6 +133,9 @@ func TestOrdinaryArgumentsSurviveIntact(t *testing.T) {
 		`grep -rE "AKIA[0-9A-Z]{16}" .`,
 		`rg "ghp_[A-Za-z0-9]{36}" --hidden`,
 		`sk-*`,
+		`mat_multiply`,
+		`mul_workspace_id`,
+		`mdt_short`,
 	} {
 		t.Run(in, func(t *testing.T) {
 			if got := safeFragment(in); strings.Contains(got, secretMask) {
