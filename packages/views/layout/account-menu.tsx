@@ -194,7 +194,7 @@ export function AccountMenu({
         sideOffset={8}
         className={cn("w-64", arriving && "account-language-arrival")}
       >
-        <div className="flex items-center gap-2.5 px-2 py-1.5">
+        <div className="flex items-center gap-2 px-2 py-1.5">
           {avatar("lg")}
           <div className="min-w-0 flex-1">
             <p className="truncate text-body font-medium leading-tight">{user?.name}</p>

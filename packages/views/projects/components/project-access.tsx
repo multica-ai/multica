@@ -95,7 +95,7 @@ function AccessFields({ visibility, onVisibilityChange, members, selected, leadI
                 member.user_id === managerId ? t(($) => $.access.manager) : null,
               ].filter(Boolean);
               return (
-                <div key={member.user_id} className="flex items-center gap-3 px-3 py-2.5">
+                <div key={member.user_id} className="flex items-center gap-3 p-3">
                   <ActorAvatar actorType="member" actorId={member.user_id} size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-body">{member.name}{member.user_id === userId ? <span className="ml-1.5 text-caption text-muted-foreground">{t(($) => $.access.you)}</span> : null}</p>

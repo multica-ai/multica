@@ -324,7 +324,7 @@ export function ExportSquadModal({
                       <label
                         key={m.key}
                         className={cn(
-                          "flex items-center gap-2.5 px-3 py-2",
+                          "flex items-center gap-2 px-3 py-2",
                           disabled ? "cursor-default" : "cursor-pointer hover:bg-accent/30",
                           (!checked || !m.accessible) && "bg-muted/20 opacity-60",
                         )}

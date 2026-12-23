@@ -953,7 +953,7 @@ export function CreateIssuePanel({
       <DialogTitle className="sr-only">{t(($) => $.create_issue.sr_dialog)}</DialogTitle>
 
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1 px-5 pt-3 pb-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-y-1 px-4 pt-3 pb-2 shrink-0">
         <div className="flex items-center gap-1.5 text-caption">
           <span className="text-muted-foreground">{workspaceName}</span>
           <ChevronRight className="size-3 text-faint-foreground" />
@@ -999,7 +999,7 @@ export function CreateIssuePanel({
                     ? t(($) => $.common.collapse_tooltip)
                     : t(($) => $.common.expand_tooltip)
                 }
-                className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                className="rounded-button p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
               >
                 {isExpanded ? (
                   <Minimize2 className="size-4" />
@@ -1017,7 +1017,7 @@ export function CreateIssuePanel({
                 type="button"
                 onClick={onClose}
                 aria-label={t(($) => $.common.close)}
-                className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                className="rounded-button p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
               >
                 <XIcon className="size-4" />
               </button>
@@ -1027,7 +1027,7 @@ export function CreateIssuePanel({
       </div>
 
       {/* Unified "Assign to" quick-switch bar: members, agents, squads, and unassigned */}
-      <div className="px-5 pt-0.5 pb-2 shrink-0">
+      <div className="px-4 pt-1 pb-2 shrink-0">
         <QuickAssigneeBar
           assigneeType={assigneeType}
           assigneeId={assigneeId}
@@ -1036,7 +1036,7 @@ export function CreateIssuePanel({
       </div>
 
       {/* Optional Title (required only when server predates auto-title) */}
-      <div className="px-5 pb-1.5 shrink-0" onFocusCapture={voice.onFocusCapture}>
+      <div className="px-4 pb-2 shrink-0" onFocusCapture={voice.onFocusCapture}>
         <TitleEditor
           key={formResetKey}
           ref={titleEditorRef}
@@ -1059,7 +1059,7 @@ export function CreateIssuePanel({
         {...descDropZoneProps}
         ref={voice.rootRef}
         onFocusCapture={voice.onFocusCapture}
-        className="relative flex flex-1 min-h-0 overflow-y-auto px-5"
+        className="relative flex flex-1 min-h-0 overflow-y-auto px-4"
       >
         <ContentEditor
           ref={descEditorRef}
@@ -1458,7 +1458,7 @@ export function CreateIssuePanel({
       </div>
 
       {unavailablePropertyRemoved && (
-        <p role="alert" className="px-5 pb-3 text-caption text-destructive">
+        <p role="alert" className="px-4 pb-3 text-caption text-destructive">
           {t(($) => $.create_issue.unavailable_property_removed)}
         </p>
       )}
@@ -1494,7 +1494,7 @@ export function CreateIssuePanel({
 
       {/* Clean unified footer — no mode-switch button */}
       <VoiceDialogFooter voice={voice}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 shrink-0">
           <div className="flex min-h-7 items-center gap-2 mr-auto">
             <FileUploadButton
               multiple
@@ -1502,7 +1502,7 @@ export function CreateIssuePanel({
             />
             <VoiceMicButton voice={voice} />
           </div>
-          <div className="flex items-center gap-2.5 ml-auto">
+          <div className="flex items-center gap-2 ml-auto">
             <label className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none">
               <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
               {t(($) => $.create_issue.create_another)}

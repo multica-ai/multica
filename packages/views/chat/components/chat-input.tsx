@@ -1223,7 +1223,7 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
+          "relative flex min-h-16 max-h-96 flex-col rounded-2xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead
@@ -1333,16 +1333,16 @@ export function ChatInput({
         }}
       >
         {annotationDraftKey && annotations.length > 0 && (
-          <div className="px-3 pt-2">
+          <div className="px-3 pt-3">
             <ReplyAnnotations draftKey={annotationDraftKey} annotations={annotations} disabled={submitting}
               onEditAnnotation={(id) => annotationSlot.editAnnotation(id, true)} />
           </div>
         )}
         {attachedPage && (
-          <div className="flex min-w-0 items-center px-3 pt-2">
+          <div className="flex min-w-0 items-center px-3 pt-3">
             <span
               data-slot="chat-page-context"
-              className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-surface-raised pr-0.5 pl-2 text-caption ring-1 ring-surface-border"
+              className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-surface-raised pr-1 pl-2 text-caption ring-1 ring-surface-border"
             >
               <Scan aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="shrink-0 font-medium text-foreground">{attachedPage.label}</span>
@@ -1361,7 +1361,7 @@ export function ChatInput({
           </div>
         )}
         {selectedProject && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-3">
             <div
               className={cn(
                 "inline-flex max-w-full",
@@ -1392,7 +1392,7 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
+        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.
@@ -1454,7 +1454,7 @@ export function ChatInput({
             className="mx-2 mb-1"
           />
         )}
-        <div className="relative flex items-center justify-between gap-1 px-1.5 pb-1.5 pt-0.5">
+        <div className="relative flex items-center justify-between gap-1 px-2 pb-2 pt-0">
           <ChatInputVoiceOverlay voice={voice} />
           <div
             aria-hidden={voice.showStrip || undefined}

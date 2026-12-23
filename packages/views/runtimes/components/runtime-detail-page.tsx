@@ -372,7 +372,7 @@ export function RuntimeDetailPage({
               action={daemonActions}
             >
               {hasCliInfo && (
-                <ObjectSectionCard className="px-3 py-2.5 text-caption">{cliInfo}</ObjectSectionCard>
+                <ObjectSectionCard className="p-3 text-caption">{cliInfo}</ObjectSectionCard>
               )}
             </ObjectSection>
           )}

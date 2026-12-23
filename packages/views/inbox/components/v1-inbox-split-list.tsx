@@ -118,7 +118,7 @@ function V1WorkingSettingsPopover({
         align="end"
         sideOffset={6}
         collisionPadding={12}
-        className="w-[254px] gap-0 p-2.5"
+        className="w-[254px] gap-0 p-3"
       >
         <div className="mb-1.5 px-1 text-micro font-medium text-faint-foreground">
           {t(($) => $.list.working_settings_title)}
@@ -424,7 +424,7 @@ function V1WorkingIssueRow({
           : undefined
       }
       className={cn(
-        "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+        "group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected
           ? "bg-accent"
           : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
@@ -924,7 +924,7 @@ export function V1InboxSplitList({
     >
       <span
         aria-hidden="true"
-        className="mb-2.5 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
+        className="mb-3 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
       >
         <Check className="size-4" />
       </span>

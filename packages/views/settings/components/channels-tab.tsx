@@ -100,7 +100,7 @@ export function ChannelsTab() {
                     : t(($) => $.channels.admin_only)}
                 </span>
               </div>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-right">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"

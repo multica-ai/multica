@@ -184,7 +184,7 @@ const FOLDER_LOCATED_CLASS =
   "data-located:font-medium data-located:text-foreground";
 
 const DRAG_OVERLAY_CLASS =
-  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
+  "flex min-h-8 max-w-64 items-center gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
 
 const DOC_SORTS: {
   value: DocTreeSort;

@@ -2529,7 +2529,7 @@ function BillingTabContent() {
           {confirmScaleAlternative?.scalePrice && confirmScaleAlternative.planPrice ? (
             <div
               data-slot="confirm-scale-recommendation"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-brand/30 bg-brand/5 px-3 py-2.5 text-label"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-brand/30 bg-brand/5 p-3 text-label"
             >
               <span className="min-w-0 flex-1 text-foreground tabular-nums">
                 {t(($) => $.workspace.confirm.scale_cheaper_hint, {

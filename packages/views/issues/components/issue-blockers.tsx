@@ -101,7 +101,7 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
     : cannotRun ? t(($) => $.waiting.marker_unavailable, { name: assigneeName })
     : t(($) => $.waiting.marker_auto_start, { name: assigneeName });
   return <div className="text-caption">
-    <p className="px-3 pt-2.5 pb-1.5 font-medium text-foreground">
+    <p className="px-3 pt-3 pb-1.5 font-medium text-foreground">
       {t(($) => $.waiting.marker_title, { count })}
       {finished > 0 && <span className="font-normal text-muted-foreground">
         {" · "}{t(($) => $.waiting.marker_ended, { finished, total })}

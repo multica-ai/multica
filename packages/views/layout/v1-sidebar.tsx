@@ -640,7 +640,7 @@ function V1CustomizeSidebarPopover({
         collisionPadding={12}
         className="w-[292px] gap-0 p-3"
       >
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <span className="text-label font-semibold text-foreground">
             {t(($) => $.v1.customize_sidebar_title)}
           </span>
@@ -704,7 +704,7 @@ function V1CustomizeSidebarPopover({
         </div>
 
         {/* Group 2: Reorderable & toggleable sidebar sections */}
-        <div className="mt-2.5 border-t border-border pt-2.5">
+        <div className="mt-3 border-t border-border pt-3">
           <div className="flex items-center justify-between px-1 pb-1 text-micro font-medium text-faint-foreground">
             <span>{t(($) => $.v1.sidebar_sections_label)}</span>
             <span>{t(($) => $.v1.drag_to_reorder)}</span>
@@ -735,7 +735,7 @@ function V1CustomizeSidebarPopover({
         </div>
 
         {/* Footer sync hint */}
-        <div className="mt-2.5 flex items-center gap-1.5 border-t border-border px-1 pt-2 text-micro text-faint-foreground">
+        <div className="mt-3 flex items-center gap-1.5 border-t border-border px-1 pt-2 text-micro text-faint-foreground">
           <Cloud aria-hidden="true" className="size-3 shrink-0" />
           <span>{t(($) => $.v1.customize_sync_hint)}</span>
         </div>
@@ -1765,7 +1765,7 @@ function V1WorkspaceSidebarContent({
       </nav>
 
       {/* Bottom utility anchor: dismissible anomaly pill + single-row user & quick utility dock. */}
-      <div className="mt-auto shrink-0 px-2.5 pt-3 pb-2.5">
+      <div className="mt-auto shrink-0 px-2.5 py-3">
         <div className="flex flex-col gap-1.5">
           {!guest && wsId ? (
             <div className="flex flex-col gap-1 empty:hidden">
@@ -2341,7 +2341,7 @@ function V1CollapsedRailContent({
       </nav>
 
       {/* Bottom utility icons */}
-      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-2.5">
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-3">
         {(() => {
           const waitingTasks = stuck.reduce(
             (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),

@@ -673,7 +673,7 @@ function InboxTabBody({
             <Skeleton className="h-3 w-8 shrink-0" />
           </div>
         ) : (
-          <div key={i} className="flex h-[50px] items-center gap-2.5 px-2">
+          <div key={i} className="flex h-[50px] items-center gap-2 px-2">
             <Skeleton className="size-6 shrink-0 rounded-full" />
             <div className="min-w-0 flex-1 space-y-1.5">
               <Skeleton className="h-3.5 w-4/5" />
@@ -1186,7 +1186,7 @@ const InboxRow = memo(function InboxRow({
             onNavigateInPlace={land}
             className={cn(
               ISSUE_ROW_LINK_CLASS,
-              compact ? "gap-2.5" : "flex-col items-stretch gap-0",
+              compact ? "gap-2" : "flex-col items-stretch gap-0",
               // Room for the snooze button beside the archive one.
               item.issue_id && !settled && "group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
               snoozeOpen && "pr-5",
@@ -1512,7 +1512,7 @@ function SnoozedSectionRow({
           data-issue-id={entry.issue_id}
           draggable={false}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText active={running} className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS)}>
             {title}
@@ -1712,7 +1712,7 @@ function ArchivedSectionRow({
             if (item.issue_id) requestLanding(item.issue_id);
           }}
           aria-current={active ? "page" : undefined}
-          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
+          className={cn(ISSUE_ROW_LINK_CLASS, "gap-2 group-has-[:focus-visible]/inbox:pr-5 [@media(hover:none)]:group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
           <ShimmerText
             active={running}
