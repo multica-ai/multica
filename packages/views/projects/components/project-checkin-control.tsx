@@ -16,7 +16,7 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { toast } from "sonner";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
-import { ArrowRight, CheckCircle2, Moon } from "@multica/ui/icons";
+import { ArrowRight, Moon } from "@multica/ui/icons";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { browserTimezone } from "../../common/timezone-select";
@@ -207,12 +207,6 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
                 .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
             }}
           />
-          {wsSettings.checkinDedupeInbox && (
-            <div className="mt-2 flex items-center gap-1.5 text-micro text-muted-foreground">
-              <CheckCircle2 aria-hidden className="size-3 shrink-0 text-success" />
-              <span>{tAutopilots(($) => $.automation.popover.inbox_dedupe_active)}</span>
-            </div>
-          )}
           <div className="mt-2.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
             <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
               {hours?.enabled && run?.quiet && !update.isPending && (

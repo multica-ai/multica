@@ -3,16 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  BellOff,
   Clock,
   Code,
+  ExternalLink,
+  Layers,
   Moon,
   Pause,
-  SlidersHorizontal,
+  Play,
   Webhook,
   Zap,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   parseWorkspaceAutomationSettings,
   resolveEffectiveQuietHours,
@@ -27,22 +29,18 @@ import {
 } from "@multica/core/autopilots/stores";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useUpdateProject } from "@multica/core/projects/mutations";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { Autopilot, CheckinQuietHours } from "@multica/core/types";
+import type { Autopilot, CheckinQuietHours, Project } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
-import { cn } from "@multica/ui/lib/utils";
+import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { WorkspaceWakeups } from "./workspace-wakeups";
 import { useAppShell } from "../../layout/app-shell-context";
 import {
-  AutomationSilenceSheet,
   formatQuietHoursWindow,
+  WorkspaceQuietHoursPopover,
 } from "./automation-silence-sheet";
-import {
-  isProjectCheckinVisibleInRoutines,
-  V1ProjectCheckinsSection,
-  type RoutineCarrierFilter,
-} from "./v1-project-checkins-section";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
@@ -60,6 +58,7 @@ import {
   CollectionEmptyValue,
   CollectionList,
   CollectionNameCell,
+  CollectionRowMenu,
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
@@ -78,16 +77,48 @@ import { isWakeupsTab } from "./wakeups-tab";
 import { AutopilotsIntro } from "./autopilots-intro";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 
+type RoutineRow =
+  | { kind: "autopilot"; id: string; autopilot: Autopilot }
+  | { kind: "project_checkin"; id: string; project: Project };
+
+function isProjectCheckinVisibleInRoutines(project: Project): boolean {
+  if (project.archived_at) return false;
+  if (project.status === "completed" || project.status === "cancelled") return false;
+  return Boolean(
+    project.checkin_enabled ||
+      project.checkin_paused_reason ||
+      project.checkin_last_checked_at,
+  );
+}
+
 // Cells
 
-function NameCell({ autopilot }: { autopilot: Autopilot }) {
+function NameCell({ row }: { row: RoutineRow }) {
   const { t } = useT("autopilots");
+  if (row.kind === "project_checkin") {
+    const project = row.project;
+    return (
+      <CollectionNameCell
+        icon={<Layers className="size-3.5 shrink-0 text-brand" aria-hidden="true" />}
+        title={`${project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`}
+        badges={
+          !project.checkin_enabled ? (
+            <span
+              title={t(($) => $.status.paused)}
+              className="flex shrink-0 items-center text-warning"
+            >
+              <Pause className="size-3" />
+            </span>
+          ) : null
+        }
+      />
+    );
+  }
+  const autopilot = row.autopilot;
   return (
     <CollectionNameCell
       title={autopilot.title}
       badges={
-        // Paused marker: in the "all" scope active and paused rows mix, so a
-        // paused automation needs an inline signal.
         autopilot.status === "paused" ? (
           <span
             title={
@@ -129,14 +160,33 @@ const TRIGGER_ICONS: Record<string, typeof Zap> = {
   api: Code,
 };
 
-function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
+function TriggerCell({ row }: { row: RoutineRow }) {
   const { t } = useT("autopilots");
-  const kinds = autopilot.trigger_kinds ?? [];
+  const { t: tProjects } = useT("projects");
+  if (row.kind === "project_checkin") {
+    const interval = row.project.checkin_interval_seconds ?? 14400;
+    const key =
+      interval === 1800 || interval === 3600 || interval === 14400 || interval === 86400
+        ? interval
+        : 14400;
+    const label =
+      key === 86400
+        ? tProjects(($) => $.wakeup.daily_checkin)
+        : tProjects(($) => $.wakeup.cadence, {
+            interval: tProjects(($) => $.wakeup.intervals[key]),
+          });
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        <Clock className="size-3 shrink-0" />
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+  const kinds = row.autopilot.trigger_kinds ?? [];
   if (kinds.length === 0) return <CollectionEmptyValue />;
   return (
     <span className="flex min-w-0 items-center gap-2">
       {kinds.map((kind) => {
-        // Server-driven enum: unknown kinds get a generic icon + raw label.
         const Icon = TRIGGER_ICONS[kind] ?? Zap;
         const label =
           kind === "schedule" || kind === "webhook" || kind === "api"
@@ -153,16 +203,17 @@ function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
   );
 }
 
-// Dot color per last run outcome. Server-driven enum — unknown values fall
-// through to the neutral dot, never crash (API compatibility rule).
 function runStatusDotClass(status: string | null | undefined): string {
   switch (status) {
     case "completed":
     case "issue_created":
+    case "triggered":
       return "bg-success";
     case "failed":
       return "bg-destructive";
     case "skipped":
+    case "skipped_offline":
+    case "paused_idle":
       return "bg-warning";
     case "running":
       return "bg-info";
@@ -171,9 +222,22 @@ function runStatusDotClass(status: string | null | undefined): string {
   }
 }
 
-function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
+function LastRunCell({ row }: { row: RoutineRow }) {
   const { t } = useT("autopilots");
   const timeAgo = useTimeAgo();
+  if (row.kind === "project_checkin") {
+    const at = row.project.checkin_last_checked_at;
+    if (!at) return <CollectionEmptyValue />;
+    return (
+      <>
+        <span
+          className={`size-1.5 shrink-0 rounded-full ${runStatusDotClass(row.project.checkin_last_outcome)}`}
+        />
+        <span className="tabular-nums">{timeAgo(at)}</span>
+      </>
+    );
+  }
+  const autopilot = row.autopilot;
   if (!autopilot.last_run_at) return <CollectionEmptyValue />;
   const status = autopilot.last_run_status;
   const knownStatus =
@@ -199,9 +263,14 @@ function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
   );
 }
 
-function NextRunCell({ autopilot }: { autopilot: Autopilot }) {
+function NextRunCell({ row }: { row: RoutineRow }) {
   const { i18n } = useT("autopilots");
-  const next = autopilot.next_run_at;
+  const next =
+    row.kind === "project_checkin"
+      ? row.project.checkin_enabled
+        ? row.project.checkin_next_at
+        : null
+      : row.autopilot.next_run_at;
   if (!next) return <CollectionEmptyValue />;
   return (
     <span className="truncate tabular-nums">
@@ -210,9 +279,16 @@ function NextRunCell({ autopilot }: { autopilot: Autopilot }) {
   );
 }
 
-function ModeCell({ autopilot }: { autopilot: Autopilot }) {
+function ModeCell({ row }: { row: RoutineRow }) {
   const { t } = useT("autopilots");
-  const mode = autopilot.execution_mode;
+  if (row.kind === "project_checkin") {
+    return (
+      <span className="truncate">
+        {t(($) => $.automation.routines.project_checkin_title)}
+      </span>
+    );
+  }
+  const mode = row.autopilot.execution_mode;
   const label =
     mode === "create_issue" || mode === "run_only"
       ? t(($) => $.execution_mode[mode])
@@ -221,24 +297,30 @@ function ModeCell({ autopilot }: { autopilot: Autopilot }) {
 }
 
 function QuietHoursCell({
-  autopilot,
+  row,
   workspaceDefaultQuiet,
 }: {
-  autopilot: Autopilot;
+  row: RoutineRow;
   workspaceDefaultQuiet: CheckinQuietHours | null;
 }) {
   const { t } = useT("autopilots");
-  const kinds = autopilot.trigger_kinds ?? [];
-  const hasSchedule = kinds.length === 0 || kinds.includes("schedule");
-  if (!hasSchedule) {
-    return (
-      <span className="truncate text-muted-foreground">
-        {t(($) => $.automation.quiet.always_on)}
-      </span>
-    );
+  if (row.kind === "autopilot") {
+    const kinds = row.autopilot.trigger_kinds ?? [];
+    const hasSchedule = kinds.length === 0 || kinds.includes("schedule");
+    if (!hasSchedule) {
+      return (
+        <span className="truncate text-muted-foreground">
+          {t(($) => $.automation.quiet.always_on)}
+        </span>
+      );
+    }
   }
+  const override =
+    row.kind === "project_checkin"
+      ? row.project.checkin_quiet_hours
+      : row.autopilot.quiet_hours;
   const { hours, inherited } = resolveEffectiveQuietHours(
-    autopilot.quiet_hours,
+    override,
     workspaceDefaultQuiet,
   );
   if (!hours?.enabled) {
@@ -258,6 +340,39 @@ function QuietHoursCell({
           : t(($) => $.automation.quiet.custom_short, { window })}
       </span>
     </span>
+  );
+}
+
+function ProjectCheckinRowActions({ project }: { project: Project }) {
+  const { t } = useT("autopilots");
+  const { t: tProjects } = useT("projects");
+  const wsPaths = useWorkspacePaths();
+  const { push } = useNavigation();
+  const updateProject = useUpdateProject();
+  const enabled = Boolean(project.checkin_enabled);
+
+  return (
+    <CollectionRowMenu label={`${project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`}>
+      <DropdownMenuItem onClick={() => push(wsPaths.projectDetail(project.id))}>
+        <ExternalLink className="size-3.5" />
+        <span>{t(($) => $.detail.open_project)}</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={updateProject.isPending || !project.lead_agent_id}
+        onClick={() => {
+          void updateProject
+            .mutateAsync({
+              id: project.id,
+              checkin_enabled: !enabled,
+              checkin_interval_seconds: project.checkin_interval_seconds ?? 14400,
+            })
+            .catch(() => toast.error(tProjects(($) => $.wakeup.update_failed)));
+        }}
+      >
+        {enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+        <span>{enabled ? t(($) => $.detail.pause_aria) : t(($) => $.detail.activate_aria)}</span>
+      </DropdownMenuItem>
+    </CollectionRowMenu>
   );
 }
 
@@ -305,16 +420,11 @@ function AutopilotList() {
   });
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [silenceOpen, setSilenceOpen] = useState(false);
-  const [carrierFilter, setCarrierFilter] = useState<RoutineCarrierFilter>("all");
   const [selectedTemplate, setSelectedTemplate] =
     useState<AutopilotTemplate | null>(null);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
-  // Persisted scope may hold a retired value (e.g. "archived" from an older
-  // build) — fall back to "all" instead of stranding the user on an
-  // unreachable scope.
   const rawScope = useAutopilotsViewStore((s) => s.scope);
   const scope = AUTOPILOT_SCOPES.includes(rawScope) ? rawScope : "all";
   const setScope = useAutopilotsViewStore((s) => s.setScope);
@@ -335,9 +445,11 @@ function AutopilotList() {
     paused: t(($) => $.status.paused),
   };
 
-  // Scope counts come from the FULL set (filters never affect them — they
-  // are stage inventories, not result counts). API-archived rows (no UI
-  // flow creates them) are excluded everywhere.
+  const visibleProjectCheckins = useMemo(
+    () => (v1Enabled ? projects.filter(isProjectCheckinVisibleInRoutines) : []),
+    [v1Enabled, projects],
+  );
+
   const scopeCounts = useMemo<Record<AutopilotScope, number>>(() => {
     let active = 0;
     let paused = 0;
@@ -346,11 +458,13 @@ function AutopilotList() {
       if (a.status === "paused") paused++;
       else active++;
     }
+    for (const p of visibleProjectCheckins) {
+      if (p.checkin_enabled) active++;
+      else paused++;
+    }
     return { all: active + paused, active, paused };
-  }, [autopilots]);
+  }, [autopilots, visibleProjectCheckins]);
 
-  // Rows within the current scope, unfiltered — the filter menu's option
-  // lists and counts derive from this.
   const scopeRows = useMemo<Autopilot[]>(() => {
     if (scope === "all") {
       return autopilots.filter((a) => a.status !== "archived");
@@ -360,77 +474,117 @@ function AutopilotList() {
 
   const narrowed = countActiveFilterDimensions(filters) > 0;
 
-  // Visible rows: filters, then sort.
-  const rows = useMemo<Autopilot[]>(() => {
-    const filtered = scopeRows.filter((a) => {
-      if (v1Enabled) {
-        if (carrierFilter === "project" && !a.project_id) return false;
-        if (carrierFilter === "agent" && a.project_id) return false;
-        if (carrierFilter === "workspace" && (a.project_id || !(a.trigger_kinds ?? []).includes("webhook"))) return false;
-      }
-      if (
-        filters.assignees.length > 0 &&
-        !filters.assignees.includes(
-          actorFilterValue(a.assignee_type, a.assignee_id),
-        )
-      ) {
-        return false;
-      }
-      if (
-        filters.modes.length > 0 &&
-        !filters.modes.includes(a.execution_mode)
-      ) {
-        return false;
-      }
-      if (
-        filters.triggerKinds.length > 0 &&
-        !(a.trigger_kinds ?? []).some((k) => filters.triggerKinds.includes(k))
-      ) {
-        return false;
-      }
-      if (
-        filters.creators.length > 0 &&
-        !filters.creators.includes(
-          actorFilterValue(a.created_by_type, a.created_by_id),
-        )
-      ) {
-        return false;
-      }
-      return true;
-    });
+  const rows = useMemo<RoutineRow[]>(() => {
+    const autopilotItems: RoutineRow[] = scopeRows
+      .filter((a) => {
+        if (
+          filters.assignees.length > 0 &&
+          !filters.assignees.includes(
+            actorFilterValue(a.assignee_type, a.assignee_id),
+          )
+        ) {
+          return false;
+        }
+        if (
+          filters.modes.length > 0 &&
+          !filters.modes.includes(a.execution_mode)
+        ) {
+          return false;
+        }
+        if (
+          filters.triggerKinds.length > 0 &&
+          !(a.trigger_kinds ?? []).some((k) => filters.triggerKinds.includes(k))
+        ) {
+          return false;
+        }
+        if (
+          filters.creators.length > 0 &&
+          !filters.creators.includes(
+            actorFilterValue(a.created_by_type, a.created_by_id),
+          )
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((autopilot) => ({ kind: "autopilot", id: autopilot.id, autopilot }));
 
+    const checkinItems: RoutineRow[] = visibleProjectCheckins
+      .filter((p) => {
+        if (scope === "active" && !p.checkin_enabled) return false;
+        if (scope === "paused" && p.checkin_enabled) return false;
+        if (filters.modes.length > 0 || filters.creators.length > 0) return false;
+        if (
+          filters.triggerKinds.length > 0 &&
+          !filters.triggerKinds.includes("schedule")
+        ) {
+          return false;
+        }
+        if (
+          filters.assignees.length > 0 &&
+          (!p.lead_agent_id ||
+            !filters.assignees.includes(actorFilterValue("agent", p.lead_agent_id)))
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((project) => ({
+        kind: "project_checkin",
+        id: `project-checkin:${project.id}`,
+        project,
+      }));
+
+    const combined = [...checkinItems, ...autopilotItems];
     const dir = sortDirection === "asc" ? 1 : -1;
-    filtered.sort((a, b) => {
+    const titleOf = (r: RoutineRow) =>
+      r.kind === "project_checkin" ? r.project.title : r.autopilot.title;
+    const nextRunOf = (r: RoutineRow) =>
+      r.kind === "project_checkin"
+        ? r.project.checkin_enabled && r.project.checkin_next_at
+          ? Date.parse(r.project.checkin_next_at)
+          : null
+        : r.autopilot.next_run_at
+          ? Date.parse(r.autopilot.next_run_at)
+          : null;
+    const lastRunOf = (r: RoutineRow) =>
+      r.kind === "project_checkin"
+        ? r.project.checkin_last_checked_at
+          ? Date.parse(r.project.checkin_last_checked_at)
+          : 0
+        : r.autopilot.last_run_at
+          ? Date.parse(r.autopilot.last_run_at)
+          : 0;
+    const createdOf = (r: RoutineRow) =>
+      Date.parse(r.kind === "project_checkin" ? r.project.created_at : r.autopilot.created_at);
+
+    combined.sort((a, b) => {
       if (sortField === "name") {
-        return a.title.localeCompare(b.title) * dir;
+        return titleOf(a).localeCompare(titleOf(b)) * dir;
       }
       if (sortField === "nextRun") {
-        // Missing next run sorts last regardless of direction.
-        const av = a.next_run_at ? Date.parse(a.next_run_at) : null;
-        const bv = b.next_run_at ? Date.parse(b.next_run_at) : null;
-        if (av === null && bv === null) return a.title.localeCompare(b.title);
+        const av = nextRunOf(a);
+        const bv = nextRunOf(b);
+        if (av === null && bv === null) return titleOf(a).localeCompare(titleOf(b));
         if (av === null) return 1;
         if (bv === null) return -1;
         return (av - bv) * dir;
       }
       if (sortField === "created") {
-        return (Date.parse(a.created_at) - Date.parse(b.created_at)) * dir;
+        return (createdOf(a) - createdOf(b)) * dir;
       }
-      // lastRun: never-ran rows sort as oldest.
-      const av = a.last_run_at ? Date.parse(a.last_run_at) : 0;
-      const bv = b.last_run_at ? Date.parse(b.last_run_at) : 0;
-      return (av - bv) * dir || a.title.localeCompare(b.title);
+      return (lastRunOf(a) - lastRunOf(b)) * dir || titleOf(a).localeCompare(titleOf(b));
     });
-    return filtered;
-  }, [scopeRows, filters, sortField, sortDirection, v1Enabled, carrierFilter]);
+    return combined;
+  }, [scopeRows, visibleProjectCheckins, scope, filters, sortField, sortDirection]);
 
-  const columns = useMemo<CollectionColumn<Autopilot>[]>(
+  const columns = useMemo<CollectionColumn<RoutineRow>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.page.table.name),
         sortKey: "name",
-        cell: (a) => <NameCell autopilot={a} />,
+        cell: (r) => <NameCell row={r} />,
       },
       {
         key: "assignee",
@@ -438,20 +592,27 @@ function AutopilotList() {
         width: 144,
         core: true,
         hideable: true,
-        cell: (a) => (
-          <ActorCell
-            type={a.assignee_type}
-            id={a.assignee_id}
-            hoverCard={a.assignee_type === "agent"}
-          />
-        ),
+        cell: (r) =>
+          r.kind === "project_checkin" ? (
+            r.project.lead_agent_id ? (
+              <ActorCell type="agent" id={r.project.lead_agent_id} hoverCard />
+            ) : (
+              <CollectionEmptyValue />
+            )
+          ) : (
+            <ActorCell
+              type={r.autopilot.assignee_type}
+              id={r.autopilot.assignee_id}
+              hoverCard={r.autopilot.assignee_type === "agent"}
+            />
+          ),
       },
       {
         key: "trigger",
         header: t(($) => $.page.table.trigger),
         width: 144,
         hideable: true,
-        cell: (a) => <TriggerCell autopilot={a} />,
+        cell: (r) => <TriggerCell row={r} />,
       },
       ...(v1Enabled
         ? [
@@ -460,13 +621,13 @@ function AutopilotList() {
               header: t(($) => $.automation.quiet.column),
               width: 152,
               hideable: true,
-              cell: (a: Autopilot) => (
+              cell: (r: RoutineRow) => (
                 <QuietHoursCell
-                  autopilot={a}
+                  row={r}
                   workspaceDefaultQuiet={automationSettings.quietHours}
                 />
               ),
-            } satisfies CollectionColumn<Autopilot>,
+            } satisfies CollectionColumn<RoutineRow>,
           ]
         : []),
       {
@@ -475,7 +636,7 @@ function AutopilotList() {
         width: 112,
         sortKey: "lastRun",
         hideable: true,
-        cell: (a) => <LastRunCell autopilot={a} />,
+        cell: (r) => <LastRunCell row={r} />,
       },
       {
         key: "nextRun",
@@ -483,21 +644,30 @@ function AutopilotList() {
         width: 128,
         sortKey: "nextRun",
         hideable: true,
-        cell: (a) => <NextRunCell autopilot={a} />,
+        cell: (r) => <NextRunCell row={r} />,
       },
       {
         key: "mode",
         header: t(($) => $.page.table.mode),
         width: 104,
         hideable: true,
-        cell: (a) => <ModeCell autopilot={a} />,
+        cell: (r) => <ModeCell row={r} />,
       },
       {
         key: "creator",
         header: t(($) => $.page.table.created_by),
         width: 144,
         hideable: true,
-        cell: (a) => <ActorCell type={a.created_by_type} id={a.created_by_id} />,
+        cell: (r) =>
+          r.kind === "project_checkin" ? (
+            r.project.creator_id && r.project.creator_type ? (
+              <ActorCell type={r.project.creator_type} id={r.project.creator_id} />
+            ) : (
+              <CollectionEmptyValue />
+            )
+          ) : (
+            <ActorCell type={r.autopilot.created_by_type} id={r.autopilot.created_by_id} />
+          ),
       },
       {
         key: "created",
@@ -505,9 +675,11 @@ function AutopilotList() {
         width: 104,
         sortKey: "created",
         hideable: true,
-        cell: (a) => (
+        cell: (r) => (
           <span className="tabular-nums">
-            {new Date(a.created_at).toLocaleDateString(locale)}
+            {new Date(
+              r.kind === "project_checkin" ? r.project.created_at : r.autopilot.created_at,
+            ).toLocaleDateString(locale)}
           </span>
         ),
       },
@@ -528,7 +700,6 @@ function AutopilotList() {
     setCreateOpen(true);
   };
 
-  // The Autopilots panel links here with `?create` or `?template=<id>`.
   const createParam = navigation.searchParams.get("create");
   const templateParam = navigation.searchParams.get("template");
   useEffect(() => {
@@ -542,21 +713,14 @@ function AutopilotList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once per URL change
   }, [createParam, templateParam]);
 
-  const selectedRows = rows.filter((a) => selectedIds.has(a.id));
+  const selectedRows = rows
+    .filter((r): r is Extract<RoutineRow, { kind: "autopilot" }> => r.kind === "autopilot" && selectedIds.has(r.id))
+    .map((r) => r.autopilot);
 
-  const projectCheckinsCount = useMemo(
-    () => (v1Enabled ? projects.filter(isProjectCheckinVisibleInRoutines).length : 0),
-    [v1Enabled, projects],
-  );
-  const totalCount = autopilots.length + projectCheckinsCount;
+  const totalCount = autopilots.length + visibleProjectCheckins.length;
   const showEmpty = !isLoading && !listError && totalCount === 0;
-  const quietSummary = formatQuietHoursWindow(automationSettings.quietHours);
-  const showProjectCheckins =
-    v1Enabled && (carrierFilter === "all" || carrierFilter === "project");
 
   return (
-    // relative: positioning anchor for the batch toolbar (page-centered,
-    // not viewport-centered).
     <div className="relative flex min-h-0 flex-1 flex-col">
       <CollectionPageHeader
         icon={Zap}
@@ -575,68 +739,17 @@ function AutopilotList() {
         tools={
           <>
             <V1AutomationTabs />
-            {v1Enabled && (
-              <div className="hidden items-center gap-0.5 md:flex">
-                {(["all", "project", "agent", "workspace"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setCarrierFilter(key)}
-                    className={cn(
-                      "rounded-md px-2 py-1 text-caption transition-colors",
-                      carrierFilter === key
-                        ? "bg-surface-selected font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t(($) => $.automation.carriers[key])}
-                  </button>
-                ))}
-              </div>
-            )}
             <AutopilotFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
               allRows={scopeRows}
             />
-            {(narrowed || (v1Enabled && carrierFilter !== "all")) && (
-              <CollectionResetButton
-                onClick={() => {
-                  clearFilters();
-                  setCarrierFilter("all");
-                }}
-              />
-            )}
+            {narrowed && <CollectionResetButton onClick={clearFilters} />}
           </>
         }
         actions={
           <>
-            {v1Enabled && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="automation-silence-trigger"
-                className="h-7 gap-1.5 px-2 text-caption font-normal text-muted-foreground"
-                onClick={() => setSilenceOpen(true)}
-              >
-                {quietSummary ? (
-                  <>
-                    <Moon className="size-3.5 text-brand" />
-                    <span className="hidden tabular-nums sm:inline">
-                      {t(($) => $.automation.quiet.header_badge, { window: quietSummary })}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <SlidersHorizontal className="size-3.5" />
-                    <span className="hidden sm:inline">
-                      {t(($) => $.automation.silence.button)}
-                    </span>
-                  </>
-                )}
-              </Button>
-            )}
+            {v1Enabled && <WorkspaceQuietHoursPopover />}
             <CollectionDisplayMenu
               columns={columns}
               hiddenColumns={hiddenColumns}
@@ -654,24 +767,6 @@ function AutopilotList() {
           </>
         }
       />
-
-      {v1Enabled && !listError && !showEmpty && (
-        <div className="flex h-8 shrink-0 items-center justify-between gap-3 border-b border-surface-border/70 px-5 text-micro text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-2 truncate">
-            <BellOff className="size-3 shrink-0" />
-            <span className="truncate">
-              {t(($) => $.automation.routines.guardrails_bar)}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSilenceOpen(true)}
-            className="shrink-0 text-micro text-brand hover:underline"
-          >
-            {t(($) => $.automation.silence.button)}
-          </button>
-        </div>
-      )}
 
       {listError ? (
         <CollectionPageState
@@ -695,50 +790,50 @@ function AutopilotList() {
       ) : showEmpty ? (
         <AutopilotsIntro onCreate={openCreate} />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {showProjectCheckins && (
-            <V1ProjectCheckinsSection
-              projects={projects}
-              workspaceDefaultQuiet={automationSettings.quietHours}
-              scope={scope}
+        <CollectionList
+          label={scopeLabels[scope]}
+          columns={columns}
+          hiddenColumns={hiddenColumns}
+          rows={rows}
+          loading={isLoading}
+          getRowId={(r) => r.id}
+          getRowHref={(r) =>
+            r.kind === "project_checkin"
+              ? wsPaths.projectDetail(r.project.id)
+              : wsPaths.autopilotDetail(r.autopilot.id)
+          }
+          getRowTitle={(r) =>
+            r.kind === "project_checkin"
+              ? `${r.project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`
+              : r.autopilot.title
+          }
+          rowMenu={(r) =>
+            r.kind === "project_checkin" ? (
+              <ProjectCheckinRowActions project={r.project} />
+            ) : (
+              <AutopilotRowActions row={r.autopilot} />
+            )
+          }
+          sort={sort}
+          selection={{
+            selectedIds,
+            onChange: setSelectedIds,
+            isSelectable: (r) => r.kind === "autopilot",
+          }}
+          empty={
+            <CollectionNoMatches
+              title={t(($) => $.page.no_matches)}
+              onReset={clearFilters}
+              hasFilters={narrowed}
             />
-          )}
-          {(rows.length > 0 || !showProjectCheckins || projectCheckinsCount === 0) && (
-            <CollectionList
-              label={scopeLabels[scope]}
-              columns={columns}
-              hiddenColumns={hiddenColumns}
-              rows={rows}
-              loading={isLoading}
-              getRowId={(a) => a.id}
-              getRowHref={(a) => wsPaths.autopilotDetail(a.id)}
-              getRowTitle={(a) => a.title}
-              rowMenu={(a) => <AutopilotRowActions row={a} />}
-              sort={sort}
-              selection={{ selectedIds, onChange: setSelectedIds }}
-              empty={
-                <CollectionNoMatches
-                  title={t(($) => $.page.no_matches)}
-                  onReset={() => {
-                    clearFilters();
-                    setCarrierFilter("all");
-                  }}
-                  hasFilters={narrowed || carrierFilter !== "all"}
-                />
-              }
-            />
-          )}
-        </div>
+          }
+        />
       )}
 
       <AutopilotBatchToolbar
         rows={selectedRows}
         onClear={() => setSelectedIds(new Set())}
       />
-
-      {v1Enabled && (
-        <AutomationSilenceSheet open={silenceOpen} onOpenChange={setSilenceOpen} />
-      )}
 
       {createOpen && (
         <AutopilotDialog
@@ -748,9 +843,6 @@ function AutopilotList() {
           initial={
             selectedTemplate
               ? {
-                  // Template title pulls from i18n so the user-visible default
-                  // matches their locale, while the prompt body stays raw EN
-                  // since it's injected directly into the agent task.
                   title: t(($) => $.templates[selectedTemplate.id].title),
                   description: selectedTemplate.prompt,
                 }

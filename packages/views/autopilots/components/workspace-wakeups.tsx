@@ -2,14 +2,10 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlarmClock, Bell, BellOff, Clock3, AlertCircle, ListChecks, TriangleAlert } from "@multica/ui/icons";
+import { AlarmClock, Bell, Clock3, AlertCircle, ListChecks, TriangleAlert } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useAppShell } from "../../layout/app-shell-context";
-import { AutomationSilenceSheet } from "./automation-silence-sheet";
-import {
-  V1ConversationFollowups,
-  type FollowupSourceFilter,
-} from "./v1-conversation-followups";
+import { V1ConversationFollowups } from "./v1-conversation-followups";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import {
@@ -387,8 +383,6 @@ export function WorkspaceWakeups() {
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const text = useWakeupText();
-  const [sourceFilter, setSourceFilter] = useState<FollowupSourceFilter>("all");
-  const [silenceOpen, setSilenceOpen] = useState(false);
   const [filters, setFilters] = useState<WakeupFilters>({
     scope: "active",
     kind: "all",
@@ -575,25 +569,6 @@ export function WorkspaceWakeups() {
         tools={
           <>
             <V1AutomationTabs />
-            {v1Enabled && (
-              <div className="hidden items-center gap-0.5 md:flex">
-                {(["all", "conversations", "issues"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSourceFilter(key)}
-                    className={cn(
-                      "rounded-md px-2 py-1 text-caption transition-colors",
-                      sourceFilter === key
-                        ? "bg-surface-selected font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t(($) => $.automation.followups.filters[key])}
-                  </button>
-                ))}
-              </div>
-            )}
             <DropdownMenu>
               <DropdownMenuTrigger
                 disabled={batch.isPending}
@@ -613,35 +588,16 @@ export function WorkspaceWakeups() {
           </>
         }
         actions={
-          <>
-            {v1Enabled && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="followups-silence-trigger"
-                className="h-7 gap-1.5 px-2 text-caption font-normal text-muted-foreground"
-                onClick={() => setSilenceOpen(true)}
-              >
-                <BellOff className="size-3.5 text-brand" />
-                <span className="hidden sm:inline">
-                  {t(($) => $.automation.silence.button)}
-                </span>
-              </Button>
-            )}
-            <CollectionCreateButton label={t(($) => $.wakeups.create)} onClick={() => setCreateOpen(true)} />
-          </>
+          <CollectionCreateButton label={t(($) => $.wakeups.create)} onClick={() => setCreateOpen(true)} />
         }
       />
-      {v1Enabled && <V1ConversationFollowups sourceFilter={sourceFilter} />}
-      {(!v1Enabled || sourceFilter !== "conversations") && (
-        <SystemWakeupDefaults
-          onShowCustomized={() => {
-            // Issues that turned the rule off sit under "Turned off", so widen the scope.
-            if (!batch.isPending) change({ scope: "all", kind: "all", source: "system", agent_id: "" });
-          }}
-        />
-      )}
+      {v1Enabled && <V1ConversationFollowups scope={filters.scope} />}
+      <SystemWakeupDefaults
+        onShowCustomized={() => {
+          // Issues that turned the rule off sit under "Turned off", so widen the scope.
+          if (!batch.isPending) change({ scope: "all", kind: "all", source: "system", agent_id: "" });
+        }}
+      />
       {pausedCount > 0 && latestPaused && filters.scope !== "paused" && (
         <div
           role="status"
@@ -679,19 +635,14 @@ export function WorkspaceWakeups() {
           })}
         </p>
       )}
-      {(!v1Enabled || sourceFilter !== "conversations") && (
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          {body}
-          <CollectionBatchBar count={picked.length} onClear={() => setSelected(new Set())}>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmation(picked)}>
-              {t(($) => $.wakeups.disable_selected)}
-            </Button>
-          </CollectionBatchBar>
-        </div>
-      )}
-      {v1Enabled && (
-        <AutomationSilenceSheet open={silenceOpen} onOpenChange={setSilenceOpen} />
-      )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {body}
+        <CollectionBatchBar count={picked.length} onClear={() => setSelected(new Set())}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmation(picked)}>
+            {t(($) => $.wakeups.disable_selected)}
+          </Button>
+        </CollectionBatchBar>
+      </div>
       <Dialog
         open={confirmation.length > 0}
         onOpenChange={(open) => {
