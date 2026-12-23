@@ -94,12 +94,6 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
-	if err := ensureHandlerTestSchema(ctx, pool); err != nil {
-		fmt.Printf("Failed to reconcile handler test schema: %v\n", err)
-		pool.Close()
-		os.Exit(1)
-	}
-
 	queries := db.New(pool)
 	hub := realtime.NewHub()
 	go hub.Run()
@@ -141,37 +135,6 @@ func TestMain(m *testing.M) {
 	}
 	pool.Close()
 	os.Exit(code)
-}
-
-func ensureHandlerTestSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, `
-		ALTER TABLE agent ADD COLUMN IF NOT EXISTS queued_ttl_seconds DOUBLE PRECISION;
-
-		DO $$
-		BEGIN
-			IF NOT EXISTS (
-				SELECT 1
-				FROM pg_constraint
-				WHERE conrelid = 'agent'::regclass
-				  AND conname = 'agent_queued_ttl_seconds_valid'
-			) THEN
-				ALTER TABLE agent
-					ADD CONSTRAINT agent_queued_ttl_seconds_valid
-					CHECK (
-						queued_ttl_seconds IS NULL
-						OR (
-							queued_ttl_seconds > 0
-							AND queued_ttl_seconds::text <> 'NaN'
-							AND queued_ttl_seconds NOT IN ('Infinity'::double precision, '-Infinity'::double precision)
-						)
-					);
-			END IF;
-		END $$;
-	`); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func setupHandlerTestFixture(ctx context.Context, pool *pgxpool.Pool) (string, string, error) {
