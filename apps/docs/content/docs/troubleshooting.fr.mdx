@@ -199,6 +199,21 @@ Pour rétablir l'accès :
 Répétez ces étapes après chaque mise à jour du CLI. La mise à jour automatique n'est activée par défaut que pour les daemons connectés à Multica Cloud ; démarrez le daemon avec `--no-auto-update` pour que les mises à jour n'aient lieu que lorsque vous les lancez. Le CLI intégré à [Multica Desktop](/desktop-app) est signé avec un Developer ID, ses autorisations survivent donc aux mises à jour.
 
 </Accordion>
+<Accordion title="Hermes ne trouve pas de connexion pour un profil nommé" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+Si un agent utilise un profil Hermes nommé, ses exécutions peuvent échouer avec `No Codex credentials stored` alors que `hermes -p <name>` fonctionne dans votre terminal. Si l’agent définit son propre modèle, l’erreur peut aussi être `model_resolution_failed`.
+
+Lorsque vous lancez Hermes directement, un profil nommé peut utiliser les connexions enregistrées dans le profil par défaut. Multica donne à chaque exécution son propre répertoire Hermes, qui utilise les connexions du profil nommé, mais pas celles enregistrées uniquement dans le profil par défaut. Cela ne concerne pas que Codex : les autres fournisseurs auxquels vous ne vous êtes connecté que dans le profil par défaut sont aussi touchés. Les clés d’API placées dans le fichier `.env` du profil nommé continuent de fonctionner.
+
+Connectez-vous une fois avec le profil nommé, puis démarrez une nouvelle exécution :
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Remplacez `<name>` et `openai-codex` par votre profil et votre fournisseur. Conservez `-p <name>` : la commande affichée par Hermes ne le contient pas et, exécutée telle quelle, elle ne connecte pas le profil nommé.
+
+</Accordion>
 <Accordion title="Hermes réinstalle ses dépendances après l’utilisation de la CLI" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 Si vous alternez entre la CLI ou l’application de bureau Hermes et les exécutions Hermes dans Multica, chaque changement peut ajouter 30 à 60 secondes au démarrage. Hermes reconstruit alors son environnement Python partagé. Chaque reconstruction laisse une nouvelle génération de l’environnement sur le disque jusqu’à ce que Hermes la nettoie.

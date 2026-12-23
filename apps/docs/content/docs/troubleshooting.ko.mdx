@@ -199,6 +199,21 @@ Homebrew로 설치한 `multica` CLI가 `brew upgrade`, `multica update`, **런�
 CLI를 업그레이드할 때마다 이 과정을 반복하세요. 자동 업데이트는 Multica Cloud에 연결된 데몬에서만 기본으로 켜져 있습니다. `--no-auto-update`로 데몬을 시작하면 직접 실행할 때만 업그레이드됩니다. [Multica Desktop](/desktop-app)에 번들된 CLI는 Developer ID로 서명되어 있어 업그레이드 후에도 권한이 유지됩니다.
 
 </Accordion>
+<Accordion title="Hermes가 이름 있는 프로필의 로그인을 찾지 못함" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+에이전트가 이름 있는 Hermes 프로필을 사용하면, 터미널에서는 `hermes -p <name>`이 정상 동작하는데도 실행이 `No Codex credentials stored` 오류로 실패할 수 있습니다. 에이전트에 모델을 따로 설정했다면 `model_resolution_failed` 오류가 표시될 수도 있습니다.
+
+Hermes를 직접 실행하면 이름 있는 프로필이 기본 프로필에 저장된 로그인을 사용할 수 있습니다. Multica는 실행마다 별도의 Hermes 홈을 준비하며, 이름 있는 프로필 자체의 로그인만 사용하고 기본 프로필에만 저장된 로그인은 사용하지 않습니다. Codex뿐 아니라 기본 프로필에서만 로그인한 다른 공급자도 마찬가지입니다. 이름 있는 프로필의 `.env`에 있는 API 키는 그대로 사용할 수 있습니다.
+
+이름 있는 프로필에 한 번 로그인한 다음 새로 실행하세요.
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+`<name>`과 `openai-codex`를 사용하는 프로필과 공급자로 바꾸세요. `-p <name>`은 빼지 마세요. Hermes 메시지에 나오는 명령에는 이 옵션이 없어서, 그대로 실행하면 이름 있는 프로필에 로그인되지 않습니다.
+
+</Accordion>
 <Accordion title="Hermes CLI를 사용한 뒤 종속성이 다시 설치됨" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 Hermes CLI 또는 Hermes 데스크톱 앱과 Multica의 Hermes 실행을 번갈아 사용하면, 공유 Python 종속성 환경을 다시 구성하면서 시작이 30~60초 늦어질 수 있습니다. 환경을 다시 구성할 때마다 새 환경이 디스크에 생성되며 Hermes가 정리할 때까지 남습니다.

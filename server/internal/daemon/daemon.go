@@ -11813,9 +11813,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// ordering is not what makes it safe — but it keeps the machine
 		// decisions reading exactly what the runtime reported, and leaves the
 		// annotations on the outside where a future edit is visibly a change
-		// to human-facing text rather than to classifier input. They are
-		// mutually exclusive by provider, so they cannot stack.
+		// to human-facing text rather than to classifier input.
 		errMsg = annotateHermesProviderUnconfigured(errMsg, provider, env.HermesHome != "")
+		if provider == "hermes" && env.HermesHome != "" {
+			// Once a tool has run the login worked, and the reply is the agent's
+			// own text rather than Hermes reporting why the turn never started.
+			var reply string
+			if tools == 0 {
+				reply = result.Output
+			}
+			errMsg = annotateHermesProfileLogin(errMsg, reply, execenv.HermesProfileName(hermesSourceHome))
+		}
 		errMsg = annotateCodexRetiredCompaction(errMsg, provider)
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
 			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
@@ -13526,6 +13534,42 @@ func annotateHermesProviderUnconfigured(errMsg, provider string, overlayActive b
 		return errMsg
 	}
 	return errMsg + hermesProviderUnconfiguredHint
+}
+
+// hermesLoginCommandRe matches the login command Hermes prints when it finds no
+// usable login, in the form that carries no profile selector.
+var hermesLoginCommandRe = regexp.MustCompile(`hermes (auth add [a-z0-9][a-z0-9:_-]*(?: --type [a-z_]+)?)`)
+
+// annotateHermesProfileLogin corrects the login command for a task that runs on
+// a named Hermes profile.
+//
+// Started directly, a named profile borrows the default profile's logins, and
+// Hermes prints its login command with `-p <name>`. Both depend on the home
+// sitting at <root>/profiles/<name>. The per-task overlay sits elsewhere, so
+// Hermes borrows nothing and prints a command that signs in the default profile,
+// which this task never reads (GH #13515).
+//
+// Gateway-backed Hermes sends that command as reply text and fails the turn with
+// a bare "admitted_turn_failed", so both texts are searched.
+//
+// The profile and provider names are user-controlled and this text is persisted
+// where the resume guards re-scan it, so the hint is dropped if it would change
+// their verdict; see annotateHermesProviderUnconfigured.
+func annotateHermesProfileLogin(errMsg, reply, profile string) string {
+	if profile == "" {
+		return errMsg
+	}
+	login := hermesLoginCommandRe.FindStringSubmatch(errMsg + "\n" + reply)
+	if login == nil {
+		return errMsg
+	}
+	annotated := fmt.Sprintf("%s [multica] this task uses the Hermes profile %q, and Multica sessions do not "+
+		"use logins stored only in the default profile. Sign in to this profile instead: `hermes -p %s %s`",
+		errMsg, profile, profile, login[1])
+	if taskfailure.InvalidRequestReason(annotated) != taskfailure.InvalidRequestReason(errMsg) {
+		return errMsg
+	}
+	return annotated
 }
 
 // codexRetiredCompactionHint is appended verbatim to a Codex compaction
