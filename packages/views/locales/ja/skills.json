@@ -194,7 +194,8 @@
       "mode_aria": "ファイル表示",
       "mode_preview": "プレビュー",
       "mode_edit": "編集",
-      "mode_raw": "プレーンテキスト"
+      "mode_raw": "プレーンテキスト",
+      "link_unavailable": "このスキルにはリンク先のファイルが含まれていません。"
     },
     "versions": {
       "list_aria": "スキルのバージョン",

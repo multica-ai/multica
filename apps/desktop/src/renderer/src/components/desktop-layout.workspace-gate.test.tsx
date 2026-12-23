@@ -52,8 +52,15 @@ vi.mock("@multica/core/paths", () => ({
   WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox" }) },
+  paths: { workspace: () => ({ inbox: () => "/acme/inbox", docs: () => "/acme/docs" }) },
   useCurrentWorkspace: () => null,
+  useWorkspaceSlug: () => (state.wsList.some((w) => w.slug === state.currentSlug) ? state.currentSlug : null),
+  useWorkspacePaths: () => {
+    if (!state.wsList.some((w) => w.slug === state.currentSlug)) {
+      throw new Error("useRequiredWorkspaceSlug called outside a workspace-scoped route");
+    }
+    return { inbox: () => "/acme/inbox", docs: () => "/acme/docs" };
+  },
 }));
 
 vi.mock("@multica/core/platform", () => ({

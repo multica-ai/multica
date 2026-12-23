@@ -19,13 +19,13 @@ func TestCommentDeliveryObligationReplaysAcceptedEditor(t *testing.T) {
 			issueID := dbfx.Issue(t, "editor obligation issue")
 			seedDupRacePR(t, issueID, 9995988)
 			root := dbfx.Comment(t, issueID, "Old-head instruction")
-			commentID := dbfx.Comment(t, issueID, "Original author text", testutil.Cols{"parent_id": root})
+			commentID := dbfx.Comment(t, issueID, "Original author text", testutil.Cols{"parent_id": root, "author_id": editor})
 			blocker := dbfx.Task(t, agentID, testutil.Cols{
 				"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": root,
 				"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
 			})
 			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 			var response CommentResponse
 			testutil.Call(t, testHandler.UpdateComment, withURLParam(newRequestAs(editor, "PATCH", "/api/comments/"+commentID, map[string]any{
 				"content": "[@Editor agent](mention://agent/" + agentID + ") Review this head", "expected_revision": 1,
@@ -46,7 +46,7 @@ func TestCommentDeliveryObligationReplaysAcceptedEditor(t *testing.T) {
 			}
 			active := commentCoveredByAnyActiveTask(t, issueID, agentID, commentID)
 			if active != (access == "retained") {
-				t.Fatalf("accepted editor access=%s, active=%v; original author's authority must not substitute for the editor", access, active)
+				t.Fatalf("accepted editor access=%s, active=%v; delivery must replay the editor's current access", access, active)
 			}
 			if active {
 				var originator, accountable string
@@ -72,7 +72,7 @@ func TestCommentDeliveryObligationRechecksProjectAccessBeforeMerge(t *testing.T)
 		"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
 	})
 	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, f.secretIssue)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, f.secretIssue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), f.secretIssue)
 	var accepted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAs(f.insider, "POST", "/api/issues/"+f.secretIssue+"/comments", map[string]any{
 		"content": "[@Target](mention://agent/" + agentID + ") Review this private project", "parent_id": f.secretComment,
@@ -124,7 +124,7 @@ func TestCommentDeliveryObligationKeepsEditingAgentLineageAfterTaskEnds(t *testi
 		"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
 	})
 	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 	req := newRequestAs(human, "PATCH", "/api/comments/"+commentID, map[string]any{
 		"content": "[@Target](mention://agent/" + target + ") Review the current head", "expected_revision": 1,
 	})

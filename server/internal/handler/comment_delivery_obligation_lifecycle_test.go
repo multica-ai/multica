@@ -40,7 +40,7 @@ func TestCommentDeliveryObligationRespectsInputLifecycle(t *testing.T) {
 			commentID := dbfx.Comment(t, issueID, "Accepted instruction")
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 			})
 			_, err := testHandler.Queries.UpsertCommentDeliveryObligation(t.Context(), commentDeliveryAdmissionForTest(t, db.UpsertCommentDeliveryObligationParams{
 				WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(commentID), AgentID: parseUUID(agentID),
@@ -159,7 +159,7 @@ func TestCommentDeliveryObligationBlockedInputDoesNotStarveReadyInput(t *testing
 		}
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+			testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 		})
 	}
 	dbfx.Exec(t, `UPDATE agent SET owner_id=$2 WHERE id=$1`, agents[0], other)

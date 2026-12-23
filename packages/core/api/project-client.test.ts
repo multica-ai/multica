@@ -12,6 +12,20 @@ const endpoints = ["list", "get", "create", "update"] as const;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("project API response boundaries", () => {
+  it.each(["getProjectCheckin", "runProjectCheckin"] as const)("parses %s without inventing a successful result", async (name) => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true }))
+      .mockResolvedValueOnce(Response.json({ status: "future", brief: 42 }))
+      .mockResolvedValueOnce(Response.json(null));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new ApiClient("https://api.example.test");
+    expect(await client[name]("project")).toMatchObject({ status: "running", manual: true, overdue: true });
+    expect(fetcher.mock.calls[0]?.[0]).toBe("https://api.example.test/api/projects/project/checkin" + (name === "runProjectCheckin" ? "/run" : ""));
+    expect(fetcher.mock.calls[0]?.[1]?.method ?? "GET").toBe(name === "runProjectCheckin" ? "POST" : "GET");
+    expect(await client[name]("project")).toMatchObject({ status: "unknown", manual: false });
+    expect(await client[name]("project")).toMatchObject({ status: "unknown", overdue: false });
+  });
+
   it.each(endpoints)("validates %s responses from older backends", async (endpoint) => {
     const body = endpoint === "list" ? { projects: [project], total: 1 } : project;
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async () =>

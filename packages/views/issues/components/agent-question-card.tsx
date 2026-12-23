@@ -1,34 +1,42 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, CheckCircle2, ChevronRight, CircleHelp, CornerUpLeft, Loader2 } from "@multica/ui/icons";
+import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
-import { issueTimelineOptions } from "@multica/core/issues/queries";
-import { useAnswerCommentQuestion } from "@multica/core/issues/mutations";
+import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
+import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
+import {
+  QUESTION_OTHER_OPTION,
+  questionDraftKey,
+  sanitizeQuestionDraft,
+  useQuestionDraftStore,
+  type QuestionCardDraft,
+  type QuestionItemDraft,
+} from "@multica/core/issues/stores/question-draft-store";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
+import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
 
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
 // comment carrying a structured `question`; this card is how people answer
 // it. Submitting posts the answer as the member's reply under the question,
-// which starts the asking agent's next run. The comment's `content` stays a
-// Markdown copy for every client that does not draw the card.
+// which starts the asking agent's next run. Dismissing (the card's ×) closes
+// it without an answer and starts nothing (MUL-11760). The comment's
+// `content` stays a Markdown copy for every client that does not draw the
+// card.
 
-const OTHER = "__other__";
-
-interface Draft {
-  selected: string[];
-  other: string;
-}
+const OTHER = QUESTION_OTHER_OPTION;
 
 /** The question a comment carries, or null for a plain or deleted comment. */
 export function commentQuestion(entry: TimelineEntry): AgentQuestion | null {
@@ -36,23 +44,41 @@ export function commentQuestion(entry: TimelineEntry): AgentQuestion | null {
   return entry.question?.questions?.length ? entry.question : null;
 }
 
-/** True for a question still waiting for its first answer. */
+/** True for a question still waiting for its first answer or a dismissal. */
 export function isOpenQuestion(entry: TimelineEntry): boolean {
   return entry.type === "comment" && !!commentQuestion(entry) && !entry.question_answered_at;
 }
 
-function isDraftComplete(draft: Draft | undefined): boolean {
+function isDraftComplete(draft: QuestionItemDraft | undefined): boolean {
   if (!draft || draft.selected.length === 0) return false;
   return !draft.selected.includes(OTHER) || draft.other.trim() !== "";
 }
 
-function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswerItem {
+function toAnswer(question: AgentQuestionItem, draft: QuestionItemDraft): AgentQuestionAnswerItem {
   const other = draft.selected.includes(OTHER) ? draft.other.trim() : "";
   return {
     question_id: question.id,
     option_ids: draft.selected.filter((id) => id !== OTHER),
     ...(other ? { other } : {}),
   };
+}
+
+/**
+ * The Markdown prose a modern client renders for a comment. When the comment
+ * carries built-in reply actions, `reply_actions_text` holds the agent's prose
+ * without the appended fallback summary so we do not duplicate it above the
+ * interactive buttons.
+ */
+export function commentVisibleText(entry: TimelineEntry): string {
+  if (
+    !isDeletedComment(entry) &&
+    entry.reply_actions &&
+    entry.reply_actions.length > 0 &&
+    entry.reply_actions_text != null
+  ) {
+    return entry.reply_actions_text;
+  }
+  return entry.content ?? "";
 }
 
 /**
@@ -63,7 +89,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+  return <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
 }
 
 /**
@@ -71,26 +97,49 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
  * the Markdown copy in `content`.
  */
 export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+  const closed = Boolean(entry.question_dismissed || entry.question_answered_at);
+  const draftKey = questionDraftKey(issueId, entry.id);
+  const qc = useQueryClient();
+  const request = usePendingQuestionRequest(entry.id);
+  // Only watches for timeline updates; the issue page owns fetching.
+  const { dataUpdatedAt } = useQuery({ ...issueTimelineOptions(issueId), enabled: false });
+  // Fallback for a close no event reported. While an answer is being saved the
+  // server can show the question closed and then reopen it because the agent
+  // did not start. So trust "closed" only with no request pending and a settled
+  // timeline, and look again each time the timeline updates.
+  useEffect(() => {
+    if (!closed || request) return;
+    const timeline = qc.getQueryState(issueKeys.timeline(issueId));
+    if (timeline?.isInvalidated || timeline?.fetchStatus !== "idle") return;
+    useQuestionDraftStore.getState().clearCard(draftKey);
+  }, [closed, request, dataUpdatedAt, qc, issueId, draftKey]);
+
   return (
     <>
       {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
-      {entry.question_answered_at
-        ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
-        : <AgentQuestionCard issueId={issueId} entry={entry} question={question} />}
+      {entry.question_dismissed
+        ? <DismissedQuestion question={question} />
+        : entry.question_answered_at
+          ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
+          : <AgentQuestionCard key={draftKey} draftKey={draftKey} request={request} issueId={issueId} entry={entry} question={question} />}
     </>
   );
 }
 
-function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { draftKey: string; request: "answer" | "dismiss" | null; issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const registerCard = useRegisterOpenQuestionCard(entry.id);
   const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const answer = useAnswerCommentQuestion(issueId);
-  const [step, setStep] = useState(0);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const dismissal = useDismissCommentQuestion(issueId);
+  const busy = request !== null;
   const otherRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const questions = question.questions;
+  const stored = useQuestionDraftStore((s) => s.cards[draftKey]);
+  const { step, drafts, note = "" } = useMemo(() => sanitizeQuestionDraft(stored, questions), [stored, questions]);
   const current = questions[Math.min(step, questions.length - 1)]!;
   const draft = drafts[current.id];
   const multi = questions.length > 1;
@@ -101,32 +150,86 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
     [current],
   );
 
+  useLayoutEffect(() => {
+    const el = noteRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [note]);
+
+  const updateCard = (updater: (prev: QuestionCardDraft) => QuestionCardDraft) => {
+    const { cards, setCard } = useQuestionDraftStore.getState();
+    setCard(draftKey, updater(sanitizeQuestionDraft(cards[draftKey], questions)));
+  };
+  const clearDraft = () => useQuestionDraftStore.getState().clearCard(draftKey);
+
+  const setStep = (nextStep: number) => {
+    const clamped = Math.min(Math.max(0, nextStep), questions.length - 1);
+    updateCard((prev) => ({ ...prev, step: clamped }));
+  };
+
   const toggle = (id: string) => {
-    setDrafts((prev) => {
-      const cur = prev[current.id] ?? { selected: [], other: "" };
+    updateCard((prev) => {
+      const cur = prev.drafts[current.id] ?? { selected: [], other: "" };
       const selected = current.type === "multiple"
         ? cur.selected.includes(id) ? cur.selected.filter((x) => x !== id) : [...cur.selected, id]
         : [id];
-      return { ...prev, [current.id]: { ...cur, selected } };
+      return { ...prev, drafts: { ...prev.drafts, [current.id]: { ...cur, selected } } };
     });
     if (id === OTHER) requestAnimationFrame(() => otherRef.current?.focus());
   };
 
   const submit = () => {
-    if (!allComplete || answer.isPending) return;
+    if (!allComplete || busy) return;
     const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
-    answer.mutateAsync({ commentId: entry.id, answers }).then(
+    const trimmedNote = note.trim();
+    answer.mutateAsync({
+      commentId: entry.id,
+      answers,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    }).then(
       (result) => {
+        clearDraft();
         // Saved, but the agent did not start: a reply in the thread starts it.
         if (result?.agent_started === false) {
           toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
         }
       },
       (err: unknown) => {
+        if (closedFirst(err)) clearDraft();
         toast.error(answerErrorMessage(err, agentName, t));
       },
     );
   };
+
+  const dismiss = () => {
+    if (busy) return;
+    dismissal.mutateAsync(entry.id).then(
+      clearDraft,
+      (err: unknown) => {
+        if (closedFirst(err)) clearDraft();
+        toast.error(dismissErrorMessage(err, agentName, t));
+      },
+    );
+  };
+
+  const dismissButton = (
+    <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={t(($) => $.comment.question.dismiss)}
+        onClick={dismiss}
+        disabled={busy}
+        data-testid="agent-question-dismiss"
+        className="shrink-0 text-muted-foreground"
+      >
+        <X />
+      </Button>
+    </TooltipHint>
+  );
 
   const advance = () => {
     if (!isDraftComplete(draft)) return;
@@ -135,10 +238,17 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (answer.isPending || e.nativeEvent.isComposing) return;
+    if (busy || e.nativeEvent.isComposing) return;
     const target = e.target as HTMLElement;
     // Buttons and tabs keep their own Enter: Back on Enter goes back.
     if (target.closest("button")) return;
+    if (target.tagName === "TEXTAREA") {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        if (allComplete) submit();
+      }
+      return;
+    }
     const inInput = target.tagName === "INPUT";
     if (e.key === "Enter") {
       e.preventDefault();
@@ -155,10 +265,12 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
 
   return (
     <div
+      ref={registerCard}
       data-testid="agent-question-card"
+      data-open-question-id={entry.id}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="mt-2.5 overflow-hidden rounded-lg border border-border bg-background outline-none"
+      className="mt-3 overflow-hidden rounded-lg border border-border bg-background outline-none"
     >
       {multi && (
         <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5" role="tablist">
@@ -184,11 +296,15 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
           <span className="ml-auto shrink-0 pr-1 text-micro tabular-nums text-muted-foreground">
             {step + 1} / {questions.length}
           </span>
+          {dismissButton}
         </div>
       )}
 
       <div className="px-3 pt-3 pb-2">
-        <div className="text-body font-medium">{current.title}</div>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1 text-body font-medium">{current.title}</div>
+          {!multi && <div className="-mt-0.5 -mr-1">{dismissButton}</div>}
+        </div>
         {(current.description || current.type === "multiple") && (
           <div className="mt-0.5 text-label text-muted-foreground">
             {current.description}
@@ -198,7 +314,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
           </div>
         )}
         <div
-          className="-mx-1 mt-2.5 flex flex-col gap-0.5"
+          className="-mx-1 mt-3 flex flex-col gap-0.5"
           role={current.type === "single" ? "radiogroup" : "group"}
           aria-label={current.title}
         >
@@ -211,7 +327,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
               description={o.description}
               recommended={o.recommended}
               selected={draft?.selected.includes(o.id) ?? false}
-              disabled={answer.isPending}
+              disabled={busy}
               onSelect={() => toggle(o.id)}
             />
           ))}
@@ -221,23 +337,26 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
               index={current.options.length + 1}
               label={t(($) => $.comment.question.other)}
               selected={draft?.selected.includes(OTHER) ?? false}
-              disabled={answer.isPending}
+              disabled={busy}
               onSelect={() => toggle(OTHER)}
             >
               {draft?.selected.includes(OTHER) && (
                 <input
                   ref={otherRef}
                   value={draft.other}
-                  disabled={answer.isPending}
+                  disabled={busy}
                   maxLength={2000}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setDrafts((prev) => ({ ...prev, [current.id]: { ...prev[current.id]!, other: value } }));
+                    updateCard((prev) => {
+                      const cur = prev.drafts[current.id] ?? { selected: [OTHER], other: "" };
+                      return { ...prev, drafts: { ...prev.drafts, [current.id]: { ...cur, other: value } } };
+                    });
                   }}
                   placeholder={t(($) => $.comment.question.other_placeholder)}
                   aria-label={t(($) => $.comment.question.other_placeholder)}
-                  className="mt-1.5 h-8 w-full rounded-md border border-input bg-background px-2.5 text-body outline-none placeholder:text-faint-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="mt-1.5 h-8 w-full rounded-md border border-input bg-background px-2.5 text-body outline-none placeholder:text-faint-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
                 />
               )}
             </OptionRow>
@@ -245,20 +364,38 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
+      <div className="peer border-t border-border/60 bg-muted/25 transition-colors focus-within:border-border focus-within:bg-background dark:bg-muted/15 dark:focus-within:bg-background">
+        <textarea
+          ref={noteRef}
+          rows={1}
+          value={note}
+          disabled={busy}
+          maxLength={2000}
+          data-testid="agent-question-note"
+          onChange={(e) => {
+            const value = e.target.value;
+            updateCard((prev) => ({ ...prev, note: value }));
+          }}
+          placeholder={t(($) => $.comment.question.note_placeholder)}
+          aria-label={t(($) => $.comment.question.note_label)}
+          className="block max-h-28 w-full resize-none overflow-y-auto bg-transparent px-3 py-2 text-body leading-relaxed outline-none placeholder:text-faint-foreground disabled:cursor-default disabled:opacity-70"
+        />
+      </div>
+
+      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
           <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {multi && step > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => setStep(step - 1)} disabled={answer.isPending}>
+            <Button size="sm" variant="ghost" onClick={() => setStep(step - 1)} disabled={busy}>
               {t(($) => $.comment.question.previous)}
             </Button>
           )}
           {isLast ? (
-            <Button size="sm" onClick={submit} disabled={!allComplete || answer.isPending} data-testid="agent-question-submit">
-              {answer.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+            <Button size="sm" onClick={submit} disabled={!allComplete || busy} data-testid="agent-question-submit">
+              {request === "answer" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.comment.question.submit)}
             </Button>
           ) : (
@@ -278,14 +415,40 @@ function answerErrorMessage(err: unknown, agentName: string, t: IssuesT): string
   if (err instanceof ApiError) {
     if (err.status === 403) return t(($) => $.comment.question.not_allowed, { name: agentName });
     if (err.status === 409) {
-      // 409 carries the question when someone else answered first.
-      const answeredFirst = typeof err.body === "object" && err.body !== null && "question" in err.body;
-      return answeredFirst
-        ? t(($) => $.comment.question.already_answered)
-        : t(($) => $.comment.question.agent_unavailable, { name: agentName });
+      const closed = closedFirst(err);
+      if (closed) return closedMessage(closed, t);
+      return t(($) => $.comment.question.agent_unavailable, { name: agentName });
     }
   }
   return t(($) => $.comment.question.submit_failed);
+}
+
+function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): string {
+  if (err instanceof ApiError) {
+    if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
+    const closed = closedFirst(err);
+    if (closed) return closedMessage(closed, t);
+  }
+  return t(($) => $.comment.question.dismiss_failed);
+}
+
+/**
+ * How the question closed when a 409 says someone got there first: the body
+ * carries the question as it now stands. Null when the 409 is about
+ * something else.
+ */
+function closedFirst(err: unknown): "answered" | "dismissed" | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body;
+  if (typeof body !== "object" || body === null || !("question" in body)) return null;
+  const question = (body as { question?: { question_dismissed?: unknown } }).question;
+  return question?.question_dismissed === true ? "dismissed" : "answered";
+}
+
+function closedMessage(closed: "answered" | "dismissed", t: IssuesT): string {
+  return closed === "dismissed"
+    ? t(($) => $.comment.question.already_dismissed)
+    : t(($) => $.comment.question.already_answered);
 }
 
 function OptionRow(props: {
@@ -318,7 +481,7 @@ function OptionRow(props: {
         }
       }}
       className={cn(
-        "group/opt flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        "group/opt flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         selected ? "bg-brand/7 dark:bg-brand/12" : "hover:bg-muted",
         props.disabled && "cursor-default opacity-70",
       )}
@@ -370,45 +533,95 @@ function useTimelineEntry(issueId: string, id: string | null | undefined): Timel
   return data;
 }
 
-/** An answered question collapses to one line; it opens to the answers. */
-function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
-  const { t } = useT("issues");
-  const { getActorName } = useActorName();
+/**
+ * A closed question collapses to one line that opens to a row per question.
+ * The rows ease in and out, so the comments below move instead of jumping.
+ */
+function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }: {
+  testId: string;
+  icon: ReactNode;
+  summary: string;
+  question: AgentQuestion;
+  value: (q: AgentQuestionItem) => string;
+  extraRows?: Array<{ label: string; value: string }>;
+}) {
   const [open, setOpen] = useState(false);
-  const answerEntry = useTimelineEntry(issueId, entry.question_answer_comment_id);
-  const answers = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.answers : undefined;
-  const answeredBy = answerEntry ? answerEntry.actor_name || getActorName(answerEntry.actor_type, answerEntry.actor_id) : null;
+  const contentId = useId();
   return (
-    <div data-testid="agent-question-answered" className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
+    <div data-testid={testId} className="mt-3 rounded-lg border border-border/70 bg-muted/40">
       <button
         type="button"
         aria-expanded={open}
+        aria-controls={open ? contentId : undefined}
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
       >
-        <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+        {icon}
         <span className="truncate">
-          {answeredBy
-            ? t(($) => $.comment.question.answered_by, { name: answeredBy })
-            : t(($) => $.comment.question.answered)}
+          {summary}
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
         </span>
-        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
       </button>
-      {open && (
+      <PanelDisclosure open={open} id={contentId}>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
           {question.questions.map((q) => (
             <div key={q.id} className="contents">
               <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">
-                {answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator)) || "—"}
-              </dd>
+              <dd className="text-label text-foreground">{value(q)}</dd>
+            </div>
+          ))}
+          {extraRows?.map((row) => (
+            <div key={row.label} className="contents">
+              <dt className="text-label text-muted-foreground">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-label text-foreground">{row.value}</dd>
             </div>
           ))}
         </dl>
-      )}
+      </PanelDisclosure>
     </div>
+  );
+}
+
+/**
+ * A dismissed question opens, read-only, to each question's options, so the
+ * discussion that follows can still refer to them.
+ */
+function DismissedQuestion({ question }: { question: AgentQuestion }) {
+  const { t } = useT("issues");
+  const separator = t(($) => $.comment.question.list_separator);
+  return (
+    <CollapsedQuestion
+      testId="agent-question-dismissed"
+      icon={<CircleSlash className="size-3.5 shrink-0" />}
+      summary={t(($) => $.comment.question.dismissed)}
+      question={question}
+      value={(q) => q.options.map((o) => o.label).join(separator)}
+    />
+  );
+}
+
+/** An answered question opens to the answers. */
+function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+  const { t } = useT("issues");
+  const { getActorName } = useActorName();
+  const answerEntry = useTimelineEntry(issueId, entry.question_answer_comment_id);
+  const answers = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.answers : undefined;
+  const note = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.note : undefined;
+  const answeredBy = answerEntry ? answerEntry.actor_name || getActorName(answerEntry.actor_type, answerEntry.actor_id) : null;
+  const separator = t(($) => $.comment.question.list_separator);
+  return (
+    <CollapsedQuestion
+      testId="agent-question-answered"
+      icon={<CheckCircle2 className="size-3.5 shrink-0 text-success" />}
+      summary={answeredBy
+        ? t(($) => $.comment.question.answered_by, { name: answeredBy })
+        : t(($) => $.comment.question.answered)}
+      question={question}
+      value={(q) => answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(separator) || "—"}
+      extraRows={note ? [{ label: t(($) => $.comment.question.note_label), value: note }] : undefined}
+    />
   );
 }
 
@@ -441,29 +654,16 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
           </div>
         ))}
       </div>
+      {entry.question_answer.note && (
+        <div className="mt-2 border-t border-border/60 pt-2">
+          <div className="text-caption text-muted-foreground">
+            {t(($) => $.comment.question.note_label)}
+          </div>
+          <div className="mt-0.5 whitespace-pre-wrap text-body text-foreground">
+            {entry.question_answer.note}
+          </div>
+        </div>
+      )}
     </div>
-  );
-}
-
-/**
- * Issue header chip while agent questions wait for an answer. Clicking it
- * jumps to the oldest one; it hides itself when none is open.
- */
-export function IssueQuestionHeaderChip({ timeline, onJump }: { timeline: TimelineEntry[]; onJump: (commentId: string) => void }) {
-  const { t } = useT("issues");
-  const open = useMemo(() => timeline.filter(isOpenQuestion), [timeline]);
-  if (open.length === 0) return null;
-  return (
-    <button
-      type="button"
-      data-testid="issue-question-header-chip"
-      aria-label={t(($) => $.comment.question.header_chip, { count: open.length })}
-      onClick={() => onJump(open[0]!.id)}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-brand/28 bg-brand/7 px-2 text-caption font-medium text-foreground transition-colors hover:bg-brand/12 dark:border-brand/45 dark:bg-brand/12"
-    >
-      <CircleHelp className="size-3.5 text-brand" />
-      <span className="hidden sm:inline">{t(($) => $.comment.question.header_chip, { count: open.length })}</span>
-      <span className="tabular-nums sm:hidden">{open.length}</span>
-    </button>
   );
 }

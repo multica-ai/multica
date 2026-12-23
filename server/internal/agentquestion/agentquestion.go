@@ -39,6 +39,7 @@ const (
 	MaxLabelRunes             = 120
 	MaxOptionDescriptionRunes = 300
 	MaxOtherRunes             = 2000
+	MaxNoteRunes              = 2000
 )
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -84,6 +85,7 @@ type Answer struct {
 type AnswerPayload struct {
 	QuestionCommentID string   `json:"question_comment_id"`
 	Answers           []Answer `json:"answers"`
+	Note              string   `json:"note,omitempty"`
 }
 
 // OtherAllowed reports whether q offers a free-text answer.
@@ -239,12 +241,22 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 	return out, nil
 }
 
+// NormalizeNote trims and validates the optional card-level supplemental note
+// submitted alongside a card's answers.
+func NormalizeNote(note string) (string, error) {
+	note = strings.TrimSpace(note)
+	if err := checkText("note", note, 0, MaxNoteRunes); err != nil {
+		return "", err
+	}
+	return note, nil
+}
+
 func checkID(field, id string) error {
 	if id == "" {
 		return fmt.Errorf("%s is required", field)
 	}
 	if len(id) > MaxIDLen || !idPattern.MatchString(id) {
-		return fmt.Errorf("%s: %q must be at most %d letters, digits, '_', '.' or '-'", field, id, MaxIDLen)
+		return fmt.Errorf("%s: %q must be 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit", field, id, MaxIDLen)
 	}
 	return nil
 }

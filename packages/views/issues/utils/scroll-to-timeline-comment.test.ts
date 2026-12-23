@@ -77,6 +77,71 @@ describe("scrollToTimelineComment", () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(container.scrollTop).toBe(120);
   });
+
+  it("syncs intra-row offset for selector targets so Virtuoso post-mount re-measures stay on the question card", async () => {
+    const container = document.createElement("div");
+    container.getBoundingClientRect = () => new DOMRect(0, 56, 1280, 712);
+    Object.defineProperty(container, "clientHeight", { value: 712 });
+
+    const rowTop = 450;
+    const cardOffsetInRow = 1175;
+    const row = document.createElement("div");
+    row.setAttribute("data-item-index", "1");
+    row.getBoundingClientRect = () => new DOMRect(0, 56 + rowTop - container.scrollTop, 760, 1500);
+
+    const block = document.createElement("div");
+    block.setAttribute("data-comment-block", "");
+
+    const stickyHeader = document.createElement("div");
+    stickyHeader.setAttribute("data-comment-sticky-header", "");
+    stickyHeader.getBoundingClientRect = () => new DOMRect(0, 56, 760, 44);
+
+    const card = document.createElement("div");
+    card.setAttribute("data-open-question-id", "q-1");
+    card.getBoundingClientRect = () =>
+      new DOMRect(0, 56 + rowTop + cardOffsetInRow - container.scrollTop, 760, 207);
+
+    block.append(stickyHeader, card);
+    row.append(block);
+    container.append(row);
+    document.body.append(container);
+
+    const lastVirtuosoTarget: { current: { index: number; align?: string; offset?: number } | null } = {
+      current: null,
+    };
+    const virtualizer = {
+      scrollIntoView: vi.fn((loc: { index: number; align?: string; done?: () => void }) => {
+        lastVirtuosoTarget.current = { index: loc.index, align: loc.align, offset: 0 };
+        loc.done?.();
+      }),
+      scrollToIndex: vi.fn((loc: { index: number; align?: string; offset?: number }) => {
+        lastVirtuosoTarget.current = loc;
+      }),
+    };
+
+    const onComplete = vi.fn();
+    scrollToTimelineComment({
+      container,
+      virtualizer: virtualizer as never,
+      index: 1,
+      commentId: "q-1",
+      selector: '[data-open-question-id="q-1"]',
+      align: "start",
+      onComplete,
+    });
+    for (let i = 0; i < 10 && !onComplete.mock.calls.length; i++) await frame();
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    // Card is already mounted, so it never flashes to the row start via scrollIntoView.
+    expect(virtualizer.scrollIntoView).not.toHaveBeenCalled();
+    // 1175px intra-row card top - (16px padding + 44px sticky header) = 1115px.
+    expect(lastVirtuosoTarget.current).toEqual({ index: 1, align: "start", offset: 1115 });
+    expect(container.scrollTop).toBe(rowTop + 1115);
+
+    // Simulate Virtuoso re-measuring trailing rows after landing and replaying its saved target.
+    container.scrollTop = rowTop + (lastVirtuosoTarget.current?.offset ?? 0);
+    expect(card.getBoundingClientRect().top).toBe(56 + 16 + 44);
+  });
 });
 
 describe("revealTimelineList", () => {

@@ -33,6 +33,7 @@ func (r CreateCommentRow) Comment() Comment {
 		QuestionAnswer:          r.QuestionAnswer,
 		QuestionAnsweredAt:      r.QuestionAnsweredAt,
 		QuestionAnswerCommentID: r.QuestionAnswerCommentID,
+		ReplyActions:            r.ReplyActions,
 	}
 }
 
@@ -68,5 +69,41 @@ func (r UpdateCommentRow) Comment() Comment {
 		QuestionAnswer:          r.QuestionAnswer,
 		QuestionAnsweredAt:      r.QuestionAnsweredAt,
 		QuestionAnswerCommentID: r.QuestionAnswerCommentID,
+		ReplyActions:            r.ReplyActions,
+	}
+}
+
+// Comment converts the sqlc row returned by RewriteComment into the canonical
+// model, preserving structured question/answer fields alongside updated text.
+func (r RewriteCommentRow) Comment() Comment {
+	return Comment{
+		ID:                      r.ID,
+		IssueID:                 r.IssueID,
+		AuthorType:              r.AuthorType,
+		AuthorID:                r.AuthorID,
+		Content:                 r.Content,
+		Type:                    r.Type,
+		CreatedAt:               r.CreatedAt,
+		UpdatedAt:               r.UpdatedAt,
+		ParentID:                r.ParentID,
+		WorkspaceID:             r.WorkspaceID,
+		ResolvedAt:              r.ResolvedAt,
+		ResolvedByType:          r.ResolvedByType,
+		ResolvedByID:            r.ResolvedByID,
+		PinnedAt:                r.PinnedAt,
+		PinnedByType:            r.PinnedByType,
+		PinnedByID:              r.PinnedByID,
+		SourceTaskID:            r.SourceTaskID,
+		QuickActionID:           r.QuickActionID,
+		ViaPluginID:             r.ViaPluginID,
+		ActorSource:             r.ActorSource,
+		ActorSourceLabel:        r.ActorSourceLabel,
+		Revision:                r.Revision,
+		DeletedAt:               r.DeletedAt,
+		Question:                r.Question,
+		QuestionAnswer:          r.QuestionAnswer,
+		QuestionAnsweredAt:      r.QuestionAnsweredAt,
+		QuestionAnswerCommentID: r.QuestionAnswerCommentID,
+		ReplyActions:            r.ReplyActions,
 	}
 }

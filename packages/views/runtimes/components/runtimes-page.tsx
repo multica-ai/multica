@@ -517,6 +517,7 @@ export function RuntimesPage({
           <CollectionList
             embedded
             pageShortcuts
+            collapsibleGroups
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}
@@ -688,7 +689,7 @@ function AddMenuItem({
   trailing?: ReactNode;
 } & Omit<React.ComponentProps<typeof DropdownMenuItem>, "children" | "title">) {
   return (
-    <DropdownMenuItem className="gap-2.5 px-2 py-1.5" {...props}>
+    <DropdownMenuItem className="gap-2 px-2 py-1.5" {...props}>
       <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
         {icon}
       </span>
@@ -932,7 +933,7 @@ function RuntimeStatusCell({
     case "qoder": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="secondary" className="bg-warning/10 text-warning">
+          <Badge variant="warning">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );

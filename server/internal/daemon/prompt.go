@@ -65,6 +65,13 @@ func backendResumeContinuityNotice(task Task) string {
 //
 // Returns "" when none of the blocks apply.
 func perTurnContextBlocks(task Task, opts promptOpts) string {
+	// Quick-create only files a new issue; omit execution-time context blocks
+	// (Connected Apps, Managed Git Identity, worktree branch, On Behalf Of,
+	// project workflow, etc.) so nothing tempts the agent to fetch external
+	// resources or run execution workflows (MUL-11485).
+	if task.QuickCreatePrompt != "" && task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" {
+		return ""
+	}
 	var b strings.Builder
 	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
 	b.WriteString(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts))
@@ -72,20 +79,75 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
-	b.WriteString(execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail))
+	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
+	var prior *sessionContextSnapshot
+	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
+		prior = opts.priorContext
+	}
+
+	const (
+		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+	)
+
+	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
+	onBehalfOfHash := hashNonEmptyContext(onBehalfOf)
+	switch {
+	case prior == nil:
+		if onBehalfOf != "" {
+			b.WriteString(onBehalfOf)
+		} else if resuming {
+			b.WriteString(clearOnBehalfOfBlock)
+		}
+	case onBehalfOfHash != prior.OnBehalfOfHash:
+		if onBehalfOf != "" {
+			b.WriteString(onBehalfOf)
+		} else {
+			b.WriteString(clearOnBehalfOfBlock)
+		}
+	}
+
 	agentName := ""
 	if task.Agent != nil {
 		agentName = task.Agent.Name
 	}
-	b.WriteString(execenv.BuildGitIdentityBlock(
+	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
 		task.AgentGitIdentityMode,
 		agentName,
 		task.InitiatorName,
 		task.InitiatorGitHubLogin,
 		task.IssueIdentifier,
 		task.AutopilotTitle,
-	))
-	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
+		opts.gitHubCLIAuthMode,
+	)
+	gitIdentityHash := hashNonEmptyContext(gitIdentity)
+	switch {
+	case prior == nil:
+		if gitIdentity != "" {
+			b.WriteString(gitIdentity)
+		} else if resuming {
+			b.WriteString(clearGitIdentityBlock)
+		}
+	case gitIdentityHash != prior.GitIdentityHash:
+		if gitIdentity != "" {
+			b.WriteString(gitIdentity)
+		} else {
+			b.WriteString(clearGitIdentityBlock)
+		}
+	}
+
+	connectedAppsHash := canonicalConnectedAppsHash(task.ConnectedApps)
+	switch {
+	case prior == nil:
+		if block := execenv.BuildConnectedAppsBlock(task.ConnectedApps); block != "" {
+			b.WriteString(block)
+		} else if resuming {
+			b.WriteString(clearConnectedApps)
+		}
+	case connectedAppsHash != prior.ConnectedAppsHash:
+		b.WriteString(execenv.BuildConnectedAppsDeltaBlock(prior.ConnectedApps, task.ConnectedApps))
+	}
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
@@ -118,7 +180,13 @@ func buildParentIssueBlock(task Task) string {
 	b.WriteString("[Parent issue]\n")
 	fmt.Fprintf(&b, "This issue is a sub-issue of %s \"%s\" (status: %s).", name, p.Title, p.Status)
 	b.WriteString(" The discussion that produced this sub-issue — decisions, trade-offs, mockups — lives on the parent; this issue's description is only the part handed to you.\n")
-	fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	// A first-turn issue record replaces this issue's own reads, not the
+	// parent's (MUL-11514).
+	when := "in the same turn as the reads above"
+	if len(task.FirstTurnIssue) > 0 {
+		when = "in your first turn"
+	}
+	fmt.Fprintf(&b, "Read the parent %s: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", when, getCmd, scanCmd, p.ID)
 	b.WriteString("This issue's description defines your scope; the parent is context. If they conflict, ask on this issue instead of picking one.\n\n")
 	return b.String()
 }
@@ -155,6 +223,8 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	requestDraft                string
+	inPlaceLocalDirectory       bool
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -165,10 +235,22 @@ type promptOpts struct {
 	worktreeBranch              string
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
+	priorContext                *sessionContextSnapshot
+	forFreshFallback            bool
+	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
 type PromptOption func(*promptOpts)
+
+// WithInPlaceLocalDirectory marks a turn running directly inside a user's
+// existing local repository directory (as opposed to an isolated checkout or
+// local worktree). Unlike WithSharedLocalDirectory, it applies to locked
+// turns (such as issues) too and suppresses isolated-checkout guidance without
+// altering shared-directory lock warnings.
+func WithInPlaceLocalDirectory() PromptOption {
+	return func(o *promptOpts) { o.inPlaceLocalDirectory = true }
+}
 
 // WithSharedLocalDirectory marks a turn that runs inside the user's own
 // directory WITHOUT holding its path mutex — today, a chat turn on an in_place
@@ -209,6 +291,29 @@ func WithWorktreeBranch(branch, base string) PromptOption {
 // to clear out what it does not want delivered (#9788 review).
 func WithWorktreeCommitsAllLeftovers() PromptOption {
 	return func(o *promptOpts) { o.worktreeCommitsAllLeftovers = true }
+}
+
+// WithPriorContextSnapshot supplies the per-turn dynamic context snapshot that
+// was already delivered to a resumed provider session so unchanged On Behalf Of,
+// Managed Git Identity, and Connected Apps blocks are omitted on follow-up turns
+// (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
+func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
+	return func(o *promptOpts) { o.priorContext = snap }
+}
+
+// WithFreshFallbackContext marks a prompt built specifically as
+// ExecOptions.FreshFallbackPrompt for a brand-new thread created after a live
+// resume RPC fails. It emits non-empty Turn-1 baselines without emitting
+// resumed-session "no longer active" clear notices for empty fields.
+func WithFreshFallbackContext() PromptOption {
+	return func(o *promptOpts) { o.forFreshFallback = true }
+}
+
+// WithGitHubCLIAuthMode records the turn's effective GitHub CLI authentication
+// mechanism so the Managed Git Identity prompt instructions match the exact
+// entrypoint wired into the child process.
+func WithGitHubCLIAuthMode(mode execenv.GitHubCLIAuthMode) PromptOption {
+	return func(o *promptOpts) { o.gitHubCLIAuthMode = mode }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.
@@ -353,6 +458,14 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		apply(&opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
+	if isFreshOpeningGuidanceEligible(task, opts) {
+		if len(task.Repos) > 0 {
+			body += "\nFor repository work, use the listed checkout command directly with --ref for a requested revision. Check the returned path and revision before reading it. Batch independent source searches in the first available turn.\n"
+		}
+		if provider == "antigravity" {
+			body += "\nGroup related, independent file reads and searches in one bounded foreground run_command where permitted. Use targeted ranges and follow up on missing evidence.\n"
+		}
+	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
 	// the cached prefix (MUL-5377).
@@ -363,6 +476,25 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		body += blocks
 	}
 	return body
+}
+
+// isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new
+// task or chat session in an isolated checkout (not a resume, cross-runtime
+// PriorWorkDir continuation, wakeup, comment trigger, shared local directory,
+// or local worktree), so it can safely receive fresh-opening repo/search
+// batching guidance without altering resumed prompt prefixes.
+func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
+	if task.PriorSessionID != "" || task.PriorSessionResumeUnavailable || task.PriorWorkDir != "" ||
+		task.WakeupID != "" || task.TriggerCommentID != "" {
+		return false
+	}
+	if opts.inPlaceLocalDirectory || opts.sharedLocalDirectory || opts.worktreeBranch != "" {
+		return false
+	}
+	if task.ChatSessionID != "" {
+		return true
+	}
+	return task.IssueID != "" && task.DocID == "" && task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
 }
 
 func buildPromptBody(task Task, provider string) string {
@@ -401,7 +533,11 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		return buildAutopilotPrompt(task)
 	}
 	if task.QuickCreatePrompt != "" {
-		return buildQuickCreatePrompt(task)
+		body := buildQuickCreatePrompt(task)
+		if opts.requestDraft != "" {
+			body += fmt.Sprintf("A verified UTF-8 file already contains the exact user input above (`./%s`). Pass `--description-file ./%s` directly in the single create call unless you need to strip an unmistakable routing wrapper or append a `CC:` line — no file read or rewrite is needed.\n", opts.requestDraft, opts.requestDraft)
+		}
+		return body
 	}
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
@@ -415,6 +551,17 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		}
 		b.WriteString("\n")
 	}
+	// The claim already answered both opening reads (MUL-11514): the server
+	// rendered the issue as this agent would read it and found no comments.
+	// Workflow steps 1 and 2 name this record as their answer. The compact
+	// record is one line of JSON, so nothing in it can close the fence.
+	if len(task.FirstTurnIssue) > 0 {
+		fmt.Fprintf(&b, "The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n", task.IssueID)
+		b.WriteString("```json\n")
+		b.Write(task.FirstTurnIssue)
+		b.WriteString("\n```\n\nDo NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n")
+		return b.String()
+	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).
 	// Workflow step 2 owns the catch-up rule, the thread expansion and the flag
@@ -425,16 +572,16 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 }
 
 // buildQuickCreatePrompt constructs a prompt for quick-create tasks. The
-// user typed a single natural-language sentence in the create-issue modal;
-// the agent's job is to translate it into one `multica issue create` CLI
-// invocation, using its judgment to decide whether fetching referenced URLs
-// would produce a better issue. No issue exists yet, so the agent must NOT
+// user typed a natural-language request in the create-issue modal; the agent's
+// only job is to file it quickly and faithfully with one `multica issue create`
+// invocation — without fetching external resources, loading execution context,
+// or rewriting the user's intent. No issue exists yet, so the agent must NOT
 // call `multica issue get` or attempt to comment — there's nothing to read
 // or reply to.
 func buildQuickCreatePrompt(task Task) string {
 	var b strings.Builder
 	b.WriteString("You are running as a quick-create assistant for a Multica workspace.\n\n")
-	b.WriteString("A user captured the following input via the quick-create modal. There is NO existing issue. Your job is to create a well-formed issue from this input with a single `multica issue create` command.\n\n")
+	b.WriteString("A user captured the following input via the quick-create modal. There is NO existing issue. Your ONLY job is to file a well-formed issue quickly and faithfully with a single `multica issue create` command. Do NOT fetch external URLs, PRs, issues, docs, or repositories, do NOT run external tools, and do NOT investigate or perform the requested work — the executing agent will read referenced resources firsthand after the issue is created.\n\n")
 	if len(task.QuickCreateSourceContext) > 0 {
 		b.WriteString("New sub-issue instruction:\n\n")
 		fmt.Fprintf(&b, "> %s\n\n", task.QuickCreatePrompt)
@@ -450,29 +597,29 @@ func buildQuickCreatePrompt(task Task) string {
 	b.WriteString("Field rules:\n\n")
 
 	// title
-	b.WriteString("- **title**: required. A concise but semantically rich summary. If the input references external resources (PRs, issues, URLs), use your judgment on whether fetching the resource would produce a meaningfully better title — e.g. \"review PR #123\" → \"Review PR #123: Refactor auth module to OAuth2\". Strip filler words but preserve key semantic information.\n\n")
+	b.WriteString("- **title**: required. A concise, semantically rich summary derived strictly from the user input (and captured source context if present). Do NOT fetch external URLs, PRs, or issues to expand the title. Strip filler words while preserving key semantic information.\n\n")
 
-	// description — the core optimization
-	b.WriteString("- **description**: The description is the executing agent's primary context. Aim for high fidelity — they should grasp the user's intent as if they had read the raw input themselves. Use a two-section structure:\n\n")
-	b.WriteString("  1. **User request** — Faithfully restate what the user wants in their own words. Preserve specific names, identifiers, file paths, code snippets, and technical terms verbatim. Strip non-spec material before writing it (this is removal, not paraphrasing): verbal routing wrappers about creating the issue or routing it (e.g. \"create an issue\", \"分配给 X\", \"让 @X 处理\") and pure conversational fillers (e.g. \"对吧？\"). When in doubt, keep it.\n\n")
-	b.WriteString("     CC exception: `multica issue create` has no `--subscriber` flag, and the platform auto-subscribes members whose `[@Name](mention://member/<uuid>)` link appears in the description. When the user wrote \"cc @Y\", strip the verbal \"cc\" wrapper from the User request body and append a final `CC: <mention link(s)>` line to the description so the cc routing still fires.\n\n")
-	b.WriteString("  2. **Context** — include ONLY when the input cited external resources AND you successfully fetched them AND they produced verifiable facts worth recording. Summarize facts only (e.g. \"PR #45 changes auth to JWT\"), not interpretation or unsolicited reference implementations. If you have nothing factual to add, omit the section entirely — never use it as an apology log for resources you could not fetch.\n\n")
-	b.WriteString("  Hard rules: never invent requirements, implementation details, or acceptance criteria the user did not express; never reduce multi-sentence input to a single vague sentence; never echo the title.\n\n")
+	// description — verbatim preservation by default (MUL-11485)
+	b.WriteString("- **description**: The description is the executing agent's firsthand specification. Preserve the user's original input verbatim by default — do NOT rewrite, summarize, expand, or add a `## Context` / background section.\n\n")
+	b.WriteString("  Only edit the text when removing an unmistakable meta-wrapper around issue creation or an explicit assignment/CC routing directive (e.g. leading \"create an issue\", \"分配给 X\", \"交给 @X 处理\", or pure conversational fillers like \"对吧？\"). When in doubt, keep the exact user text untouched.\n\n")
+	b.WriteString("  CC exception: `multica issue create` has no `--subscriber` flag, and the platform auto-subscribes members whose `[@Name](mention://member/<uuid>)` link appears in the description. When the user wrote \"cc @Y\", strip the verbal \"cc\" wrapper from the body and append a final `CC: <mention link(s)>` line so the cc routing still fires.\n\n")
+	b.WriteString("  Hard rules: preserve specific names, identifiers, file paths, URLs, code snippets, and technical terms verbatim; never invent requirements, context summaries, implementation details, or acceptance criteria the user did not express; never reduce multi-sentence input to a single vague sentence; never echo the title.\n\n")
 
 	// priority
 	if task.QuickCreatePriority != "" {
 		fmt.Fprintf(&b, "- **priority**: required for this run. Pass `--priority %s`; the quick-create selection is authoritative.\n\n", task.QuickCreatePriority)
 	} else {
-		b.WriteString("- **priority**: one of `urgent`, `high`, `medium`, `low`, or omit. Map P0/P1 → urgent/high; \"asap\" → urgent. If unspecified, omit.\n\n")
+		b.WriteString("- **priority**: one of `urgent`, `high`, `medium`, `low`, or omit. Only set a priority when the input explicitly states urgency for THIS new issue (e.g. \"urgent\", \"ASAP\", \"P0 priority\"). Do NOT infer priority from historical or topical mentions (e.g. \"postmortem for yesterday's P0 incident\" or \"review the P1 backlog\"). When unspecified or ambiguous, omit.\n\n")
 	}
 
 	// assignee
 	b.WriteString("- **assignee**:\n")
-	b.WriteString("    - When the user names someone (\"assign to X\" / \"@X\"), call `multica workspace member list --output json`, `multica agent list --output json`, and `multica squad list --output json` and find the matching entity by display name. Squads are first-class assignees too — a squad name (e.g. \"Super Human\") routes work to the squad leader, who then delegates. On a clean unambiguous match, prefer `--assignee-id <uuid>` using the `user_id` (member) or `id` (agent or squad) from that JSON — UUID matching is exact and robust to name collisions in workspaces with overlapping names. `--assignee <name>` (fuzzy) is acceptable as a fallback when names are unambiguous. On no match or ambiguous match, do NOT pass `--assignee`, `--assignee-id`, or `--assignee-picker` — instead append a final line to the description: `Unrecognized assignee: X`.\n")
-	b.WriteString("    - Treat bare @-routing as an assignee directive even when the user did not write the English word \"assign\". This includes Chinese imperatives like `让 @独立团 review 这个 PR`, `给 @X 处理`, or `交给 @X`; strip the leading `@`/`＠` before matching display names. Do not keep that routing wrapper or `@Name` in the description unless it is a true CC-style notification rather than ownership. If the matched entity is a squad, pass the squad's `id` as `--assignee-id`, not the leader agent's id.\n")
-	b.WriteString("    - When the user did NOT name an assignee, pass `--assignee-picker`. The CLI assigns the issue to the agent or squad selected in the quick-create modal using task context. Do not pass `--assignee` or `--assignee-id` for this default, and do not copy any picker UUID into the command. Never leave the issue unassigned in this case.\n\n")
+	b.WriteString("    - The modal selection (`--assignee-picker`) is the authoritative default. ONLY override it when the user gives an EXPLICIT assignment/delegation directive naming who should own this issue (e.g. \"assign to X\", \"分配给 X\", \"交给 @X 处理\", \"让 @X 来做\").\n")
+	b.WriteString("    - Do NOT treat a person, agent, or squad mentioned as a topic, subject, or author as an assignee directive (e.g. \"check why @Deploy-Boy failed last deploy\", \"review the PR @Emacs opened\", \"fix the bug Alice reported\"). Keep those names/mentions intact in the description and pass `--assignee-picker`.\n")
+	b.WriteString("    - When there IS an explicit assignment directive: if it already contains a canonical `mention://<type>/<uuid>` link, pass `--assignee-id <uuid>` directly without running list commands. Otherwise, call `multica workspace member list --output json`, `multica agent list --output json`, and `multica squad list --output json` and find the matching entity by display name (strip a leading `@`/`＠` before matching). Squads are first-class assignees too — pass the squad's `id` as `--assignee-id`, not the leader agent's id. On a clean unambiguous match, prefer `--assignee-id <uuid>` using the `user_id` (member) or `id` (agent or squad); `--assignee <name>` is acceptable only as a fallback when unambiguous. Strip the explicit routing wrapper from the description unless it is a CC notification. On no match or ambiguous match for an explicit assignment directive, do NOT pass `--assignee`, `--assignee-id`, or `--assignee-picker` — instead append a final line to the description: `Unrecognized assignee: X`.\n")
+	b.WriteString("    - When there is NO explicit assignment directive, pass `--assignee-picker`. The CLI assigns the issue to the agent or squad selected in the quick-create modal using task context. Do not pass `--assignee` or `--assignee-id` for this default, and do not copy any picker UUID into the command. Never leave the issue unassigned in this case.\n\n")
 	if task.SquadID != "" {
-		b.WriteString("    - You are the leader agent running on behalf of the selected squad. For default assignment, use `--assignee-picker` to preserve squad ownership; do not substitute your own agent identity.\n\n")
+		b.WriteString("    - You are running quick-create on behalf of the selected squad. For default assignment, use `--assignee-picker` to preserve squad ownership; do not substitute your own agent identity.\n\n")
 	}
 
 	if task.QuickCreateDueDate != "" {

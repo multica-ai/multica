@@ -1,6 +1,6 @@
 ---
 title: Temas e aparência
-description: Escolha o modo claro ou escuro e um tema, instale temas da comunidade pela loja de temas, mantenha-os atualizados, importe os seus próprios e volte ao padrão caso um tema quebre algo.
+description: Escolha o modo claro ou escuro e um tema, instale temas oficiais e da comunidade pela loja de temas, mantenha-os atualizados, importe os seus próprios e volte ao padrão caso um tema quebre algo.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -16,7 +16,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 **Modo** pode ser Claro, Escuro ou Sistema (acompanha o sistema operacional). Você também pode digitar "theme" na caixa de busca (`⌘K`) para alterná-lo.
 
-**Tema** define cores, bordas, sombras e cantos em todo o aplicativo. O Multica vem com Default, Pop, GitHub, Blueprint e Notion; escolha um no menu suspenso. **Gerenciar**, ao lado dele, é onde você instala, atualiza e remove outros temas. Um tema suporta modo claro, modo escuro ou ambos, e segue o modo escolhido por você.
+**Tema** define cores, bordas, sombras e cantos em todo o aplicativo. O Multica vem com um único tema integrado, **Padrão**. Instale temas oficiais e da comunidade — incluindo Pop, GitHub, Blueprint e Notion — em **Loja de temas**, ao lado do menu suspenso. Um tema suporta modo claro, modo escuro ou ambos, e segue o modo escolhido por você.
 
 Alguns temas vêm com opções, como uma cor de destaque ou largura de página. Elas aparecem em **Opções do tema** enquanto o tema está em uso; **Redefinir opções** volta tudo para os padrões do tema.
 
@@ -34,9 +34,9 @@ Quando você escolhe uma fonte diferente do padrão ou ativa Aumentar contraste,
 
 ## A loja de temas
 
-**Gerenciar** abre uma janela única com os temas instalados e a loja de temas da comunidade. Os temas integrados não são listados ali; eles estão sempre no menu suspenso. Busque por nome ou autor e ative **Mostrar apenas instalados** para ocultar o que você não tem.
+**Loja de temas** abre uma janela única com os temas instalados e os temas oficiais e da comunidade. O tema **Padrão** fica sempre no menu suspenso e não aparece na loja. Busque por nome ou autor e ative **Mostrar apenas instalados** para ocultar o que você não tem.
 
-Cada tema da loja possui um cartão com captura de tela (alterne entre a captura clara e a escura no canto), autor, descrição, número de downloads e um link para o repositório no GitHub. Temas que você ainda não instalou aparecem ordenados pelos mais baixados primeiro.
+Cada tema da loja possui um cartão com captura de tela (alterne entre a captura clara e a escura no canto), autor, descrição, número de downloads e um link para o repositório no GitHub. Os temas da loja aparecem em ordem decrescente de downloads, incluindo os já instalados.
 
 <Steps>
 <Step>
@@ -57,12 +57,14 @@ Clique em **Usar** em um tema instalado ou escolha qualquer tema no menu suspens
 
 ### Remover
 
-Clique em **Remover** em um tema instalado. Se ele estava em uso, o Multica volta para o Default.
+Clique em **Remover** em um tema instalado. Se ele estava em uso, o Multica volta para o **Padrão**.
+
+No Desktop, os temas da **Pasta de temas** não têm o botão **Remover**. Clique em **Abrir pasta de temas** e mova a pasta do tema ou o arquivo `.zip` para outro local.
 
 </Step>
 </Steps>
 
-Os temas da loja são escritos pela comunidade e verificados automaticamente antes de serem listados: eles não podem executar código, carregar nada da internet nem usar arquivos fora do tema. Ainda assim, um tema pode reestilizar todas as páginas, incluindo diálogos e avisos.
+A loja reúne temas oficiais e da comunidade, todos verificados automaticamente antes de serem listados: eles não podem executar código, carregar nada da internet nem usar arquivos fora do tema. Ainda assim, um tema pode reestilizar todas as páginas, incluindo diálogos e avisos.
 
 A contagem de downloads inclui todas as instalações e atualizações de todas as pessoas que usam o mesmo servidor do Multica.
 
@@ -92,7 +94,7 @@ Qualquer agente pode criar um tema a partir de uma descrição. Peça em um chat
 
 ## Quando um tema quebra algo [#when-a-theme-breaks-something]
 
-Um tema pode ocultar ou quebrar parte da interface. Para voltar ao Default, escolha uma das opções:
+Um tema pode ocultar ou quebrar parte da interface. Para voltar ao **Padrão**, escolha uma das opções:
 
 - abra o Multica com `?theme=default` no final do endereço, ou
 - segure **Shift** por um instante logo após a página carregar. No aplicativo desktop, recarregue com `⌘R` (`Ctrl+R` no Windows e Linux) e então segure **Shift**.
@@ -109,7 +111,9 @@ Um servidor auto-hospedado lista o registro oficial, [multica-ai/multica-themes]
 
 | Variável | Efeito |
 |---|---|
-| `MULTICA_THEME_REGISTRY_URL` | Aponta a loja para o `index.json` de outro registro, por exemplo um fork do oficial. |
+| `MULTICA_THEME_REGISTRY_URL` | Informe a URL absoluta HTTP ou HTTPS do `index.json` do registro. Deixe a variável vazia para usar o registro oficial. |
+
+Se o formato da URL for inválido, o servidor inicia com a loja desativada e registra `theme store: turned off` no log. Se houver temas instalados, o botão **Gerenciar** substitui **Loja de temas**. Caso contrário, nenhum botão aparece. Corrija ou apague a URL e reinicie o servidor com a nova configuração.
 
 Veja [Variáveis de ambiente](/environment-variables) para o restante da configuração do servidor.
 

@@ -37,7 +37,7 @@ func TestProfileRuntimeRetirementKeepsColleaguesBuilderConversations(t *testing.
 		}
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, s.SessionID)
-			testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, s.BuilderAgentID)
+			testPool.Exec(context.Background(), testutil.DeleteAgentByID, s.BuilderAgentID)
 		})
 		return s
 	}
@@ -131,7 +131,7 @@ func TestProfileRuntimeRetirementConcurrentRemovalIsNotFound(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, target)
 	h := *testHandler
 	h.TxStarter = hookedTxStarter{base: testPool, hook: func() error {
-		dbfx.Exec(t, `DELETE FROM agent_runtime WHERE id=$1`, target)
+		dbfx.Exec(t, testutil.DeleteRuntimeByID, target)
 		return nil
 	}}
 	req := withURLParam(newRequest(http.MethodDelete, "/api/runtimes/"+target, nil), "runtimeId", target)

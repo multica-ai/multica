@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -282,7 +281,8 @@ func applyMigrationsUpTo(ctx context.Context, pool *pgxpool.Pool, lastVersion st
 	if err != nil {
 		return err
 	}
-	sort.Strings(files)
+	// Numeric, not lexical: 1000_x must apply after 999_x.
+	migrations.SortFiles(files, "up")
 
 	if _, err := pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (

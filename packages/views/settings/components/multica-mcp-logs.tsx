@@ -248,7 +248,7 @@ export function MulticaMcpLogs({
   return (
     <div className="space-y-4">
       {focusedCommentId ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-border bg-muted/40 px-3.5 py-2.5 text-caption">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-border bg-muted/40 p-3 text-caption">
           <span className="min-w-0 truncate text-foreground">
             {t(($) => $.multica_mcp.logs.focused_comment_notice, {
               id: focusedCommentId.slice(0, 8),
@@ -268,13 +268,13 @@ export function MulticaMcpLogs({
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {canViewWorkspace ? (
               <div
                 role="group"
                 aria-label={t(($) => $.multica_mcp.logs.scope_label)}
-                className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                className="inline-flex items-center divide-x divide-surface-border overflow-hidden rounded-md border border-surface-border bg-surface"
               >
                 {SCOPE_OPTIONS.map((opt) => {
                   const active = scope === opt;
@@ -289,10 +289,10 @@ export function MulticaMcpLogs({
                         setClientFilter(ALL_CLIENTS_VALUE);
                       }}
                       className={cn(
-                        "inline-flex h-6.5 items-center rounded-sm px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                        "inline-flex h-7 items-center px-2.5 text-caption font-medium transition-colors duration-100 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
                         active
-                          ? "bg-surface text-foreground shadow-surface"
-                          : "text-muted-foreground hover:text-foreground",
+                          ? "bg-muted/80 text-foreground"
+                          : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                       )}
                     >
                       {opt === "me"
@@ -307,7 +307,7 @@ export function MulticaMcpLogs({
             <div
               role="group"
               aria-label={t(($) => $.multica_mcp.logs.filter_label)}
-              className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+              className="inline-flex items-center divide-x divide-surface-border overflow-hidden rounded-md border border-surface-border bg-surface"
             >
               {FILTER_OPTIONS.map((opt) => {
                 const active = filter === opt;
@@ -318,10 +318,10 @@ export function MulticaMcpLogs({
                     aria-pressed={active}
                     onClick={() => setFilter(opt)}
                     className={cn(
-                      "inline-flex h-6.5 items-center rounded-sm px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      "inline-flex h-7 items-center px-2.5 text-caption font-medium transition-colors duration-100 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
                       active
-                        ? "bg-surface text-foreground shadow-surface"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "bg-muted/80 text-foreground"
+                        : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                     )}
                   >
                     {t(($) => $.multica_mcp.logs.filters[opt])}
@@ -519,8 +519,8 @@ export function MulticaMcpLogs({
                   </div>
 
                   {expanded ? (
-                    <div className="px-4 pb-3.5 pl-9.5">
-                      <div className="grid grid-cols-1 gap-x-5 gap-y-2.5 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
+                    <div className="px-4 pb-3 pl-9.5">
+                      <div className="grid grid-cols-1 gap-x-5 gap-y-2 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
                         <div>
                           <div className="text-micro text-muted-foreground">
                             {t(($) => $.multica_mcp.logs.detail.client)}

@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  AppWindow,
+  ExternalLink,
   Globe,
   History,
   Link as LinkIcon,
@@ -48,6 +50,12 @@ import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWS } from "@multica/core/realtime";
 import { useWorkspacePaths } from "@multica/core/paths";
+import {
+  createShortcutChord,
+  isPortalLayerShortcutTarget,
+  isShortcutRecorderTarget,
+  shortcutMatchesEvent,
+} from "@multica/core/shortcuts";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import type { Doc } from "@multica/core/types";
@@ -58,8 +66,10 @@ import {
   type ContentEditorRef,
 } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { useV1DocsTreeVisible } from "../../layout/v1-docs-tree-column";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useT, useTimeAgo } from "../../i18n";
@@ -127,9 +137,11 @@ function useLiveInfoSettled(docId: string): boolean {
 export function DocPage({
   docId,
   restoreScroll = false,
+  onDelete,
 }: {
   docId: string;
   restoreScroll?: boolean;
+  onDelete?: () => void;
 }) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
@@ -152,7 +164,14 @@ export function DocPage({
         ) : null}
       </DocPageSkeleton>
     );
-  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} restoreScroll={restoreScroll} />;
+  return (
+    <DocEditor
+      key={`${wsId}:${docId}`}
+      doc={query.data}
+      restoreScroll={restoreScroll}
+      onDelete={onDelete}
+    />
+  );
 }
 
 const DOC_TITLE_CLASS = "text-display-sm font-semibold leading-snug wrap-anywhere";
@@ -241,6 +260,7 @@ function DocPageSkeleton({
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const summary = tree?.docs.find((d) => d.id === docId);
   const ancestors = folderAncestry(tree?.folders ?? [], summary?.folderId ?? null);
@@ -248,6 +268,7 @@ function DocPageSkeleton({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
+        leading={docsTreeVisible ? false : undefined}
         segments={[
           {
             href: p.docs(),
@@ -302,6 +323,10 @@ function DocPageSkeleton({
 // Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
 // drafts fit even in UTF-16 units, so they need no scan.
 const LIVE_MAX_CHARS = 65_536;
+// Mod+Shift+M stays free on macOS/Windows/Linux across both Web and Desktop
+// (unlike Mod+Alt+M, which macOS reserves for Minimize All).
+export const DOC_COMMENT_SHORTCUT = createShortcutChord("M", { primary: true, shift: true });
+const DRAFT_HIGHLIGHT_ID = "__doc_comment_draft__";
 function overLiveLimit(text: string) {
   if (text.length <= LIVE_MAX_CHARS) return false;
   let count = 0;
@@ -309,10 +334,19 @@ function overLiveLimit(text: string) {
   return false;
 }
 
-function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
+function DocEditor({
+  doc,
+  restoreScroll,
+  onDelete,
+}: {
+  doc: Doc;
+  restoreScroll: boolean;
+  onDelete?: () => void;
+}) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const { getActorName } = useActorName();
   const timeAgo = useTimeAgo();
@@ -361,6 +395,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   // reloaded inside that pause, and loading the latest copy after a conflict,
   // which would otherwise leave the editor holding text the draft never got.
   const soloEditor = useRef<ContentEditorRef>(null);
+  const liveEditor = useRef<ContentEditorRef>(null);
   const changeRef = useRef(change);
   changeRef.current = change;
   const flushSoloEditor = useCallback(() => {
@@ -383,7 +418,8 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const isPrivate = doc.visibility === "private";
   const ancestors = folderAncestry(tree?.folders ?? [], doc.folderId);
   const author = getActorName(doc.updatedByType, doc.updatedById);
-  const { getShareableUrl, searchParams } = useNavigation();
+  const navigation = useNavigation();
+  const { getShareableUrl, searchParams } = navigation;
   const copyLink = () => {
     void copyText(getShareableUrl(p.docDetail(doc.id))).then((ok) => {
       if (ok) toast.success(t(($) => $.link_copied));
@@ -414,25 +450,44 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const [commentsOpen, setCommentsOpen] = useState(!!linkedThread);
   const [activeThread, setActiveThread] = useState<string | null>(linkedThread);
   const [newAnchor, setNewAnchor] = useState<DocAnchor | null>(null);
+  const newAnchorRef = useRef<DocAnchor | null>(null);
+  newAnchorRef.current = newAnchor;
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   useEffect(() => {
     if (!linkedThread) return;
     setCommentsOpen(true);
     setActiveThread(linkedThread);
   }, [linkedThread]);
   const openThreads = threads.filter((th) => !th.root.resolvedAt);
-  const anchored = useMemo(
-    () =>
-      threads
-        .filter((th) => !th.root.resolvedAt || th.root.id === activeThread)
-        .map((th) => ({
-          id: th.root.id,
-          quote: th.root.anchorQuote,
-          prefix: th.root.anchorPrefix,
-          suffix: th.root.anchorSuffix,
-        })),
-    [threads, activeThread],
+  const anchored = useMemo(() => {
+    const list = threads
+      .filter(
+        (th) =>
+          th.root.anchorQuote.trim().length > 0 &&
+          (!th.root.resolvedAt || th.root.id === activeThread),
+      )
+      .map((th) => ({
+        id: th.root.id,
+        quote: th.root.anchorQuote,
+        prefix: th.root.anchorPrefix,
+        suffix: th.root.anchorSuffix,
+      }));
+    if (newAnchor) {
+      list.push({
+        id: DRAFT_HIGHLIGHT_ID,
+        quote: newAnchor.quote,
+        prefix: newAnchor.prefix,
+        suffix: newAnchor.suffix,
+      });
+    }
+    return list;
+  }, [threads, activeThread, newAnchor]);
+  const highlights = useDocCommentHighlights(
+    bodyRef,
+    anchored,
+    newAnchor ? DRAFT_HIGHLIGHT_ID : activeThread,
+    bodyKey,
   );
-  const highlights = useDocCommentHighlights(bodyRef, anchored, activeThread, bodyKey);
   const activateThread = (id: string) => {
     setActiveThread(id);
     setCommentsOpen(true);
@@ -453,18 +508,58 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         setNewAnchor(anchor);
         setActiveThread(null);
         setCommentsOpen(true);
+        setComposerFocusRequest((n) => n + 1);
         return true;
       },
     }),
     [t],
   );
+  // Mod+Shift+M starts a comment anywhere on the doc: attaches the current text
+  // selection when present, or clears any stale quote and focuses the
+  // document-level composer when nothing is selected.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        isImeComposing(event) ||
+        isShortcutRecorderTarget(event.target) ||
+        isPortalLayerShortcutTarget(event.target)
+      ) {
+        return;
+      }
+      if (!shortcutMatchesEvent(DOC_COMMENT_SHORTCUT, event)) return;
+      event.preventDefault();
+      const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
+      const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
+      if (anchor) {
+        if (docAnchorTooLong(anchor)) {
+          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+          return;
+        }
+        // Collapse ProseMirror's selection (matching BubbleMenu's Comment button)
+        // so the floating formatting toolbar dismisses and remote Yjs updates
+        // cannot reopen it while the user writes their comment.
+        soloEditor.current?.collapseSelection?.();
+        liveEditor.current?.collapseSelection?.();
+        window.getSelection()?.collapseToEnd();
+        setNewAnchor(anchor);
+      } else {
+        setNewAnchor(null);
+      }
+      setActiveThread(null);
+      setCommentsOpen(true);
+      setComposerFocusRequest((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [t]);
   // A click inside highlighted text opens its discussion; a click anywhere
   // else in the text lets go of the open one.
   const onBodyClick = () => {
     const selection = window.getSelection();
     if (!selection?.isCollapsed || !selection.anchorNode) return;
     const id = highlights.threadAt(selection.anchorNode, selection.anchorOffset);
-    if (id) {
+    if (id && id !== DRAFT_HIGHLIGHT_ID) {
       setActiveThread(id);
       setCommentsOpen(true);
     } else {
@@ -473,6 +568,30 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   };
   const titleValue = solo ? draft.title : liveTitle.value;
   const headerTitle = titleValue.trim() || t(($) => $.untitled);
+  // Hide open-elsewhere entries when already inside a dedicated doc window
+  // (where `openInNewTab` is defined for child links, while `openDocInNewWindow`
+  // is omitted). On Web (`openInNewTab` undefined) and Desktop main windows
+  // (`openDocInNewWindow` defined), the matching actions stay available.
+  const showOpenInNewTab =
+    !navigation.openInNewTab || Boolean(navigation.openDocInNewWindow);
+  const openInNewTab = () => {
+    const path = p.docDetail(doc.id);
+    if (navigation.openInNewTab) {
+      navigation.openInNewTab(path, headerTitle, {
+        activate: true,
+        allowDuplicate: true,
+      });
+      return;
+    }
+    window.open(
+      getShareableUrl(path),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+  const openInNewWindow = navigation.openDocInNewWindow
+    ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
+    : undefined;
   const docIssueCreate = useMemo(
     () => ({ docId: doc.id, docTitle: headerTitle }),
     [doc.id, headerTitle],
@@ -487,6 +606,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   return (
     <div className="flex h-full min-h-0 flex-col" data-doc-mode={settledMode}>
       <BreadcrumbHeader
+        leading={docsTreeVisible ? false : undefined}
         segments={[
           {
             href: p.docs(),
@@ -535,7 +655,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
             </span>
             )}
             {isPrivate && <DocVisibilityPopover docId={doc.id} />}
-            <TooltipHint label={t(($) => $.comments.title)} side="bottom">
+            <TooltipHint
+              label={t(($) => $.comments.title)}
+              shortcut={<ShortcutKeycaps shortcut={DOC_COMMENT_SHORTCUT} className="ml-1.5" />}
+              side="bottom"
+            >
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
                 variant="ghost"
@@ -545,7 +669,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                   openThreads.length > 0 && "px-2",
                   commentsOpen && "bg-surface-selected text-foreground",
                 )}
-                onClick={() => setCommentsOpen((open) => !open)}
+                onClick={() => {
+                  const next = !commentsOpen;
+                  setCommentsOpen(next);
+                  if (!next) {
+                    setNewAnchor(null);
+                    setComposerFocusRequest(0);
+                  } else if (openThreads.length === 0) {
+                    setComposerFocusRequest((n) => n + 1);
+                  }
+                }}
               >
                 <MessageSquare className="size-4" />
                 <span className="sr-only">{t(($) => $.comments.title)}</span>
@@ -567,6 +700,23 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {(showOpenInNewTab || openInNewWindow) && (
+                  <>
+                    {showOpenInNewTab && (
+                      <DropdownMenuItem onClick={openInNewTab}>
+                        <ExternalLink />
+                        {t(($) => $.actions.open_in_new_tab)}
+                      </DropdownMenuItem>
+                    )}
+                    {openInNewWindow && (
+                      <DropdownMenuItem onClick={openInNewWindow}>
+                        <AppWindow />
+                        {t(($) => $.actions.open_in_new_window)}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem onClick={copyLink}>
                   <LinkIcon />
                   {t(($) => $.actions.copy_link)}
@@ -741,6 +891,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                     {live?.ready && (
                       <div hidden={!showLiveEditor}>
                         <ContentEditor
+                          ref={liveEditor}
                           key={live.generation}
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
@@ -798,15 +949,21 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               missing={highlights.missing}
               activeId={activeThread}
               draft={newAnchor}
+              focusRequest={composerFocusRequest}
               onActivate={activateThread}
               onDeactivate={() => setActiveThread(null)}
-              onDraftDone={(id) => {
-                setNewAnchor(null);
-                if (id) setActiveThread(id);
+              onDraftDone={(id, submittedDraft) => {
+                // Only clear the quote if the user hasn't already attached a
+                // newer selection while this request was in flight.
+                const nextAnchor = newAnchorRef.current === submittedDraft ? null : newAnchorRef.current;
+                setNewAnchor((current) => (current === submittedDraft ? null : current));
+                if (id && !nextAnchor) setActiveThread(id);
               }}
+              onClearDraft={() => setNewAnchor(null)}
               onClose={() => {
                 setCommentsOpen(false);
                 setNewAnchor(null);
+                setComposerFocusRequest(0);
               }}
             />
           </DocCommentsDrawer>
@@ -826,6 +983,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       <DeleteDocDialog
         target={deleting ? { kind: "doc", item: doc } : null}
         onOpenChange={setDeleting}
+        onDeleted={onDelete}
       />
     </div>
   );

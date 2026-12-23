@@ -300,6 +300,10 @@ describe("handleAppShortcut — unrelated keys pass through", () => {
     const wc = makeWc();
     expect(handleAppShortcut(key("a", { meta: true }), wc, "darwin")).toBe(false);
     expect(handleAppShortcut(key("k", { meta: true }), wc, "darwin")).toBe(false);
+    // Doc comment shortcut (Cmd/Ctrl+Shift+M) must pass through to the renderer.
+    expect(handleAppShortcut(key("m", { meta: true, shift: true }), wc, "darwin")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "win32")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "linux")).toBe(false);
   });
 
   it("rejects extra secondary modifiers for owned shortcuts", () => {

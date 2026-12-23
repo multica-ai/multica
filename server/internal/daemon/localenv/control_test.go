@@ -153,6 +153,37 @@ func TestManagerUnknownIDs(t *testing.T) {
 	}
 }
 
+func TestReadTailLineBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output.log")
+	for _, tc := range []struct {
+		log  string
+		max  int64
+		want string
+	}{
+		{"a\nb\nc\n", 4, "b\nc\n"},
+		{"a\r\nb\r\n", 3, "b\r\n"},
+		{"\nb\n", 2, "b\n"},
+		{"ab\nc\n", 4, "c\n"},
+		{"a\r\nb\r\n", 4, "b\r\n"},
+		{"abcd", 2, "cd"},
+		{"a\nb\n", 4, "a\nb\n"},
+		{"a\nb\n", 5, "a\nb\n"},
+		{"a\n", 0, ""},
+		{"", 4, ""},
+	} {
+		if err := os.WriteFile(path, []byte(tc.log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readTail(path, tc.max)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("readTail(%q, %d) = %q, want %q", tc.log, tc.max, got, tc.want)
+		}
+	}
+}
+
 func TestLastLinesAndTailBoundaries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "output.log")
 	var b strings.Builder

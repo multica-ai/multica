@@ -19,7 +19,7 @@ Um tema do Multica é uma pasta com `manifest.json` e `theme.css`, além de quai
 
 ### Comece a partir de uma cópia
 
-Em **Configurações → Aparência**, escolha o tema mais próximo do que você deseja e selecione **Crie o seu → Importar tema → Duplicar "…" como um novo tema**. A cópia recebe um id próprio (`pop-copy`, `pop-copy-2`, …), as opções do original e um `theme.css` com uma declaração por linha. Sem alterações, ela fica idêntica ao original.
+Em **Configurações → Aparência**, escolha o tema mais próximo do que você deseja e selecione **Crie o seu → Importar tema → Duplicar "…" como um novo tema**. A cópia recebe um id próprio (`default-copy`, `default-copy-2`, …), as opções do original e um `theme.css` com uma declaração por linha. Sem alterações, ela fica idêntica ao original.
 
 </Step>
 <Step>
@@ -72,7 +72,7 @@ A pasta pode estar na raiz de um `.zip` ou ser sua única pasta. Arquivos que n�
 | Campo | Regras |
 |---|---|
 | `apiVersion` | Deve ser `1`. |
-| `id` | De 1 a 40 caracteres entre `a-z`, `0-9` e `-`. Os ids embutidos (`default`, `pop`, `github`, `blueprint`, `notion`) são reservados. Importar um tema com um id já instalado o substitui. |
+| `id` | De 1 a 40 caracteres entre `a-z`, `0-9` e `-`. O id embutido (`default`) é reservado. Importar um tema com um id já instalado o substitui. |
 | `name` | Obrigatório, no máximo 40 caracteres. |
 | `author`, `version`, `description` | Opcionais; exibidos na instalação. A loja de temas exige `version`. |
 | `options` | Até 24; veja [Opções](#options). |

@@ -5,7 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { setApiInstance } from "../api";
+import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
+import { useAnswerCommentQuestion } from "../issues/mutations";
+import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
 import { issueKeys, type IssueSortParam } from "../issues/queries";
 import type { Issue, ListIssuesCache } from "../types";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -18,6 +22,8 @@ vi.mock("../platform/workspace-storage", () => ({
   createWorkspaceAwareStorage: (adapter: unknown) => adapter,
   registerForWorkspaceRehydration: () => {},
 }));
+
+vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 
 vi.mock("../paths", () => ({
   useHasOnboarded: () => true,
@@ -119,6 +125,63 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(
       qc.getQueryState(issueKeys.timeline("issue-1"))?.isInvalidated,
     ).toBe(true);
+  });
+
+  it("drops an unsent question answer once the question is reported closed", () => {
+    const draft = { step: 1, drafts: { scope: { selected: ["all"], other: "" } } };
+    const answered = questionDraftKey("issue-1", "q-answered");
+    const dismissed = questionDraftKey("issue-1", "q-dismissed");
+    const open = questionDraftKey("issue-1", "q-open");
+    for (const key of [answered, dismissed, open]) useQuestionDraftStore.getState().setCard(key, draft);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-dismissed", issue_id: "issue-1", question_dismissed: true },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-open", issue_id: "issue-1", question_answered_at: null },
+    });
+
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [open]: draft });
+    useQuestionDraftStore.setState({ cards: {} });
+  });
+
+  it("keeps an unsent question answer when a comment update shows it closed during our own request", async () => {
+    const draft = { step: 0, drafts: { scope: { selected: ["all"], other: "" } } };
+    const key = questionDraftKey("issue-1", "q-1");
+    useQuestionDraftStore.getState().setCard(key, draft);
+    let fail!: (error: Error) => void;
+    const answerCommentQuestion = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    const { ws, handlers } = createRecordingWs();
+    const { result } = renderHook(
+      () => {
+        useRealtimeSync(ws, createStores());
+        return useAnswerCommentQuestion("issue-1");
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    // Someone pins the question after the answer is saved, before the agent starts.
+    const pinned = {
+      comment: { id: "q-1", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z", pinned_at: "2026-12-16T08:01:01Z" },
+    };
+
+    const request = result.current.mutateAsync({ commentId: "q-1", answers: [] }).catch(() => {});
+    await vi.waitFor(() => expect(answerCommentQuestion).toHaveBeenCalled());
+    handlers["comment:updated"]?.(pinned);
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [key]: draft });
+
+    fail(new Error("503"));
+    await request;
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [key]: draft });
+
+    // With nothing of ours pending, the same update is a real close.
+    handlers["comment:updated"]?.(pinned);
+    expect(useQuestionDraftStore.getState().cards).toEqual({});
   });
 
   it("uses update/delete owner revisions and re-sorts only last_activity", () => {

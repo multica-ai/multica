@@ -62,7 +62,23 @@
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "needs_me_title": "Precisa de mim",
+    "working_title": "Em andamento",
+    "needs_me_caught_up": "Nada aguardando você",
+    "needs_me_caught_up_hint": "As tarefas voltam para cá quando os agentes terminarem",
+    "working_display_settings": "Configurações de exibição",
+    "working_settings_title": "Visualização em andamento",
+    "working_compact_label": "Visualização compacta",
+    "working_compact_hint": "Linhas únicas para mostrar mais tarefas",
+    "working_workspace_label": "Mostrar todo o espaço",
+    "working_workspace_hint": "Incluir tarefas ativas da equipe não seguidas",
+    "working_sidebar_label": "Mostrar contador na barra lateral",
+    "working_sidebar_hint": "Exibir tarefas em andamento ao lado da caixa de entrada",
+    "working_scope_all_badge": "Todos",
+    "working_workspace_others": "Outros do espaço",
+    "working_collapse_aria": "Recolher seção",
+    "working_expand_aria": "Expandir seção"
   },
   "detail": {
     "select_prompt": "Selecione uma notificação para ver os detalhes",
@@ -90,8 +106,7 @@
     "autopilot_quota_portal_action": "Gerenciar faturamento",
     "autopilot_quota_contact_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para atualizar o plano.",
     "autopilot_quota_contact_addon": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções.",
-    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano.",
-    "mark_done": "Concluir"
+    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano."
   },
   "types": {
     "issue_assigned": "Atribuída",
@@ -153,12 +168,9 @@
     "unarchived": "Notificação restaurada",
     "deleted": "Notificação excluída",
     "unsubscribed_archived": "Inscrição cancelada e arquivada",
-    "unsubscribed_archived_subtree": "Inscrição cancelada nesta tarefa e em suas subtarefas",
-    "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
+    "unsubscribed_archived_subtree": "Inscrição cancelada com subtarefas",
     "undo": "Desfazer",
-    "done_archived": "{{label}} marcado como concluído e arquivado",
-    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada",
-    "done_archived_partial_undo_hint": "Desfazer restaura o status para {{status}}"
+    "done_archived": "Concluído e arquivado"
   },
   "kept": {
     "archived": "Arquivada",
@@ -197,7 +209,7 @@
     "done_archive_failed": "Falha ao marcar como concluído",
     "undo_done_archive_failed": "Falha ao desfazer",
     "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
-    "done_archived_partial": "{{label}} marcado como concluído, mas o arquivamento falhou"
+    "done_archived_partial": "Concluído, falha ao arquivar"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",
@@ -228,12 +240,18 @@
     "change_time": "Alterar horário",
     "hours_1": "Em 1 hora",
     "hours_3": "Em 3 horas",
-    "today": "Hoje",
+    "today": "Hoje de manhã",
+    "evening": "Hoje à noite",
     "tomorrow": "Amanhã",
     "next_week": "Próxima semana",
-    "pick_time": "Escolher data e hora...",
-    "picker_title": "Escolher data e hora",
-    "picker_back": "Voltar",
+    "next_month": "Em um mês",
+    "input_placeholder": "Experimente monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Horário não reconhecido. Tente monday, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Adiar notificação até",
+    "previous_month_button": "Mês anterior",
+    "next_month_button": "Próximo mês",
+    "apply": "Aplicar",
     "picker_time": "Horário",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -252,7 +270,11 @@
     "view_empty": "Nada adiado",
     "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar.",
     "cancel": "Cancelar adiamento",
-    "toast_cancelled": "Adiamento cancelado"
+    "toast_cancelled": "Adiamento cancelado",
+    "input_past": "Este horário já passou. Informe um horário futuro.",
+    "input_too_far": "Excede o limite de 1 ano. Informe uma data dentro de um ano.",
+    "disambiguate_tomorrow_monday": "Amanhã (início da próxima semana)",
+    "disambiguate_following_monday": "Segunda-feira seguinte"
   },
   "auto_archive_prompt": {
     "title": "Arquive notificações assim que cuidar delas",
@@ -279,6 +301,6 @@
     "filtered_remaining_other": "Mais {{count}} notificações na sua caixa de entrada",
     "clear_and_continue": "Limpar filtros e continuar",
     "undo_item": "Desfazer {{label}}",
-    "just_done_archived": "{{label}} marcado como concluído e arquivado"
+    "just_done_archived": "Concluído e arquivado: {{label}}"
   }
 }

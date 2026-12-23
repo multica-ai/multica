@@ -62,11 +62,16 @@
     "docker-compose.selfhost.yml",
     "scripts/agent-cli-command-names.txt",
     "scripts/go-test-with-agent-cli-guard.sh",
+    "scripts/go-affected-packages.mjs",
+    "scripts/go-affected-packages.test.mjs",
+    "scripts/test-go-handler-shard.mjs",
+    "scripts/test-go-handler-shard.test.mjs",
     "scripts/test-go.sh",
     "scripts/test-go.test.sh",
     "Makefile",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
+    ".github/ci-e2e-exclude.json",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
   ],
@@ -86,6 +91,8 @@
     "packages/core/runtimes/cli-version.ts",
     "scripts/agent-cli-command-names.txt",
     "scripts/go-test-with-agent-cli-guard.sh",
+    "scripts/test-go-handler-shard.mjs",
+    "scripts/test-go-handler-shard.test.mjs",
     "scripts/test-go.sh",
     "scripts/test-go.test.sh",
     ".github/workflows/ci.yml",
@@ -222,6 +229,7 @@
     "turbo.json",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
+    ".github/ci-e2e-exclude.json",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
   ]

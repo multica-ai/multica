@@ -18,8 +18,12 @@ import type {
 import { runtimeRateLimitsOptions } from "@multica/core/runtimes/queries";
 import {
   describeRateLimitWindow,
+  hasActiveRateLimitCredits,
+  orderRateLimitWindowViews,
+  parseRateLimitWindowLabel,
   runtimeReportsRateLimits,
-  tightestRateLimitWindow,
+  summarizeRateLimitViews,
+  type RateLimitPeriodHint,
   type RateLimitTone,
   type RateLimitWindowView,
 } from "@multica/core/runtimes/rate-limits";
@@ -28,10 +32,10 @@ import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { ObjectSectionCard, ObjectSectionEmpty } from "../../layout/object-page";
 import { CollectionEmptyValue } from "../../layout/collection-list";
 
-// Runtime rate limits (MUL-9427): the plan windows of the account the
-// runtime's agent CLI runs under, as the CLI last reported them while a task
-// ran. The detail page shows every window; the runtime list shows the window
-// closest to its limit.
+// Runtime rate limits (MUL-9427 / MUL-11840): the plan windows of the account
+// the runtime's agent CLI runs under, as the CLI last reported them. The detail
+// page, runtime list, and rail popover share pool-grouped ordering, concise
+// localized labels, and pace-aware tones.
 
 export const FILL_TONE: Record<RateLimitTone, string> = {
   normal: "bg-brand",
@@ -98,8 +102,26 @@ export function useRateLimitText() {
     });
   };
 
+  const periodShort = (period: RateLimitPeriodHint, window: RuntimeRateLimitWindow) => {
+    switch (period) {
+      case "session":
+        return window.window_minutes > 0 && window.window_minutes % 60 === 0
+          ? t(($) => $.rate_limits.short_session_hours, { hours: window.window_minutes / 60 })
+          : t(($) => $.rate_limits.short_session);
+      case "weekly":
+        return t(($) => $.rate_limits.short_weekly);
+      case "monthly":
+        return t(($) => $.rate_limits.short_monthly);
+    }
+  };
+
   const windowLabel = (window: RuntimeRateLimitWindow) => {
-    if (window.label?.trim()) return window.label.trim();
+    const parsed = parseRateLimitWindowLabel(window);
+    if (parsed.pool) {
+      if (parsed.period) return `${parsed.pool} · ${periodShort(parsed.period, window)}`;
+      if (parsed.customSuffix) return `${parsed.pool} · ${parsed.customSuffix}`;
+      return parsed.pool;
+    }
     switch (window.kind) {
       case "session":
         return window.window_minutes > 0 && window.window_minutes % 60 === 0
@@ -119,7 +141,10 @@ export function useRateLimitText() {
   };
 
   const shortLabel = (window: RuntimeRateLimitWindow) => {
-    if (window.label?.trim()) return window.label.trim();
+    const parsed = parseRateLimitWindowLabel(window);
+    if (parsed.pool) {
+      return parsed.period ? `${parsed.pool} · ${periodShort(parsed.period, window)}` : parsed.pool;
+    }
     switch (window.kind) {
       case "session":
         return t(($) => $.rate_limits.short_session);
@@ -161,8 +186,7 @@ export function useRateLimitText() {
   };
 
   const verdict = (view: RateLimitWindowView): { text: string; tone: RateLimitTone } | null => {
-    if (view.hasReset) return null;
-    if (view.limited) return { text: t(($) => $.rate_limits.verdict_limited), tone: "critical" };
+    if (view.hasReset || view.limited) return null;
     if (view.aheadOfPace !== undefined && view.runsOutInMinutes !== undefined) {
       return {
         text: t(($) => $.rate_limits.verdict_ahead, {
@@ -178,14 +202,29 @@ export function useRateLimitText() {
     return null;
   };
 
-  return { t, windowLabel, shortLabel, reset, usage, usageShort, verdict, creditBalance };
+  const verdictShort = (view: RateLimitWindowView): { text: string; tone: RateLimitTone } | null => {
+    if (view.hasReset || view.limited || view.tone === "normal") return null;
+    if (view.aheadOfPace !== undefined && view.runsOutInMinutes !== undefined) {
+      return {
+        text: t(($) => $.rate_limits.verdict_ahead_short, {
+          duration: duration(view.runsOutInMinutes),
+        }),
+        tone: view.tone,
+      };
+    }
+    return null;
+  };
+
+  return { t, windowLabel, shortLabel, reset, usage, usageShort, verdict, verdictShort, creditBalance };
 }
 
 export function useWindowViews(rateLimits: RuntimeRateLimits | null | undefined, now: number) {
   return useMemo(
     () =>
       rateLimits
-        ? rateLimits.windows.map((w) => describeRateLimitWindow(w, rateLimits.observed_at, now))
+        ? orderRateLimitWindowViews(
+            rateLimits.windows.map((w) => describeRateLimitWindow(w, rateLimits.observed_at, now)),
+          )
         : [],
     [rateLimits, now],
   );
@@ -243,7 +282,7 @@ function WindowRow({ view }: { view: RateLimitWindowView }) {
   const usage = text.usage(view);
   const reset = text.reset(view);
   return (
-    <div className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)_minmax(0,8.5rem)] items-center gap-x-5 px-4 py-3">
+    <div className="grid grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,8.5rem)] items-center gap-x-5 px-4 py-3">
       <span className="truncate text-label font-medium">{label}</span>
       <div className="min-w-0 space-y-1.5">
         <Meter view={view} label={label} />
@@ -272,9 +311,11 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   const { data, isLoading } = useQuery(runtimeRateLimitsOptions(runtime.id));
   const rateLimits = data?.rate_limits ?? null;
   const views = useWindowViews(rateLimits, now);
+  const credits = rateLimits?.credits;
+  const showCredits = hasActiveRateLimitCredits(credits);
 
   if (isLoading) return <Skeleton className="h-32 w-full rounded-lg" />;
-  if (!rateLimits || (views.length === 0 && !rateLimits.credits)) {
+  if (!rateLimits || (views.length === 0 && !showCredits)) {
     return (
       <ObjectSectionEmpty
         icon={Gauge}
@@ -285,10 +326,9 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   }
 
   const plan = planLabel(rateLimits.plan_type);
-  const credits = rateLimits.credits;
   return (
     <ObjectSectionCard>
-      <div className="flex min-w-0 items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 px-4 py-3 text-caption text-muted-foreground">
         {plan && (
           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-foreground">
             {plan}
@@ -300,19 +340,17 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
         </span>
       </div>
       {views.map((view, index) => (
-        <WindowRow key={`${view.window.kind}-${index}`} view={view} />
+        <WindowRow key={`${view.window.kind}-${view.window.label ?? index}`} view={view} />
       ))}
-      {credits && (
+      {showCredits && credits && (
         <div className="flex items-center justify-between gap-4 px-4 py-3">
           <span className="text-label font-medium">{text.t(($) => $.rate_limits.credits)}</span>
           <span className="text-body font-medium tabular-nums">
             {credits.unlimited
               ? text.t(($) => $.rate_limits.credits_unlimited)
-              : credits.has_credits && credits.balance
-                ? text.t(($) => $.rate_limits.credits_balance, {
-                    balance: text.creditBalance(credits.balance),
-                  })
-                : text.t(($) => $.rate_limits.credits_none)}
+              : text.t(($) => $.rate_limits.credits_balance, {
+                  balance: text.creditBalance(credits.balance),
+                })}
           </span>
         </div>
       )}
@@ -321,10 +359,10 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
 }
 
 /**
- * Runtime-list cell: two stacked bars (the first two windows, usually the
- * session and the week) and the share of the window closest to its limit.
- * The list is already wider than the page at its default width, so the cell
- * stays compact and names the windows only in its tooltip.
+ * Runtime-list cell: two stacked bars and a calm summary. For multi-pool
+ * runtimes where only one independent pool hit its cap while others stay
+ * healthy, shows a partial-limit label instead of falsely labeling the whole
+ * runtime as 0% dead; the hover tooltip lists every pool and window.
  */
 export function RateLimitCell({
   runtime,
@@ -346,28 +384,30 @@ export function RateLimitCell({
   });
   const rateLimits = !enabled ? null : hasPrefetched ? prefetched : (data?.rate_limits ?? null);
   const views = useWindowViews(rateLimits, now);
-  const tightest = tightestRateLimitWindow(views);
-  if (!enabled || !tightest) return <CollectionEmptyValue />;
+  const cellSummary = summarizeRateLimitViews(views);
+  if (!enabled || !cellSummary) return <CollectionEmptyValue />;
 
-  // A rejected window has 0% remaining even when the CLI omitted a percentage.
+  const { tightest } = cellSummary;
   const share = tightest.limited ? 0 : tightest.remaining;
-  const summary =
-    tightest.hasReset
-      ? text.t(($) => $.rate_limits.reset_short)
-      : share !== undefined
-        ? `${Math.round(share)}%`
-        : text.shortLabel(tightest.window);
+  const label =
+    cellSummary.kind === "partial_limit"
+      ? text.t(($) => $.rate_limits.partial_limit)
+      : tightest.hasReset
+        ? text.t(($) => $.rate_limits.reset_short)
+        : share !== undefined
+          ? `${Math.round(share)}%`
+          : text.shortLabel(tightest.window);
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="flex w-10 shrink-0 flex-col gap-0.5" aria-hidden="true">
-              {views.slice(0, 2).map((view, index) => {
+              {cellSummary.barViews.map((view, index) => {
                 const rem = view.hasReset ? 100 : view.limited ? 0 : (view.remaining ?? 0);
                 return (
                   <span
-                    key={`${view.window.kind}-${index}`}
+                    key={`${view.window.kind}-${view.window.label ?? index}`}
                     className={cn(
                       "relative overflow-hidden rounded-full bg-foreground/10",
                       index === 0 ? "h-1" : "h-0.5",
@@ -387,10 +427,10 @@ export function RateLimitCell({
             <span
               className={cn(
                 "truncate text-caption tabular-nums",
-                TEXT_TONE[tightest.tone] || "text-muted-foreground",
+                TEXT_TONE[cellSummary.tone] || "text-muted-foreground",
               )}
             >
-              {summary}
+              {label}
             </span>
           </span>
         }
@@ -400,7 +440,7 @@ export function RateLimitCell({
           const usage = text.usage(view);
           const reset = text.reset(view);
           return (
-            <p key={`${view.window.kind}-${index}`} className="tabular-nums">
+            <p key={`${view.window.kind}-${view.window.label ?? index}`} className="tabular-nums">
               {[text.windowLabel(view.window), usage, reset].filter(Boolean).join(" · ")}
             </p>
           );

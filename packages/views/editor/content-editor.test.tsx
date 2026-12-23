@@ -725,6 +725,29 @@ describe("ContentEditor", () => {
     expect(ref.current?.getMarkdown()).toBe("kept body\n\n");
   });
 
+  it("withholds IME candidates from shared autosave until composition finishes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(<ContentEditor value="base" onUpdate={onUpdate} debounceMs={1500} deferUpdateDuringComposition />);
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(1600);
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
   it("flushes a pending debounced update on unmount when flushPendingOnUnmount is set", () => {
     vi.useFakeTimers();
     const onUpdate = vi.fn();
@@ -1188,5 +1211,28 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
+  });
+});
+
+describe("editor placeholder height reservation", () => {
+  it("reserves wrapped placeholder height via hidden ::after across ProseMirror editors", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const targets = [
+      { file: "./styles/shell.css", scope: ".rich-text-editor" },
+      { file: "./title-editor.css", scope: ".title-editor" },
+      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor" },
+    ];
+
+    for (const { file, scope } of targets) {
+      const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
+      const escaped = scope.replace(".", "\\.");
+      expect(css).toMatch(
+        new RegExp(
+          `${escaped} \\.is-editor-empty:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
+          "s",
+        ),
+      );
+    }
   });
 });

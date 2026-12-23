@@ -145,7 +145,7 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = 'comment edited' WHERE id = $1`, editedComment)
 	dbfx.Exec(t, `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`, liveComment)
 	laterComment := dbfx.Comment(t, second, "comment on a doomed issue", testutil.Cols{"workspace_id": wsID})
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, second)
+	dbfx.Exec(t, testutil.DeleteIssueByID, second)
 	third := dbfx.Issue(t, "Third indexed issue", testutil.Cols{"workspace_id": wsID})
 	dbfx.Exec(t, `UPDATE project SET title = 'Indexed project renamed' WHERE id = $1`, project)
 
@@ -724,7 +724,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	ctx := context.Background()
 	const slug = "handler-tests-delete-search-index"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug, description) VALUES ('Search Index Teardown', $1, '') RETURNING id
@@ -733,7 +733,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM search_index_change WHERE workspace_id = $1`, wsID)
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, testUserID); err != nil {
 		t.Fatalf("create owner member: %v", err)

@@ -10,16 +10,26 @@ import "strings"
 // stable across a session's runs, so it keeps the brief byte-identical run to
 // run.
 
-const askQuestionCommandLine = "- `multica issue question ask <issue-id> --file <questions.json> [--content-file <path>] [--parent <comment-id>]` — ask the people on the issue for a decision they answer with a click; use it only as `### Asking for a decision` describes. JSON format and an example: `multica issue question ask --help`.\n"
+const askQuestionCommandLine = "- `multica issue question ask <issue-id> --file <questions.json> [--content-file <path>] [--parent <comment-id>]` — ask the people on the issue for a decision they answer with a click; `### Asking for a decision` says when to ask. JSON format and an example: `multica issue question ask --help`.\n"
+
+// askQuestionStep4Line points step 4 at the card: an agent reading the
+// workflow in order has otherwise settled on a plain comment before it reaches
+// the question section.
+const askQuestionStep4Line = "   When the result hinges on a choice `### Asking for a decision` covers, a question card is this reply.\n"
 
 func askQuestionsInBrief(ctx TaskContextForEnv) bool {
 	return ctx.AgentQuestionsEnabled && classifyTask(ctx) == kindIssue
 }
 
+// The trigger is whose choice it is, not whether the agent could make or undo
+// it. The earlier wording stacked four conditions, let any safe reversible
+// default settle the decision, and closed with "keep working", so cards were
+// almost never posted (MUL-11705). Prose asks such as "please confirm" are the
+// observable signal that a card was due.
 func writeAskingForDecision(b *strings.Builder) {
 	b.WriteString("### Asking for a decision\n\n")
-	b.WriteString("When a decision only a person can make would materially change the result, and neither the issue, its comments, the code, nor a safe and reversible default settles it, ask instead of guessing. When the person asked to be consulted step by step, ask at the pace they set. Otherwise keep working: a question interrupts someone.\n\n")
-	b.WriteString("- Write the questions to a JSON file inside your working directory and run `multica issue question ask` with the same `--parent` your reply would use; put any explanation in `--content-file`. Put everything this thread needs decided on one card (at most 4 questions, 2–6 concrete options each), say what each option changes, and mark the option you recommend when you have one.\n")
-	b.WriteString("- A posted question IS your reply for that thread: it satisfies step 4 and `## Output`, and when the missing piece is that decision it replaces the `blocked` route. Once the command succeeds, end your turn: post no other comment in that thread, leave the status as it is, do not wait or poll for the answer, and do not continue on a guessed or recommended answer.\n")
-	b.WriteString("- The answer arrives as the person's reply under your question and starts your next run, naming each question and the chosen option ids. Continue the task from there without asking again what was answered.\n\n")
+	b.WriteString("Ask with a question card when the result hinges on a choice that is the people's to make — scope, user-visible behavior, wording, or a trade-off between reasonable options — and the issue and its comments don't settle it. Anything you would write as \"please confirm\" or \"I assumed X\" belongs on a card. If they asked to be consulted step by step, ask at their pace.\n\n")
+	b.WriteString("- First finish what doesn't depend on the answer and summarize it in `--content-file`. Ask under the `--parent` your reply would use, with everything this thread needs decided on one card (up to 4 questions, 2–6 options each); say what each option changes and mark your recommendation.\n")
+	b.WriteString("- A posted question IS your reply for that thread: it satisfies step 4 and `## Output`, and for this decision it replaces the `blocked` route. Then end your turn — in a run that answers several threads, once every thread has its reply in the listed order: no other comment in that thread, no status change, no waiting, no acting on a guessed or recommended answer.\n")
+	b.WriteString("- The answer arrives as a reply under your question and starts your next run; continue from it without re-asking. A plain follow-up reply or annotation under an open question also starts you while leaving the card open: answer their follow-up first, and if they already settled the choice or changed direction, carry on without mechanically re-prompting for the old card.\n\n")
 }

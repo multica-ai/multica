@@ -347,6 +347,118 @@ func TestLarkCLIInstaller_SkipsOutdatedHostAndReusesCompatibleHost(t *testing.T)
 	}
 }
 
+// A compatible lark-cli the user installed on PATH must win over the managed
+// copy that was auto-downloaded into ~/.multica/bin earlier; the managed copy
+// is only a fallback when PATH has nothing usable (GitHub #13311).
+func TestLarkCLIInstaller_PrefersCompatibleHostPathOverManagedCopy(t *testing.T) {
+	cacheDir := t.TempDir()
+	managedBin := filepath.Join(cacheDir, "lark-cli")
+	if err := os.WriteFile(managedBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostBin := filepath.Join(t.TempDir(), "lark-cli")
+	if err := os.WriteFile(hostBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	newIns := func(hostVersion string, hostFound bool) *larkCLIInstaller {
+		return &larkCLIInstaller{
+			goos:     "darwin",
+			goarch:   "arm64",
+			manifest: larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
+			cacheDir: func() (string, error) { return cacheDir, nil },
+			probeBinary: func(_ context.Context, path string) (string, error) {
+				if path == hostBin {
+					return hostVersion, nil
+				}
+				return "v1.0.101", nil
+			},
+			lookPath: func(string) (string, error) {
+				if !hostFound {
+					return "", errors.New("not found")
+				}
+				return hostBin, nil
+			},
+			getenv: func(string) string { return "" },
+			now:    time.Now,
+		}
+	}
+
+	// Both present and compatible: PATH wins and is reported as host_path.
+	ins := newIns("v1.0.101", true)
+	res, ok := ins.ResolveExisting(context.Background())
+	if !ok || res.Path != hostBin || res.Source != protocol.CLIToolSourceHostPath {
+		t.Fatalf("expected PATH lark-cli to win over managed copy, got ok=%v res=%+v", ok, res)
+	}
+	if st := ins.InspectStatus(context.Background()); st.Status != protocol.CLIToolStatusReady || st.Source != protocol.CLIToolSourceHostPath {
+		t.Fatalf("InspectStatus = %+v, want ready from host_path", st)
+	}
+
+	// PATH copy is below the minimum version: fall back to the managed copy.
+	res, ok = newIns("v1.0.45", true).ResolveExisting(context.Background())
+	if !ok || res.Path != managedBin || res.Source != protocol.CLIToolSourceManaged {
+		t.Fatalf("expected managed fallback when PATH copy is outdated, got ok=%v res=%+v", ok, res)
+	}
+
+	// ~/.multica/bin itself is on PATH: the hit is the managed copy, so it
+	// must still be reported as managed rather than host_path.
+	onPathIns := newIns("v1.0.101", true)
+	onPathIns.lookPath = func(string) (string, error) { return managedBin, nil }
+	res, ok = onPathIns.ResolveExisting(context.Background())
+	if !ok || res.Path != managedBin || res.Source != protocol.CLIToolSourceManaged {
+		t.Fatalf("expected managed source when ~/.multica/bin is on PATH, got ok=%v res=%+v", ok, res)
+	}
+
+	// Nothing on PATH: the managed copy is still used.
+	res, ok = newIns("", false).ResolveExisting(context.Background())
+	if !ok || res.Path != managedBin || res.Source != protocol.CLIToolSourceManaged {
+		t.Fatalf("expected managed copy when PATH has no lark-cli, got ok=%v res=%+v", ok, res)
+	}
+}
+
+// Without a usable PATH binary, the managed copy keeps priority over a
+// lark-cli next to the multica binary, so the readiness source "managed"
+// always matches the binary that runs.
+func TestLarkCLIInstaller_ManagedCopyStaysAheadOfSibling(t *testing.T) {
+	cacheDir := t.TempDir()
+	managedBin := filepath.Join(cacheDir, "lark-cli")
+	if err := os.WriteFile(managedBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfDir := t.TempDir()
+	siblingBin := filepath.Join(selfDir, "lark-cli")
+	if err := os.WriteFile(siblingBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origResolve := resolveSelfExecutable
+	t.Cleanup(func() { resolveSelfExecutable = origResolve })
+	resolveSelfExecutable = func() (string, error) { return filepath.Join(selfDir, "multica"), nil }
+
+	ins := &larkCLIInstaller{
+		goos:        "darwin",
+		goarch:      "arm64",
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
+		cacheDir:    func() (string, error) { return cacheDir, nil },
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.101", nil },
+		lookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		getenv:      func(string) string { return "" },
+		now:         time.Now,
+	}
+	res, ok := ins.ResolveExisting(context.Background())
+	if !ok || res.Path != managedBin || res.Source != protocol.CLIToolSourceManaged {
+		t.Fatalf("expected managed copy ahead of sibling, got ok=%v res=%+v", ok, res)
+	}
+
+	// Without a managed copy the sibling is still used.
+	if err := os.Remove(managedBin); err != nil {
+		t.Fatal(err)
+	}
+	res, ok = ins.ResolveExisting(context.Background())
+	if !ok || res.Path != siblingBin {
+		t.Fatalf("expected sibling when no managed copy exists, got ok=%v res=%+v", ok, res)
+	}
+}
+
 func TestLarkCLIInstaller_ExplicitEnvValidatedAndNeverFalselyReady(t *testing.T) {
 	badBin := filepath.Join(t.TempDir(), "not-exec-lark-cli")
 	if err := os.WriteFile(badBin, []byte("not executable"), 0o644); err != nil {

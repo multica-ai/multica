@@ -25,7 +25,7 @@ func wakeFixture(t *testing.T) (principalFixture, *IssueWakeupService, pgtype.UU
 	// Service-created data is cleaned before fixture owners, including receipts.
 	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
 	return f, &IssueWakeupService{Tasks: f.svc.TaskSvc}, parseTestUUID(t, issue), agent
 }
 func parseTestUUID(t *testing.T, s string) pgtype.UUID {
@@ -307,7 +307,7 @@ func TestIssueWakeupRetryKeepsPromptAndSchedulingScope(t *testing.T) {
 	if child.HandoffNote != task.HandoffNote || child.CommentThreadID != w.ID {
 		t.Fatal("retry lost wakeup prompt or scope")
 	}
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", child.ID)
+	f.Cleanup(t, testutil.DeleteTaskByID, child.ID)
 }
 
 func TestIssueWakeupConcurrentDispatchIsIdempotent(t *testing.T) {

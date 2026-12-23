@@ -441,10 +441,10 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       onOpenChangeComplete={props.onOpenChangeComplete}
     >
       <DialogContent
+        animateSize
         showCloseButton={false}
         className={cn(
-          "p-0 gap-0 flex flex-col overflow-hidden",
-          "[transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms] !-translate-y-1/2",
+          "p-0 gap-0 flex flex-col overflow-hidden !-translate-y-1/2",
           "!w-[calc(100%-2rem)]",
           isExpanded
             ? "!max-w-6xl !h-[calc(100%-4rem)]"
@@ -784,7 +784,7 @@ function AgentSection({
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? errorId : undefined}
             className={cn(
-              "w-full flex items-center gap-2.5 rounded-md border bg-background px-3 py-2 text-left",
+              "w-full flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-left",
               "hover:bg-accent/40 transition-colors cursor-pointer",
               invalid && "border-destructive",
             )}
@@ -845,7 +845,7 @@ function OutputModeSection({
               type="button"
               onClick={() => onChange(key)}
               className={cn(
-                "w-full flex items-start gap-2.5 rounded-md border px-3 py-2 text-left cursor-pointer transition-colors",
+                "w-full flex items-start gap-2 rounded-md border px-3 py-2 text-left cursor-pointer transition-colors",
                 selected
                   ? "border-primary bg-primary/5"
                   : "bg-background hover:bg-accent/40",
@@ -905,7 +905,7 @@ function ProjectSection({
           <button
             type="button"
             className={cn(
-              "w-full flex items-center gap-2.5 rounded-md border bg-background px-3 py-2 text-left",
+              "w-full flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-left",
               "hover:bg-accent/40 transition-colors cursor-pointer",
             )}
           >
@@ -978,7 +978,7 @@ function ScheduleEmptyState({ onAdd }: { onAdd: () => void }) {
       <p className="text-caption text-muted-foreground">
         {t(($) => $.dialog.schedule_empty)}
       </p>
-      <Button size="sm" variant="outline" className="mt-2.5" onClick={onAdd}>
+      <Button size="sm" variant="outline" className="mt-3" onClick={onAdd}>
         <Plus className="size-3.5 mr-1" />
         {t(($) => $.dialog.schedule_add)}
       </Button>

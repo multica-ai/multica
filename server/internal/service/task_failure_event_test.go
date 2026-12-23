@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -113,8 +114,8 @@ func TestFailTaskPublishesDeliverableChannelFailure(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	bus := events.New()
@@ -161,8 +162,8 @@ func TestFailTaskEventCarriesIssueRevisionAfterFailureComment(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	bus := events.New()

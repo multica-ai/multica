@@ -10,6 +10,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type bulkDeleteFixture struct {
@@ -71,7 +73,7 @@ VALUES ($1, 'member', $2, 'new_comment', 'info', $3, 'bulk delete', 'body', 'mem
 		bg := context.Background()
 		_, _ = testPool.Exec(bg, `DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, f.agentID)
 		_, _ = testPool.Exec(bg, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, f.agentID)
-		_, _ = testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE agent_id = $1`, f.agentID)
+		_, _ = testPool.Exec(bg, testutil.DeleteTasksWhere(`agent_id = $1`), f.agentID)
 		_, _ = testPool.Exec(bg, `DELETE FROM activity_log WHERE workspace_id = $1`, f.wsID)
 		_, _ = testPool.Exec(bg, `DELETE FROM inbox_item WHERE workspace_id = $1`, f.wsID)
 		_, _ = testPool.Exec(bg, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, f.wsID)
@@ -115,11 +117,46 @@ func TestDeleteWorkspace_InterruptedDeleteKeepsWorkspaceAndResumes(t *testing.T)
 	}
 	ctx := context.Background()
 	setWorkspaceDeleteLockTimeoutForTest(t, 300*time.Millisecond)
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	f := newBulkDeleteFixture(t, "handler-tests-delete-bulk-resume")
+
+	// Reactions belong to the teardown transaction: deleting one writes a
+	// reaction.removed receipt for an event wakeup on its issue, which only
+	// that transaction deletes again. Committed by the interrupted delete, it
+	// would wake an agent in a workspace that is being deleted.
+	var wakeupID, commentID string
+	if err := testPool.QueryRow(ctx, `
+INSERT INTO issue_wakeup (id, workspace_id, issue_id, instruction, kind, mode, event_types)
+VALUES (gen_random_uuid(), $1, $2, 'watch reactions', 'event', 'continuous', ARRAY['reaction.removed'])
+RETURNING id`, f.wsID, f.issueID).Scan(&wakeupID); err != nil {
+		t.Fatalf("create wakeup: %v", err)
+	}
+	if err := testPool.QueryRow(ctx, `
+INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content)
+VALUES ($1, $2, 'member', $3, 'bulk delete comment')
+RETURNING id`, f.issueID, f.wsID, testUserID).Scan(&commentID); err != nil {
+		t.Fatalf("create comment: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+WITH issue_reaction_row AS (
+    INSERT INTO issue_reaction (issue_id, workspace_id, actor_type, actor_id, emoji)
+    VALUES ($1, $2, 'member', $3, '+1')
+)
+INSERT INTO comment_reaction (comment_id, workspace_id, actor_type, actor_id, emoji)
+VALUES ($4, $2, 'member', $3, '+1')`, f.issueID, f.wsID, testUserID, commentID); err != nil {
+		t.Fatalf("create reactions: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = testPool.Exec(bg, `DELETE FROM issue_wakeup_receipt WHERE wakeup_id = $1`, wakeupID)
+		_, _ = testPool.Exec(bg, `DELETE FROM issue_wakeup WHERE id = $1`, wakeupID)
+		_, _ = testPool.Exec(bg, `DELETE FROM comment_reaction WHERE comment_id = $1`, commentID)
+		_, _ = testPool.Exec(bg, `DELETE FROM issue_reaction WHERE issue_id = $1`, f.issueID)
+		_, _ = testPool.Exec(bg, `DELETE FROM comment WHERE id = $1`, commentID)
+	})
 
 	// Something else holds the workspace row, so the teardown transaction cannot
 	// take it and the first delete fails after its bulk pages committed.
@@ -147,6 +184,14 @@ func TestDeleteWorkspace_InterruptedDeleteKeepsWorkspaceAndResumes(t *testing.T)
 	}
 	if n := f.issueFeed(t); n != 0 {
 		t.Fatalf("issue activity and inbox rows left after the interrupted delete = %d, want 0", n)
+	}
+	if n := bulkDeleteCount(t, `SELECT count(*)::int FROM issue_wakeup_receipt WHERE wakeup_id = $1`, wakeupID); n != 0 {
+		t.Fatalf("the interrupted delete committed %d wakeup receipt(s)", n)
+	}
+	if n := bulkDeleteCount(t, `
+SELECT ((SELECT count(*) FROM issue_reaction WHERE issue_id = $1)
+      + (SELECT count(*) FROM comment_reaction WHERE comment_id = $2))::int`, f.issueID, commentID); n != 2 {
+		t.Fatalf("reactions left after the interrupted delete = %d, want 2 (they belong to the teardown transaction)", n)
 	}
 	var issueExists bool
 	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM issue WHERE id = $1)`, f.issueID).Scan(&issueExists); err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func builtInCategory(status string) string {
@@ -187,7 +188,7 @@ func TestGetProjectProgressEndpoint(t *testing.T) {
 		t.Fatalf("decode project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project.ID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project.ID)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 
@@ -229,7 +230,7 @@ func TestGetProjectProgressEndpoint(t *testing.T) {
 	`, testWorkspaceID).Scan(&labelID); err != nil {
 		t.Fatalf("insert label: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue_label WHERE id = $1`, labelID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteLabelByID, labelID) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO issue_to_label (issue_id, label_id) VALUES ($1, $2)`, doneID, labelID); err != nil {
 		t.Fatalf("label issue: %v", err)
 	}

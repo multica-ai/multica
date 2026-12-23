@@ -1,27 +1,37 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
+import { resetAllRegisteredDrafts } from "@multica/core/drafts";
+import { setCurrentWorkspace } from "@multica/core/platform";
 import { issueKeys } from "@multica/core/issues/queries";
+import { ApiError } from "@multica/core/api";
 import { renderWithI18n } from "../../test/i18n";
 
 const mutateAsync = vi.fn();
 let isPending = false;
+const dismissAsync = vi.fn();
 
 vi.mock("@multica/core/issues/mutations", () => ({
-  useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
+  useAnswerCommentQuestion: () => ({ mutateAsync }),
+  useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync }),
+  usePendingQuestionRequest: () => (isPending ? "answer" : null),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 const toastWarning = vi.fn();
-vi.mock("sonner", () => ({ toast: { warning: (...args: unknown[]) => toastWarning(...args), error: vi.fn() } }));
+const toastError = vi.fn();
+vi.mock("sonner", () => ({
+  toast: { warning: (...args: unknown[]) => toastWarning(...args), error: (...args: unknown[]) => toastError(...args) },
+}));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
 
-import { CommentBodyContent, IssueQuestionHeaderChip } from "./agent-question-card";
+import { CommentBodyContent } from "./agent-question-card";
+import { OpenQuestionVisibilityProvider } from "../hooks/use-offscreen-open-question";
 
 const ISSUE = "issue-1";
 
@@ -63,22 +73,32 @@ function questionEntry(extra: Partial<TimelineEntry> = {}): TimelineEntry {
   };
 }
 
-function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry]) {
+function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry], issueId = ISSUE) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  qc.setQueryData(issueKeys.timeline(ISSUE), timeline);
+  qc.setQueryData(issueKeys.timeline(issueId), timeline);
   return renderWithI18n(
     <QueryClientProvider client={qc}>
-      <CommentBodyContent issueId={ISSUE} entry={entry} />
+      <CommentBodyContent issueId={issueId} entry={entry} />
     </QueryClientProvider>,
   );
 }
 
 describe("agent question card", () => {
   beforeEach(() => {
+    setCurrentWorkspace("ws-a", "ws-id-a");
+    resetAllRegisteredDrafts();
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
+    dismissAsync.mockReset();
+    dismissAsync.mockResolvedValue({});
     toastWarning.mockReset();
+    toastError.mockReset();
     isPending = false;
+  });
+
+  afterEach(() => {
+    resetAllRegisteredDrafts();
+    setCurrentWorkspace(null, null);
   });
 
   it("shows the agent's text and the card instead of the Markdown copy", () => {
@@ -200,28 +220,303 @@ describe("agent question card", () => {
     expect(screen.queryByText("Answered the question: markdown")).toBeNull();
   });
 
+  it("dismisses the whole card from its × without answering", () => {
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    expect(dismissAsync).toHaveBeenCalledWith("q-1");
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("offers the × on a card with a single question too", () => {
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    expect(dismissAsync).toHaveBeenCalledWith("q-1");
+  });
+
+  it("says who got there first when dismissing loses the race", async () => {
+    dismissAsync.mockRejectedValue(new ApiError("closed", 409, "Conflict", { question: { question_dismissed: true } }));
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
+  });
+
+  it("collapses a dismissed question to what it asked and opens to its options", async () => {
+    render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true }));
+    expect(screen.queryByTestId("agent-question-card")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Dismissed · Which orders should the export include? · Which extra columns?" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Current filter, All orders")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Current filter, All orders")).toBeTruthy();
+    expect(screen.getByText("Items, Refund status")).toBeTruthy();
+    // Read-only: nothing to pick or submit.
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByTestId("agent-question-submit")).toBeNull();
+
+    // Closing eases the rows out, then unmounts them.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(screen.queryByText("Current filter, All orders")).toBeNull());
+  });
+
   it("falls back to the Markdown copy without a readable question", () => {
     render(questionEntry({ question: null }));
     expect(screen.getByTestId("markdown").textContent).toBe("markdown copy of the question");
     expect(screen.queryByTestId("agent-question-card")).toBeNull();
   });
-});
 
-describe("issue question header chip", () => {
-  it("counts open questions and jumps to the oldest", () => {
-    const onJump = vi.fn();
-    const open1 = questionEntry({ id: "q-1" });
-    const open2 = questionEntry({ id: "q-2" });
-    const answered = questionEntry({ id: "q-3", question_answered_at: "2026-12-16T08:01:00Z" });
-    const deleted = questionEntry({ id: "q-4", deleted_at: "2026-12-16T08:02:00Z" });
-    renderWithI18n(<IssueQuestionHeaderChip timeline={[open1, answered, open2, deleted]} onJump={onJump} />);
-    fireEvent.click(screen.getByTestId("issue-question-header-chip"));
-    expect(screen.getByTestId("issue-question-header-chip").textContent).toContain("2");
-    expect(onJump).toHaveBeenCalledWith("q-1");
+  it("restores multi-step selections, Other text, and active step across unmount and remount", async () => {
+    const entry = questionEntry();
+    const first = render(entry);
+
+    fireEvent.click(screen.getByRole("radio", { name: /Other/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Write your answer" }), {
+      target: { value: " only paid orders " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Refund status/ }));
+    first.unmount();
+
+    const second = render(entry);
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Refund status/ }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("radio", { name: /Other/ }).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByRole("textbox", { name: "Write your answer" }) as HTMLInputElement).value).toBe(
+      " only paid orders ",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [
+        { question_id: "scope", option_ids: [], other: "only paid orders" },
+        { question_id: "fields", option_ids: ["refund"] },
+      ],
+    });
+    second.unmount();
+
+    // After successful submit, remounting starts clean at step 0.
+    render(entry);
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Other/ }).getAttribute("aria-checked")).toBe("false");
   });
 
-  it("hides with nothing open", () => {
-    const { container } = renderWithI18n(<IssueQuestionHeaderChip timeline={[]} onJump={vi.fn()} />);
-    expect(container.textContent).toBe("");
+  it("isolates drafts across commentId, issueId, and workspace switches (including mid-flight submit)", async () => {
+    let resolveSubmit!: (value: unknown) => void;
+    mutateAsync.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSubmit = resolve; }),
+    );
+
+    const single = questionEntry({ id: "q-shared", question: { questions: [questionEntry().question!.questions[0]!] } });
+
+    // Workspace A starts submitting a draft.
+    const wsACard = render(single, [single], "issue-1");
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    wsACard.unmount();
+
+    // Different commentId and issueId in workspace A start clean.
+    const otherComment = render(questionEntry({ id: "q-other" }), undefined, "issue-1");
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+    otherComment.unmount();
+
+    const otherIssue = render(single, [single], "issue-2");
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+    otherIssue.unmount();
+
+    // Switch to Workspace B and select a draft under the same issueId + commentId before Workspace A's submit settles.
+    setCurrentWorkspace("ws-b", "ws-id-b");
+    const wsBCard = render(single, [single], "issue-1");
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    wsBCard.unmount();
+
+    // Workspace A's in-flight submit now resolves — must clear Workspace A without touching Workspace B.
+    resolveSubmit({});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const wsBRemount = render(single, [single], "issue-1");
+    expect(screen.getByRole("radio", { name: /Current filter/ }).getAttribute("aria-checked")).toBe("true");
+    wsBRemount.unmount();
+
+    setCurrentWorkspace("ws-a", "ws-id-a");
+    render(single, [single], "issue-1");
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("clears drafts on dismiss, 409 closed, and already-closed entries, but preserves them on transient errors", async () => {
+    const single = questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } });
+
+    // Transient 500 error preserves draft across remount.
+    mutateAsync.mockRejectedValueOnce(new ApiError("boom", 500, "Internal Server Error"));
+    const first = render(single);
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // 409 agent_unavailable (no `question` body) also preserves draft.
+    mutateAsync.mockRejectedValueOnce(new ApiError("unavailable", 409, "Conflict", { error: "offline" }));
+    const second = render(single);
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+    second.unmount();
+
+    // 409 already answered (carries `question` body) clears draft.
+    mutateAsync.mockRejectedValueOnce(
+      new ApiError("closed", 409, "Conflict", { question: { question_dismissed: false } }),
+    );
+    const third = render(single);
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(3));
+    third.unmount();
+
+    // Remount after 409 closed starts clean; successful dismiss also clears draft.
+    const fourth = render(single);
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    await vi.waitFor(() => expect(dismissAsync).toHaveBeenCalledTimes(1));
+    fourth.unmount();
+
+    const fifth = render(single);
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+    // Seed draft, then render an already-closed entry to verify AgentQuestionBody clears it.
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fifth.unmount();
+
+    const closed = render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z" }));
+    closed.unmount();
+
+    render(single);
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("clears cached drafts on logout via resetAllRegisteredDrafts", () => {
+    const entry = questionEntry();
+    const first = render(entry);
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    first.unmount();
+
+    resetAllRegisteredDrafts();
+
+    render(entry);
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("submits an optional card-level note across steps, preserves it on remount, and protects typing from card shortcuts", async () => {
+    const entry = questionEntry();
+    const first = render(entry);
+
+    const noteBox = screen.getByTestId("agent-question-note") as HTMLTextAreaElement;
+    // Number keys and plain Enter inside the note box must not select options or submit/advance.
+    fireEvent.keyDown(noteBox, { key: "1" });
+    fireEvent.keyDown(noteBox, { key: "Enter" });
+    expect(screen.getByRole("radio", { name: /Current filter/ }).getAttribute("aria-checked")).toBe("false");
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.change(noteBox, { target: { value: "  Keep legacy projects untouched.\nSkip mobile for now.  " } });
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    // Note persists across step switches and unmount/remount.
+    expect((screen.getByTestId("agent-question-note") as HTMLTextAreaElement).value).toBe(
+      "  Keep legacy projects untouched.\nSkip mobile for now.  ",
+    );
+    first.unmount();
+
+    const second = render(entry);
+    const restoredNote = screen.getByTestId("agent-question-note") as HTMLTextAreaElement;
+    expect(restoredNote.value).toBe("  Keep legacy projects untouched.\nSkip mobile for now.  ");
+
+    // Cmd/Ctrl+Enter does not submit until all questions are answered.
+    fireEvent.keyDown(restoredNote, { key: "Enter", metaKey: true });
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    // Once all questions are answered, Cmd/Ctrl+Enter inside the note submits everything atomically.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    fireEvent.keyDown(restoredNote, { key: "Enter", ctrlKey: true });
+    await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [
+        { question_id: "scope", option_ids: ["filtered"] },
+        { question_id: "fields", option_ids: ["items"] },
+      ],
+      note: "Keep legacy projects untouched.\nSkip mobile for now.",
+    });
+    second.unmount();
+
+    // Draft note is cleared after successful submit.
+    render(entry);
+    expect((screen.getByTestId("agent-question-note") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("renders a submitted card-level note in both the collapsed question card and the answer comment", () => {
+    const question = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_answer_comment_id: "a-1" });
+    const answer: TimelineEntry = {
+      type: "comment",
+      id: "a-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      actor_name: "Bohan",
+      content: "Answered the question: ...",
+      parent_id: "q-1",
+      created_at: "2026-12-16T08:01:00Z",
+      question_answer: {
+        question_comment_id: "q-1",
+        answers: [
+          { question_id: "scope", option_ids: ["filtered"] },
+          { question_id: "fields", option_ids: ["items"] },
+        ],
+        note: "Keep legacy projects untouched.\nSkip mobile for now.",
+      },
+    };
+
+    const collapsedView = render(question, [question, answer]);
+    fireEvent.click(screen.getByRole("button", { name: /Answered by Bohan/ }));
+    expect(screen.getByText("Additional note")).toBeTruthy();
+    expect(screen.getByText(/Keep legacy projects untouched/)).toBeTruthy();
+    collapsedView.unmount();
+
+    render(answer, [question, answer]);
+    expect(screen.getByText("Additional note")).toBeTruthy();
+    expect(screen.getByText(/Skip mobile for now/)).toBeTruthy();
+  });
+});
+
+describe("open question card visibility registration", () => {
+  it("registers the open card DOM node with OpenQuestionVisibilityProvider and unregisters on unmount", () => {
+    const register = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = questionEntry({ id: "q-open" });
+    qc.setQueryData(issueKeys.timeline(ISSUE), [open]);
+
+    const { unmount } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <OpenQuestionVisibilityProvider value={register}>
+          <CommentBodyContent issueId={ISSUE} entry={open} />
+        </OpenQuestionVisibilityProvider>
+      </QueryClientProvider>,
+    );
+
+    const card = screen.getByTestId("agent-question-card");
+    expect(card.getAttribute("data-open-question-id")).toBe("q-open");
+    expect(register).toHaveBeenCalledWith("q-open", card);
+
+    unmount();
+    expect(register).toHaveBeenLastCalledWith("q-open", null);
   });
 });

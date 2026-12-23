@@ -1204,9 +1204,13 @@ cleared_chat_sessions AS (
     RETURNING chat_session_id
 ),
 cleared_chat_contexts AS (
+    -- One array, not two IN (subquery) arms under OR, which no index can serve.
     DELETE FROM channel_chat_context_generation
-    WHERE chat_session_id IN (SELECT chat_session_id FROM cleared_chat_sessions)
-       OR chat_session_id IN (SELECT id FROM doomed_sessions)
+    WHERE chat_session_id = ANY(ARRAY(
+        SELECT chat_session_id FROM cleared_chat_sessions
+        UNION ALL
+        SELECT id FROM doomed_sessions
+    ))
 ),
 cleared_outbound_cards AS (
     -- Reach channel_outbound_card_message (keyed by chat_session_id, no FK)
@@ -1236,7 +1240,8 @@ DELETE FROM channel_installation WHERE id IN (SELECT id FROM doomed)
 // agents are hard-deleted, remove every channel installation they own — plus all
 // of each installation's dependent rows — so no orphaned installation keeps
 // occupying its bot's (channel_type, app_id) routing slot after its agent is gone
-// (#4810). MUST run in the same tx as, and BEFORE, DeleteSystemAgentsByRuntime.
+// (#4810). MUST run in the same tx as, and BEFORE, the system agents are deleted
+// (deleteRuntimeSystemAgents).
 // Mirrors the agent hard-delete predicate (runtime_id, kind = 'system') exactly.
 //
 // Scoped to kind = 'system' since MUL-5559: a user agent now survives its
