@@ -299,8 +299,13 @@ export function ChatConversationBody({
   );
 
   const handleResendMessage = useCallback(
-    (content: string) => handleSend(content),
-    [handleSend],
+    (message: ChatMessage) =>
+      quote?.onQuote && message.quoted_message
+        ? handleSend(message.content, undefined, undefined, undefined, {
+            quotedMessage: message.quoted_message,
+          })
+        : handleSend(message.content),
+    [handleSend, quote?.onQuote],
   );
 
   useChatFocusRedirect({

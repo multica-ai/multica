@@ -117,18 +117,20 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
 vi.mock("react-virtuoso", () => ({
   Virtuoso: ({
     data,
+    firstItemIndex = 0,
     itemContent,
     computeItemKey,
     followOutput,
   }: {
     data: unknown[];
+    firstItemIndex?: number;
     itemContent: (i: number, item: unknown) => ReactElement;
     computeItemKey: (i: number, item: unknown) => string;
     followOutput?: unknown;
   }) => (
     <div data-testid="virtuoso-list" ref={() => void mocks.listCommits.push({ rows: data.length, follows: Boolean(followOutput) })}>
       {data.map((item, i) => (
-        <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>
+        <div key={computeItemKey(firstItemIndex + i, item)}>{itemContent(firstItemIndex + i, item)}</div>
       ))}
     </div>
   ),
@@ -827,6 +829,41 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       expect(line()).toHaveTextContent(`Lambda · Reply in ${sessionId}`);
       await waitFor(() => expect(qc.getQueryData<{ pages: ChatMessagesPage[] }>(chatKeys.messagesPage(sessionId))
         ?.pages[0]?.messages.find((m) => m.id === "msg-sent")?.quoted_message?.id).toBe(`msg-${sessionId}`));
+    });
+
+    it.each([
+      [chat.message_list.retry_action, true],
+      [chat.message_list.resend_action, true],
+      [chat.message_list.retry_action, false],
+      [chat.message_list.resend_action, false],
+    ] as const)("%s uses the original quote only when enabled (multica_v1=%s)", async (name, enabled) => {
+      shell.workspaceV1 = enabled;
+      const qc = makeQueryClient();
+      const quote = { id: older.id, role: older.role, content: older.content };
+      const draftQuote = { id: "msg-other", role: "assistant", content: "Plan B" } as const;
+      useChatStore.getState().setInputDraftQuote(SESSION_A, draftQuote);
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
+        {
+          ...assistantMessage("msg-reply", SESSION_A, "change this", "2026-12-20T00:01:00Z"),
+          role: "user", task_id: TASK_1, quoted_message: quote,
+        },
+        {
+          ...assistantMessage("msg-failed", SESSION_A, "disconnected", "2026-12-20T00:02:00Z"),
+          task_id: TASK_2, input_task_id: TASK_1, failure_reason: "agent_error.provider_network",
+        },
+      ]));
+      mocks.sendChatMessage.mockResolvedValue({
+        message_id: "msg-resent", task_id: "task-new", created_at: "2026-12-20T00:03:00Z",
+      });
+      renderWithProviders(qc, <ChatPage />);
+
+      fireEvent.click(screen.getByRole("button", { name }));
+
+      await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+      const [sentTo, text, , options] = mocks.sendChatMessage.mock.calls[0]!;
+      expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
+      expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
+      expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
     });
 
     it("keeps one quote per chat and clears it without touching the text", () => {

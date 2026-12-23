@@ -195,8 +195,8 @@ interface ChatMessageListProps {
   statusPillLabelOverrides?: TaskStatusPillStageOverrides;
   /** Inline dashed-border queued bubbles rendered at the timeline tail (U2). */
   queue?: InlineChatQueueProps;
-  /** Resend a user prompt (or retry a failed assistant turn from its preceding user prompt). */
-  onResendMessage?: (content: string) => void | Promise<unknown>;
+  /** Resend a user message or retry the input matched to a failed assistant turn. */
+  onResendMessage?: (message: ChatMessage) => void | Promise<unknown>;
   /** Active conversation agent ID for contextual agent-settings recovery links. */
   agentId?: string | null;
   /** Start a fresh chat session (contextual recovery for context-overflow failures). */
@@ -589,7 +589,7 @@ export function ChatMessageList({
   const { minimapTurns, retryTargetByIndex } = useMemo(() => {
     const turns: ChatTurnMinimapItem[] = [];
     const retryTargets = new Map<number, FailureRetryTarget>();
-    const userPromptByTaskId = new Map<string, string>();
+    const userMessageByTaskId = new Map<string, ChatMessage>();
     const wakeupIdByTaskId = new Map<string, string>();
     const projectCheckinTaskIds = new Set<string>();
 
@@ -622,8 +622,8 @@ export function ChatMessageList({
         msg.role === "user" &&
         (!msg.message_kind || msg.message_kind === "message")
       ) {
-        if (msg.task_id && !userPromptByTaskId.has(msg.task_id)) {
-          userPromptByTaskId.set(msg.task_id, msg.content);
+        if (msg.task_id && !userMessageByTaskId.has(msg.task_id)) {
+          userMessageByTaskId.set(msg.task_id, msg);
         }
         const nextItem = renderItems[i + 1];
         const isNextLive = nextItem?.kind === "live";
@@ -650,11 +650,11 @@ export function ChatMessageList({
         (msg.input_task_id || msg.task_id)
       ) {
         const ownerTaskId = msg.input_task_id ?? msg.task_id!;
-        const matchedPrompt =
-          userPromptByTaskId.get(ownerTaskId) ??
-          (msg.task_id ? userPromptByTaskId.get(msg.task_id) : undefined);
-        if (matchedPrompt && matchedPrompt.trim().length > 0) {
-          retryTargets.set(i, { kind: "user", prompt: matchedPrompt });
+        const input =
+          userMessageByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? userMessageByTaskId.get(msg.task_id) : undefined);
+        if (input?.content.trim()) {
+          retryTargets.set(i, { kind: "user", message: input });
           continue;
         }
         const matchedWakeupId =
@@ -1126,7 +1126,7 @@ const MessageBubble = memo(function MessageBubble({
   createdWakeups?: ChatWakeup[];
   /** Suppress live countdown on historical active receipts when the bottom strip owns live status. */
   hideActiveWakeupTiming?: boolean;
-  onResendMessage?: (content: string) => void | Promise<unknown>;
+  onResendMessage?: ChatMessageListProps["onResendMessage"];
   agentId?: string | null;
   onNewChat?: () => void;
   freshContextMode?: "new_chat" | "project" | "in_place";
@@ -1198,7 +1198,7 @@ const MessageBubble = memo(function MessageBubble({
         isSteerPending={isSteerPending}
         onResend={
           onResendMessage && !quickActionsDisabled
-            ? () => onResendMessage(message.content)
+            ? () => onResendMessage(message)
             : undefined
         }
       />
@@ -1210,7 +1210,7 @@ const MessageBubble = memo(function MessageBubble({
     if (retryTarget.kind === "user" && onResendMessage) {
       failureRetryAction = {
         kind: "user",
-        run: () => onResendMessage(retryTarget.prompt),
+        run: () => onResendMessage(retryTarget.message),
       };
     } else if (retryTarget.kind === "wakeup" && onRetryWakeup) {
       failureRetryAction = {
@@ -2122,7 +2122,7 @@ function ElapsedCaption({
 }
 
 type FailureRetryTarget =
-  | { kind: "user"; prompt: string }
+  | { kind: "user"; message: ChatMessage }
   | { kind: "wakeup"; wakeupId: string }
   | { kind: "project_checkin" };
 
