@@ -110,6 +110,21 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const guest = useIsGuest(wsId);
   const statusCatalog = useIssueStatuses(wsId);
   const { data: issue } = useQuery({ ...issueDetailOptions(wsId, issueId), enabled: !!item && !guest });
+  const settledQuestionCommentId =
+    settled?.reason === "archived" && settled.item.type === "agent_question"
+      ? settled.item.details?.comment_id
+      : undefined;
+  const { data: settledQuestionClosed = false } = useQuery({
+    ...issueTimelineOptions(issueId),
+    enabled: false,
+    select: (entries) => {
+      if (!settledQuestionCommentId) return false;
+      const entry = entries.find(
+        (candidate) => candidate.type === "comment" && candidate.id === settledQuestionCommentId,
+      );
+      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
+    },
+  });
   const currentStatus = issue?.status ?? item?.issue_status ?? null;
   const canMarkDone = canMarkInboxIssueDone({
     guest,
@@ -206,6 +221,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
             key: issueId,
             label: clearedLabelForItem(settled.item),
             href: inboxRowHref(p, settled.item),
+            ...(settledQuestionClosed ? { undoable: false } : {}),
             clearedAt: Date.now(),
           }
       : undefined;
@@ -245,6 +261,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     wsId,
     item,
     settled,
+    settledQuestionClosed,
     snoozed,
     next,
     canMarkDone,
@@ -291,6 +308,7 @@ export function IssueInboxBar({
     wsId,
     item,
     settled,
+    settledQuestionClosed,
     snoozed,
     next,
     canMarkDone,
@@ -315,21 +333,6 @@ export function IssueInboxBar({
   const keptText = useKeptInboxRowText(wsId);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const { cause, reason: archiveReason } = useAutoArchiveCause(settled);
-  const settledQuestionCommentId =
-    settled?.reason === "archived" && settled.item.type === "agent_question"
-      ? settled.item.details?.comment_id
-      : undefined;
-  const { data: settledQuestionClosed = false } = useQuery({
-    ...issueTimelineOptions(issueId),
-    enabled: false,
-    select: (entries) => {
-      if (!settledQuestionCommentId) return false;
-      const entry = entries.find(
-        (candidate) => candidate.type === "comment" && candidate.id === settledQuestionCommentId,
-      );
-      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
-    },
-  });
 
   // Archived already, E moves on (to the next notification or Inbox Zero).
   useInboxShortcut("archiveInboxItem", item ? archiveItem : settled ? moveOn : null);

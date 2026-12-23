@@ -1977,8 +1977,20 @@ func (q *Queries) UnarchiveInboxByIssueTypeAndComment(ctx context.Context, arg U
 }
 
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one
-UPDATE inbox_item SET archived = false, returned_at = now()
-WHERE id = $1
+UPDATE inbox_item i SET archived = false, returned_at = now()
+WHERE i.id = $1
+  AND NOT (
+    i.type = 'agent_question'
+    AND i.issue_id IS NOT NULL
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = i.workspace_id
+        AND c.issue_id = i.issue_id
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 
@@ -1989,6 +2001,11 @@ RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_
 // old notification is not trimmed straight back into the archive. Only the
 // restored row: its issue's older rows, restored by UnarchiveInboxByIssue,
 // keep their rank so a busy issue does not outrank the whole inbox.
+//
+// Shares the closed agent_question guard with UnarchiveInboxByIssue: restoring
+// an answered, dismissed, or deleted question directly would falsely resurrect
+// "Waiting for your answer". Returns pgx.ErrNoRows when skipped so the caller
+// can still restore eligible sibling notifications on the issue.
 func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, unarchiveInboxItem, id)
 	var i InboxItem

@@ -45,7 +45,11 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
-  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+  return {
+    ...actual,
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+    useWorkspaceSlug: () => "acme",
+  };
 });
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -1512,5 +1516,13 @@ describe("InboxSection kept open row while an agent works", () => {
     expect(
       await screen.findByText("Leo Park is working · Leaves the Inbox when you move on"),
     ).toBeInTheDocument();
+
+    // Settled sidebar row still offers Open in new tab on right-click while hiding live actions.
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Mark as unread" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

@@ -151,7 +151,7 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     useQuestionDraftStore.setState({ cards: {} });
   });
 
-  it("retires cached agent_question inbox items when comment:updated marks a question closed", () => {
+  it("retires cached agent_question inbox items when comment:updated marks a question closed and lifts the guard on reopen", async () => {
     const qInbox = (id: string, commentId: string): InboxItem => ({
       id,
       workspace_id: "ws-1",
@@ -170,10 +170,11 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
       created_at: "2026-12-16T08:00:00Z",
       details: { comment_id: commentId },
     });
-    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), [
+    const staleList = [
       qInbox("n-answered", "q-answered"),
       qInbox("n-open", "q-open"),
-    ]);
+    ];
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), staleList);
 
     const { ws, handlers } = createRecordingWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
@@ -185,6 +186,30 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     const after = qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))!;
     expect(after.find((item) => item.id === "n-answered")?.archived).toBe(true);
     expect(after.find((item) => item.id === "n-open")?.archived).toBe(false);
+
+    // A stale WS-triggered refetch keeps the closed question archived.
+    const fetchStale = vi.fn(async () => staleList);
+    await qc.fetchQuery({ queryKey: inboxKeys.list("ws-1"), queryFn: fetchStale, staleTime: 0 });
+    expect(fetchStale).toHaveBeenCalledTimes(1);
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-answered")?.archived,
+    ).toBe(true);
+
+    // Reopening the question (answer deleted) lifts the guard so a refetch brings it back.
+    handlers["comment:updated"]?.({
+      comment: {
+        id: "q-answered",
+        issue_id: "issue-1",
+        question: { text: "Choose", questions: [] },
+        question_answered_at: null,
+        question_dismissed: false,
+      },
+    });
+    await qc.fetchQuery({ queryKey: inboxKeys.list("ws-1"), queryFn: fetchStale, staleTime: 0 });
+    expect(fetchStale).toHaveBeenCalledTimes(2);
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-answered")?.archived,
+    ).toBe(false);
   });
 
   it("keeps an unsent question answer when a comment update shows it closed during our own request", async () => {

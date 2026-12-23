@@ -334,6 +334,24 @@ describe("InboxEmptyState", () => {
     expect(spies.restoreInbox).not.toHaveBeenCalled();
   });
 
+  it("omits inline Undo and disables Z for a non-undoable archived entry (closed agent question)", async () => {
+    useInboxSelectionStore.setState({
+      lastClearedByWorkspace: { ws: { ...archivedEntry, undoable: false } },
+    });
+    const { unmount } = renderEmpty();
+    expect(screen.getByText("Just archived MUL-9790")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    await act(async () => pressZ());
+    expect(spies.restoreInbox).not.toHaveBeenCalled();
+    unmount();
+
+    // Filtered-empty state suppresses Undo and Z as well.
+    renderEmpty({ totalActiveCount: 3, hasActiveFilters: true });
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    await act(async () => pressZ());
+    expect(spies.restoreInbox).not.toHaveBeenCalled();
+  });
+
   it("shows filtered-empty state with remaining count and Clear filters CTA instead of Inbox Zero", () => {
     const { container, onClearFiltersAndContinue } = renderEmpty({
       visibleCount: 0,

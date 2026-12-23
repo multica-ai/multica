@@ -10,9 +10,11 @@ import {
   onInboxNew,
   onInboxIssueStatusChanged,
   onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSummaryInvalidate,
   patchInboxIssueProjection,
 } from "./ws-updaters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { inboxKeys } from "./queries";
 import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 
@@ -576,6 +578,60 @@ describe("onInboxQuestionClosed", () => {
     ]);
     // Re-running on an already archived question is a no-op.
     expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(false);
+    expect(isInboxReadFresh(qc, wsId)).toBe(true);
+    expect(isAnyInboxReadFresh(qc)).toBe(true);
+    qc.clear();
+  });
+
+  it("keeps a closed question retired and unread summary accurate across subsequent stale refetches in either order", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const staleList = [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "new_comment",
+        read: false,
+      }),
+    ];
+    const staleSummary: InboxWorkspaceUnread[] = [{ workspace_id: wsId, count: 2 }];
+    const fetchStaleList = vi.fn(async () => staleList);
+    const fetchStaleSummary = vi.fn(async () => staleSummary);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), staleList);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), staleSummary);
+
+    onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1");
+
+    // Stale list refetch followed by stale summary refetch.
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+    await qc.fetchQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: fetchStaleSummary, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(1);
+    expect(fetchStaleSummary).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    // Stale summary refetch followed by stale list refetch (simulating WS refetch lag).
+    await qc.fetchQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: fetchStaleSummary, staleTime: 0 });
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(2);
+    expect(fetchStaleSummary).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    // Reopening lifts the guard so a subsequent refetch brings the reminder back active.
+    onInboxQuestionReopened(qc, wsId, "issue-a", "c-q1");
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+    expect(fetchStaleList).toHaveBeenCalledTimes(3);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(false);
     qc.clear();
   });
 });

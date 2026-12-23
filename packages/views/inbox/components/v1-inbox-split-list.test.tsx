@@ -1393,7 +1393,7 @@ describe("V1InboxSplitList", () => {
     ).toBe("Waiting for blockers");
   });
 
-  it("suppresses unread dot and live row menu on settled Working rows", () => {
+  it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
     const settledItem = makeItem({
       id: "wk-settled-q",
       issue_id: "iss-settled",
@@ -1413,6 +1413,7 @@ describe("V1InboxSplitList", () => {
       },
     ];
 
+    navAdapter.openInNewTab.mockClear();
     render(
       wrap(
         <InboxContextMenuProvider
@@ -1448,7 +1449,27 @@ describe("V1InboxSplitList", () => {
 
     const row = screen.getByTestId("working-row-iss-settled");
     expect(row.querySelector('[data-mc="unread-dot"]')).toBeNull();
-    expect(row.querySelector('button[aria-label="Notification actions"]')).toBeNull();
     expect(row.textContent).not.toContain("Waiting for your answer");
+
+    // Right-click menu keeps Open in new tab and hides live actions.
+    fireEvent.contextMenu(row);
+    const openMenuItem = await screen.findByText("Open in new tab");
+    expect(screen.queryByText("Mark as read")).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+    fireEvent.click(openMenuItem);
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith(
+      "/acme/issues/MUL-12017",
+      undefined,
+      { activate: true },
+    );
+
+    // Compact touch menu preserves Open in new tab without live mutations.
+    const menuTrigger = row.querySelector('button[aria-label="Notification actions"]');
+    expect(menuTrigger).not.toBeNull();
+    fireEvent.click(menuTrigger!);
+    expect(await screen.findByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

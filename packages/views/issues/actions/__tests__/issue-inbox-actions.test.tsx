@@ -1216,6 +1216,16 @@ describe("IssueInboxBar once an action is undone", () => {
 
     await waitFor(() => expect(screen.getByText("Archived")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Undo archive" })).toBeNull();
+
+    // Pressing E to move on from the last closed question clears into Inbox Zero
+    // with undo disabled so the empty state does not offer Undo or Z.
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
+      kind: "archived",
+      itemId: "n-q",
+      undoable: false,
+    });
   });
 });
 

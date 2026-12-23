@@ -91,6 +91,7 @@ import {
   onInboxIssueDeleted,
   onInboxListsInvalidate,
   onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
 } from "../inbox/ws-updaters";
@@ -1996,6 +1997,8 @@ export function useRealtimeSync(
         if (wsId) {
           onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id);
         }
+      } else if (comment.question && !questionClosed && wsId) {
+        onInboxQuestionReopened(qc, wsId, comment.issue_id, comment.id);
       }
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);

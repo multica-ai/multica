@@ -19,6 +19,7 @@ import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
+import { issueKeys } from "@multica/core/issues/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -77,7 +78,7 @@ import {
   ListChecks,
   AlarmClock,
 } from "@multica/ui/icons";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, TimelineEntry } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -1002,6 +1003,15 @@ export function InboxPage() {
     const key = target ? inboxRowKey(target) : id;
     const href = target ? inboxRowHref(wsPaths, target) : undefined;
     const wasSelected = !!target && key === selectedKey;
+    const settledClosedQuestion = (() => {
+      if (settledRow?.item.id !== id || settledRow.reason !== "archived") return false;
+      if (target?.type !== "agent_question" || !target.issue_id) return false;
+      const commentId = target.details?.comment_id;
+      if (!commentId) return false;
+      const entries = queryClient.getQueryData<TimelineEntry[]>(issueKeys.timeline(target.issue_id));
+      const entry = entries?.find((candidate) => candidate.type === "comment" && candidate.id === commentId);
+      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
+    })();
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
@@ -1009,6 +1019,7 @@ export function InboxPage() {
           key,
           label: clearedLabelForItem(target),
           href: href!,
+          ...(settledClosedQuestion ? { undoable: false } : {}),
           clearedAt: Date.now(),
         }
       : undefined;

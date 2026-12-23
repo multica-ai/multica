@@ -23,6 +23,7 @@ import {
   onInboxIssuesDeleted,
   onInboxListsInvalidate,
   onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSummaryInvalidate,
 } from "../inbox/ws-updaters";
 import {
@@ -1357,6 +1358,15 @@ export function useDeleteComment(issueId: string) {
     // confirms, mirror its outcome; realtime events and the settle refetch
     // reconcile the rest.
     onSuccess: (keptReplies, commentId) => {
+      const prevTimeline = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));
+      const deletedEntry = prevTimeline?.find((entry) => entry.type === "comment" && entry.id === commentId);
+      const reopenedQuestionId =
+        deletedEntry?.type === "comment"
+          ? deletedEntry.question_answer?.question_comment_id
+          : undefined;
+      if (wsId && reopenedQuestionId) {
+        onInboxQuestionReopened(qc, wsId, issueId, reopenedQuestionId);
+      }
       qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
         if (!old) return old;
         return keptReplies

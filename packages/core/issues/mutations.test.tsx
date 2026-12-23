@@ -1619,6 +1619,115 @@ describe("useDismissCommentQuestion", () => {
     expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
   });
 
+  it("retires the matching agent_question inbox item and unread summary after stale refetches", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
+      {
+        id: "inbox-q1",
+        workspace_id: WS_ID,
+        recipient_type: "member",
+        recipient_id: "user-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "agent_question",
+        severity: "action_required",
+        issue_id: ISSUE_ID,
+        title: "Question",
+        body: null,
+        issue_status: "in_progress",
+        read: false,
+        archived: false,
+        created_at: "2026-12-16T08:00:00Z",
+        details: { comment_id: "q-1" },
+      },
+    ]);
+    qc.setQueryData(inboxKeys.unreadSummary(), [{ workspace_id: WS_ID, count: 1 }]);
+    const original = qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))!;
+    const list = vi.fn(async () => original);
+    const summary = vi.fn(async () => [{ workspace_id: WS_ID, count: 1 }]);
+    renderHook(
+      () => {
+        useQuery({ queryKey: inboxKeys.list(WS_ID), queryFn: list, staleTime: Infinity });
+        useQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: summary, staleTime: Infinity });
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.list(WS_ID) })).toBe(0));
+    await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.unreadSummary() })).toBe(0));
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual([]);
+  });
+
+  it("requests fresh primary reads on inbox list and unread summary after answering a question", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    const listInbox = vi.fn().mockResolvedValue([]);
+    setApiInstance({ answerCommentQuestion, listInbox } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), []);
+    renderHook(() => useQuery({ ...inboxListOptions(WS_ID), staleTime: Infinity }), {
+      wrapper: createWrapper(qc),
+    });
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    await waitFor(() => expect(listInbox).toHaveBeenCalledWith(expect.any(AbortSignal), { fresh: true }));
+  });
+
   it("refetches the timeline when the response could not be read", async () => {
     // The client turns an unreadable body into EMPTY_COMMENT.
     dismiss.mockResolvedValue(EMPTY_COMMENT);

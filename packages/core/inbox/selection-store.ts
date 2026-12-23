@@ -16,6 +16,8 @@ export type LastInboxCleared =
       key: string;
       label: string;
       href: string;
+      /** False for closed agent questions whose archived reminder cannot be undone. */
+      undoable?: boolean;
       clearedAt: number;
     }
   | {

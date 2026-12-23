@@ -338,8 +338,8 @@ function V1CompactWorkingRow({
         openIssueInTab(issueHref, "background-tab");
       }}
       onContextMenu={
-        isInbox && !isSettled && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
@@ -417,8 +417,8 @@ function V1CompactWorkingRow({
             ) : null}
           </span>
         </div>
-        {isInbox && !isSettled && openContextMenu && navigation && (
-          <InboxRowMenu item={entry.item} view="inbox" />
+        {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+          <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
         )}
       </div>
     </div>
@@ -526,8 +526,8 @@ function V1WorkingIssueRow({
         openIssueInTab(issueHref, "background-tab");
       }}
       onContextMenu={
-        isInbox && !isSettled && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
@@ -590,8 +590,8 @@ function V1WorkingIssueRow({
               <Skeleton className="h-4 w-3/4" />
             )}
           </div>
-          {isInbox && !isSettled && openContextMenu && navigation && (
-            <InboxRowMenu item={entry.item} view="inbox" />
+          {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+            <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">

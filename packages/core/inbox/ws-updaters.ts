@@ -1,4 +1,5 @@
 import { partialMatchKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
+import { markInboxReadFresh } from "./freshness";
 import { deduplicateInboxItems, inboxKeys, mapArchivedInboxCache, type ArchivedInboxCache } from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
 import type {
@@ -394,12 +395,216 @@ function patchUnreadSummaryDelta(
   }
 }
 
+const CLOSED_QUESTION_GUARD_TTL_MS = 30_000;
+const INBOX_ACTIVE_LIMIT = 2_000;
+
+interface ClosedQuestionGuardState {
+  byWorkspace: Map<string, Map<string, number>>;
+  reconciling: boolean;
+}
+
+const closedQuestionGuardByClient = new WeakMap<QueryClient, ClosedQuestionGuardState>();
+
+function closedQuestionKey(issueId: string, questionCommentId: string): string {
+  return `${issueId}:${questionCommentId}`;
+}
+
+function pruneClosedQuestionsForWorkspace(
+  state: ClosedQuestionGuardState,
+  wsId: string,
+  now = Date.now(),
+): Map<string, number> | undefined {
+  const wsMap = state.byWorkspace.get(wsId);
+  if (!wsMap) return undefined;
+  for (const [key, expiresAt] of wsMap) {
+    if (expiresAt <= now) wsMap.delete(key);
+  }
+  if (wsMap.size === 0) {
+    state.byWorkspace.delete(wsId);
+    return undefined;
+  }
+  return wsMap;
+}
+
+function retireGuardedQuestionsInList(
+  items: InboxItem[],
+  wsMap: Map<string, number>,
+): { next: InboxItem[]; changed: boolean } {
+  let changed = false;
+  const next = items.map((item) => {
+    if (
+      !item.archived &&
+      item.type === "agent_question" &&
+      item.issue_id &&
+      item.details?.comment_id &&
+      wsMap.has(closedQuestionKey(item.issue_id, item.details.comment_id))
+    ) {
+      changed = true;
+      return { ...item, archived: true };
+    }
+    return item;
+  });
+  return { next: changed ? next : items, changed };
+}
+
+function clampUnreadSummaryToList(
+  qc: QueryClient,
+  wsId: string,
+  items: InboxItem[],
+): void {
+  if (items.length >= INBOX_ACTIVE_LIMIT) return;
+  const listUnread = countActiveUnreadGroups(items);
+  const summaryKey = inboxKeys.unreadSummary();
+  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(summaryKey);
+  if (!prevSummary) return;
+  const existing = prevSummary.find((entry) => entry.workspace_id === wsId);
+  if (!existing || existing.count <= listUnread) return;
+  const invalidated = qc.getQueryState(summaryKey)?.isInvalidated === true;
+  qc.setQueryData<InboxWorkspaceUnread[]>(summaryKey, (current) => {
+    if (!current) return undefined;
+    if (listUnread === 0) {
+      return current.filter((entry) => entry.workspace_id !== wsId);
+    }
+    return current.map((entry) =>
+      entry.workspace_id === wsId && entry.count > listUnread
+        ? { ...entry, count: listUnread }
+        : entry,
+    );
+  });
+  if (invalidated) {
+    void qc.invalidateQueries({ queryKey: summaryKey, exact: true, refetchType: "none" });
+  }
+}
+
+function ensureClosedQuestionGuard(qc: QueryClient): ClosedQuestionGuardState {
+  let state = closedQuestionGuardByClient.get(qc);
+  if (state) return state;
+  state = {
+    byWorkspace: new Map<string, Map<string, number>>(),
+    reconciling: false,
+  };
+  closedQuestionGuardByClient.set(qc, state);
+  const guard = state;
+
+  // Guard active inbox list & unread summary fetches against stale read-replica
+  // snapshots (or older servers) resurrecting a question this client already
+  // knows is answered or dismissed.
+  qc.getQueryCache().subscribe((event) => {
+    if (guard.reconciling || guard.byWorkspace.size === 0) return;
+    if (
+      event.type !== "updated" ||
+      event.action.type !== "success" ||
+      event.action.manual
+    ) {
+      return;
+    }
+    const queryKey = event.query.queryKey;
+    const now = Date.now();
+
+    if (
+      queryKey.length === 3 &&
+      queryKey[0] === "inbox" &&
+      typeof queryKey[1] === "string" &&
+      queryKey[2] === "list"
+    ) {
+      const wsId = queryKey[1];
+      const wsMap = pruneClosedQuestionsForWorkspace(guard, wsId, now);
+      if (!wsMap) return;
+      const items = event.query.state.data as InboxItem[] | undefined;
+      if (!Array.isArray(items)) return;
+      const { next, changed } = retireGuardedQuestionsInList(items, wsMap);
+      guard.reconciling = true;
+      try {
+        if (changed) {
+          const invalidated = event.query.state.isInvalidated === true;
+          qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), next);
+          if (invalidated) {
+            void qc.invalidateQueries({ queryKey: inboxKeys.list(wsId), exact: true, refetchType: "none" });
+          }
+        }
+        clampUnreadSummaryToList(qc, wsId, next);
+      } finally {
+        guard.reconciling = false;
+      }
+      return;
+    }
+
+    if (
+      queryKey.length === 2 &&
+      queryKey[0] === "inbox" &&
+      queryKey[1] === "unread-summary"
+    ) {
+      guard.reconciling = true;
+      try {
+        for (const wsId of [...guard.byWorkspace.keys()]) {
+          const wsMap = pruneClosedQuestionsForWorkspace(guard, wsId, now);
+          if (!wsMap) continue;
+          const listQuery = qc.getQueryCache().find<InboxItem[]>({
+            queryKey: inboxKeys.list(wsId),
+            exact: true,
+          });
+          if (
+            !listQuery ||
+            !Array.isArray(listQuery.state.data) ||
+            listQuery.state.isInvalidated ||
+            listQuery.state.fetchStatus !== "idle"
+          ) {
+            continue;
+          }
+          clampUnreadSummaryToList(qc, wsId, listQuery.state.data);
+        }
+      } finally {
+        guard.reconciling = false;
+      }
+    }
+  });
+
+  return guard;
+}
+
+function recordClosedQuestionGuard(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  questionCommentId: string,
+): void {
+  const guard = ensureClosedQuestionGuard(qc);
+  let wsMap = guard.byWorkspace.get(wsId);
+  if (!wsMap) {
+    wsMap = new Map<string, number>();
+    guard.byWorkspace.set(wsId, wsMap);
+  }
+  wsMap.set(closedQuestionKey(issueId, questionCommentId), Date.now() + CLOSED_QUESTION_GUARD_TTL_MS);
+}
+
+/**
+ * Clears the closed-question stale-refetch guard when an answered question is
+ * reopened (e.g. its answer comment is deleted) and switches subsequent inbox
+ * reads to primary consistency so the restored reminder is visible right away.
+ */
+export function onInboxQuestionReopened(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  questionCommentId: string,
+): void {
+  if (!wsId || !issueId || !questionCommentId) return;
+  markInboxReadFresh(qc, wsId);
+  const guard = closedQuestionGuardByClient.get(qc);
+  const wsMap = guard?.byWorkspace.get(wsId);
+  if (!wsMap) return;
+  wsMap.delete(closedQuestionKey(issueId, questionCommentId));
+  if (wsMap.size === 0) {
+    guard?.byWorkspace.delete(wsId);
+  }
+}
+
 /**
  * Retires active `agent_question` inbox rows for a question comment that has
  * just been answered or dismissed. Mirrors the server's
  * `ArchiveInboxByIssueTypeAndComment` so the inbox list, V1 `Needs me`/`Working`
- * split, and unread badge update immediately without waiting on a debounced
- * WS refetch.
+ * split, and unread badge update immediately and stay retired across lagging
+ * read-replica refetches.
  */
 export function onInboxQuestionClosed(
   qc: QueryClient,
@@ -408,6 +613,8 @@ export function onInboxQuestionClosed(
   questionCommentId: string,
 ): boolean {
   if (!wsId || !issueId || !questionCommentId) return false;
+  markInboxReadFresh(qc, wsId);
+  recordClosedQuestionGuard(qc, wsId, issueId, questionCommentId);
   const listKey = inboxKeys.list(wsId);
   const prev = qc.getQueryData<InboxItem[]>(listKey);
   if (!prev) return false;

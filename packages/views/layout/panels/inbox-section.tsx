@@ -1144,10 +1144,10 @@ const InboxRow = memo(function InboxRow({
           onPointerDown={dismissCard}
           onPointerLeave={() => setCardDismissed(false)}
           onContextMenu={
-            !settled && openContextMenu
+            openContextMenu && (!settled || Boolean(item.issue_id))
               ? (event) => {
                   dismissCard();
-                  openContextMenu(item, event);
+                  openContextMenu(item, event, settled ? { settled: true } : undefined);
                 }
               : undefined
           }
