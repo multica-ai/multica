@@ -14,7 +14,7 @@ import (
 
 var chatCmd = &cobra.Command{
 	Use:   "chat",
-	Short: "Work with the current chat conversation",
+	Short: "Manage chat sessions and messages or read the current channel",
 }
 
 var chatHistoryCmd = &cobra.Command{
@@ -53,6 +53,7 @@ func init() {
 		c.Flags().String("before", "", "Opaque cursor (a next_cursor from a prior page) to read older messages")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
+	chatCmd.AddCommand(newChatSessionCommand(), newChatMessageCommand())
 	chatCmd.AddCommand(chatHistoryCmd)
 	chatCmd.AddCommand(chatThreadCmd)
 }
