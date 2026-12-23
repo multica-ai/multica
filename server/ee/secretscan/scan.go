@@ -142,7 +142,7 @@ func findInWrite(write handler.CommentWrite) []redact.Match {
 			ms = append(ms, redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)...)
 		}
 	default:
-		ms = redact.FindBounded(write.Content, maxScanBytes)
+		ms = redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)
 	}
 	return ms
 }

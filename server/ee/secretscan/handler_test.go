@@ -200,6 +200,23 @@ func TestCommentWithoutSecretRecordsNothing(t *testing.T) {
 	}
 }
 
+func TestMarkdownEscapedSecretInOrdinaryCommentIsScanned(t *testing.T) {
+	e := newEnv(t)
+	escaped := strings.ReplaceAll(githubToken, "_", `\_`)
+
+	c := e.comment(t, e.authorID, "use "+escaped)
+	findings := e.issueFindings(t, e.authorID)
+	if len(findings) != 1 || findings[0].Rule != "github_token" || findings[0].CommentID != c.ID {
+		t.Fatalf("escaped secret findings = %+v, want one github_token finding for %s", findings, c.ID)
+	}
+
+	e.setMode(t, ModeRedact)
+	redacted := e.comment(t, e.authorID, "use "+escaped)
+	if strings.Contains(redacted.Content, "7Hq2LmZx") || !strings.Contains(redacted.Content, "[REDACTED GITHUB TOKEN]") {
+		t.Fatalf("redacted comment = %q", redacted.Content)
+	}
+}
+
 func TestRedactModeStoresPlaceholder(t *testing.T) {
 	e := newEnv(t)
 	e.setMode(t, ModeRedact)
