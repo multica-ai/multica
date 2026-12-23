@@ -124,7 +124,10 @@ import {
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
-import { V1InboxSplitList } from "./v1-inbox-split-list";
+import {
+  V1InboxSplitList,
+  useV1WorkspaceOthersDisclosure,
+} from "./v1-inbox-split-list";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
@@ -958,6 +961,21 @@ export function InboxPage() {
       : null,
   );
 
+  const v1WorkspaceEntryKeys = useMemo(
+    () =>
+      v1WorkingEntries
+        .filter((entry) => entry.kind === "issue" && entry.scope === "workspace")
+        .map((entry) => entry.key),
+    [v1WorkingEntries],
+  );
+  const v1WorkspaceOthers = useV1WorkspaceOthersDisclosure({
+    persistedCollapsed: v1Prefs.inboxWorkingOthersCollapsed,
+    selectedKey,
+    workspaceEntryKeys: v1WorkspaceEntryKeys,
+    isHydrating: v1WorkingLoading,
+    onCollapsedChange: v1SidebarActions.setInboxWorkingOthersCollapsed,
+  });
+
   // J / K step through the current tab's rows without archiving or touching
   // the mouse. Uses the same row order the sidebar/list displays.
   const navigationTargets = useMemo((): readonly { key: string; issueId: string | null }[] => {
@@ -965,11 +983,11 @@ export function InboxPage() {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
     if (v1LiveSplit) {
-      const visibleWorkingEntries = v1Prefs.inboxWorkingOthersCollapsed
-        ? v1WorkingEntries.filter(
+      const visibleWorkingEntries = v1WorkspaceOthers.open
+        ? v1WorkingEntries
+        : v1WorkingEntries.filter(
             (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
-          )
-        : v1WorkingEntries;
+          );
       return [
         ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
         ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
@@ -982,7 +1000,7 @@ export function InboxPage() {
     snoozed.rows,
     v1LiveSplit,
     v1WorkingEntries,
-    v1Prefs.inboxWorkingOthersCollapsed,
+    v1WorkspaceOthers.open,
     isArchivedView,
     usesPageList,
     visibleItems,
@@ -1259,6 +1277,8 @@ export function InboxPage() {
           isHydrating={v1WorkingLoading}
           isGuest={isGuest}
           motionScopeKey={v1MotionScopeKey}
+          workspaceOthersOpen={v1WorkspaceOthers.open}
+          onWorkspaceOthersOpenChange={v1WorkspaceOthers.onOpenChange}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)

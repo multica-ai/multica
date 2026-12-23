@@ -555,6 +555,72 @@ function V1WorkingIssueRow({
 }
 
 /**
+ * Manages the effective open state of the nested `Workspace others` subgroup
+ * inside the V1 Inbox `Working` shelf. Shared by `InboxPage` (J/K stepping)
+ * and `V1InboxSplitList` (disclosure UI + ArrowUp/ArrowDown stepping) so both
+ * navigation paths always agree on the currently visible rows.
+ */
+export function useV1WorkspaceOthersDisclosure({
+  persistedCollapsed,
+  selectedKey,
+  workspaceEntryKeys,
+  isHydrating = false,
+  onCollapsedChange,
+}: {
+  persistedCollapsed: boolean;
+  selectedKey: string;
+  workspaceEntryKeys: readonly string[];
+  isHydrating?: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
+}) {
+  const selectionInWorkspaceOthers =
+    Boolean(selectedKey) && workspaceEntryKeys.includes(selectedKey);
+
+  const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(() =>
+    selectionInWorkspaceOthers ? selectedKey : null,
+  );
+  const [prev, setPrev] = useState({
+    key: selectedKey,
+    inWorkspaceOthers: selectionInWorkspaceOthers,
+    hydrating: isHydrating,
+  });
+
+  if (
+    selectedKey !== prev.key ||
+    selectionInWorkspaceOthers !== prev.inWorkspaceOthers ||
+    isHydrating !== prev.hydrating
+  ) {
+    const entered =
+      selectionInWorkspaceOthers &&
+      (selectedKey !== prev.key || (prev.hydrating && !prev.inWorkspaceOthers));
+    setPrev({
+      key: selectedKey,
+      inWorkspaceOthers: selectionInWorkspaceOthers,
+      hydrating: isHydrating,
+    });
+    if (entered) {
+      setAutoExpandedForKey(selectedKey);
+    } else if (!selectionInWorkspaceOthers && autoExpandedForKey !== null) {
+      setAutoExpandedForKey(null);
+    }
+  }
+
+  const open =
+    !persistedCollapsed ||
+    (selectionInWorkspaceOthers && autoExpandedForKey === selectedKey);
+
+  const onOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setAutoExpandedForKey(null);
+      onCollapsedChange(!nextOpen);
+    },
+    [onCollapsedChange],
+  );
+
+  return { open, onOpenChange, selectionInWorkspaceOthers };
+}
+
+/**
  * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
  * bottom-docked collapsible `Working` shelf below whenever any eligible issue
  * has an active agent run (running or queued). Supports compact single-line vs
@@ -574,6 +640,8 @@ export function V1InboxSplitList({
   isHydrating = false,
   isGuest = false,
   motionScopeKey,
+  workspaceOthersOpen: controlledWorkspaceOthersOpen,
+  onWorkspaceOthersOpenChange,
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
@@ -592,6 +660,10 @@ export function V1InboxSplitList({
   isGuest?: boolean;
   /** Stable key identifying the active workspace + filter state so filter changes settle silently. */
   motionScopeKey?: string;
+  /** Optional controlled open state for the nested `Workspace others` subgroup. */
+  workspaceOthersOpen?: boolean;
+  /** Optional controlled change handler for the nested `Workspace others` subgroup. */
+  onWorkspaceOthersOpenChange?: (nextOpen: boolean) => void;
 }) {
   const { t } = useT("inbox");
   const reducedMotion = useReducedMotion();
@@ -614,7 +686,7 @@ export function V1InboxSplitList({
   const workingScrollRef = useRef<HTMLDivElement>(null);
   const workingRowRefs = useRef(new Map<string, HTMLDivElement>());
 
-  const { mineEntries, workspaceEntries, orderedWorkingEntries } = useMemo(() => {
+  const { mineEntries, workspaceEntries, workspaceEntryKeys, orderedWorkingEntries } = useMemo(() => {
     const mine: V1InboxWorkingEntry[] = [];
     const workspace: V1InboxWorkingEntry[] = [];
     for (const entry of workingEntries) {
@@ -627,6 +699,7 @@ export function V1InboxSplitList({
     return {
       mineEntries: mine,
       workspaceEntries: workspace,
+      workspaceEntryKeys: workspace.map((entry) => entry.key),
       orderedWorkingEntries: [...mine, ...workspace],
     };
   }, [workingEntries]);
@@ -634,20 +707,26 @@ export function V1InboxSplitList({
   const selectionInWorking =
     Boolean(selectedKey) &&
     orderedWorkingEntries.some((entry) => entry.key === selectedKey);
-  const selectionInWorkspaceOthers =
-    Boolean(selectedKey) &&
-    workspaceEntries.some((entry) => entry.key === selectedKey);
 
-  // Auto-expand the Working shelf (and the nested "Workspace others" subgroup)
-  // when the user navigates/deep-links to a selection inside it (including
-  // right as initial data hydrates) or enables the running-only filter, while
-  // keeping a manually collapsed shelf closed when the already-selected issue
-  // transitions from `Needs me` into `Working`.
+  const internalWorkspaceOthers = useV1WorkspaceOthersDisclosure({
+    persistedCollapsed: persistedOthersCollapsed,
+    selectedKey,
+    workspaceEntryKeys,
+    isHydrating,
+    onCollapsedChange: setInboxWorkingOthersCollapsed,
+  });
+  const selectionInWorkspaceOthers = internalWorkspaceOthers.selectionInWorkspaceOthers;
+  const workspaceOthersOpen =
+    controlledWorkspaceOthersOpen ?? internalWorkspaceOthers.open;
+  const handleWorkspaceOthersOpenChange =
+    onWorkspaceOthersOpenChange ?? internalWorkspaceOthers.onOpenChange;
+
+  // Auto-expand the Working shelf when the user navigates/deep-links to a
+  // Working selection (including right as initial data hydrates) or enables
+  // the running-only filter, while keeping a manually collapsed shelf closed
+  // when the already-selected issue transitions from `Needs me` into `Working`.
   const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(
     () => (selectionInWorking ? selectedKey : null),
-  );
-  const [autoExpandedOthersForKey, setAutoExpandedOthersForKey] = useState<string | null>(
-    () => (selectionInWorkspaceOthers ? selectedKey : null),
   );
   const [autoExpandedForFilter, setAutoExpandedForFilter] = useState(
     () => workingOnlyFilter,
@@ -655,14 +734,12 @@ export function V1InboxSplitList({
   const [prevSelection, setPrevSelection] = useState({
     key: selectedKey,
     inWorking: selectionInWorking,
-    inWorkspaceOthers: selectionInWorkspaceOthers,
     workingOnlyFilter,
     hydrating: isHydrating,
   });
   if (
     selectedKey !== prevSelection.key ||
     selectionInWorking !== prevSelection.inWorking ||
-    selectionInWorkspaceOthers !== prevSelection.inWorkspaceOthers ||
     workingOnlyFilter !== prevSelection.workingOnlyFilter ||
     isHydrating !== prevSelection.hydrating
   ) {
@@ -670,16 +747,11 @@ export function V1InboxSplitList({
       selectionInWorking &&
       (selectedKey !== prevSelection.key ||
         (prevSelection.hydrating && !prevSelection.inWorking));
-    const enteredWorkspaceOthersSelection =
-      selectionInWorkspaceOthers &&
-      (selectedKey !== prevSelection.key ||
-        (prevSelection.hydrating && !prevSelection.inWorkspaceOthers));
     const enteredWorkingFilter =
       workingOnlyFilter && !prevSelection.workingOnlyFilter;
     setPrevSelection({
       key: selectedKey,
       inWorking: selectionInWorking,
-      inWorkspaceOthers: selectionInWorkspaceOthers,
       workingOnlyFilter,
       hydrating: isHydrating,
     });
@@ -687,11 +759,6 @@ export function V1InboxSplitList({
       setAutoExpandedForKey(selectedKey);
     } else if (!selectionInWorking && autoExpandedForKey !== null) {
       setAutoExpandedForKey(null);
-    }
-    if (enteredWorkspaceOthersSelection) {
-      setAutoExpandedOthersForKey(selectedKey);
-    } else if (!selectionInWorkspaceOthers && autoExpandedOthersForKey !== null) {
-      setAutoExpandedOthersForKey(null);
     }
     if (enteredWorkingFilter) {
       setAutoExpandedForFilter(true);
@@ -705,10 +772,6 @@ export function V1InboxSplitList({
     (selectionInWorking && autoExpandedForKey === selectedKey) ||
     (workingOnlyFilter && autoExpandedForFilter);
 
-  const workspaceOthersOpen =
-    !persistedOthersCollapsed ||
-    (selectionInWorkspaceOthers && autoExpandedOthersForKey === selectedKey);
-
   const handleWorkingOpenChange = useCallback(
     (nextOpen: boolean) => {
       setAutoExpandedForKey(null);
@@ -716,14 +779,6 @@ export function V1InboxSplitList({
       setInboxWorkingCollapsed(!nextOpen);
     },
     [setInboxWorkingCollapsed],
-  );
-
-  const handleWorkspaceOthersOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      setAutoExpandedOthersForKey(null);
-      setInboxWorkingOthersCollapsed(!nextOpen);
-    },
-    [setInboxWorkingOthersCollapsed],
   );
 
   const focusSplitList = useCallback(() => {
