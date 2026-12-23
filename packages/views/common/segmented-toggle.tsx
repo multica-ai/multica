@@ -27,7 +27,7 @@ export function SegmentedToggle<T extends string>({
   const transition = prefersReducedMotion ? { duration: 0 } : UI_INDICATOR_SPRING;
 
   return (
-    <div className="grid auto-cols-fr grid-flow-col gap-1 rounded-md bg-muted p-1">
+    <div className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-muted p-0.5">
       {options.map(([key, label]) => {
         const active = value === key;
         return (
@@ -39,7 +39,7 @@ export function SegmentedToggle<T extends string>({
               if (key !== value) onChange(key);
             }}
             className={cn(
-              "relative rounded-sm font-medium transition-colors",
+              "relative rounded-md font-medium transition-colors",
               buttonClassName ?? "px-2 py-1 text-caption",
               active
                 ? "text-foreground"
@@ -52,7 +52,7 @@ export function SegmentedToggle<T extends string>({
                 transition={transition}
                 aria-hidden="true"
                 data-slot="segmented-toggle-indicator"
-                className="pointer-events-none absolute inset-0 rounded-sm bg-background shadow-surface"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
               />
             )}
             <span className="relative z-10 inline-flex items-center justify-center gap-1.5">

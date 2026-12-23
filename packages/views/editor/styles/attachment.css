@@ -28,6 +28,7 @@
   width: 100%;
   height: auto;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
 }
 
 /* An image in a list of standalone attachments (the "card" layout): full
@@ -124,6 +125,7 @@
   bottom: 0.5rem;
   padding: 0.125rem 0.4375rem;
   border-radius: var(--radius-sm);
+  corner-shape: var(--surface-corner-shape, round);
   background: var(--primary);
   color: var(--primary-foreground);
   font-size: var(--text-micro);
@@ -198,6 +200,7 @@
 
 .image-figure[data-loading] {
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   background-color: var(--muted);
 }
 
@@ -308,6 +311,7 @@
   background: color-mix(in srgb, black 75%, transparent);
   backdrop-filter: blur(8px);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   opacity: 0;
   pointer-events: none;
   z-index: 30;
@@ -349,6 +353,7 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: calc(var(--radius) - 2px);
+  corner-shape: var(--surface-corner-shape, round);
   color: white;
   transition: background 0.15s;
 }

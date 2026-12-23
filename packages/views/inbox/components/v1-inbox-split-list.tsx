@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
+import { Bell, Check, ChevronRight, Clock3, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
@@ -41,6 +41,7 @@ import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
+import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
@@ -88,15 +89,19 @@ function useOptionalIssueTabNavigate() {
 function V1WorkingSettingsPopover({
   compact,
   scope,
+  showInSidebar,
   canToggleWorkspaceScope,
   onCompactChange,
   onScopeChange,
+  onShowInSidebarChange,
 }: {
   compact: boolean;
   scope: V1InboxWorkingScope;
+  showInSidebar: boolean;
   canToggleWorkspaceScope: boolean;
   onCompactChange: (compact: boolean) => void;
   onScopeChange: (scope: V1InboxWorkingScope) => void;
+  onShowInSidebarChange: (show: boolean) => void;
 }) {
   const { t } = useT("inbox");
   const label = t(($) => $.list.working_display_settings);
@@ -118,7 +123,7 @@ function V1WorkingSettingsPopover({
         align="end"
         sideOffset={6}
         collisionPadding={12}
-        className="w-[254px] gap-0 p-2.5"
+        className="w-[254px] gap-0 p-3"
       >
         <div className="mb-1.5 px-1 text-micro font-medium text-faint-foreground">
           {t(($) => $.list.working_settings_title)}
@@ -161,11 +166,70 @@ function V1WorkingSettingsPopover({
                   }
                 />
               </div>
+              <div className="my-1 border-t border-border" />
+              <div className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50">
+                <div className="min-w-0">
+                  <div className="text-label font-medium text-foreground">
+                    {t(($) => $.list.working_sidebar_label)}
+                  </div>
+                  <div className="text-micro text-muted-foreground">
+                    {t(($) => $.list.working_sidebar_hint)}
+                  </div>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={showInSidebar}
+                  aria-label={t(($) => $.list.working_sidebar_label)}
+                  onCheckedChange={onShowInSidebarChange}
+                />
+              </div>
             </>
           )}
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function V1WorkingWaitLabel({
+  wsId,
+  wakeup,
+  maxWidthClass,
+}: {
+  wsId: string;
+  wakeup: NonNullable<V1InboxWorkingEntry["waitingWakeup"]>;
+  maxWidthClass: string;
+}) {
+  const { t: tIssues } = useT("issues");
+  const wakeupText = useWakeupText(wsId);
+  // The row already renders the target agent's avatar, so for scheduled `at`
+  // waits use the short timestamp (`trigger(w, true)`) instead of repeating the
+  // agent name.
+  const label =
+    wakeup.waiting_source === "blockers_done"
+      ? tIssues(($) => $.wakeups.wait.blockers_done)
+      : wakeup.waiting_source === "child_done" && !wakeup.condition
+        ? tIssues(($) => $.wakeups.wait.children_all)
+        : wakeup.kind === "at" && !wakeup.condition
+          ? wakeupText.trigger(wakeup, true)
+          : wakeupText.waiting(wakeup);
+  const Icon = wakeup.kind === "event" ? Bell : Clock3;
+
+  return (
+    <span
+      data-slot="v1-working-waiting-label"
+      title={label}
+      className={cn(
+        "inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground",
+        maxWidthClass,
+      )}
+    >
+      <Icon
+        aria-hidden="true"
+        className="size-3 shrink-0 text-faint-foreground"
+      />
+      <span className="truncate">{label}</span>
+    </span>
   );
 }
 
@@ -187,6 +251,7 @@ function V1CompactWorkingRow({
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
   const openIssueInTab = useOptionalIssueTabNavigate();
+  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -207,6 +272,14 @@ function V1CompactWorkingRow({
     : (issue?.identifier ?? entry.issueIdentifier);
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
+  const isWaiting = status === "waiting";
+  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
+  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
+  const issueStatus =
+    issue?.status ??
+    entry.issueStatus ??
+    (isInbox ? entry.item.issue_status : null);
+  const statusColor = issueStatus ? colorOf(issueStatus) : null;
   const createdAt = isInbox
     ? (entry.taskCreatedAt ?? entry.item.created_at)
     : entry.createdAt;
@@ -239,6 +312,7 @@ function V1CompactWorkingRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="compact"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
@@ -279,8 +353,22 @@ function V1CompactWorkingRow({
           actorId={actorId}
           size="xs"
           profileLink={false}
-          className={cn("size-[18px]", isQueued && "opacity-50")}
+          className={cn("size-[18px]", (isQueued || isWaiting) && "opacity-60")}
         />
+      ) : isWaiting && issueStatus ? (
+        <span className="flex size-[18px] shrink-0 items-center justify-center opacity-75">
+          <StatusIcon
+            status={issueStatus}
+            category={categoryOf(issueStatus)}
+            color={statusColor}
+            icon={iconOf(issueStatus)}
+            className="size-3.5"
+          />
+        </span>
+      ) : waitingWakeup ? (
+        <span className="flex size-[18px] shrink-0 items-center justify-center text-muted-foreground">
+          <WaitingIcon aria-hidden="true" className="size-3.5" />
+        </span>
       ) : (
         <Skeleton className="size-[18px] shrink-0 rounded-full" />
       )}
@@ -298,7 +386,7 @@ function V1CompactWorkingRow({
               "min-w-0 flex-1 truncate text-label transition-colors",
               isSelected || showUnread
                 ? "font-medium text-foreground"
-                : isQueued
+                : isQueued || isWaiting
                   ? "text-muted-foreground"
                   : "text-foreground",
             )}
@@ -312,7 +400,13 @@ function V1CompactWorkingRow({
       <div className="flex shrink-0 items-center gap-1">
         <div className="relative flex shrink-0 items-center justify-end tabular-nums">
           <span className="flex items-center">
-            {isQueued ? (
+            {waitingWakeup ? (
+              <V1WorkingWaitLabel
+                wsId={wsId}
+                wakeup={waitingWakeup}
+                maxWidthClass="max-w-28"
+              />
+            ) : isQueued ? (
               <span className="text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
               </span>
@@ -347,9 +441,14 @@ function V1WorkingIssueRow({
   const navigation = useOptionalNavigation();
   const openIssueInTab = useOptionalIssueTabNavigate();
   const isInbox = entry.kind === "inbox";
-  // `/api/agent-task-snapshot` already hydrates `issue_title` and
-  // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
-  // only fall back to `issueDetailOptions` if an older server omits them.
+  const status = entry.status ?? "running";
+  const isWaiting = status === "waiting";
+  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
+  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
+  // `/api/agent-task-snapshot` and `/api/issue-waiting-summaries` already
+  // hydrate `issue_title` and `issue_identifier`, avoiding N+1 issue fetches
+  // when many issues are working; only fall back to `issueDetailOptions` if
+  // an older server omits them.
   const needsIssueFallback =
     !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
@@ -379,7 +478,10 @@ function V1WorkingIssueRow({
     : null;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
-  const issueStatus = issue?.status ?? (isInbox ? (entry.issueStatus ?? entry.item.issue_status) : null);
+  const issueStatus =
+    issue?.status ??
+    entry.issueStatus ??
+    (isInbox ? entry.item.issue_status : null);
   const statusColor = issueStatus ? colorOf(issueStatus) : null;
   const actorType = entry.agentId
     ? "agent"
@@ -397,6 +499,7 @@ function V1WorkingIssueRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="standard"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
@@ -424,7 +527,7 @@ function V1WorkingIssueRow({
           : undefined
       }
       className={cn(
-        "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+        "group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected
           ? "bg-accent"
           : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
@@ -436,6 +539,7 @@ function V1WorkingIssueRow({
           actorId={actorId}
           size="lg"
           enableHoverCard
+          className={cn(isWaiting && "opacity-60")}
         />
       ) : (
         <span className="flex size-7 shrink-0 items-center justify-center">
@@ -445,7 +549,12 @@ function V1WorkingIssueRow({
               category={categoryOf(issueStatus)}
               color={statusColor}
               icon={iconOf(issueStatus)}
-              className="size-4"
+              className={cn("size-4", isWaiting && "opacity-75")}
+            />
+          ) : waitingWakeup ? (
+            <WaitingIcon
+              aria-hidden="true"
+              className="size-4 text-muted-foreground"
             />
           ) : (
             <Skeleton className="size-4 rounded-full" />
@@ -466,7 +575,9 @@ function V1WorkingIssueRow({
               <span
                 className={cn(
                   "truncate text-body transition-colors",
-                  showUnread ? "font-medium text-foreground" : "text-muted-foreground",
+                  isSelected || showUnread
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground",
                 )}
               >
                 {title}
@@ -480,15 +591,23 @@ function V1WorkingIssueRow({
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-caption text-muted-foreground">
+          <p className="shrink-0 text-caption text-muted-foreground">
             {identifier ?? ""}
           </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <IssueAgentActivityIndicator
-              issueId={entry.issueId}
-              hoverCard={false}
-              dedupeActorId={entry.agentId ?? null}
-            />
+          <div className="flex min-w-0 items-center justify-end gap-1.5">
+            {waitingWakeup ? (
+              <V1WorkingWaitLabel
+                wsId={wsId}
+                wakeup={waitingWakeup}
+                maxWidthClass="max-w-36"
+              />
+            ) : (
+              <IssueAgentActivityIndicator
+                issueId={entry.issueId}
+                hoverCard={false}
+                dedupeActorId={entry.agentId ?? null}
+              />
+            )}
             {issueStatus && (
               <span
                 title={statusLabelOf(issueStatus)}
@@ -504,7 +623,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="text-caption text-muted-foreground">
+              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
                 {timeAgo(createdAt)}
               </span>
             )}
@@ -633,12 +752,14 @@ export function V1InboxSplitList({
     inboxWorkingOthersCollapsed: persistedOthersCollapsed,
     inboxWorkingCompact: workingCompact,
     inboxWorkingScope: persistedScope,
+    inboxWorkingShowInSidebar: showInSidebar,
   } = useV1SidebarPrefs(wsId);
   const {
     setInboxWorkingCollapsed,
     setInboxWorkingOthersCollapsed,
     setInboxWorkingCompact,
     setInboxWorkingScope,
+    setInboxWorkingShowInSidebar,
   } = useV1SidebarActions(wsId);
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
@@ -924,7 +1045,7 @@ export function V1InboxSplitList({
     >
       <span
         aria-hidden="true"
-        className="mb-2.5 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
+        className="mb-3 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
       >
         <Check className="size-4" />
       </span>
@@ -1020,9 +1141,11 @@ export function V1InboxSplitList({
                   <V1WorkingSettingsPopover
                     compact={workingCompact}
                     scope={effectiveScope}
+                    showInSidebar={showInSidebar}
                     canToggleWorkspaceScope={!isGuest}
                     onCompactChange={setInboxWorkingCompact}
                     onScopeChange={setInboxWorkingScope}
+                    onShowInSidebarChange={setInboxWorkingShowInSidebar}
                   />
                   <CollapsibleTrigger
                     data-slot="v1-inbox-working-chevron"

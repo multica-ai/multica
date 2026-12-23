@@ -229,7 +229,7 @@ export function WorkflowHandoffConfirmDialog({
           <div className="space-y-4">
             {sentence && <div className="text-body leading-7">{sentence}</div>}
             {runs.length > 0 && !sameHandler && (
-              <div className="rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-3">
+              <div className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3">
                 <p className="flex items-center gap-2 text-body font-medium">
                   <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
                   {started

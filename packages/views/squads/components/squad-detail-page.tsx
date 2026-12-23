@@ -848,7 +848,7 @@ function SquadInstructionsSection({
           <p className="text-caption text-muted-foreground">
             {t(($) => $.instructions_tab.description)}
           </p>
-          <div className="rounded-lg border bg-card px-3 py-2.5 transition-colors focus-within:border-input">
+          <div className="rounded-lg border bg-card p-3 transition-colors focus-within:border-input">
             <ContentEditor
               ref={editorRef}
               key={squad.id}
@@ -886,7 +886,7 @@ function SquadInstructionsSection({
           </div>
         </div>
       ) : saved ? (
-        <ObjectSectionCard className="px-3 py-2.5 text-body">
+        <ObjectSectionCard className="p-3 text-body">
           <ReadonlyContent content={saved} />
         </ObjectSectionCard>
       ) : (
@@ -1102,7 +1102,7 @@ function AddMemberDialog({
           <div>
             <Label className="text-caption text-muted-foreground">{t(($) => $.add_member_dialog.label_member)}</Label>
             <Popover open={pickerOpen} onOpenChange={(v) => { setPickerOpen(v); if (!v) setPickerFilter(""); }}>
-              <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1 text-left text-body transition-colors hover:bg-muted">
+              <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background p-3 mt-1 text-left text-body transition-colors hover:bg-muted">
                 {target ? (
                   <ActorAvatar actorType={target.type} actorId={target.id} size="sm" />
                 ) : (

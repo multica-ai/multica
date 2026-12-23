@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { AppRequest } from "@multica/core/types";
+import type { AppRequest, IssueWaitingSummaryRow } from "@multica/core/types";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "../locales";
 import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
@@ -29,11 +29,13 @@ const navState = vi.hoisted(() => ({
     id: string;
     issue_id: string | null;
     type?: string;
+    actor_type?: "member" | "agent" | "system" | null;
     read: boolean;
     archived: boolean;
     created_at?: string;
   }>,
   pendingAppRequests: [] as Array<Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide">>,
+  waitingSummaries: [] as IssueWaitingSummaryRow[],
   activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
   subscribedIssueIds: [] as string[],
   quotaTone: "none" as "none" | "healthy" | "warning",
@@ -198,6 +200,14 @@ vi.mock("@multica/core/issues/subscribed", () => ({
     queryKey: ["issue-subscribed"],
     queryFn: async () => navState.subscribedIssueIds,
     initialData: navState.subscribedIssueIds,
+  }),
+}));
+
+vi.mock("@multica/core/issues/wakeups", () => ({
+  workspaceWaitingSummariesOptions: (wsId: string) => ({
+    queryKey: ["issue-waiting-summaries", wsId],
+    queryFn: async () => navState.waitingSummaries,
+    initialData: navState.waitingSummaries,
   }),
 }));
 
@@ -608,6 +618,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 0;
     navState.inboxItems = [];
     navState.pendingAppRequests = [];
+    navState.waitingSummaries = [];
     navState.activeTasks = [];
     navState.subscribedIssueIds = [];
     navState.quotaTone = "none";
@@ -1183,7 +1194,21 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
     expect(workingBadge).not.toBeNull();
     expect(workingBadge?.textContent).toBe("1");
+    expect(workingBadge?.className).toContain("text-muted-foreground");
+    expect(workingBadge?.className).not.toContain("text-info");
     expect(workingBadge?.className).not.toContain("px-1");
+    expect(workingBadge?.querySelector("svg")).toBeNull();
+    const workingDot = workingBadge?.querySelector("span.rounded-full");
+    expect(workingDot?.className).toContain("bg-faint-foreground");
+    expect(workingDot?.className).not.toContain("bg-info");
+
+    const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
+    expect(unreadBadge).not.toBeNull();
+    expect(unreadBadge?.textContent).toBe("2");
+    expect(unreadBadge?.className).toContain("bg-brand");
+    expect(unreadBadge?.className).toContain("text-brand-foreground");
+    expect(unreadBadge?.className).not.toContain("bg-brand/12");
+
     const inboxLink = workingBadge?.closest("a");
     expect(inboxLink?.textContent).toContain("2");
 
@@ -1191,6 +1216,81 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.isGuest = true;
     renderV1Sidebar();
     expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+  });
+
+  it("aligns collapsed 52px rail Inbox dot to Needs me only and summarizes counts in its label", async () => {
+    // 1. Only a running issue has an unread notification -> Needs me=0, Working=1 -> no rail unread dot
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 1;
+
+    const workingOnly = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail1 = workingOnly.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox1 = rail1.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox1?.getAttribute("aria-label")).toBe("Inbox · 1 run in progress");
+    expect(railInbox1?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).toBeNull();
+    workingOnly.unmount();
+
+    // 2. Both Needs me (2) and Working (1) -> lights brand dot and summarizes both
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+    ];
+    navState.inboxUnread = 3;
+
+    const both = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail2 = both.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox2 = rail2.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox2?.getAttribute("aria-label")).toBe(
+      "Inbox · Needs me 2 · 1 run in progress",
+    );
+    expect(railInbox2?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    both.unmount();
+
+    // 3. Guest never sees working summary in collapsed rail label
+    navState.isGuest = true;
+    const guestRail = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail3 = guestRail.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox3 = rail3.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox3?.getAttribute("aria-label")).toBe("Inbox · Needs me 3");
+    expect(railInbox3?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    guestRail.unmount();
+  });
+
+  it("hides expanded Inbox working badge and collapsed rail working summary when inboxWorkingShowInSidebar is false", async () => {
+    navState.inboxItems = [
+      { id: "n-running", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-idle-1", issue_id: "iss-idle-1", read: false, archived: false },
+      { id: "n-idle-2", issue_id: "iss-idle-2", read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 3;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingShowInSidebar: false };
+
+    const expanded = renderV1Sidebar(true);
+    await screen.findByText("JSquad");
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull(),
+    );
+    const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
+    expect(unreadBadge?.textContent).toBe("2");
+    expanded.unmount();
+
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox = rail.querySelector('a[href="/acme/inbox"]');
+    await waitFor(() =>
+      expect(railInbox?.getAttribute("aria-label")).toBe("Inbox · Needs me 2"),
+    );
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    collapsed.unmount();
   });
 
   it("excludes cancelled and completed projects from the sidebar by default while allowing explicit star override", async () => {
@@ -1431,5 +1531,129 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     } finally {
       configStore.setState({ featureFlags: prevFlags });
     }
+  });
+
+  it("shares the running + waiting breakdown tooltip across expanded sidebar and collapsed rail (1 running + 2 waiting) while keeping waiting mentions in Needs me", async () => {
+    const makeWaiting = (issueId: string, overrides: Partial<IssueWaitingSummaryRow> = {}): IssueWaitingSummaryRow => ({
+      id: `w-${issueId}`,
+      issue_id: issueId,
+      waiting_source: "self",
+      agent_id: "ag-1",
+      agent_name: "Lambda",
+      kind: "event",
+      mode: "once",
+      event_types: [],
+      filter_task_id: null,
+      filter_agent_name: null,
+      filter_actor_type: null,
+      filter_actor_id: null,
+      filter_actor_name: null,
+      interval_seconds: null,
+      cron_expression: null,
+      timezone: "UTC",
+      next_fire_at: null,
+      expires_at: null,
+      condition: { type: "pull_request", event: "checks_finished" },
+      created_by_agent: true,
+      created_at: "2026-12-23T10:06:00Z",
+      waiting_until: null,
+      ...overrides,
+    });
+
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-run", status: "running" }];
+    navState.subscribedIssueIds = ["iss-run", "iss-pr-wait", "iss-at-wait", "iss-mention-wait"];
+    navState.inboxUnread = 2;
+    navState.inboxItems = [
+      {
+        id: "n-status-wait",
+        issue_id: "iss-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:04:00Z",
+      },
+      {
+        id: "n-mention",
+        issue_id: "iss-mention-wait",
+        type: "mentioned",
+        actor_type: "member",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    navState.waitingSummaries = [
+      makeWaiting("iss-pr-wait"),
+      makeWaiting("iss-at-wait", {
+        kind: "at",
+        condition: null,
+        next_fire_at: "2099-12-23T18:30:00Z",
+        waiting_until: "2099-12-23T18:30:00Z",
+      }),
+      makeWaiting("iss-mention-wait"),
+    ];
+
+    // 1. Expanded sidebar: 1 running + 2 waiting = 3, Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
+    const expanded = renderV1Sidebar(true);
+    await screen.findByText("JSquad");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("3"),
+    );
+    expect(
+      document.querySelector('[data-slot="v1-inbox-unread-badge"]')?.textContent,
+    ).toBe("1");
+    fireEvent.mouseEnter(document.querySelector('[data-slot="v1-inbox-working-badge"]')!);
+    fireEvent.focus(document.querySelector('[data-slot="v1-inbox-working-badge"]')!);
+    expanded.unmount();
+
+    // 2. Collapsed 52px rail shares the exact same breakdown label ("1 running · 2 waiting") and Needs me count.
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInbox = rail.querySelector('a[href="/acme/inbox"]');
+    expect(railInbox?.getAttribute("aria-label")).toBe(
+      "Inbox · Needs me 1 · 1 running · 2 waiting",
+    );
+    expect(railInbox?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]')).not.toBeNull();
+    collapsed.unmount();
+
+    // 3. Waiting-only (0 running + 2 waiting) with only a waiting status_changed unread -> no rail unread dot and waiting-only label.
+    navState.activeTasks = [];
+    navState.inboxUnread = 1;
+    navState.inboxItems = [
+      {
+        id: "n-status-wait",
+        issue_id: "iss-pr-wait",
+        type: "status_changed",
+        actor_type: "agent",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:04:00Z",
+      },
+    ];
+    navState.waitingSummaries = [
+      makeWaiting("iss-pr-wait"),
+      makeWaiting("iss-at-wait", {
+        kind: "at",
+        condition: null,
+        next_fire_at: "2099-12-23T18:30:00Z",
+        waiting_until: "2099-12-23T18:30:00Z",
+      }),
+    ];
+
+    const waitingOnly = renderV1Sidebar(false);
+    await screen.findByText("Inbox");
+    const railWaitingOnly = waitingOnly.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    const railInboxWaitingOnly = railWaitingOnly.querySelector('a[href="/acme/inbox"]');
+    expect(railInboxWaitingOnly?.getAttribute("aria-label")).toBe(
+      "Inbox · 2 waiting to resume",
+    );
+    expect(
+      railInboxWaitingOnly?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]'),
+    ).toBeNull();
+    waitingOnly.unmount();
   });
 });

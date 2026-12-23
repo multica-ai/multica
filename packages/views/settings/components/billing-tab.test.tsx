@@ -3,6 +3,7 @@ import {
   navigationState,
   byTextContent,
   resetBillingTabTestState,
+  visibleText,
 } from "../../test/billing-tab-harness";
 import { storageUpgradeHref } from "../../billing/storage-upgrade";
 import { BillingTab, formatStripeMinorAmount } from "./billing-tab";
@@ -765,6 +766,28 @@ describe("BillingTab", () => {
 
       expect(screen.getByText("12 GB / 300 GB")).toBeInTheDocument();
       expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-storage-usage", expect.any(String)] });
+    });
+
+    it("shows the new autopilot limit and re-reads every plan-backed query when the plan switches (MUL-12016)", () => {
+      const { rerender } = renderWithI18n(<BillingTab />);
+      const grid = () => document.querySelector('[data-slot="billing-usage-grid"]')!;
+      expect(visibleText(grid())).toContain("5 / 7");
+      mocks.invalidateQueries.mockClear();
+
+      // The usage read still answers with the old plan's limit.
+      mocks.entitlements.limits = { ...mocks.entitlements.limits, autopilotRuns: { mode: "limited", limit: 50 } };
+      mocks.entitlements.version = 1;
+      rerender(<BillingTab />);
+
+      expect(visibleText(grid())).toContain("5 / 50");
+      for (const queryKey of [
+        ["workspace-features", "workspace-1"],
+        ["autopilots", "workspace-1", "usage"],
+        ["workspace-app-call-usage", "workspace-1"],
+        ["workspace-storage-usage", "workspace-1"],
+      ]) {
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey });
+      }
     });
 
     it("shows this month's app calls against the plan's limit, expanding per-person breakdown on demand (MUL-10047)", async () => {

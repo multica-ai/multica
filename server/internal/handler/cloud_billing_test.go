@@ -939,6 +939,58 @@ func TestCloudWorkspaceSubscriptionTrialRefreshesPolicyBeforeAnswering(t *testin
 	}
 }
 
+func TestCloudWorkspacePlanWritesRefreshPolicyBeforeAnswering(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	for _, tc := range []struct {
+		name   string
+		path   string
+		body   any
+		invoke http.HandlerFunc
+	}{
+		{
+			name: "plan change",
+			path: "/api/cloud-subscriptions/plan-changes",
+			body: map[string]any{
+				"plan": "scale", "expected_subscription_version": 3, "quoted_at": "2026-11-18T08:00:00Z",
+				"accepted_proration_amount": 100, "currency": "usd", "idempotency_key": "key",
+			},
+			invoke: testHandler.ChangeCloudWorkspaceSubscriptionPlan,
+		},
+		{
+			name:   "reconcile",
+			path:   "/api/cloud-subscriptions/seats/reconcile",
+			invoke: testHandler.ReconcileCloudWorkspaceSubscriptionSeats,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &policyRefreshSpy{Provider: entitlementtest.New()}
+			prior := testHandler.Entitlements
+			testHandler.Entitlements = spy
+			t.Cleanup(func() { testHandler.Entitlements = prior })
+
+			proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{
+				StatusCode: http.StatusConflict, Body: []byte(`{"code":"plan_change_in_progress"}`),
+			}}
+			useCloudProxy(t, proxy)
+			spy.w = httptest.NewRecorder()
+			tc.invoke(spy.w, withCloudSubscriptionWorkspace(newRequest(http.MethodPost, tc.path, tc.body), "owner"))
+			if spy.w.Code != http.StatusConflict || len(spy.refreshed) != 0 {
+				t.Fatalf("refusal: status = %d, refreshed = %v; a refused write changes no plan", spy.w.Code, spy.refreshed)
+			}
+
+			proxy.resp = &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"plan":"scale"}`)}
+			spy.w = httptest.NewRecorder()
+			tc.invoke(spy.w, withCloudSubscriptionWorkspace(newRequest(http.MethodPost, tc.path, tc.body), "owner"))
+			if spy.w.Code != http.StatusOK || spy.w.Body.String() != `{"plan":"scale"}` {
+				t.Fatalf("accepted: status = %d, body = %s", spy.w.Code, spy.w.Body.String())
+			}
+			if len(spy.refreshed) != 1 || spy.refreshed[0] != uuid.MustParse(testWorkspaceID) || spy.answered[0] {
+				t.Fatalf("refreshed = %v, answered first = %v; want one refresh of the workspace before the answer", spy.refreshed, spy.answered)
+			}
+		})
+	}
+}
+
 func TestCloudWorkspaceSubscriptionsRejectMachineActorsAtHandler(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 

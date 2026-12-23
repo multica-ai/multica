@@ -17,6 +17,7 @@
   color: var(--code-color, color-mix(in srgb, var(--foreground) 75%, transparent));
   padding: var(--code-padding, 0.125rem 0.375rem);
   border-radius: var(--code-radius, var(--radius-sm));
+  corner-shape: var(--surface-corner-shape, round);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   line-height: 2;
@@ -31,6 +32,7 @@ pre.rich-text-editor {
   background: var(--code-block-background, var(--muted));
   border: var(--code-block-border, none);
   border-radius: var(--code-block-radius, var(--radius));
+  corner-shape: var(--surface-corner-shape, round);
   padding: var(--code-block-padding, 0.75rem 1rem);
   margin: 0.75rem 0;
   /* Long lines wrap, matching the editable code block (its NodeViewContent

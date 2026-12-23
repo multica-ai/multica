@@ -328,7 +328,7 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   const plan = planLabel(rateLimits.plan_type);
   return (
     <ObjectSectionCard>
-      <div className="flex min-w-0 items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 px-4 py-3 text-caption text-muted-foreground">
         {plan && (
           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-foreground">
             {plan}

@@ -140,6 +140,15 @@ interface InboxSelectionState {
   releaseRows: (wsId: string, openKeys: readonly string[]) => void;
   /** Forgets the row one list holds, for a list that is going away. */
   dropRow: (wsId: string, list: string) => void;
+  /**
+   * The non-notification issue currently open from the Multica 1.0 Inbox
+   * `Working` shelf, per workspace. Keeps the detail pane open after its agent
+   * task finishes and leaves the live `Working` list, until the user moves
+   * away or the issue is deleted (`forgetRows`).
+   */
+  keptWorkingIssueKeyByWorkspace: Record<string, string>;
+  holdWorkingIssue: (wsId: string, issueId: string) => void;
+  clearWorkingIssue: (wsId: string, matchKey?: string) => void;
   /** The action that just emptied the Inbox, per workspace, for the Inbox Zero screen. */
   lastClearedByWorkspace: Record<string, LastInboxCleared>;
   recordLastCleared: (wsId: string, entry: LastInboxCleared) => void;
@@ -231,12 +240,17 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
     }),
   leftRowKeyByWorkspace: {},
   leaveRow: (wsId, key) =>
-    set((state) => ({
-      leftRowKeyByWorkspace: { ...state.leftRowKeyByWorkspace, [wsId]: key },
-      heldRows: Object.fromEntries(
-        Object.entries(state.heldRows).filter(([id, row]) => !(id.startsWith(`${wsId}:`) && row.key === key)),
-      ),
-    })),
+    set((state) => {
+      const keptWorkingGoes = state.keptWorkingIssueKeyByWorkspace[wsId] === key;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
+      return {
+        leftRowKeyByWorkspace: { ...state.leftRowKeyByWorkspace, [wsId]: key },
+        heldRows: Object.fromEntries(
+          Object.entries(state.heldRows).filter(([id, row]) => !(id.startsWith(`${wsId}:`) && row.key === key)),
+        ),
+        ...(keptWorkingGoes ? { keptWorkingIssueKeyByWorkspace: otherKeptWorking } : {}),
+      };
+    }),
   returnRow: (wsId, key) =>
     set((state) => {
       if (state.leftRowKeyByWorkspace[wsId] !== key) return state;
@@ -252,27 +266,35 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       const leftGoes = left !== undefined && keys.includes(left);
       const cleared = state.lastClearedByWorkspace[wsId];
       const clearedGoes = !!cleared?.key && keys.includes(cleared.key);
-      if (!leftGoes && !clearedGoes && held.length === Object.keys(state.heldRows).length) return state;
+      const keptWorking = state.keptWorkingIssueKeyByWorkspace[wsId];
+      const keptWorkingGoes = keptWorking !== undefined && keys.includes(keptWorking);
+      if (!leftGoes && !clearedGoes && !keptWorkingGoes && held.length === Object.keys(state.heldRows).length) return state;
       const { [wsId]: _forgotten, ...otherLeft } = state.leftRowKeyByWorkspace;
       const { [wsId]: _cleared, ...otherCleared } = state.lastClearedByWorkspace;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
       return {
         heldRows: Object.fromEntries(held),
         leftRowKeyByWorkspace: leftGoes ? otherLeft : state.leftRowKeyByWorkspace,
         lastClearedByWorkspace: clearedGoes ? otherCleared : state.lastClearedByWorkspace,
+        keptWorkingIssueKeyByWorkspace: keptWorkingGoes ? otherKeptWorking : state.keptWorkingIssueKeyByWorkspace,
       };
     }),
   releaseRows: (wsId, openKeys) =>
     set((state) => {
       const left = state.leftRowKeyByWorkspace[wsId];
       const leftStays = left === undefined || openKeys.includes(left);
+      const keptWorking = state.keptWorkingIssueKeyByWorkspace[wsId];
+      const keptWorkingStays = keptWorking === undefined || openKeys.includes(keptWorking);
       const held = Object.entries(state.heldRows).filter(
         ([id, row]) => !id.startsWith(`${wsId}:`) || openKeys.includes(row.key),
       );
-      if (leftStays && held.length === Object.keys(state.heldRows).length) return state;
+      if (leftStays && keptWorkingStays && held.length === Object.keys(state.heldRows).length) return state;
       const { [wsId]: _released, ...otherLeft } = state.leftRowKeyByWorkspace;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
       return {
         heldRows: Object.fromEntries(held),
         leftRowKeyByWorkspace: leftStays ? state.leftRowKeyByWorkspace : otherLeft,
+        keptWorkingIssueKeyByWorkspace: keptWorkingStays ? state.keptWorkingIssueKeyByWorkspace : otherKeptWorking,
       };
     }),
   dropRow: (wsId, list) =>
@@ -281,6 +303,26 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       if (!(id in state.heldRows)) return state;
       const { [id]: _dropped, ...heldRows } = state.heldRows;
       return { heldRows };
+    }),
+  keptWorkingIssueKeyByWorkspace: {},
+  holdWorkingIssue: (wsId, issueId) =>
+    set((state) =>
+      state.keptWorkingIssueKeyByWorkspace[wsId] === issueId
+        ? state
+        : {
+            keptWorkingIssueKeyByWorkspace: {
+              ...state.keptWorkingIssueKeyByWorkspace,
+              [wsId]: issueId,
+            },
+          },
+    ),
+  clearWorkingIssue: (wsId, matchKey) =>
+    set((state) => {
+      const current = state.keptWorkingIssueKeyByWorkspace[wsId];
+      if (!current) return state;
+      if (matchKey !== undefined && current !== matchKey) return state;
+      const { [wsId]: _cleared, ...keptWorkingIssueKeyByWorkspace } = state.keptWorkingIssueKeyByWorkspace;
+      return { keptWorkingIssueKeyByWorkspace };
     }),
   lastClearedByWorkspace: {},
   recordLastCleared: (wsId, entry) =>

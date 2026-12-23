@@ -114,8 +114,8 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
         <Lock className="size-3.5 text-muted-foreground" />
         <span>{t(($) => $.visibility.private)}</span>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-3.5">
-        <div className="flex items-start gap-2.5 border-b border-surface-border pb-3">
+      <PopoverContent align="end" className="w-80 p-3">
+        <div className="flex items-start gap-2 border-b border-surface-border pb-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover text-foreground">
             <Lock className="size-4" />
           </div>
@@ -143,7 +143,7 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
             aria-selected={selectedFolderId === null}
             onClick={() => setSelectedFolderId(null)}
             className={cn(
-              "flex h-7.5 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+              "flex h-7.5 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
               selectedFolderId === null
                 ? "bg-surface-selected font-medium text-surface-selected-foreground"
                 : "text-foreground hover:bg-surface-hover",
@@ -168,7 +168,7 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
                 onClick={() => setSelectedFolderId(folder.id)}
                 style={{ paddingLeft: 8 + (depth + 1) * 14 }}
                 className={cn(
-                  "flex h-7.5 w-full cursor-pointer items-center gap-2 rounded-md pr-2 text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                  "flex h-7.5 w-full cursor-pointer items-center gap-2 rounded-sm pr-2 text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                   active
                     ? "bg-surface-selected font-medium text-surface-selected-foreground"
                     : "text-foreground hover:bg-surface-hover",
@@ -184,7 +184,7 @@ export function DocVisibilityPopover({ docId }: { docId: string }) {
           })}
         </div>
 
-        <p className="mt-2.5 text-caption leading-4 text-muted-foreground">
+        <p className="mt-3 text-caption leading-4 text-muted-foreground">
           {t(($) => $.visibility.publish_note)}
         </p>
 

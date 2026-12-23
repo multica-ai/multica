@@ -167,7 +167,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
           </Collapsible>
         )}
       </div>
-      <div className="mt-4 flex items-center justify-between gap-2">
+      <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-label text-foreground">{t(($) => $.wakeup.automatic)}</span>
         <Switch
           checked={enabled}
@@ -182,7 +182,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
       )}
       {enabled && (
         <>
-          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-2.5">
+          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-3">
             <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
               {INTERVALS.map((seconds) => (
                 <TabsTrigger

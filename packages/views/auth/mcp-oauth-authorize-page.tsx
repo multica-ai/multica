@@ -357,7 +357,7 @@ export function McpOAuthAuthorizePage({
                     aria-checked={selected}
                     onClick={() => setAccess(option)}
                     className={cn(
-                      "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                       selected
                         ? "border-foreground bg-surface-hover"
                         : "border-surface-border bg-surface hover:bg-surface-hover/50",
@@ -388,7 +388,7 @@ export function McpOAuthAuthorizePage({
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 border-t border-surface-border pt-3.5 text-caption text-muted-foreground">
+          <div className="flex flex-col gap-2 border-t border-surface-border pt-3 text-caption text-muted-foreground">
             <div className="flex items-start gap-2">
               <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
               <span>{t(($) => $.mcp_oauth.boundaries.inherits_acl)}</span>
@@ -446,7 +446,7 @@ export function McpOAuthAuthorizePage({
         </CardContent>
       </Card>
 
-      <p className="mt-3.5 text-center text-caption text-muted-foreground">
+      <p className="mt-3 text-center text-caption text-muted-foreground">
         {t(($) => $.mcp_oauth.footer_note)}
       </p>
     </div>

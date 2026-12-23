@@ -963,6 +963,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
+  inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
   showDocs: z.boolean().optional().catch(undefined),
   showAutomation: z.boolean().optional().catch(undefined),
   hiddenSections: z
@@ -5764,6 +5765,10 @@ export const IssueWaitingSummaryRowSchema = IssueWakeupSchema.pick({
   // Latest wait boundary across all overlapping active continuations on the
   // issue (null = unbounded, undefined = older server).
   waiting_until: z.string().nullable().optional(),
+  // Optional hydrated issue metadata (absent on older servers).
+  issue_title: z.string().nullable().optional(),
+  issue_identifier: z.string().nullable().optional(),
+  issue_status: z.string().nullable().optional(),
 });
 
 export const WorkspaceWakeupPageSchema = z.object({

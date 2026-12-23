@@ -1283,7 +1283,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
 
         <ObjectSection title={t(($) => $.detail.field_prompt)}>
           {autopilot.description ? (
-            <ObjectSectionCard className="px-3 py-2.5">
+            <ObjectSectionCard className="p-3">
               <ReadonlyContent content={autopilot.description} />
             </ObjectSectionCard>
           ) : (
