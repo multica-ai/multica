@@ -2497,10 +2497,11 @@ export class ApiClient {
   async answerCommentQuestion(
     commentId: string,
     answers: AgentQuestionAnswerItem[],
+    note?: string,
   ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
     const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
       method: "POST",
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify({ answers, ...(note ? { note } : {}) }),
     });
     return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
       endpoint: "POST /api/comments/:id/question-answer",

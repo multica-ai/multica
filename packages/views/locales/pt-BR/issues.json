@@ -852,6 +852,8 @@
       "multiple_hint": "Escolha uma ou mais.",
       "other": "Outra",
       "other_placeholder": "Escreva sua resposta",
+      "note_label": "Nota adicional",
+      "note_placeholder": "Adicione notas ou restrições extras (opcional)...",
       "recommended": "Recomendada",
       "continues": "{{name}} continua quando você responder",
       "previous": "Voltar",

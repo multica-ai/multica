@@ -1453,8 +1453,8 @@ export function useAnswerCommentQuestion(issueId: string) {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: [...questionRequestKey, "answer"],
-    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
-      api.answerCommentQuestion(commentId, answers),
+    mutationFn: ({ commentId, answers, note }: { commentId: string; answers: AgentQuestionAnswerItem[]; note?: string }) =>
+      api.answerCommentQuestion(commentId, answers, note),
     onSuccess: ({ question, answer }) => {
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
@@ -135,10 +135,11 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const dismissal = useDismissCommentQuestion(issueId);
   const busy = request !== null;
   const otherRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const questions = question.questions;
   const stored = useQuestionDraftStore((s) => s.cards[draftKey]);
-  const { step, drafts } = useMemo(() => sanitizeQuestionDraft(stored, questions), [stored, questions]);
+  const { step, drafts, note = "" } = useMemo(() => sanitizeQuestionDraft(stored, questions), [stored, questions]);
   const current = questions[Math.min(step, questions.length - 1)]!;
   const draft = drafts[current.id];
   const multi = questions.length > 1;
@@ -148,6 +149,15 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     () => [...current.options.map((o) => o.id), ...(current.allow_other ? [OTHER] : [])],
     [current],
   );
+
+  useLayoutEffect(() => {
+    const el = noteRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [note]);
 
   const updateCard = (updater: (prev: QuestionCardDraft) => QuestionCardDraft) => {
     const { cards, setCard } = useQuestionDraftStore.getState();
@@ -174,7 +184,12 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const submit = () => {
     if (!allComplete || busy) return;
     const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
-    answer.mutateAsync({ commentId: entry.id, answers }).then(
+    const trimmedNote = note.trim();
+    answer.mutateAsync({
+      commentId: entry.id,
+      answers,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    }).then(
       (result) => {
         clearDraft();
         // Saved, but the agent did not start: a reply in the thread starts it.
@@ -227,6 +242,13 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     const target = e.target as HTMLElement;
     // Buttons and tabs keep their own Enter: Back on Enter goes back.
     if (target.closest("button")) return;
+    if (target.tagName === "TEXTAREA") {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        if (allComplete) submit();
+      }
+      return;
+    }
     const inInput = target.tagName === "INPUT";
     if (e.key === "Enter") {
       e.preventDefault();
@@ -340,6 +362,24 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
             </OptionRow>
           )}
         </div>
+      </div>
+
+      <div className="border-t border-border/60 bg-muted/25 transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70 dark:bg-muted/15 dark:focus-within:bg-background">
+        <textarea
+          ref={noteRef}
+          rows={1}
+          value={note}
+          disabled={busy}
+          maxLength={2000}
+          data-testid="agent-question-note"
+          onChange={(e) => {
+            const value = e.target.value;
+            updateCard((prev) => ({ ...prev, note: value }));
+          }}
+          placeholder={t(($) => $.comment.question.note_placeholder)}
+          aria-label={t(($) => $.comment.question.note_label)}
+          className="block max-h-28 w-full resize-none overflow-y-auto bg-transparent px-3 py-2 text-body leading-relaxed outline-none placeholder:text-faint-foreground disabled:cursor-default disabled:opacity-70"
+        />
       </div>
 
       <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
@@ -497,12 +537,13 @@ function useTimelineEntry(issueId: string, id: string | null | undefined): Timel
  * A closed question collapses to one line that opens to a row per question.
  * The rows ease in and out, so the comments below move instead of jumping.
  */
-function CollapsedQuestion({ testId, icon, summary, question, value }: {
+function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }: {
   testId: string;
   icon: ReactNode;
   summary: string;
   question: AgentQuestion;
   value: (q: AgentQuestionItem) => string;
+  extraRows?: Array<{ label: string; value: string }>;
 }) {
   const [open, setOpen] = useState(false);
   const contentId = useId();
@@ -529,6 +570,12 @@ function CollapsedQuestion({ testId, icon, summary, question, value }: {
             <div key={q.id} className="contents">
               <dt className="text-label text-muted-foreground">{q.title}</dt>
               <dd className="text-label text-foreground">{value(q)}</dd>
+            </div>
+          ))}
+          {extraRows?.map((row) => (
+            <div key={row.label} className="contents">
+              <dt className="text-label text-muted-foreground">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-label text-foreground">{row.value}</dd>
             </div>
           ))}
         </dl>
@@ -561,6 +608,7 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
   const { getActorName } = useActorName();
   const answerEntry = useTimelineEntry(issueId, entry.question_answer_comment_id);
   const answers = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.answers : undefined;
+  const note = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.note : undefined;
   const answeredBy = answerEntry ? answerEntry.actor_name || getActorName(answerEntry.actor_type, answerEntry.actor_id) : null;
   const separator = t(($) => $.comment.question.list_separator);
   return (
@@ -572,6 +620,7 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
         : t(($) => $.comment.question.answered)}
       question={question}
       value={(q) => answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(separator) || "—"}
+      extraRows={note ? [{ label: t(($) => $.comment.question.note_label), value: note }] : undefined}
     />
   );
 }
@@ -605,6 +654,16 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
           </div>
         ))}
       </div>
+      {entry.question_answer.note && (
+        <div className="mt-2 border-t border-border/60 pt-2">
+          <div className="text-caption text-muted-foreground">
+            {t(($) => $.comment.question.note_label)}
+          </div>
+          <div className="mt-0.5 whitespace-pre-wrap text-body text-foreground">
+            {entry.question_answer.note}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
