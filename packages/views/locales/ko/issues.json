@@ -825,6 +825,8 @@
       "multiple_hint": "여러 개를 고를 수 있습니다.",
       "other": "기타",
       "other_placeholder": "답변 입력",
+      "note_label": "추가 메모",
+      "note_placeholder": "질문에 없는 요구사항이나 메모 추가 (선택)...",
       "recommended": "추천",
       "continues": "답변하면 {{name}}이(가) 이어서 작업합니다",
       "previous": "이전",

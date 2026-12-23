@@ -1388,6 +1388,7 @@ const AgentQuestionAnswerSchema = z.object({
     option_ids: z.array(z.string()).catch([]),
     other: z.string().optional().catch(undefined),
   })),
+  note: z.string().optional().catch(undefined),
 }).nullable().optional().catch(undefined);
 
 const CommentReplyActionItemSchema = z.discriminatedUnion("type", [

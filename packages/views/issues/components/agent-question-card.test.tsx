@@ -415,6 +415,86 @@ describe("agent question card", () => {
     expect(screen.getByText("1 / 2")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("false");
   });
+
+  it("submits an optional card-level note across steps, preserves it on remount, and protects typing from card shortcuts", async () => {
+    const entry = questionEntry();
+    const first = render(entry);
+
+    const noteBox = screen.getByTestId("agent-question-note") as HTMLTextAreaElement;
+    // Number keys and plain Enter inside the note box must not select options or submit/advance.
+    fireEvent.keyDown(noteBox, { key: "1" });
+    fireEvent.keyDown(noteBox, { key: "Enter" });
+    expect(screen.getByRole("radio", { name: /Current filter/ }).getAttribute("aria-checked")).toBe("false");
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.change(noteBox, { target: { value: "  Keep legacy projects untouched.\nSkip mobile for now.  " } });
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    // Note persists across step switches and unmount/remount.
+    expect((screen.getByTestId("agent-question-note") as HTMLTextAreaElement).value).toBe(
+      "  Keep legacy projects untouched.\nSkip mobile for now.  ",
+    );
+    first.unmount();
+
+    const second = render(entry);
+    const restoredNote = screen.getByTestId("agent-question-note") as HTMLTextAreaElement;
+    expect(restoredNote.value).toBe("  Keep legacy projects untouched.\nSkip mobile for now.  ");
+
+    // Cmd/Ctrl+Enter does not submit until all questions are answered.
+    fireEvent.keyDown(restoredNote, { key: "Enter", metaKey: true });
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    // Once all questions are answered, Cmd/Ctrl+Enter inside the note submits everything atomically.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    fireEvent.keyDown(restoredNote, { key: "Enter", ctrlKey: true });
+    await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [
+        { question_id: "scope", option_ids: ["filtered"] },
+        { question_id: "fields", option_ids: ["items"] },
+      ],
+      note: "Keep legacy projects untouched.\nSkip mobile for now.",
+    });
+    second.unmount();
+
+    // Draft note is cleared after successful submit.
+    render(entry);
+    expect((screen.getByTestId("agent-question-note") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("renders a submitted card-level note in both the collapsed question card and the answer comment", () => {
+    const question = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_answer_comment_id: "a-1" });
+    const answer: TimelineEntry = {
+      type: "comment",
+      id: "a-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      actor_name: "Bohan",
+      content: "Answered the question: ...",
+      parent_id: "q-1",
+      created_at: "2026-12-16T08:01:00Z",
+      question_answer: {
+        question_comment_id: "q-1",
+        answers: [
+          { question_id: "scope", option_ids: ["filtered"] },
+          { question_id: "fields", option_ids: ["items"] },
+        ],
+        note: "Keep legacy projects untouched.\nSkip mobile for now.",
+      },
+    };
+
+    const collapsedView = render(question, [question, answer]);
+    fireEvent.click(screen.getByRole("button", { name: /Answered by Bohan/ }));
+    expect(screen.getByText("Additional note")).toBeTruthy();
+    expect(screen.getByText(/Keep legacy projects untouched/)).toBeTruthy();
+    collapsedView.unmount();
+
+    render(answer, [question, answer]);
+    expect(screen.getByText("Additional note")).toBeTruthy();
+    expect(screen.getByText(/Skip mobile for now/)).toBeTruthy();
+  });
 });
 
 describe("open question card visibility registration", () => {

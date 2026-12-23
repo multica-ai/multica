@@ -825,6 +825,8 @@
       "multiple_hint": "可多选。",
       "other": "其他",
       "other_placeholder": "写下你的回答",
+      "note_label": "补充说明",
+      "note_placeholder": "补充未覆盖的要求或备注（可选）...",
       "recommended": "推荐",
       "continues": "回答后 {{name}} 会接着做",
       "previous": "上一题",
