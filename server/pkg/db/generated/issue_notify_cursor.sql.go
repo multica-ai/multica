@@ -201,7 +201,9 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 }
 
 const listCommentRecipients = `-- name: ListCommentRecipients :many
-SELECT recipient_id, (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff
+SELECT recipient_id,
+       (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff,
+       (type = 'new_comment' AND COALESCE(details->>'squad_result' = 'true', false))::boolean AS is_result
 FROM inbox_item
 WHERE issue_id = $1
   AND recipient_type = 'member'
@@ -217,10 +219,12 @@ type ListCommentRecipientsParams struct {
 type ListCommentRecipientsRow struct {
 	RecipientID pgtype.UUID `json:"recipient_id"`
 	IsHandoff   bool        `json:"is_handoff"`
+	IsResult    bool        `json:"is_result"`
 }
 
 // The members who already have a notification for the comment, whether they read
-// or archived it. is_handoff marks one shown live as work in progress.
+// or archived it. is_handoff marks one shown live as work in progress, is_result
+// one that delivered the comment as its request's result.
 func (q *Queries) ListCommentRecipients(ctx context.Context, arg ListCommentRecipientsParams) ([]ListCommentRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listCommentRecipients, arg.IssueID, arg.CommentID)
 	if err != nil {
@@ -230,7 +234,7 @@ func (q *Queries) ListCommentRecipients(ctx context.Context, arg ListCommentReci
 	items := []ListCommentRecipientsRow{}
 	for rows.Next() {
 		var i ListCommentRecipientsRow
-		if err := rows.Scan(&i.RecipientID, &i.IsHandoff); err != nil {
+		if err := rows.Scan(&i.RecipientID, &i.IsHandoff, &i.IsResult); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -572,34 +576,61 @@ func (q *Queries) SaveIssueNotifySweepState(ctx context.Context, arg SaveIssueNo
 	return err
 }
 
-const supersedePendingReports = `-- name: SupersedePendingReports :exec
+const supersedePendingReports = `-- name: SupersedePendingReports :many
 DELETE FROM issue_pending_report r
-USING comment waiting, comment latest
+USING comment waiting
 WHERE r.issue_id = $1::uuid
   AND r.request_task_id = $2::uuid
   AND waiting.id = r.comment_id
-  AND latest.id = $3::uuid
-  AND NOT COALESCE(
-      waiting.source_task_id = latest.source_task_id
-      AND waiting.parent_id <> latest.parent_id
-      AND EXISTS (SELECT 1 FROM comment p WHERE p.id = waiting.parent_id AND p.author_type = 'member')
-      AND EXISTS (SELECT 1 FROM comment p WHERE p.id = latest.parent_id AND p.author_type = 'member'),
-      FALSE
+  AND EXISTS (
+      SELECT 1 FROM comment later
+      WHERE later.issue_id = r.issue_id
+        AND (later.created_at, later.id) > (waiting.created_at, waiting.id)
+        AND later.source_task_id = ANY($3::uuid[])
+        AND later.author_type = 'agent'
+        AND later.type <> 'system'
+        AND later.deleted_at IS NULL
+        AND NOT COALESCE(
+            waiting.source_task_id = later.source_task_id
+            AND waiting.parent_id <> later.parent_id
+            AND EXISTS (SELECT 1 FROM comment p WHERE p.id = waiting.parent_id AND p.author_type = 'member')
+            AND EXISTS (SELECT 1 FROM comment p WHERE p.id = later.parent_id AND p.author_type = 'member'),
+            FALSE
+        )
   )
+RETURNING r.comment_id
 `
 
 type SupersedePendingReportsParams struct {
-	IssueID       pgtype.UUID `json:"issue_id"`
-	RequestTaskID pgtype.UUID `json:"request_task_id"`
-	CommentID     pgtype.UUID `json:"comment_id"`
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	RequestTaskID pgtype.UUID   `json:"request_task_id"`
+	RunIds        []pgtype.UUID `json:"run_ids"`
 }
 
 // A newer comment in a request replaces the report that was waiting, so a
 // handoff chain delivers only its last word. One run answering two people's
 // comments (or two of one person's) separately keeps both answers.
-func (q *Queries) SupersedePendingReports(ctx context.Context, arg SupersedePendingReportsParams) error {
-	_, err := q.db.Exec(ctx, supersedePendingReports, arg.IssueID, arg.RequestTaskID, arg.CommentID)
-	return err
+// @run_ids are the runs of the request to look at. Reading their comments,
+// instead of the events that announced them, also finds one that a server from
+// before issue_pending_report handled.
+func (q *Queries) SupersedePendingReports(ctx context.Context, arg SupersedePendingReportsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, supersedePendingReports, arg.IssueID, arg.RequestTaskID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var comment_id pgtype.UUID
+		if err := rows.Scan(&comment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, comment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const taskHasActiveDelegatedRecovery = `-- name: TaskHasActiveDelegatedRecovery :one

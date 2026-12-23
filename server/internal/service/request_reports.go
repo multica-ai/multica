@@ -131,6 +131,17 @@ func (r *RequestRuns) Request(taskID pgtype.UUID) pgtype.UUID {
 	return pgtype.UUID{}
 }
 
+// RunIDs returns the loaded runs of a request.
+func (r *RequestRuns) RunIDs(request pgtype.UUID) []pgtype.UUID {
+	var ids []pgtype.UUID
+	for _, run := range r.runs {
+		if run.RequestTaskID == request {
+			ids = append(ids, run.ID)
+		}
+	}
+	return ids
+}
+
 // Running reports whether the request still has a run going or about to start.
 // A queued run counts only while its runtime is online, so a runtime that went
 // away cannot hold a report back. An automatic retry counts either way: it

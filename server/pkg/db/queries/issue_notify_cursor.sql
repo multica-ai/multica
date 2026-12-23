@@ -99,23 +99,35 @@ SELECT id FROM agent_runtime
 WHERE id = ANY(@ids::uuid[])
   AND status = 'online';
 
--- name: SupersedePendingReports :exec
+-- name: SupersedePendingReports :many
 -- A newer comment in a request replaces the report that was waiting, so a
 -- handoff chain delivers only its last word. One run answering two people's
 -- comments (or two of one person's) separately keeps both answers.
+-- @run_ids are the runs of the request to look at. Reading their comments,
+-- instead of the events that announced them, also finds one that a server from
+-- before issue_pending_report handled.
 DELETE FROM issue_pending_report r
-USING comment waiting, comment latest
+USING comment waiting
 WHERE r.issue_id = @issue_id::uuid
   AND r.request_task_id = @request_task_id::uuid
   AND waiting.id = r.comment_id
-  AND latest.id = @comment_id::uuid
-  AND NOT COALESCE(
-      waiting.source_task_id = latest.source_task_id
-      AND waiting.parent_id <> latest.parent_id
-      AND EXISTS (SELECT 1 FROM comment p WHERE p.id = waiting.parent_id AND p.author_type = 'member')
-      AND EXISTS (SELECT 1 FROM comment p WHERE p.id = latest.parent_id AND p.author_type = 'member'),
-      FALSE
-  );
+  AND EXISTS (
+      SELECT 1 FROM comment later
+      WHERE later.issue_id = r.issue_id
+        AND (later.created_at, later.id) > (waiting.created_at, waiting.id)
+        AND later.source_task_id = ANY(@run_ids::uuid[])
+        AND later.author_type = 'agent'
+        AND later.type <> 'system'
+        AND later.deleted_at IS NULL
+        AND NOT COALESCE(
+            waiting.source_task_id = later.source_task_id
+            AND waiting.parent_id <> later.parent_id
+            AND EXISTS (SELECT 1 FROM comment p WHERE p.id = waiting.parent_id AND p.author_type = 'member')
+            AND EXISTS (SELECT 1 FROM comment p WHERE p.id = later.parent_id AND p.author_type = 'member'),
+            FALSE
+        )
+  )
+RETURNING r.comment_id;
 
 -- name: InsertPendingReport :exec
 INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, created_at)
@@ -133,8 +145,11 @@ WHERE issue_id = @issue_id AND comment_id = @comment_id;
 
 -- name: ListCommentRecipients :many
 -- The members who already have a notification for the comment, whether they read
--- or archived it. is_handoff marks one shown live as work in progress.
-SELECT recipient_id, (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff
+-- or archived it. is_handoff marks one shown live as work in progress, is_result
+-- one that delivered the comment as its request's result.
+SELECT recipient_id,
+       (type = 'new_comment' AND COALESCE(details->>'squad_handoff' = 'true', false))::boolean AS is_handoff,
+       (type = 'new_comment' AND COALESCE(details->>'squad_result' = 'true', false))::boolean AS is_result
 FROM inbox_item
 WHERE issue_id = @issue_id
   AND recipient_type = 'member'

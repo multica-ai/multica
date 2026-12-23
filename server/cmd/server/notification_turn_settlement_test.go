@@ -852,7 +852,7 @@ func TestAnyReportSettledRuntimeStatus(t *testing.T) {
 			report := fx.f.Comment(t, issueID, "report", testutil.Cols{
 				"author_type": "agent", "author_id": fx.workerA, "source_task_id": first,
 			})
-			trackReport(t.Context(), testPool, db.New(testPool), issueID, report, first, true)
+			publishAgentCommentEvent(newTurnTestBus(t), issueID, report, fx.workerA, "report", "comment", &first)
 
 			tc.cols["issue_id"] = issueID
 			if tc.retry {

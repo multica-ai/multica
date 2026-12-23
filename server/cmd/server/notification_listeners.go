@@ -1341,6 +1341,12 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		//     @agent/@squad handoff is never a report.
 		newCommentDetails := commentDetails
 		var bypassHandoff map[string]bool
+		notifyLive := func(q *db.Queries, pub inbox.Publisher) {
+			notifySubscribersWithDetailsOverride(ctx, q, pub, issueID, issueStatus, e.WorkspaceID, e,
+				notified, "new_comment", "info",
+				issueTitle, commentContent,
+				newCommentDetails, bypassHandoff, commentDetails)
+		}
 		if authorType == "agent" && sourceTaskID != "" {
 			allMention := hasAllMention(mentions)
 			targeted := targetedMemberIDs(mentions, e.ActorID)
@@ -1355,14 +1361,11 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 					}
 				}
 			}
-			trackReport(ctx, pool, queries, issueID, commentID, sourceTaskID,
-				!allMention && !isQuestion && !hasAgentMention(mentions))
+			trackReport(ctx, pool, queries, bus, issueID, commentID, sourceTaskID,
+				!allMention && !isQuestion && !hasAgentMention(mentions), notifyLive)
+		} else {
+			notifyLive(queries, bus)
 		}
-
-		notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
-			notified, "new_comment", "info",
-			issueTitle, commentContent,
-			newCommentDetails, bypassHandoff, commentDetails)
 
 		// Auto-subscribe @mentioned members AFTER dispatching notifications for
 		// this comment so existing subscriptions (issue, delegated, project)

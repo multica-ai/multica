@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -87,23 +88,55 @@ func isSquadResult(details []byte) bool {
 	return d[inbox.SquadResultDetail] == "true"
 }
 
-// trackReport records a run's comment as the latest word on its request.
-// mayBeReport is false for a comment that is never the request's result, such
-// as an explicit @agent handoff or a question: it still replaces the report
-// that was waiting.
-func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, issueID, commentID, sourceTaskID string, mayBeReport bool) {
+// trackReport records a run's comment as the latest word on its request and
+// tells the members who follow handoffs live about it. mayBeReport is false for
+// a comment that is never the request's result, such as an explicit @agent
+// handoff or a question: it still replaces the report that was waiting.
+//
+// Both happen in one transaction under the lock settlement takes, so a
+// settlement running meanwhile sees either none of the comment or all of it, and
+// never tells someone a second time.
+func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, issueID, commentID, sourceTaskID string, mayBeReport bool, notifyLive func(*db.Queries, inbox.Publisher)) {
 	issueUUID, taskUUID, commentUUID := optionalUUID(issueID), optionalUUID(sourceTaskID), optionalUUID(commentID)
 	if !issueUUID.Valid || !taskUUID.Valid || !commentUUID.Valid {
+		notifyLive(queries, bus)
 		return
 	}
-	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error {
+	record := func(q *db.Queries) error {
 		comment, err := q.GetComment(ctx, commentUUID)
-		if err != nil {
+		if err == nil {
+			err = recordReport(ctx, q, comment, mayBeReport)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var announcements inbox.Deferred
+	err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error {
+		if _, err := q.LockIssueForReports(ctx, issueUUID); err != nil {
 			return err
 		}
-		return recordReport(ctx, q, comment, mayBeReport)
-	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		slog.Warn("request report: track comment failed",
+		if err := record(q); err != nil {
+			return err
+		}
+		notifyLive(q, &announcements)
+		return nil
+	})
+	if err == nil {
+		announcements.Flush(bus)
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return // The issue is gone.
+	}
+	// One failed row undoes everything, so give each member their own try. The
+	// report comes last: it is not settled before the live rows it has to see.
+	slog.Warn("request report: track comment failed; retrying in steps",
+		"issue_id", issueID, "comment_id", commentID, "error", err)
+	notifyLive(queries, bus)
+	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, record); err != nil {
+		slog.Warn("request report: record comment failed",
 			"issue_id", issueID, "comment_id", commentID, "error", err)
 	}
 }
@@ -113,8 +146,8 @@ func recordReport(ctx context.Context, q *db.Queries, comment db.Comment, mayBeR
 	if err != nil {
 		return err
 	}
-	if err := q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
-		IssueID: comment.IssueID, RequestTaskID: request, CommentID: comment.ID,
+	if _, err := q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
+		IssueID: comment.IssueID, RequestTaskID: request, RunIds: []pgtype.UUID{comment.SourceTaskID},
 	}); err != nil || !mayBeReport {
 		return err
 	}
@@ -137,27 +170,11 @@ func adoptPendingCursor(ctx context.Context, q *db.Queries, issueID pgtype.UUID)
 	}
 	if cursor.PendingCommentID.Valid && cursor.PendingCommentID != cursor.LastSettledCommentID {
 		comment, err := q.GetComment(ctx, cursor.PendingCommentID)
+		if err == nil && comment.SourceTaskID.Valid && !hasAgentMention(parseMentions(comment.Content)) {
+			err = recordReport(ctx, q, comment, true)
+		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return cursor, err
-		}
-		if err == nil && comment.SourceTaskID.Valid && !hasAgentMention(parseMentions(comment.Content)) {
-			pending, err := q.ListPendingReports(ctx, issueID)
-			if err != nil {
-				return cursor, err
-			}
-			request, err := q.GetTaskRequest(ctx, comment.SourceTaskID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return cursor, err
-			}
-			superseded := err != nil
-			for _, report := range pending {
-				superseded = superseded || (report.RequestTaskID == request && !report.CreatedAt.Time.Before(comment.CreatedAt.Time))
-			}
-			if !superseded {
-				if err := recordReport(ctx, q, comment, true); err != nil {
-					return cursor, err
-				}
-			}
 		}
 	}
 	return cursor, q.ClearPendingIssueNotify(ctx, issueID)
@@ -167,40 +184,13 @@ func adoptPendingCursor(ctx context.Context, q *db.Queries, issueID pgtype.UUID)
 // take to write the notifications of a report it has marked settled.
 const oldServerDelivery = time.Minute
 
-// settledByOldServer tells what such a server already did about a finished
-// request's report. It settles on the cursor and leaves the report's row here,
-// while this server removes the row in the same transaction. wait: it settled
-// this very comment and may still be writing the notifications, which
-// deliverReport has to see. superseded: it delivered a later comment of the
-// request, so this one is old progress. As in SupersedePendingReports, one run
-// answering in two threads gave two answers.
-func settledByOldServer(ctx context.Context, q *db.Queries, cursor db.IssueNotifyCursor, report db.IssuePendingReport, comment db.Comment) (wait, superseded bool, err error) {
-	if !cursor.LastSettledCommentID.Valid {
-		return false, false, nil
-	}
-	if cursor.LastSettledCommentID == report.CommentID {
-		return time.Since(cursor.SettledAt.Time) < oldServerDelivery, false, nil
-	}
-	settled, err := q.GetComment(ctx, cursor.LastSettledCommentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil || !settled.SourceTaskID.Valid || !settled.CreatedAt.Time.After(report.CreatedAt.Time) ||
-		(settled.SourceTaskID == comment.SourceTaskID && settled.ParentID != comment.ParentID) {
-		return false, false, err
-	}
-	request, err := q.GetTaskRequest(ctx, settled.SourceTaskID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
-	return false, request == report.RequestTaskID, err
-}
-
 // settlement is what settleReports did.
 type settlement struct {
 	delivered int
 	// For the request of the run whose completion was handled: whether it is
-	// still being worked on, and whether its report was just delivered.
+	// still being worked on, and whether it has a report, delivered now or kept
+	// for the sweeper, which marks the issue unread. Known on failure too, unless
+	// the pending reports could not be read.
 	running, reported bool
 }
 
@@ -220,6 +210,7 @@ func settleReports(
 	issueID, finished pgtype.UUID,
 ) (settlement, error) {
 	var result settlement
+	var waiting bool // The finished run's request has a pending report.
 	var announcements inbox.Deferred
 	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueID, func(q *db.Queries) error {
 		issue, err := q.LockIssueForReports(ctx, issueID)
@@ -244,6 +235,13 @@ func settleReports(
 		request := runs.Request(finished)
 		result.running = request.Valid && runs.Running(request)
 		for _, report := range pending {
+			waiting = waiting || (request.Valid && report.RequestTaskID == request)
+		}
+		superseded := map[pgtype.UUID]bool{}
+		for _, report := range pending {
+			if superseded[report.CommentID] {
+				continue
+			}
 			progress, err := runs.Progress(ctx, report)
 			if err != nil {
 				return err
@@ -251,20 +249,33 @@ func settleReports(
 			if progress == service.RequestRunning {
 				continue
 			}
+			// Normally the later comment did this when it was posted, but a server
+			// from before issue_pending_report may have handled that one.
+			replaced, err := q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
+				IssueID: issueID, RequestTaskID: report.RequestTaskID, RunIds: runs.RunIDs(report.RequestTaskID),
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range replaced {
+				superseded[id] = true
+			}
+			if superseded[report.CommentID] {
+				continue
+			}
+			// Such a server settles on the cursor, leaves the report's row here,
+			// and writes the notifications afterwards. deliverReport has to see
+			// them.
+			settledElsewhere := cursor.LastSettledCommentID == report.CommentID
+			if settledElsewhere && time.Since(cursor.SettledAt.Time) < oldServerDelivery {
+				result.reported = result.reported || report.RequestTaskID == request
+				continue
+			}
 			comment, err := q.GetComment(ctx, report.CommentID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 			drop := err != nil || comment.DeletedAt.Valid || progress == service.RequestAborted
-			if !drop {
-				var wait bool
-				if wait, drop, err = settledByOldServer(ctx, q, cursor, report, comment); err != nil {
-					return err
-				}
-				if wait {
-					continue
-				}
-			}
 			if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: issueID, CommentID: report.CommentID}); err != nil {
 				return err
 			}
@@ -276,7 +287,7 @@ func settleReports(
 			}); err != nil {
 				return err
 			}
-			if err := deliverReport(ctx, q, &announcements, workspaceID, issue, report.RequestTaskID, comment); err != nil {
+			if err := deliverReport(ctx, q, &announcements, workspaceID, issue, report.RequestTaskID, comment, settledElsewhere); err != nil {
 				return err
 			}
 			result.delivered++
@@ -284,7 +295,7 @@ func settleReports(
 		}
 		return nil
 	}); err != nil {
-		return settlement{}, err
+		return settlement{running: result.running, reported: waiting}, err
 	}
 	announcements.Flush(bus)
 	return result, nil
@@ -298,11 +309,13 @@ func settleReports(
 //
 // Nobody is notified of one comment twice: a member who followed the request
 // live has it as a handoff row, which becomes the result, and an older server
-// may have told some of them already.
+// may have told some of them already. That server marked the issue unread as
+// well, and people may have read it since, so then only the ones told now are
+// marked. settledElsewhere is true when it is known to have settled the comment.
 //
 // It runs inside the settlement's transaction. The fan-out helpers log a failed
 // statement and go on, but that statement also fails the commit.
-func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, workspaceID string, issue db.LockIssueForReportsRow, request pgtype.UUID, comment db.Comment) error {
+func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, workspaceID string, issue db.LockIssueForReportsRow, request pgtype.UUID, comment db.Comment, settledElsewhere bool) error {
 	issueID, authorID := util.UUIDToString(comment.IssueID), util.UUIDToString(comment.AuthorID)
 	recipients, err := q.ListCommentRecipients(ctx, db.ListCommentRecipientsParams{IssueID: comment.IssueID, CommentID: comment.ID})
 	if err != nil {
@@ -313,6 +326,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 	for _, r := range recipients {
 		id := util.UUIDToString(r.RecipientID)
 		told[id] = true
+		settledElsewhere = settledElsewhere || r.IsResult
 		if r.IsHandoff {
 			live = append(live, id)
 		}
@@ -344,6 +358,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		ActorType:   "agent",
 		ActorID:     authorID,
 	}
+	toldBefore := maps.Clone(told)
 	mentioned := targetedMemberIDs(parseMentions(comment.Content), authorID)
 	requester, _ := runRequester(ctx, q, workspaceID, issueID, request)
 	asked := false
@@ -361,20 +376,39 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 				loadUserPrefs(ctx, q, workspaceID, []string{requester}))
 		}
 	}
-	if len(mentioned) > 0 {
-		unread := make([]pgtype.UUID, 0, len(mentioned)+1)
+	if len(mentioned) == 0 {
+		notifySubscribers(ctx, q, pub, issueID, issue.Status, workspaceID, author,
+			told, "new_comment", "info", issue.Title, comment.Content, details)
+	}
+
+	markUnread := func(members []pgtype.UUID, includeLiveFollowers bool) {
+		publishIssueUnreadForSelected(ctx, pub, q, comment.IssueID, issueID, "completed", comment.AuthorID, authorID, comment.SourceTaskID, members, includeLiveFollowers)
+	}
+	switch {
+	case settledElsewhere:
+		recipients, err := q.ListCommentRecipients(ctx, db.ListCommentRecipientsParams{IssueID: comment.IssueID, CommentID: comment.ID})
+		if err != nil {
+			return err
+		}
+		var toldNow []pgtype.UUID
+		for _, r := range recipients {
+			if !toldBefore[util.UUIDToString(r.RecipientID)] {
+				toldNow = append(toldNow, r.RecipientID)
+			}
+		}
+		markUnread(toldNow, false)
+	case len(mentioned) > 0:
+		members := make([]pgtype.UUID, 0, len(mentioned)+1)
 		for id := range mentioned {
-			unread = append(unread, parseUUID(id))
+			members = append(members, parseUUID(id))
 		}
 		if asked {
-			unread = append(unread, parseUUID(requester))
+			members = append(members, parseUUID(requester))
 		}
-		publishIssueUnreadForSelected(ctx, pub, q, comment.IssueID, issueID, "completed", comment.AuthorID, authorID, comment.SourceTaskID, unread)
-		return nil
+		markUnread(members, true)
+	default:
+		publishIssueUnread(ctx, pub, q, comment.IssueID, issueID, "completed", comment.AuthorID, authorID, comment.SourceTaskID)
 	}
-	notifySubscribers(ctx, q, pub, issueID, issue.Status, workspaceID, author,
-		told, "new_comment", "info", issue.Title, comment.Content, details)
-	publishIssueUnread(ctx, pub, q, comment.IssueID, issueID, "completed", comment.AuthorID, authorID, comment.SourceTaskID)
 	return nil
 }
 
@@ -403,14 +437,14 @@ func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 
 	result, err := settleReports(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, taskUUID)
 	if err != nil {
-		// Reports stay pending for the sweeper. The unread dot fails open.
+		// Reports stay pending for the sweeper.
 		slog.Warn("request report: settle completed task failed",
 			"issue_id", issueID, "task_id", taskID, "error", err)
 	}
 	if result.running || result.reported || (completedTask != nil && service.HasWakeupCheckin(*completedTask)) {
 		return
 	}
-	markIssueUnreadForCompletedRun(ctx, bus, queries, e, issueUUID, completedTask, taskUUID, err != nil)
+	markIssueUnreadForCompletedRun(ctx, bus, queries, e, issueUUID, completedTask, taskUUID)
 }
 
 // settleEndedTask runs when a run failed for good or was cancelled: its request

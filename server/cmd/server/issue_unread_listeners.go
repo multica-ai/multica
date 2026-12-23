@@ -66,7 +66,6 @@ func markIssueUnreadForCompletedRun(
 	issueUUID pgtype.UUID,
 	completedTask *db.AgentTaskQueue,
 	taskUUID pgtype.UUID,
-	settleFailed bool,
 ) {
 	payload, _ := e.Payload.(map[string]any)
 	agentID, _ := payload["agent_id"].(string)
@@ -102,9 +101,9 @@ func markIssueUnreadForCompletedRun(
 		}
 	}
 
-	if !settleFailed && scopedComment != nil {
+	if scopedComment != nil {
 		if targetIDs, scoped := unreadRecipientScope(ctx, queries, e.WorkspaceID, util.UUIDToString(issueUUID), *scopedComment); scoped {
-			publishIssueUnreadForSelected(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", optionalUUID(agentID), agentID, taskUUID, targetIDs)
+			publishIssueUnreadForSelected(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", optionalUUID(agentID), agentID, taskUUID, targetIDs, true)
 			return
 		}
 	}
@@ -159,16 +158,19 @@ func publishIssueUnread(ctx context.Context, pub inbox.Publisher, queries *db.Qu
 	}
 }
 
-func publishIssueUnreadForSelected(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID) {
+// publishIssueUnreadForSelected marks the issue unread for the named members and,
+// with includeLiveFollowers, for everyone who follows handoffs live.
+func publishIssueUnreadForSelected(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID, includeLiveFollowers bool) {
 	if targetIDs == nil {
 		targetIDs = []pgtype.UUID{}
 	}
 	rows, err := queries.MarkIssueUnreadForSelectedSubscribers(ctx, db.MarkIssueUnreadForSelectedSubscribersParams{
-		Outcome:       outcome,
-		AgentID:       agentUUID,
-		TaskID:        taskUUID,
-		IssueID:       issueUUID,
-		TargetUserIds: targetIDs,
+		Outcome:              outcome,
+		AgentID:              agentUUID,
+		TaskID:               taskUUID,
+		IssueID:              issueUUID,
+		TargetUserIds:        targetIDs,
+		IncludeLiveFollowers: includeLiveFollowers,
 	})
 	if err != nil {
 		slog.Error("issue unread: failed to mark selected subscribers", "issue_id", issueID, "error", err)

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -117,6 +120,28 @@ func (fx *requestFixture) wantResults(t *testing.T, when, memberID string, want 
 	if !slices.Equal(got, want) {
 		t.Fatalf("%s: results = %v, want %v", when, got, want)
 	}
+}
+
+// wantUnread checks whose sidebar dot the issue has.
+func (fx *requestFixture) wantUnread(t *testing.T, when string, want ...string) {
+	t.Helper()
+	got := slices.Sorted(maps.Keys(issueUnreadRows(t, fx.issueID)))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: unread for %v, want %v", when, got, want)
+	}
+}
+
+// failInbox makes every inbox row for the member on this issue fail until the
+// returned func is called.
+func (fx *requestFixture) failInbox(t *testing.T, memberID string) (restore func()) {
+	t.Helper()
+	name := "fail_inbox_" + strings.ReplaceAll(fx.issueID, "-", "")
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+name+`() CASCADE`) })
+	fx.f.Exec(t, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
+	fx.f.Exec(t, `CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
+		WHEN (NEW.recipient_id = '`+memberID+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid) EXECUTE FUNCTION `+name+`()`)
+	return func() { fx.f.Exec(t, `DROP FUNCTION `+name+`() CASCADE`) }
 }
 
 // Two requests on one issue deliver their own result when each is done,
@@ -439,6 +464,23 @@ func TestRequestReports_DeliveredByOldServer(t *testing.T) {
 		sweepReports(t, fx.bus)
 		fx.wantResults(t, "told by the old server", ann, report)
 		fx.wantResults(t, "not told yet", ben, report)
+		// Ann may have read it since, so only Ben's sidebar dot is new.
+		fx.wantUnread(t, "after the sweep", ben)
+	})
+
+	t.Run("everyone told and done reading", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		me, muted, live := fx.member(t, "me", "manual"), fx.member(t, "muted", "manual"), fx.member(t, "live", "manual")
+		setNotificationPref(t, muted, "comments", "muted")
+		setNotificationPref(t, live, inbox.SquadHandoffsPref, "all")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		report := fx.say(t, fx.workerA, runs[0], ask, "done")
+		fx.end(t, runs[0], "completed")
+		settle(t, fx, report, "5 minutes")
+		tell(t, fx, me, report)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the sweep", me, report)
+		fx.wantUnread(t, "after the sweep")
 	})
 
 	t.Run("still writing the inbox rows", func(t *testing.T) {
@@ -491,6 +533,60 @@ func TestRequestReports_DeliveredByOldServer(t *testing.T) {
 	})
 }
 
+// During a deploy each comment of a run is handled by whichever server took the
+// request. Asking the person a question leaves no result, wherever the progress
+// comment before it was recorded.
+func TestRequestReports_QuestionReplacesProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// Which of the two comments a server from before issue_pending_report
+		// handled. It keeps the progress on the cursor and clears only that.
+		oldProgress, oldQuestion bool
+	}{
+		{"this server", false, false},
+		{"progress on an older server", true, false},
+		{"question on an older server", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newRequestFixture(t, nil)
+			me, other := fx.member(t, "me", "manual"), fx.member(t, "other", "manual")
+			ask, runs := fx.ask(t, me, "", fx.workerA)
+			reply := testutil.Cols{"author_type": "agent", "author_id": fx.workerA, "source_task_id": runs[0], "parent_id": ask}
+			if tc.oldProgress {
+				halfway := fx.f.Comment(t, fx.issueID, "halfway", reply)
+				fx.f.Exec(t, `
+					INSERT INTO issue_notify_cursor (issue_id, workspace_id, pending_since, pending_comment_id, updated_at)
+					VALUES ($1, $2, now(), $3, now())`, fx.issueID, testWorkspaceID, halfway)
+			} else {
+				fx.say(t, fx.workerA, runs[0], ask, "halfway")
+			}
+			question := json.RawMessage(`{"questions":[{"id":"q1","type":"single","title":"Which one?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}]}`)
+			reply["question"] = string(question)
+			id := fx.f.Comment(t, fx.issueID, "Which one?", reply)
+			if !tc.oldQuestion {
+				fx.bus.Publish(events.Event{
+					Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: "agent", ActorID: fx.workerA,
+					Payload: map[string]any{
+						"comment": handler.CommentResponse{
+							ID: id, IssueID: fx.issueID, AuthorType: "agent", AuthorID: fx.workerA, Content: "Which one?",
+							Type: "comment", ParentID: &ask, SourceTaskID: &runs[0], Question: question,
+						},
+						"issue_title": "question", "issue_status": "in_progress",
+					},
+				})
+			}
+			fx.complete(t, fx.workerA, runs[0])
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "for the person asked", me)
+			fx.wantResults(t, "for someone else", other)
+			fx.wantUnread(t, "at the end", me)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
+}
+
 // A report stays pending until its notifications are stored, so a failed write
 // is made up for by the next sweep, and nobody hears about it twice.
 func TestRequestReports_RetriesFailedDelivery(t *testing.T) {
@@ -504,12 +600,7 @@ func TestRequestReports_RetriesFailedDelivery(t *testing.T) {
 	ask, runs := fx.ask(t, ann, "", fx.workerA)
 	report := fx.say(t, fx.workerA, runs[0], ask, "done")
 
-	// Only Ben's row on this issue fails.
-	name := "fail_report_" + strings.ReplaceAll(fx.issueID, "-", "")
-	fx.f.Exec(t, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+name+`() CASCADE`) })
-	fx.f.Exec(t, `CREATE TRIGGER `+name+` BEFORE INSERT ON inbox_item FOR EACH ROW
-		WHEN (NEW.recipient_id = '`+ben+`'::uuid AND NEW.issue_id = '`+fx.issueID+`'::uuid) EXECUTE FUNCTION `+name+`()`)
+	restore := fx.failInbox(t, ben)
 	fx.complete(t, fx.workerA, runs[0])
 	if len(announced) != 0 {
 		t.Fatalf("announced %v for rows that were rolled back", announced)
@@ -518,14 +609,35 @@ func TestRequestReports_RetriesFailedDelivery(t *testing.T) {
 		t.Fatalf("pending = %v, want %s", got, report)
 	}
 
-	fx.f.Exec(t, `DROP FUNCTION `+name+`() CASCADE`)
+	fx.wantUnread(t, "while nobody is told")
+
+	restore()
 	sweepReports(t, fx.bus)
 	sweepReports(t, fx.bus)
 	fx.wantResults(t, "Ann after recovery", ann, report)
 	fx.wantResults(t, "Ben after recovery", ben, report)
+	fx.wantUnread(t, "after recovery", ann, ben)
 	if announced[ann] != 1 || announced[ben] != 1 {
 		t.Fatalf("announced %v, want once each", announced)
 	}
+}
+
+// A retry marks the same people unread the first attempt would have.
+func TestRequestReports_RetryKeepsAudience(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	me, named, bystander := fx.member(t, "me", "manual"), fx.member(t, "named", "manual"), fx.member(t, "bystander", "manual")
+	ask, runs := fx.ask(t, me, "", fx.workerA)
+	report := fx.say(t, fx.workerA, runs[0], ask, "done "+memberMention(named))
+
+	restore := fx.failInbox(t, me)
+	fx.complete(t, fx.workerA, runs[0])
+	fx.wantUnread(t, "while the result is not stored")
+
+	restore()
+	sweepReports(t, fx.bus)
+	fx.wantResults(t, "after recovery", me, report)
+	fx.wantResults(t, "after recovery", bystander)
+	fx.wantUnread(t, "after recovery", me, named)
 }
 
 // The run that ended last decides, not the one whose event arrives last.
@@ -607,6 +719,64 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 			t.Fatalf("announced %d, refreshed %d; want 2 live rows and one quiet refresh", announced, refreshed)
 		}
 		fx.complete(t, fx.workerB, other[0])
+	})
+
+	// The platform posts a missing reply after the run has completed, so any
+	// other event on the issue can settle the request from then on.
+	t.Run("another request finishes during the live delivery", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
+		for _, m := range []string{ann, ben} {
+			setNotificationPref(t, m, inbox.SquadHandoffsPref, "all")
+		}
+		ask, runs := fx.ask(t, ann, "", fx.leaderID)
+		helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+		step := fx.say(t, fx.workerA, helper, ask, "halfway")
+		_, other := fx.ask(t, ben, "", fx.workerB)
+		fx.end(t, helper, "completed")
+		fx.end(t, runs[0], "completed")
+
+		interleaved := false
+		fx.bus.Subscribe(protocol.EventInboxNew, func(events.Event) {
+			if !interleaved {
+				interleaved = true
+				fx.complete(t, fx.workerB, other[0])
+			}
+		})
+		report := fx.say(t, fx.leaderID, runs[0], ask, "done")
+		publishTaskCompletedEvent(fx.bus, fx.issueID, fx.leaderID, runs[0])
+		if !interleaved {
+			t.Fatal("nothing was delivered live")
+		}
+		for name, m := range map[string]string{"Ann": ann, "Ben": ben} {
+			fx.wantResults(t, name, m, step, report)
+			var handoffs []string
+			if err := testPool.QueryRow(t.Context(), `
+				SELECT array_agg(details->>'comment_id') FROM inbox_item
+				WHERE recipient_id = $1 AND issue_id = $2 AND details->>'squad_handoff' = 'true'`, m, fx.issueID).Scan(&handoffs); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(handoffs, []string{step}) {
+				t.Errorf("%s: handoffs = %v, want only the progress %s", name, handoffs, step)
+			}
+		}
+	})
+
+	t.Run("a live row that cannot be stored", func(t *testing.T) {
+		fx := newRequestFixture(t, nil)
+		ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
+		for _, m := range []string{ann, ben} {
+			setNotificationPref(t, m, inbox.SquadHandoffsPref, "all")
+		}
+		ask, runs := fx.ask(t, ann, "", fx.workerA)
+		restore := fx.failInbox(t, ben)
+		report := fx.say(t, fx.workerA, runs[0], ask, "done")
+		restore()
+		fx.wantResults(t, "Ann live", ann, report)
+		fx.wantResults(t, "Ben live", ben)
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "Ann at the end", ann, report)
+		fx.wantResults(t, "Ben at the end", ben, report)
 	})
 
 	t.Run("left out live on someone else's issue", func(t *testing.T) {
