@@ -871,7 +871,7 @@ WHERE id = $1;
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
-    channel_context_revision, id, wakeup_id
+    channel_context_revision, id, wakeup_id, quoted_message_id
 )
 SELECT
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -888,7 +888,8 @@ SELECT
     COALESCE(sqlc.narg(channel_ingested)::boolean, FALSE),
     sqlc.narg(channel_context_revision),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
-    sqlc.narg(wakeup_id)::uuid
+    sqlc.narg(wakeup_id)::uuid,
+    sqlc.narg(quoted_message_id)::uuid
 WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING *;
 
@@ -1531,6 +1532,12 @@ LIMIT $2;
 SELECT * FROM chat_message
 WHERE id = $1;
 
+-- name: ListChatMessagesInSessionByIDs :many
+-- Loads the originals behind quote replies. Scoped to the session so a stored
+-- id can never expose another conversation.
+SELECT * FROM chat_message
+WHERE chat_session_id = @chat_session_id AND id = ANY(@ids::uuid[]);
+
 -- name: SearchChatSessionMessages :many
 -- Session-scoped keyword search over visible conversation messages for
 -- `multica chat search`. Uses the existing (chat_session_id, created_at) index
@@ -2131,12 +2138,13 @@ SELECT
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
+    message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
     message.wakeup_id
 FROM agent_task_queue AS task
 LEFT JOIN LATERAL (
-    SELECT input.id, input.content, input.message_kind, input.wakeup_id
+    SELECT input.id, input.content, input.message_kind, input.wakeup_id, input.quoted_message_id
     FROM chat_message AS input
     WHERE input.task_id = COALESCE(task.chat_input_task_id, task.id)
       AND input.role = 'user'
@@ -2308,8 +2316,8 @@ SELECT EXISTS (
 -- this row instead. id is the deleted message's id. Passing created_at
 -- preserves original message send order when multiple queued follow-ups are
 -- restored in a single transaction.
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()))
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at, quoted_message_id)
+VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()), sqlc.narg('quoted_message_id')::uuid)
 RETURNING *;
 
 -- name: ListChatDraftRestoresBySession :many

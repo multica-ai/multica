@@ -53,7 +53,8 @@ WITH next AS MATERIALIZED (
     UPDATE chat_task_supplement s SET status = 'delivering'
     FROM next WHERE s.message_id = next.message_id RETURNING s.*
 )
-SELECT claimed.message_id, m.content, COALESCE(NULLIF(btrim(u.name), ''), 'a user')::text AS author_name
+SELECT claimed.message_id, claimed.chat_session_id, m.content, m.quoted_message_id,
+    COALESCE(NULLIF(btrim(u.name), ''), 'a user')::text AS author_name
 FROM claimed JOIN chat_message m ON m.id = claimed.message_id
 LEFT JOIN "user" u ON u.id = claimed.author_id;
 

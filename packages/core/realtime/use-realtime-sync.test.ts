@@ -1345,6 +1345,14 @@ describe("applyChatMessageToCache", () => {
     expect(rows?.[0]).toBe(alreadySent);
   });
 
+  it("keeps the quote of a message written from another client", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatMessage[]>(messagesKey, [userMessage()]);
+    const quoted_message = { id: "msg-user", role: "user" as const, content: "first prompt" };
+    applyChatMessageToCache(qc, messagePayload({ quoted_message }));
+    expect(qc.getQueryData<ChatMessage[]>(messagesKey)?.at(-1)?.quoted_message).toEqual(quoted_message);
+  });
+
   it("leaves assistant turns to chat:done, which carries the richer row", () => {
     const qc = createQueryClient();
     qc.setQueryData<ChatMessage[]>(messagesKey, [userMessage()]);

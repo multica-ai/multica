@@ -150,12 +150,13 @@ func RestoreUndeliveredChatSupplementToDraftTx(
 		attIDs = append(attIDs, a.ID)
 	}
 	if _, err := q.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
-		ID:            msg.ID,
-		ChatSessionID: sessionID,
-		TaskID:        taskID,
-		Content:       msg.Content,
-		AttachmentIds: attIDs,
-		CreatedAt:     msg.CreatedAt,
+		ID:              msg.ID,
+		ChatSessionID:   sessionID,
+		TaskID:          taskID,
+		Content:         msg.Content,
+		AttachmentIds:   attIDs,
+		CreatedAt:       msg.CreatedAt,
+		QuotedMessageID: msg.QuotedMessageID,
 	}); err != nil {
 		return nil, fmt.Errorf("persist chat supplement draft restore: %w", err)
 	}

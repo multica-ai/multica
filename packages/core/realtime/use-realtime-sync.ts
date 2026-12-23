@@ -285,6 +285,7 @@ export function applyChatMessageToCache(
       content: payload.content ?? "",
       task_id: payload.task_id ?? null,
       created_at: payload.created_at ?? new Date().toISOString(),
+      ...(payload.quoted_message ? { quoted_message: payload.quoted_message } : {}),
     });
   }
   invalidateChatMessageQueries(qc, sessionId);

@@ -5249,8 +5249,10 @@ export class ApiClient {
       steer: boolean;
       preserve_order?: boolean;
       attachment_ids?: string[];
+      quoted_message_id?: string;
     } = { content, steer: options?.queue !== true };
     if (options?.preserveOrder) body.preserve_order = true;
+    if (options?.quotedMessage) body.quoted_message_id = options.quotedMessage.id;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
