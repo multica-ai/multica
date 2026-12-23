@@ -45,7 +45,7 @@ func (f candidateFailDBTX) Exec(ctx context.Context, sql string, args ...interfa
 }
 
 func (f candidateFailDBTX) Query(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
-	if strings.Contains(sql, "ListQueuedClaimCandidatesByRuntimes") {
+	if strings.Contains(sql, "ListClaimCandidateAgents") {
 		return nil, fmt.Errorf("injected candidate query failure")
 	}
 	return f.inner.Query(ctx, sql, args...)
