@@ -64,7 +64,11 @@ export interface TwoFactorStatus {
   enabled: boolean;
   enabled_at: string | null;
   recovery_codes_remaining: number;
-  /** Whether the server can set up an authenticator app. */
+  /**
+   * Whether the server can set up an authenticator app and, for an account
+   * that has one, check its codes. False with `totp_enabled` means the app is
+   * still on the account and cannot be used here.
+   */
   totp_available: boolean;
   totp_enabled: boolean;
   totp_enabled_at: string | null;

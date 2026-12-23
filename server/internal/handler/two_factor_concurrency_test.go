@@ -388,3 +388,250 @@ func TestMethodBeingAddedWhileTheAccountIsDeletedIsRefused(t *testing.T) {
 	wantTwoFactorError(t, <-added, http.StatusBadRequest, twoFactorSetupExpiredCode)
 	wantNoTwoFactorRows(t, userID)
 }
+
+// resetTwoFactor does, in the holder's transaction, what the operator's
+// reset does.
+func (h lockHolder) resetTwoFactor(t *testing.T, userID string) {
+	t.Helper()
+	if _, err := twofactor.Remove(context.Background(), db.New(h.tx), parseUUID(userID)); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+}
+
+// turnOnTwoFactor starts a period of two-step verification in the holder's
+// transaction, as a setup finishing does, with one recovery code of its own,
+// and returns what identifies it.
+func (h lockHolder) turnOnTwoFactor(t *testing.T, userID string) (periodID string, recoveryCodeHash string) {
+	t.Helper()
+	ctx := context.Background()
+	q := db.New(h.tx)
+	if n, err := q.CreateUserTwoFactor(ctx, parseUUID(userID)); err != nil || n != 1 {
+		t.Fatalf("CreateUserTwoFactor = %d, %v; want it to turn two-step verification on", n, err)
+	}
+	recoveryCodeHash = auth.HashRecoveryCode("AAAA-BBBB-CCCC-DDDD")
+	if err := q.CreateUserRecoveryCodes(ctx, db.CreateUserRecoveryCodesParams{
+		UserID: parseUUID(userID), CodeHashes: []string{recoveryCodeHash},
+	}); err != nil {
+		t.Fatalf("CreateUserRecoveryCodes: %v", err)
+	}
+	state, err := q.GetUserTwoFactor(ctx, parseUUID(userID))
+	if err != nil {
+		t.Fatalf("GetUserTwoFactor: %v", err)
+	}
+	return uuidToString(state.PeriodID), recoveryCodeHash
+}
+
+// wantOnlyThePeriod fails unless the account's two-step verification is
+// exactly what turnOnTwoFactor left: that period, its one unused recovery
+// code, and nothing else.
+func wantOnlyThePeriod(t *testing.T, userID, periodID, recoveryCodeHash string) {
+	t.Helper()
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_two_factor WHERE user_id = $1 AND period_id = $2`, userID, periodID); n != 1 {
+		t.Errorf("the period started meanwhile is gone or was replaced")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_recovery_code WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, userID, recoveryCodeHash); n != 1 {
+		t.Errorf("the recovery code of the period started meanwhile is gone or was used")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_recovery_code WHERE user_id = $1`, userID); n != 1 {
+		t.Errorf("recovery codes stored = %d, want only the one of the period started meanwhile", n)
+	}
+	for _, table := range []string{"user_totp", "user_passkey", "user_passkey_ceremony"} {
+		if n := dbfx.Count(t, `SELECT count(*) FROM `+table+` WHERE user_id = $1`, userID); n != 0 {
+			t.Errorf("%s rows = %d, want none: the request was authorized before this period", table, n)
+		}
+	}
+}
+
+// A setup is stored only in the period it was authorized in. What authorizes
+// it is checked before the account's lock is taken, so the account can be
+// reset, or turned on by another setup, between that check and the moment
+// the setup is stored. A setup stored then would outlive the change that was
+// meant to end it, and could go on to turn two-step verification back on
+// with a method the reset never saw.
+func TestSetupIsNotStoredOnceTheAccountLeftThePeriodItWasAuthorizedIn(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	captureAccountEmails(t)
+
+	startAuthenticator := func(userID string, authorization any) *testutil.Response {
+		return testutil.Call(t, testHandler.StartTOTPSetup,
+			sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup", authorization))
+	}
+	startPasskey := func(userID string, authorization any) *testutil.Response {
+		return beginPasskeyRegistration(t, userID, authorization)
+	}
+	methods := []struct {
+		name  string
+		start func(userID string, authorization any) *testutil.Response
+	}{
+		{"authenticator app", startAuthenticator},
+		{"passkey", startPasskey},
+	}
+
+	for _, method := range methods {
+		// Authorized with a second factor while it was on; reset meanwhile.
+		t.Run(method.name+" after a reset", func(t *testing.T) {
+			userID, email := newTwoFactorUser(t)
+			_, registered := enrollPasskey(t, userID, email)
+
+			holder := holdTwoFactorLock(t, userID)
+			var requests parkedRequests
+			started := requests.start(func() *testutil.Response {
+				return method.start(userID, recoveryCodeProof(registered.RecoveryCodes[0]))
+			})
+			// Its recovery code was accepted; it waits to store the setup.
+			requests.waitUntilParked(t, holder, 1, "LockUserTwoFactor")
+			holder.resetTwoFactor(t, userID)
+			holder.release(t)
+
+			wantTwoFactorError(t, <-started, http.StatusBadRequest, twoFactorSetupExpiredCode)
+			wantNoTwoFactorRows(t, userID)
+			// Nothing is left to finish, so nothing turns it back on.
+			wantTwoFactorError(t, testutil.Call(t, testHandler.ConfirmTOTPSetup, sessionRequest(userID, http.MethodPost,
+				"/api/me/two-factor/totp/confirm", map[string]string{"code": "123456"})), http.StatusBadRequest, twoFactorSetupExpiredCode)
+			passEmailFirstFactor(t, email).Want(http.StatusOK)
+		})
+
+		// The same, and the account was set up again before the request got
+		// its turn: on as before, with none of the factors it was checked
+		// against.
+		t.Run(method.name+" after a reset and a new setup", func(t *testing.T) {
+			userID, email := newTwoFactorUser(t)
+			_, registered := enrollPasskey(t, userID, email)
+
+			holder := holdTwoFactorLock(t, userID)
+			var requests parkedRequests
+			started := requests.start(func() *testutil.Response {
+				return method.start(userID, recoveryCodeProof(registered.RecoveryCodes[0]))
+			})
+			requests.waitUntilParked(t, holder, 1, "LockUserTwoFactor")
+			holder.resetTwoFactor(t, userID)
+			periodID, codeHash := holder.turnOnTwoFactor(t, userID)
+			holder.release(t)
+
+			wantTwoFactorError(t, <-started, http.StatusBadRequest, twoFactorSetupExpiredCode)
+			wantOnlyThePeriod(t, userID, periodID, codeHash)
+		})
+
+		// Authorized with the emailed code while it was off; turned on
+		// meanwhile. From then on adding a method takes a second factor.
+		t.Run(method.name+" after it was turned on", func(t *testing.T) {
+			userID, email := newTwoFactorUser(t)
+
+			holder := holdTwoFactorLock(t, userID)
+			var requests parkedRequests
+			started := requests.start(func() *testutil.Response {
+				return method.start(userID, map[string]string{"email_code": storeTwoFactorEmailCode(t, email)})
+			})
+			requests.waitUntilParked(t, holder, 1, "LockUserTwoFactor")
+			periodID, codeHash := holder.turnOnTwoFactor(t, userID)
+			holder.release(t)
+
+			wantTwoFactorError(t, <-started, http.StatusBadRequest, twoFactorSetupExpiredCode)
+			wantOnlyThePeriod(t, userID, periodID, codeHash)
+		})
+	}
+}
+
+// A change applies only to the period its second factor was checked in. An
+// account that was reset and set up again while the change waited is on as
+// before, with other factors: the change must not land on it.
+func TestChangeIsRefusedOnceTheAccountWasResetAndSetUpAgain(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	captureAccountEmails(t)
+
+	cases := []struct {
+		name string
+		// change prepares a change for the account and returns the request
+		// that makes it, authorized by one of codes.
+		change func(t *testing.T, userID string, passkey *softPasskey, codes []string) func() *testutil.Response
+		status int
+		code   string
+	}{
+		{
+			name: "new recovery codes",
+			change: func(t *testing.T, userID string, _ *softPasskey, codes []string) func() *testutil.Response {
+				return func() *testutil.Response {
+					return testutil.Call(t, testHandler.RegenerateRecoveryCodes,
+						sessionRequest(userID, http.MethodPost, "/api/me/two-factor/recovery-codes", recoveryCodeProof(codes[0])))
+				}
+			},
+			status: http.StatusConflict, code: twoFactorNotEnabledCode,
+		},
+		{
+			name: "turning it off",
+			change: func(t *testing.T, userID string, _ *softPasskey, codes []string) func() *testutil.Response {
+				return func() *testutil.Response {
+					return testutil.Call(t, testHandler.DisableTwoFactor,
+						sessionRequest(userID, http.MethodPost, "/api/me/two-factor/disable", recoveryCodeProof(codes[0])))
+				}
+			},
+			status: http.StatusConflict, code: twoFactorNotEnabledCode,
+		},
+		{
+			name: "removing the authenticator app",
+			change: func(t *testing.T, userID string, passkey *softPasskey, codes []string) func() *testutil.Response {
+				var setup TOTPSetupResponse
+				testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+					passkeyProof(t, userID, passkey))).Want(http.StatusOK).JSON(&setup)
+				testutil.Call(t, testHandler.ConfirmTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/confirm",
+					map[string]string{"code": currentTOTP(t, setup.Secret)})).Want(http.StatusOK)
+				return func() *testutil.Response {
+					return testutil.Call(t, testHandler.RemoveTOTP,
+						sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/remove", recoveryCodeProof(codes[0])))
+				}
+			},
+			status: http.StatusNotFound,
+		},
+		{
+			name: "finishing an authenticator app",
+			change: func(t *testing.T, userID string, passkey *softPasskey, _ []string) func() *testutil.Response {
+				var setup TOTPSetupResponse
+				testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+					passkeyProof(t, userID, passkey))).Want(http.StatusOK).JSON(&setup)
+				return func() *testutil.Response {
+					return testutil.Call(t, testHandler.ConfirmTOTPSetup, sessionRequest(userID, http.MethodPost,
+						"/api/me/two-factor/totp/confirm", map[string]string{"code": currentTOTP(t, setup.Secret)}))
+				}
+			},
+			status: http.StatusBadRequest, code: twoFactorSetupExpiredCode,
+		},
+		{
+			name: "finishing a passkey",
+			change: func(t *testing.T, userID string, passkey *softPasskey, _ []string) func() *testutil.Response {
+				var ceremony passkeyCeremony
+				beginPasskeyRegistration(t, userID, passkeyProof(t, userID, passkey)).Want(http.StatusOK).JSON(&ceremony)
+				credential := newSoftPasskey(t).create(t, ceremony.Options)
+				return func() *testutil.Response {
+					return finishPasskeyRegistration(t, userID, ceremony.Ceremony, credential, "Second")
+				}
+			},
+			status: http.StatusBadRequest, code: twoFactorSetupExpiredCode,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			userID, email := newTwoFactorUser(t)
+			passkey, registered := enrollPasskey(t, userID, email)
+			send := tc.change(t, userID, passkey, registered.RecoveryCodes)
+
+			holder := holdTwoFactorLock(t, userID)
+			var requests parkedRequests
+			done := requests.start(send)
+			// What authorizes it was accepted; it waits to make the change.
+			requests.waitUntilParked(t, holder, 1, "LockUserTwoFactor")
+			holder.resetTwoFactor(t, userID)
+			periodID, codeHash := holder.turnOnTwoFactor(t, userID)
+			holder.release(t)
+
+			resp := <-done
+			if tc.code != "" {
+				wantTwoFactorError(t, resp, tc.status, tc.code)
+			} else {
+				resp.Want(tc.status)
+			}
+			wantOnlyThePeriod(t, userID, periodID, codeHash)
+		})
+	}
+}

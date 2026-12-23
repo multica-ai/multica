@@ -68,16 +68,28 @@ import (
 //
 // Every transaction that changes what an account can pass the second step
 // with takes the account's lock (LockUserTwoFactor) before anything else:
-// adding a method (takeTwoFactor), removing one (removeMethod), replacing the
-// recovery codes, and turning it off, resetting it or deleting the account
-// (twofactor.Remove). They therefore run one after another, each seeing what
-// the one before it left. The lock is not a row, so it also holds while
-// two-step verification is off and the first method is being added.
+// starting to add a method, finishing it (takeTwoFactor), removing one
+// (removeMethod), replacing the recovery codes, and turning it off, resetting
+// it or deleting the account (twofactor.Remove). They therefore run one after
+// another, each seeing what the one before it left. The lock is not a row, so
+// it also holds while two-step verification is off and the first method is
+// being added.
 //
-// A method counts only where it works. An authenticator app set up while the
-// server had the key that seals its secret stays on the account when the key
-// is missing, and is shown in settings, but it is not offered at sign-in and
-// is not what keeps the account's last passkey from being removed.
+// What authorizes a change is checked before the lock is taken: the emailed
+// code while two-step verification is off, a second factor while it is on.
+// That check belongs to one period (twoFactorPeriod): off, or one stretch of
+// it being on. Once the lock is held the change goes ahead only if the
+// account is still in that period (lockTwoFactorPeriod). A reset that lands
+// between the check and the lock therefore ends the request, whether it is
+// about to store a setup, finish one, or change what is there. Turning it
+// off, and turning it on, also delete the setups still in progress, so one
+// that was stored cannot be finished in another period either.
+//
+// A method counts only where it works. An authenticator app whose secret
+// this server cannot open, because the key that sealed it is missing or was
+// replaced, stays on the account and is shown in settings, but it is not
+// offered at sign-in and is not what keeps the account's last passkey from
+// being removed.
 
 const (
 	twoFactorRequiredCode         = "two_factor_required"
@@ -120,7 +132,9 @@ const (
 )
 
 var (
-	errTwoFactorSetupChanged = errors.New("authenticator setup changed")
+	// errTwoFactorSetupChanged: the account is no longer as the request found
+	// it when it checked what authorizes its change.
+	errTwoFactorSetupChanged = errors.New("two-step verification changed since the request was authorized")
 	errTwoFactorLastMethod   = errors.New("last second-factor method")
 	errTwoFactorMethodGone   = errors.New("second-factor method not found")
 )
@@ -133,9 +147,10 @@ type TwoFactorStatusResponse struct {
 	Enabled                bool    `json:"enabled"`
 	EnabledAt              *string `json:"enabled_at"`
 	RecoveryCodesRemaining int64   `json:"recovery_codes_remaining"`
-	// TOTPAvailable is false when the server has no key to seal
-	// authenticator secrets with. An account that set an authenticator app up
-	// before the key went missing still has TOTPEnabled, and cannot use it.
+	// TOTPAvailable is false when the server cannot check authenticator codes
+	// for this account: it has no key to seal their secrets with, or the key
+	// it has does not open the secret the account set up. Such an account
+	// still has TOTPEnabled, and cannot use it.
 	TOTPAvailable bool    `json:"totp_available"`
 	TOTPEnabled   bool    `json:"totp_enabled"`
 	TOTPEnabledAt *string `json:"totp_enabled_at"`
@@ -272,10 +287,11 @@ func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoF
 	status.EnabledAt = timestampToPtr(row.EnabledAt)
 	status.RecoveryCodesRemaining = remaining
 	// The authenticator app is reported for as long as it is set up.
-	// TOTPAvailable, set above, says whether its codes can be checked here.
+	// TOTPAvailable says whether its codes can be checked here.
 	if methods.totp != nil {
 		status.TOTPEnabled = true
 		status.TOTPEnabledAt = timestampToPtr(methods.totp.ConfirmedAt)
+		status.TOTPAvailable = methods.totpUsable
 	}
 	for _, passkey := range methods.passkeys {
 		status.Passkeys = append(status.Passkeys, passkeyToResponse(passkey.row))
@@ -453,24 +469,28 @@ func (h *Handler) redeemTwoFactorEmailCode(w http.ResponseWriter, r *http.Reques
 // verification is off that is whoever can read the account's mailbox right
 // now, shown by the emailed code. Once it is on, it is whoever holds one of
 // the account's factors: the mailbox alone must not be enough to add one.
-func (h *Handler) authorizeMethodSetup(w http.ResponseWriter, r *http.Request, user db.User, req MethodSetupRequest) bool {
+//
+// It returns the period that was checked against. The setup may be stored
+// only while the account is still in it.
+func (h *Handler) authorizeMethodSetup(w http.ResponseWriter, r *http.Request, user db.User, req MethodSetupRequest) (twoFactorPeriod, bool) {
 	enabled, ok := h.twoFactorEnabled(w, r, user.ID)
 	if !ok {
-		return false
+		return twoFactorPeriod{}, false
 	}
 	if enabled {
 		if !req.SecondFactorRequest.complete() {
 			writeError(w, http.StatusBadRequest, "a second factor is required")
-			return false
+			return twoFactorPeriod{}, false
 		}
 		return h.checkSecondFactor(w, r, user, req.SecondFactorRequest)
 	}
 	emailCode := strings.TrimSpace(req.EmailCode)
 	if emailCode == "" {
 		writeError(w, http.StatusBadRequest, "email_code is required")
-		return false
+		return twoFactorPeriod{}, false
 	}
-	return h.redeemTwoFactorEmailCode(w, r, normalizeEmail(user.Email), emailCode)
+	// Off, as read above, before the code is spent.
+	return twoFactorPeriod{}, h.redeemTwoFactorEmailCode(w, r, normalizeEmail(user.Email), emailCode)
 }
 
 // StartTOTPSetup — POST /api/me/two-factor/totp/setup
@@ -506,7 +526,8 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "an authenticator app is already set up")
 		return
 	}
-	if !h.authorizeMethodSetup(w, r, user, req) {
+	seen, ok := h.authorizeMethodSetup(w, r, user, req)
+	if !ok {
 		return
 	}
 
@@ -521,15 +542,17 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to start setup")
 		return
 	}
-	stored, err := h.Queries.UpsertPendingUserTOTP(r.Context(), db.UpsertPendingUserTOTPParams{
-		UserID: user.ID, SecretSealed: sealed,
-	})
+	stored, err := h.storePendingTOTP(r.Context(), user.ID, sealed, seen)
+	if errors.Is(err, errTwoFactorSetupChanged) {
+		writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
+		return
+	}
 	if err != nil {
 		slog.Warn("two-step verification: store authenticator secret failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to start setup")
 		return
 	}
-	if stored == 0 {
+	if !stored {
 		// A confirmed secret appeared since the check above.
 		writeErrorCode(w, http.StatusConflict, twoFactorAlreadyEnabledCode, "an authenticator app is already set up")
 		return
@@ -540,6 +563,30 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		OtpauthURL: auth.TOTPURL(user.Email, secret),
 		ExpiresIn:  int(totpSetupTTL / time.Second),
 	})
+}
+
+// storePendingTOTP stores the secret of a setup that was just authorized, if
+// the account is still in the period seen that the authorization was checked
+// against. stored is false when a confirmed secret is in the way.
+func (h *Handler) storePendingTOTP(ctx context.Context, userID pgtype.UUID, sealed []byte, seen twoFactorPeriod) (stored bool, err error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	if err := lockTwoFactorPeriod(ctx, qtx, userID, seen); err != nil {
+		return false, err
+	}
+	rows, err := qtx.UpsertPendingUserTOTP(ctx, db.UpsertPendingUserTOTPParams{UserID: userID, SecretSealed: sealed})
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return rows == 1, nil
 }
 
 // ConfirmTOTPSetup — POST /api/me/two-factor/totp/confirm
@@ -572,6 +619,12 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read before the setup is: confirmTOTP confirms it only in this period.
+	seen, err := readTwoFactorPeriod(r.Context(), h.Queries, user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to confirm setup")
+		return
+	}
 	pending, err := h.Queries.GetUserTOTP(r.Context(), user.ID)
 	if err != nil && !isNotFound(err) {
 		writeError(w, http.StatusInternalServerError, "failed to confirm setup")
@@ -602,7 +655,7 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codes, err := h.confirmTOTP(r.Context(), user.ID, pending.SecretSealed, step)
+	codes, err := h.confirmTOTP(r.Context(), user.ID, pending.SecretSealed, step, seen)
 	if err != nil {
 		if errors.Is(err, errTwoFactorSetupChanged) {
 			writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
@@ -626,8 +679,9 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 
 // confirmTOTP confirms the authenticator setup and turns two-step
 // verification on when it was off. It returns the recovery codes of an
-// account that was just turned on, and an empty list otherwise.
-func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []byte, step int64) ([]string, error) {
+// account that was just turned on, and an empty list otherwise. seen is the
+// period the request read the setup in.
+func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []byte, step int64, seen twoFactorPeriod) ([]string, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -635,7 +689,7 @@ func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	turnedOn, err := takeTwoFactor(ctx, qtx, userID)
+	turnedOn, err := takeTwoFactor(ctx, qtx, userID, seen)
 	if err != nil {
 		return nil, err
 	}
@@ -658,29 +712,79 @@ func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []
 	return codes, nil
 }
 
-// takeTwoFactor starts a transaction that adds a method: it takes the
-// account's lock, then turns two-step verification on when it was off and
-// reports that it did.
+// twoFactorPeriod is where an account's two-step verification stands: off
+// (the zero value), or one stretch of it being on. Turning it off and on
+// again starts another stretch, with another id.
 //
-// The account may have been deleted while this waited for the lock. Deletion
-// removes everything stored here and has to be the last word, so a method
-// that would land after it is refused.
-func takeTwoFactor(ctx context.Context, qtx *db.Queries, userID pgtype.UUID) (turnedOn bool, err error) {
+// A request reads the period before it checks what authorizes its change, and
+// passes it to lockTwoFactorPeriod when it comes to make the change. On and
+// off alone would not do: an account that was reset and set up again is on in
+// both, with none of the factors the request was checked against.
+type twoFactorPeriod struct {
+	id pgtype.UUID
+}
+
+func (p twoFactorPeriod) on() bool { return p.id.Valid }
+
+// readTwoFactorPeriod reports the period the account is in.
+func readTwoFactorPeriod(ctx context.Context, q *db.Queries, userID pgtype.UUID) (twoFactorPeriod, error) {
+	state, err := q.GetUserTwoFactor(ctx, userID)
+	if isNotFound(err) {
+		return twoFactorPeriod{}, nil
+	}
+	if err != nil {
+		return twoFactorPeriod{}, err
+	}
+	return twoFactorPeriod{id: state.PeriodID}, nil
+}
+
+// lockTwoFactorPeriod opens a transaction that changes an account's two-step
+// verification: it takes the account's lock, then requires the account to be
+// in the period seen, the one the request was authorized in. It returns
+// errTwoFactorSetupChanged when it is not.
+//
+// The account may also have been deleted while this waited for the lock.
+// Deletion removes everything stored here and has to be the last word, so a
+// change that would land after it is refused the same way.
+func lockTwoFactorPeriod(ctx context.Context, qtx *db.Queries, userID pgtype.UUID, seen twoFactorPeriod) error {
 	if err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
-		return false, err
+		return err
 	}
 	deletedAt, err := qtx.GetUserDeletedAt(ctx, userID)
 	if err != nil && !isNotFound(err) {
-		return false, err
+		return err
 	}
 	if err != nil || deletedAt.Valid {
-		return false, errTwoFactorSetupChanged
+		return errTwoFactorSetupChanged
+	}
+	current, err := readTwoFactorPeriod(ctx, qtx, userID)
+	if err != nil {
+		return err
+	}
+	if current != seen {
+		return errTwoFactorSetupChanged
+	}
+	return nil
+}
+
+// takeTwoFactor opens a transaction that adds a method: lockTwoFactorPeriod,
+// and then it turns two-step verification on when the period is the one in
+// which it is off, and reports that it did.
+func takeTwoFactor(ctx context.Context, qtx *db.Queries, userID pgtype.UUID, seen twoFactorPeriod) (turnedOn bool, err error) {
+	if err := lockTwoFactorPeriod(ctx, qtx, userID, seen); err != nil {
+		return false, err
+	}
+	if seen.on() {
+		return false, nil
 	}
 	created, err := qtx.CreateUserTwoFactor(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	return created == 1, nil
+	if created != 1 {
+		return false, errTwoFactorSetupChanged
+	}
+	return true, nil
 }
 
 // firstRecoveryCodes runs after a method was stored, in the same transaction.
@@ -744,6 +848,9 @@ type secondFactorResult struct {
 	outcome secondFactorOutcome
 	// retryAfter is set when the outcome is secondFactorLocked.
 	retryAfter time.Duration
+	// period is the one the factor was checked in, set when the outcome is
+	// secondFactorAccepted. It was read before the factor was looked at.
+	period twoFactorPeriod
 }
 
 // verifySecondFactor checks one second factor for an account. scope says
@@ -766,15 +873,16 @@ func (h *Handler) verifySecondFactor(ctx context.Context, user db.User, proof Se
 	if err != nil {
 		return secondFactorResult{}, err
 	}
+	accepted := secondFactorResult{outcome: secondFactorAccepted, period: twoFactorPeriod{id: state.PeriodID}}
 	if proof.Method == twoFactorMethodPasskey {
-		accepted, err := h.acceptPasskey(ctx, userID, scope, proof)
+		ok, err := h.acceptPasskey(ctx, userID, scope, proof)
 		if err != nil {
 			return secondFactorResult{}, err
 		}
-		if !accepted {
+		if !ok {
 			return secondFactorResult{outcome: secondFactorPasskeyRejected}, nil
 		}
-		return secondFactorResult{outcome: secondFactorAccepted}, nil
+		return accepted, nil
 	}
 	if proof.Method == twoFactorMethodTOTP && h.TwoFactorSecretBox == nil {
 		// Not a wrong code: nothing here can tell.
@@ -785,17 +893,21 @@ func (h *Handler) verifySecondFactor(ctx context.Context, user db.User, proof Se
 	}
 
 	code := strings.TrimSpace(proof.Code)
-	var accepted bool
+	var matched bool
 	switch proof.Method {
 	case twoFactorMethodTOTP:
-		accepted, err = h.acceptTOTP(ctx, userID, code)
+		matched, err = h.acceptTOTP(ctx, userID, code)
+		if errors.Is(err, errTOTPUnreadable) {
+			// Not a wrong code either: this server cannot open the secret.
+			return secondFactorResult{outcome: secondFactorMethodUnavailable}, nil
+		}
 	case twoFactorMethodRecoveryCode:
-		accepted, err = h.redeemRecoveryCode(ctx, userID, code)
+		matched, err = h.redeemRecoveryCode(ctx, userID, code)
 	}
 	if err != nil {
 		return secondFactorResult{}, err
 	}
-	if !accepted {
+	if !matched {
 		threshold, duration := h.verificationLockoutPolicy()
 		if err := h.Queries.RecordSecondFactorFailure(ctx, db.RecordSecondFactorFailureParams{
 			LockoutThreshold: threshold,
@@ -812,11 +924,33 @@ func (h *Handler) verifySecondFactor(ctx context.Context, user db.User, proof Se
 	if proof.Method == twoFactorMethodRecoveryCode {
 		h.notifyRecoveryCodeUsed(ctx, user)
 	}
-	return secondFactorResult{outcome: secondFactorAccepted}, nil
+	return accepted, nil
+}
+
+// errTOTPUnreadable: the account has an authenticator app, and this server
+// cannot open its secret.
+var errTOTPUnreadable = errors.New("authenticator secret cannot be opened")
+
+// openTOTPSecret opens the secret of an authenticator app. It fails with
+// errTOTPUnreadable when the server has no key, or has one that did not seal
+// this secret: the key was replaced without re-sealing what the old one
+// sealed (rekey_secrets).
+func (h *Handler) openTOTPSecret(row db.UserTotp) ([]byte, error) {
+	if h.TwoFactorSecretBox == nil {
+		return nil, errTOTPUnreadable
+	}
+	secret, err := h.TwoFactorSecretBox.Open(row.SecretSealed)
+	if err != nil {
+		slog.Warn("two-step verification: an authenticator secret does not open with "+auth.TwoFactorSecretKeyEnv,
+			"user_id", uuidToString(row.UserID), "error", err)
+		return nil, errTOTPUnreadable
+	}
+	return secret, nil
 }
 
 // acceptTOTP accepts an authenticator code once: a code for a step that was
 // already used, or an earlier one, is refused even though it still matches.
+// It fails with errTOTPUnreadable when the code cannot be checked here.
 func (h *Handler) acceptTOTP(ctx context.Context, userID pgtype.UUID, code string) (bool, error) {
 	row, err := h.Queries.GetUserTOTP(ctx, userID)
 	if isNotFound(err) {
@@ -828,10 +962,7 @@ func (h *Handler) acceptTOTP(ctx context.Context, userID pgtype.UUID, code strin
 	if !row.ConfirmedAt.Valid {
 		return false, nil
 	}
-	if h.TwoFactorSecretBox == nil {
-		return false, errors.New("two-step verification: " + auth.TwoFactorSecretKeyEnv + " is not configured, cannot check authenticator codes")
-	}
-	secret, err := h.TwoFactorSecretBox.Open(row.SecretSealed)
+	secret, err := h.openTOTPSecret(row)
 	if err != nil {
 		return false, err
 	}
@@ -885,54 +1016,57 @@ func writeSecondFactorFailure(w http.ResponseWriter, result secondFactorResult) 
 
 // confirmSecondFactor reads a second factor from the request body and checks
 // it for the signed-in account. It is the gate in front of every change to
-// two-step verification whose request carries nothing else.
-func (h *Handler) confirmSecondFactor(w http.ResponseWriter, r *http.Request) (db.User, bool) {
+// two-step verification whose request carries nothing else. It returns the
+// period the factor was checked in.
+func (h *Handler) confirmSecondFactor(w http.ResponseWriter, r *http.Request) (db.User, twoFactorPeriod, bool) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
-		return db.User{}, false
+		return db.User{}, twoFactorPeriod{}, false
 	}
 	if !h.requireTwoFactorSwitchedOn(w, r) {
-		return db.User{}, false
+		return db.User{}, twoFactorPeriod{}, false
 	}
 	var req SecondFactorRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
-		return db.User{}, false
+		return db.User{}, twoFactorPeriod{}, false
 	}
 	if !req.complete() {
 		writeError(w, http.StatusBadRequest, "a second factor is required")
-		return db.User{}, false
+		return db.User{}, twoFactorPeriod{}, false
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
 	if !ok {
-		return db.User{}, false
+		return db.User{}, twoFactorPeriod{}, false
 	}
-	if !h.checkSecondFactor(w, r, user, req) {
-		return db.User{}, false
+	seen, ok := h.checkSecondFactor(w, r, user, req)
+	if !ok {
+		return db.User{}, twoFactorPeriod{}, false
 	}
-	return user, true
+	return user, seen, true
 }
 
 // checkSecondFactor checks a second factor for a change the signed-in account
 // is making to its own two-step verification, and answers the request when
-// the factor is not accepted.
-func (h *Handler) checkSecondFactor(w http.ResponseWriter, r *http.Request, user db.User, proof SecondFactorRequest) bool {
+// the factor is not accepted. It returns the period the factor was checked
+// in: the change it authorizes is for that period only.
+func (h *Handler) checkSecondFactor(w http.ResponseWriter, r *http.Request, user db.User, proof SecondFactorRequest) (twoFactorPeriod, bool) {
 	result, err := h.verifySecondFactor(r.Context(), user, proof, passkeyCeremonyScope{purpose: passkeyCeremonyVerify})
 	if err != nil {
 		slog.Error("two-step verification: second factor check failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to verify the second factor")
-		return false
+		return twoFactorPeriod{}, false
 	}
 	if result.outcome != secondFactorAccepted {
 		writeSecondFactorFailure(w, result)
-		return false
+		return twoFactorPeriod{}, false
 	}
-	return true
+	return result.period, true
 }
 
 // RegenerateRecoveryCodes — POST /api/me/two-factor/recovery-codes
 func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
-	user, ok := h.confirmSecondFactor(w, r)
+	user, seen, ok := h.confirmSecondFactor(w, r)
 	if !ok {
 		return
 	}
@@ -948,13 +1082,9 @@ func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	err = qtx.LockUserTwoFactor(r.Context(), user.ID)
-	if err == nil {
-		_, err = qtx.GetUserTwoFactor(r.Context(), user.ID)
-	}
-	if err != nil {
-		if isNotFound(err) {
-			// Turned off since the second factor was checked.
+	if err := lockTwoFactorPeriod(r.Context(), qtx, user.ID, seen); err != nil {
+		if errors.Is(err, errTwoFactorSetupChanged) {
+			// Turned off, or reset, since the second factor was checked.
 			writeSecondFactorFailure(w, secondFactorResult{outcome: secondFactorNotEnabled})
 			return
 		}
@@ -980,11 +1110,17 @@ func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request
 
 // DisableTwoFactor — POST /api/me/two-factor/disable
 func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
-	user, ok := h.confirmSecondFactor(w, r)
+	user, seen, ok := h.confirmSecondFactor(w, r)
 	if !ok {
 		return
 	}
-	if err := h.removeTwoFactor(r.Context(), user.ID); err != nil {
+	if err := h.removeTwoFactor(r.Context(), user.ID, seen); err != nil {
+		if errors.Is(err, errTwoFactorSetupChanged) {
+			// Already turned off, or reset, since the second factor was
+			// checked: what the request asked to turn off is gone.
+			writeSecondFactorFailure(w, secondFactorResult{outcome: secondFactorNotEnabled})
+			return
+		}
 		slog.Warn("two-step verification: disable failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to turn off two-step verification")
 		return
@@ -1046,11 +1182,12 @@ func (h *Handler) RemoveTOTP(w http.ResponseWriter, r *http.Request) {
 	if !h.writeRemoveMethodError(w, r, err) {
 		return
 	}
-	if !h.checkSecondFactor(w, r, user, req) {
+	seen, ok := h.checkSecondFactor(w, r, user, req)
+	if !ok {
 		return
 	}
 
-	err = h.removeMethod(r.Context(), user.ID, func(qtx *db.Queries, methods accountMethods) error {
+	err = h.removeMethod(r.Context(), user.ID, seen, func(qtx *db.Queries, methods accountMethods) error {
 		if err := decide(methods); err != nil {
 			return err
 		}
@@ -1071,7 +1208,8 @@ type accountMethods struct {
 	// totp is the authenticator app the account set up, nil when it has none.
 	totp *db.UserTotp
 	// totpUsable is false when there is no authenticator app, or when this
-	// server has no key to open its secret with and so cannot check a code.
+	// server cannot open its secret (openTOTPSecret) and so cannot check a
+	// code.
 	totpUsable bool
 	// passkeys are the ones that work here: see listPasskeys.
 	passkeys []storedPasskey
@@ -1079,8 +1217,9 @@ type accountMethods struct {
 
 // removeMethod runs remove with the account's methods as they stand under
 // the account's lock, so two removals cannot each count the other's method as
-// the one that stays.
-func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, remove func(qtx *db.Queries, methods accountMethods) error) error {
+// the one that stays. seen is the period the request's second factor was
+// checked in.
+func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, seen twoFactorPeriod, remove func(qtx *db.Queries, methods accountMethods) error) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -1088,12 +1227,10 @@ func (h *Handler) removeMethod(ctx context.Context, userID pgtype.UUID, remove f
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	if err := qtx.LockUserTwoFactor(ctx, userID); err != nil {
-		return err
-	}
-	if _, err := qtx.GetUserTwoFactor(ctx, userID); err != nil {
-		if isNotFound(err) {
-			// Turned off since the second factor was checked.
+	if err := lockTwoFactorPeriod(ctx, qtx, userID, seen); err != nil {
+		if errors.Is(err, errTwoFactorSetupChanged) {
+			// Turned off, or reset, since the second factor was checked:
+			// the method that was to be removed went with it.
 			return errTwoFactorMethodGone
 		}
 		return err
@@ -1117,7 +1254,8 @@ func (h *Handler) accountMethods(ctx context.Context, q *db.Queries, userID pgty
 	// A setup that was never confirmed is not a method.
 	if err == nil && totp.ConfirmedAt.Valid {
 		methods.totp = &totp
-		methods.totpUsable = h.TwoFactorSecretBox != nil
+		_, unreadable := h.openTOTPSecret(totp)
+		methods.totpUsable = unreadable == nil
 	}
 	methods.passkeys, err = h.listPasskeysWith(ctx, q, userID)
 	return methods, err
@@ -1152,13 +1290,19 @@ func (h *Handler) writeTwoFactorStatus(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (h *Handler) removeTwoFactor(ctx context.Context, userID pgtype.UUID) error {
+// removeTwoFactor turns two-step verification off for the period seen, the
+// one the request's second factor was checked in.
+func (h *Handler) removeTwoFactor(ctx context.Context, userID pgtype.UUID, seen twoFactorPeriod) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := twofactor.Remove(ctx, h.Queries.WithTx(tx), userID); err != nil {
+	qtx := h.Queries.WithTx(tx)
+	if err := lockTwoFactorPeriod(ctx, qtx, userID, seen); err != nil {
+		return err
+	}
+	if _, err := twofactor.Remove(ctx, qtx, userID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

@@ -452,7 +452,7 @@ func (q *Queries) GetUserTOTP(ctx context.Context, userID pgtype.UUID) (UserTotp
 
 const getUserTwoFactor = `-- name: GetUserTwoFactor :one
 
-SELECT user_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at FROM user_two_factor
+SELECT user_id, period_id, enabled_at, consecutive_failures, locked_until, created_at, updated_at FROM user_two_factor
 WHERE user_id = $1
 `
 
@@ -463,6 +463,7 @@ func (q *Queries) GetUserTwoFactor(ctx context.Context, userID pgtype.UUID) (Use
 	var i UserTwoFactor
 	err := row.Scan(
 		&i.UserID,
+		&i.PeriodID,
 		&i.EnabledAt,
 		&i.ConsecutiveFailures,
 		&i.LockedUntil,

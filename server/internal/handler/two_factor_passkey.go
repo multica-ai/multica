@@ -221,20 +221,57 @@ func (h *Handler) listPasskeysWith(ctx context.Context, q *db.Queries, userID pg
 // account's earlier ceremony of the same scope, so only the latest challenge
 // can be answered.
 func (h *Handler) startPasskeyCeremony(ctx context.Context, userID pgtype.UUID, scope passkeyCeremonyScope, session *webauthn.SessionData) (string, error) {
+	h.sweepPasskeyCeremonies(ctx)
+	return storePasskeyCeremony(ctx, h.Queries, userID, scope, session)
+}
+
+// startPasskeyRegistration stores the ceremony of a passkey setup that was
+// just authorized, if the account is still in the period seen that the
+// authorization was checked against. It fails with errTwoFactorSetupChanged
+// when it is not.
+func (h *Handler) startPasskeyRegistration(ctx context.Context, userID pgtype.UUID, session *webauthn.SessionData, seen twoFactorPeriod) (string, error) {
+	h.sweepPasskeyCeremonies(ctx)
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	if err := lockTwoFactorPeriod(ctx, qtx, userID, seen); err != nil {
+		return "", err
+	}
+	ceremony, err := storePasskeyCeremony(ctx, qtx, userID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, session)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return ceremony, nil
+}
+
+// sweepPasskeyCeremonies is best effort: a failed sweep only leaves rows that
+// can no longer be used.
+func (h *Handler) sweepPasskeyCeremonies(ctx context.Context) {
+	if err := h.Queries.DeleteExpiredPasskeyCeremonies(ctx); err != nil {
+		slog.Warn("two-step verification: failed to sweep expired passkey ceremonies", "error", err)
+	}
+}
+
+// storePasskeyCeremony replaces the account's ceremony of this scope with a
+// new one and returns its ID.
+func storePasskeyCeremony(ctx context.Context, q *db.Queries, userID pgtype.UUID, scope passkeyCeremonyScope, session *webauthn.SessionData) (string, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return "", err
 	}
-	// Best effort: a failed sweep only leaves rows that can no longer be used.
-	if err := h.Queries.DeleteExpiredPasskeyCeremonies(ctx); err != nil {
-		slog.Warn("two-step verification: failed to sweep expired passkey ceremonies", "error", err)
-	}
-	if err := h.Queries.ReplacePasskeyCeremonies(ctx, db.ReplacePasskeyCeremoniesParams{
+	if err := q.ReplacePasskeyCeremonies(ctx, db.ReplacePasskeyCeremoniesParams{
 		UserID: userID, Purpose: scope.purpose, LoginTokenHash: scope.loginToken(),
 	}); err != nil {
 		return "", err
 	}
-	id, err := h.Queries.CreatePasskeyCeremony(ctx, db.CreatePasskeyCeremonyParams{
+	id, err := q.CreatePasskeyCeremony(ctx, db.CreatePasskeyCeremonyParams{
 		UserID:         userID,
 		Purpose:        scope.purpose,
 		LoginTokenHash: scope.loginToken(),
@@ -334,7 +371,8 @@ func (h *Handler) BeginPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 		writeErrorCode(w, http.StatusConflict, passkeyLimitReachedCode, "this account has the most passkeys it can have")
 		return
 	}
-	if !h.authorizeMethodSetup(w, r, user, req) {
+	seen, ok := h.authorizeMethodSetup(w, r, user, req)
+	if !ok {
 		return
 	}
 
@@ -348,7 +386,11 @@ func (h *Handler) BeginPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to start passkey setup")
 		return
 	}
-	ceremony, err := h.startPasskeyCeremony(r.Context(), user.ID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, session)
+	ceremony, err := h.startPasskeyRegistration(r.Context(), user.ID, session, seen)
+	if errors.Is(err, errTwoFactorSetupChanged) {
+		writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
+		return
+	}
 	if err != nil {
 		slog.Warn("two-step verification: store passkey ceremony failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to start passkey setup")
@@ -390,10 +432,12 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Read before the ceremony is taken: storePasskey refuses a passkey whose
-	// ceremony outlived the state it was started in.
-	wasOn, ok := h.twoFactorEnabled(w, r, user.ID)
-	if !ok {
+	// Read before the ceremony is taken: storePasskey stores the passkey only
+	// in this period.
+	seen, err := readTwoFactorPeriod(r.Context(), h.Queries, user.ID)
+	if err != nil {
+		slog.Warn("two-step verification lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to add the passkey")
 		return
 	}
 	session, err := h.takePasskeyCeremony(r.Context(), user.ID, passkeyCeremonyScope{purpose: passkeyCeremonyRegister}, req.Ceremony)
@@ -420,7 +464,7 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	row, codes, err := h.storePasskey(r.Context(), user.ID, credential, name, wasOn)
+	row, codes, err := h.storePasskey(r.Context(), user.ID, credential, name, seen)
 	switch {
 	case errors.Is(err, errPasskeyLimitReached):
 		writeErrorCode(w, http.StatusConflict, passkeyLimitReachedCode, "this account has the most passkeys it can have")
@@ -452,13 +496,13 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 // when it was off. It returns the recovery codes of an account that was just
 // turned on, and an empty list otherwise.
 //
-// wasOn is whether two-step verification was on before the request took its
-// ceremony. Turning it on or off drops the ceremonies started before, because
-// what authorized them (the emailed code while it is off, a second factor
-// while it is on) no longer fits. A ceremony taken just before such a change
-// escapes that, so the change is caught here instead: the passkey is stored
-// only if two-step verification is still as the request found it.
-func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credential *webauthn.Credential, name string, wasOn bool) (db.UserPasskey, []string, error) {
+// seen is the period the account was in before the request took its
+// ceremony. Turning two-step verification on or off drops the ceremonies
+// started before, because what authorized them (the emailed code while it is
+// off, a second factor while it is on) no longer fits. A ceremony taken just
+// before such a change escapes that, so the change is caught here instead:
+// the passkey is stored only if the account is still in that period.
+func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credential *webauthn.Credential, name string, seen twoFactorPeriod) (db.UserPasskey, []string, error) {
 	raw, err := json.Marshal(credential)
 	if err != nil {
 		return db.UserPasskey{}, nil, err
@@ -470,12 +514,9 @@ func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credenti
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	turnedOn, err := takeTwoFactor(ctx, qtx, userID)
+	turnedOn, err := takeTwoFactor(ctx, qtx, userID, seen)
 	if err != nil {
 		return db.UserPasskey{}, nil, err
-	}
-	if turnedOn == wasOn {
-		return db.UserPasskey{}, nil, errTwoFactorSetupChanged
 	}
 	rpID := h.Passkeys.Config.RPID
 	existing, err := qtx.ListUserPasskeys(ctx, db.ListUserPasskeysParams{UserID: userID, RpID: rpID})
@@ -936,11 +977,12 @@ func (h *Handler) RemovePasskey(w http.ResponseWriter, r *http.Request) {
 	if !h.writeRemoveMethodError(w, r, err) {
 		return
 	}
-	if !h.checkSecondFactor(w, r, user, req) {
+	seen, ok := h.checkSecondFactor(w, r, user, req)
+	if !ok {
 		return
 	}
 
-	err = h.removeMethod(r.Context(), user.ID, func(qtx *db.Queries, methods accountMethods) error {
+	err = h.removeMethod(r.Context(), user.ID, seen, func(qtx *db.Queries, methods accountMethods) error {
 		if err := decide(methods); err != nil {
 			return err
 		}
