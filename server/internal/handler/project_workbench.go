@@ -969,7 +969,7 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 	if hasRollingSummary {
 		b.WriteString("[Project Conversation Rolling Summary — earlier decisions and context]\n")
 		b.WriteString(rollingSummary)
-		b.WriteString("\n[End Rolling Summary]")
+		b.WriteString("\n[Note: Full earlier messages remain stored in this session. If you need an exact detail omitted from this summary, search them with `multica chat search \"<keywords>\"` and inspect surrounding turns with `multica chat history --around <message_id>`.]\n[End Rolling Summary]")
 		if len(selectedLines) > 0 {
 			b.WriteString("\n\n")
 		}
