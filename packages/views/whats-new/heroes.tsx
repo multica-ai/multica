@@ -1353,78 +1353,6 @@ function CreateIssueArt() {
   );
 }
 
-/* ── Issue tree: a parent, its sub-issues, and the one being viewed ──── */
-
-const TREE_NODE = { width: 104, height: 42 };
-const TREE_ROOT = { identifier: "MUL-12", status: "in_progress", x: 122, y: 10, title: 64 } as const;
-const TREE_CHILDREN = [
-  { identifier: "MUL-13", status: "done", x: 8, y: 78, title: 72 },
-  { identifier: "MUL-14", status: "in_progress", x: 122, y: 78, title: 26, current: true },
-  { identifier: "MUL-15", status: "todo", x: 236, y: 78, title: 68 },
-] as const;
-
-function TreeNodeArt({
-  node,
-}: {
-  node: { identifier: string; status: "todo" | "in_progress" | "done"; x: number; y: number; title: number; current?: boolean };
-}) {
-  const { t } = useT("issues");
-  return (
-    <div
-      className={cn(
-        "absolute rounded-lg bg-surface px-2 pt-1.5 shadow-surface",
-        node.current ? "border-2 border-primary ring-3 ring-primary/10" : "border border-surface-border",
-      )}
-      style={{ left: node.x, top: node.y, ...TREE_NODE }}
-    >
-      <div className="flex items-center gap-1">
-        <StatusIcon status={node.status} className="size-3 shrink-0" />
-        <span className="shrink-0 font-mono text-micro text-muted-foreground">{node.identifier}</span>
-      </div>
-      <div className="flex h-4 items-center gap-1.5">
-        <span
-          className={cn("h-1.5 shrink-0 rounded-full", node.current ? "bg-foreground/70" : "bg-muted-foreground/30")}
-          style={{ width: node.title }}
-        />
-        {node.current && (
-          <span className="ml-auto shrink-0 rounded-xs bg-primary px-1 py-0.5 text-micro leading-none whitespace-nowrap text-primary-foreground">
-            {t(($) => $.detail.task_tree_current_badge)}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function IssueTreeArt() {
-  const { t } = useT("issues");
-  const rootX = TREE_ROOT.x + TREE_NODE.width / 2;
-  const rootY = TREE_ROOT.y + TREE_NODE.height;
-  return (
-    <Surface className="top-3 left-4 w-[24rem]">
-      <div className="flex h-8 items-center gap-2 border-b border-surface-border px-3">
-        <span className="text-label font-medium">{t(($) => $.detail.task_tree_title)}</span>
-        <span className="rounded-xs bg-muted px-1.5 font-mono text-micro text-muted-foreground">
-          {TREE_ROOT.identifier}
-        </span>
-      </div>
-      <div className="relative h-36">
-        <svg className="absolute inset-0 size-full text-muted-foreground/50" fill="none" stroke="currentColor">
-          {TREE_CHILDREN.map((child) => {
-            const x = child.x + TREE_NODE.width / 2;
-            const mid = (rootY + child.y) / 2;
-            return <path key={child.identifier} d={`M${rootX} ${rootY}V${mid}H${x}V${child.y}`} />;
-          })}
-        </svg>
-        <TreeNodeArt node={TREE_ROOT} />
-        {TREE_CHILDREN.map((child) => (
-          <TreeNodeArt key={child.identifier} node={child} />
-        ))}
-      </div>
-    </Surface>
-  );
-}
-
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1450,4 +1378,3 @@ export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTrigg
 export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
-export const ISSUE_TREE_HERO: WhatsNewHero = { ground: "orange", Art: IssueTreeArt };

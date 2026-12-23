@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, ListTree, Lock, MessageSquarePlus, MessagesSquare, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, ISSUE_TREE_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -95,91 +95,6 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Crie uma tarefa sem título",
             body: "Abra Nova tarefa, escolha um membro, agente ou squad ao lado de Atribuir a e descreva o que precisa. Se o título ficar vazio, o Multica o preenche com base na descrição.",
-          },
-        },
-      },
-      {
-        id: "issue-tree",
-        icon: ListTree,
-        hero: ISSUE_TREE_HERO,
-        copy: {
-          en: {
-            title: "See the whole issue tree",
-            body: "On an issue with a parent or sub-issues, click the tree icon in the Parent issue or Sub-issues header. Fold branches, zoom out for the full picture, and click any issue to open it.",
-          },
-          "zh-Hans": {
-            title: "一眼看清整棵任务树",
-            body: "在有父任务或子任务的任务里，点「父任务」或「子任务」标题栏上的树形图标。可以折叠分支、缩放查看全貌，点击任意任务即可打开。",
-          },
-          "zh-Hant": {
-            title: "一眼看清整棵任務樹",
-            body: "在有父任務或子任務的任務裡，點選「父任務」或「子任務」標題列上的樹狀圖示。可以摺疊分支、縮放檢視全貌，點選任意任務即可開啟。",
-          },
-          ja: {
-            title: "タスクツリー全体を見渡す",
-            body: "親タスクやサブタスクがあるタスクで、「親タスク」または「サブタスク」の見出しにあるツリーのアイコンをクリックします。枝を折りたたんだり、縮小して全体を見たりでき、タスクをクリックすると開きます。",
-          },
-          ko: {
-            title: "태스크 트리 한눈에 보기",
-            body: "상위 태스크나 하위 태스크가 있는 태스크에서 '상위 태스크' 또는 '하위 태스크' 머리글의 트리 아이콘을 누르세요. 가지를 접거나 축소해 전체를 볼 수 있고, 태스크를 클릭하면 바로 열립니다.",
-          },
-          fr: {
-            title: "Voyez toute l'arborescence des tâches",
-            body: "Sur une tâche qui a une tâche parente ou des sous-tâches, cliquez sur l'icône d'arbre dans l'en-tête Tâche parente ou Sous-tâches. Repliez des branches, dézoomez pour tout voir et cliquez sur une tâche pour l'ouvrir.",
-          },
-          es: {
-            title: "Mira todo el árbol de tareas",
-            body: "En una tarea con tarea principal o subtareas, haz clic en el icono de árbol del encabezado Tarea principal o Subtareas. Contrae ramas, aleja la vista para verlo todo y haz clic en una tarea para abrirla.",
-          },
-          ru: {
-            title: "Смотрите всё дерево задач",
-            body: "В задаче с родительской задачей или подзадачами нажмите значок дерева в заголовке «Родительская задача» или «Подзадачи». Сворачивайте ветви, уменьшайте масштаб, чтобы увидеть всё, и открывайте любую задачу щелчком.",
-          },
-          "pt-BR": {
-            title: "Veja toda a árvore de tarefas",
-            body: "Em uma tarefa com tarefa principal ou subtarefas, clique no ícone de árvore no cabeçalho Tarefa principal ou Subtarefas. Recolha ramos, reduza o zoom para ver tudo e clique em uma tarefa para abri-la.",
-          },
-        },
-      },
-      {
-        id: "chat-outline",
-        icon: MessagesSquare,
-        copy: {
-          en: {
-            title: "Jump around long chats",
-            body: "In a wide window, short lines appear on the right edge of a chat once it has three turns. Hover them to see each message and how its reply starts, then click one to jump there.",
-          },
-          "zh-Hans": {
-            title: "在长对话里快速跳转",
-            body: "窗口够宽时，聊天满三轮后，右侧边缘会出现一列短线。悬停可查看每条消息和回复的开头，点击即可跳到那里。",
-          },
-          "zh-Hant": {
-            title: "在長對話裡快速跳轉",
-            body: "視窗夠寬時，聊天滿三輪後，右側邊緣會出現一列短線。停留可檢視每則訊息和回覆的開頭，點選即可跳到那裡。",
-          },
-          ja: {
-            title: "長いチャットの中をすばやく移動",
-            body: "ウィンドウが広いとき、やり取りが 3 回以上になるとチャットの右端に短い線が並びます。カーソルを合わせると各メッセージと返信の冒頭が表示され、クリックするとそこへ移動します。",
-          },
-          ko: {
-            title: "긴 채팅에서 빠르게 이동하기",
-            body: "창이 넓을 때 대화가 세 번 이상 오가면 채팅 오른쪽 가장자리에 짧은 선들이 나타납니다. 마우스를 올리면 각 메시지와 답장의 첫머리가 보이고, 클릭하면 그 위치로 이동합니다.",
-          },
-          fr: {
-            title: "Naviguez dans les longues discussions",
-            body: "Dans une fenêtre large, de petits traits apparaissent au bord droit d'une discussion dès trois échanges. Survolez-les pour voir chaque message et le début de sa réponse, puis cliquez pour y aller.",
-          },
-          es: {
-            title: "Muévete por los chats largos",
-            body: "En una ventana amplia, cuando un chat tiene tres turnos aparecen líneas cortas en su borde derecho. Pasa el cursor para ver cada mensaje y el inicio de su respuesta, y haz clic en una para ir allí.",
-          },
-          ru: {
-            title: "Быстро перемещайтесь по длинным чатам",
-            body: "В широком окне у правого края чата после трёх обменов сообщениями появляются короткие линии. Наведите на них курсор, чтобы увидеть каждое сообщение и начало ответа, и щёлкните, чтобы перейти к нему.",
-          },
-          "pt-BR": {
-            title: "Navegue por chats longos",
-            body: "Em uma janela larga, traços curtos aparecem na borda direita do chat a partir de três interações. Passe o cursor para ver cada mensagem e o início da resposta e clique em um para ir até lá.",
           },
         },
       },

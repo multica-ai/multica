@@ -44,7 +44,6 @@ describe("What's new hero art", () => {
     ["files-beside-conversation", ["Builder", "report.md", "Details & files"]],
     ["natural-dates", ["Inbox", "fri 3pm", "Snooze until", "Custom..."]],
     ["create-issue-dialog", ["New issue", "Title (auto-generated if empty)", "MUL-128"]],
-    ["issue-tree", ["Issue tree", "MUL-12", "MUL-14", "Current"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);
