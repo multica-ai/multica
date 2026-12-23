@@ -83,7 +83,12 @@ function getCliVersion(metadata: Record<string, unknown>): string | null {
 
 function isCommandLookupFailure(reason: string): boolean {
   const lower = reason.toLowerCase();
-  return lower.includes("not found") || lower.includes("not executable");
+  return (
+    lower.includes("not found") ||
+    lower.includes("not executable") ||
+    // Server fallback when the daemon reports no reason.
+    lower.includes("could not be resolved")
+  );
 }
 
 // 30s tick keeps derived runtime health honest as time-based windows
