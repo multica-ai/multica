@@ -1051,6 +1051,26 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
   return false;
 }
 
+// The browser cancels requests still in flight when their page goes away. A
+// save sent from a `pagehide` handler has to be `keepalive` to arrive.
+let pageClosing = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
+  window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
+}
+
+// Browsers reject a keepalive request whose body is over 64 KiB, so a larger
+// one goes out as an ordinary request.
+const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+
+function outlivesPage(body: BodyInit | null | undefined): boolean {
+  return (
+    pageClosing &&
+    typeof body === "string" &&
+    new TextEncoder().encode(body).length <= KEEPALIVE_BODY_LIMIT
+  );
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -1471,6 +1491,7 @@ export class ApiClient {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
+          ...(outlivesPage(init?.body) ? { keepalive: true } : {}),
         });
       } catch (err) {
         observer?.onEnd({

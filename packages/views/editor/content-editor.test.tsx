@@ -787,6 +787,56 @@ describe("ContentEditor", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("flushes a pending debounced update when the page closes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "old content";
+    render(
+      <ContentEditor
+        defaultValue="old content"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        flushPendingOnUnmount
+      />,
+    );
+
+    editorState.markdown = "old content and the last words";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // Closing the window or reloading never unmounts the tree.
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("old content and the last words", "old content");
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a pending update to its timer when the page hides by default", () => {
+    // A page restored from the back/forward cache keeps running, so an editor
+    // that did not opt in must still emit once its pause is over.
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    render(<ContentEditor defaultValue="" onUpdate={onUpdate} debounceMs={300} />);
+
+    editorState.markdown = "typed content";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a pending debounced update on unmount by default", () => {
     // Regression guard for draft resurrection: composers like comment edit
     // cancel `clearDraft()` and then unmount this editor. A default unmount
