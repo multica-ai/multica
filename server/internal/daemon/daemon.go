@@ -9173,28 +9173,28 @@ var reuseLockTestHook func()
 // Reuse resolves that path by name. Nil outside tests.
 var reuseBeforeUseTestHook func()
 
-func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams) (*execenv.Environment, error) {
+func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
 		// Focused runTask tests construct a zero-valued Daemon and keep setup
 		// in-process. Production Daemons created by New always use isolation.
-		return execenv.Prepare(params, d.logger)
+		return execenv.Prepare(params, taskLog)
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.PrepareIsolated(ctx, command, params, d.logger)
+	return execenv.PrepareIsolated(ctx, command, params, taskLog)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, taskLog), nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return execenv.ReuseIsolated(ctx, command, params, taskLog)
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -10106,7 +10106,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				ReasonixEnv:           reasonixEnv,
 				CodexCustomArgs:       codexSandboxArgs,
 				Task:                  taskCtx,
-			})
+			}, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
 			}
@@ -10297,7 +10297,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						stopWaitLease = nil
 					}
 				}
-				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params)
+				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params, taskLog)
 				release()
 				if prepErr != nil {
 					if params.ReuseEnvRoot != "" && errors.Is(prepErr, execenv.ErrReuseEnvRootUnavailable) {
@@ -10353,7 +10353,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
 			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
+			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
 			}
