@@ -994,6 +994,23 @@ describe("InboxSection", () => {
     expect(state.unarchive).toHaveBeenCalledWith("a1");
   });
 
+  it("keeps the open archived question when the sidebar restores nothing", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-x", title: "Closed", type: "agent_question", archived: true }),
+        item({ id: "a2", issue_id: "issue-y", title: "Next", archived: true }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    state.unarchive.mockResolvedValueOnce({ archived: true, count: 0 });
+    const { nav } = renderSection([], null, "/acme/inbox?view=archived&issue=issue-x");
+    const [button] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
+    await act(async () => { fireEvent.click(button!); });
+    expect(state.unarchive).toHaveBeenCalledWith("a1");
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
   it("lands again on every click of an archived row, and moves the page on when the open one is restored", async () => {
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [
@@ -1014,7 +1031,9 @@ describe("InboxSection", () => {
 
     const [restoreOpen] = screen.getAllByRole("button", { name: "Move back to Inbox" });
     fireEvent.click(restoreOpen!);
-    expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y");
+    // The open row stays until the server confirms.
+    expect(nav.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y"));
     expect(state.unarchive).toHaveBeenCalledWith("a1");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-x");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["ws-1"]).toMatchObject({

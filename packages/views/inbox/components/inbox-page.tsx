@@ -161,6 +161,7 @@ import {
   collectBatchArchiveIds,
   useArchiveInboxBatchWithUndo,
   useArchiveInboxWithUndo,
+  useRestoreArchivedInboxRow,
   useRestoreInbox,
 } from "./use-leave-inbox-row";
 import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
@@ -915,10 +916,6 @@ export function InboxPage() {
     });
   };
 
-  // Both archive and unarchive remove the row from the list it was actioned
-  // from, so both have to move the selection off it first. `list` is whichever
-  // list the row came from — the main one for archive, the archived one for
-  // unarchive.
   // The rows in the order the user sees them: on desktop the Work panel
   // section's, which applies the same filters.
   const listedItems = useMemo(
@@ -1029,9 +1026,14 @@ export function InboxPage() {
     archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
+  const restoreArchivedRow = useRestoreArchivedInboxRow({
+    rows: listedItems,
+    openKey: isArchivedView ? selectedKey || null : null,
+    open: setSelectedKey,
+  });
   const handleUnarchive = (id: string) => {
-    advanceSelectionPast(id, listedItems);
-    void restoreInbox(id);
+    const target = listedItems.find((item) => item.id === id);
+    if (target) void restoreArchivedRow(target);
   };
 
   // An issue's bar (`IssueInboxBar`) says when its row left the Inbox on its

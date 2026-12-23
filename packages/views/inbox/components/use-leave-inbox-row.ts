@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { restoredFromArchive } from "@multica/core/inbox/group";
 import { undoArchiveInboxBatch, useArchiveInbox, useUnarchiveInbox } from "@multica/core/inbox/mutations";
-import { inboxRowKey } from "@multica/core/inbox/open-row";
+import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { deduplicateInboxItems, inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -387,10 +388,9 @@ export function useArchiveInboxBatchWithUndo() {
  * Put an archived notification back in the Inbox. `quiet` skips the toast, for
  * an undo. Resolves whether anything went back; a failure is already toasted.
  *
- * The server accepts the request for an answered or dismissed question but
- * keeps it archived, so when none of its issue's other notifications came back
- * either there is nothing to confirm or return to. Trying again would not
- * change that, so the Inbox Zero undo offering it goes too.
+ * When nothing did (`restoredFromArchive`) there is nothing to confirm or
+ * return to. Trying again would not change that, so the Inbox Zero undo
+ * offering it goes too.
  */
 export function useRestoreInbox() {
   const { t } = useT("inbox");
@@ -399,8 +399,8 @@ export function useRestoreInbox() {
   return useCallback(
     (id: string, { quiet = false }: { quiet?: boolean } = {}): Promise<boolean> =>
       unarchiveAsync(id).then(
-        ({ archived, count }) => {
-          if (archived && count === 0) {
+        (result) => {
+          if (!restoredFromArchive(result)) {
             const store = useInboxSelectionStore.getState();
             const cleared = store.lastClearedByWorkspace[wsId];
             if (cleared?.kind === "archived" && cleared.itemId === id) store.clearLastCleared(wsId);
@@ -415,5 +415,62 @@ export function useRestoreInbox() {
         },
       ),
     [unarchiveAsync, t, wsId],
+  );
+}
+
+/**
+ * Restore a row of the Archived tab and, when it is the open one, move on to
+ * the next. The same on every surface: the page's `E` and row action, and the
+ * Work panel's row button and menu.
+ *
+ * The row stays open until the server confirms, since a restore can bring
+ * nothing back, and the page moves on only if the user is still there. Marking
+ * it left meanwhile keeps the page from treating it as gone should a realtime
+ * refresh drop it first; the shell clears that mark once the user moves away
+ * (`KeptRowsRelease`), which holds even after this surface has unmounted.
+ */
+export function useRestoreArchivedInboxRow({
+  rows,
+  openKey,
+  open,
+}: {
+  rows: InboxItem[];
+  /** The open archived row's key, or null. */
+  openKey: string | null;
+  /** Open another archived row, or none for "". */
+  open: (key: string) => void;
+}) {
+  const wsId = useWorkspaceId();
+  const restore = useRestoreInbox();
+  const latest = useRef({ rows, openKey, open });
+  useLayoutEffect(() => {
+    latest.current = { rows, openKey, open };
+  });
+  // The row stays while its request is out, so a second press must not ask again.
+  const pending = useRef(new Set<string>());
+  return useCallback(
+    async (item: InboxItem) => {
+      if (pending.current.has(item.id)) return;
+      pending.current.add(item.id);
+      const key = inboxRowKey(item);
+      const rowsBefore = latest.current.rows;
+      const store = useInboxSelectionStore.getState();
+      if (latest.current.openKey === key) store.leaveRow(wsId, key);
+      const restored = await restore(item.id);
+      pending.current.delete(item.id);
+      const stillOpen =
+        latest.current.openKey === key &&
+        useInboxSelectionStore.getState().leftRowKeyByWorkspace[wsId] === key;
+      if (!restored || !stillOpen) {
+        store.returnRow(wsId, key);
+        return;
+      }
+      const rowsNow = latest.current.rows;
+      const next = nextInboxRow(rowsNow.some((row) => inboxRowKey(row) === key) ? rowsNow : rowsBefore, key);
+      const nextKey = next ? inboxRowKey(next) : "";
+      store.recordTransition(wsId, nextKey, "next");
+      latest.current.open(nextKey);
+    },
+    [wsId, restore],
   );
 }
