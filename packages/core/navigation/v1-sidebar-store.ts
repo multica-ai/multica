@@ -86,6 +86,8 @@ export interface V1WorkspaceSidebarPrefs {
   issuesCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf is manually collapsed. */
   inboxWorkingCollapsed: boolean;
+  /** Whether the "Workspace others" subgroup inside the Working shelf is manually collapsed. */
+  inboxWorkingOthersCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf renders single-line compact rows (default true). */
   inboxWorkingCompact: boolean;
   /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
@@ -111,6 +113,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   projectsCollapsed: false,
   issuesCollapsed: false,
   inboxWorkingCollapsed: false,
+  inboxWorkingOthersCollapsed: false,
   inboxWorkingCompact: true,
   inboxWorkingScope: "mine",
   showDocs: true,
@@ -212,6 +215,7 @@ export function normalizeV1SidebarPrefs(
     projectsCollapsed: raw.projectsCollapsed ?? false,
     issuesCollapsed: raw.issuesCollapsed ?? false,
     inboxWorkingCollapsed: raw.inboxWorkingCollapsed ?? false,
+    inboxWorkingOthersCollapsed: raw.inboxWorkingOthersCollapsed ?? false,
     inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
     inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
     showDocs: raw.showDocs ?? true,
@@ -237,6 +241,7 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     projectsCollapsed: parsed.projectsCollapsed,
     issuesCollapsed: parsed.issuesCollapsed,
     inboxWorkingCollapsed: parsed.inboxWorkingCollapsed,
+    inboxWorkingOthersCollapsed: parsed.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: parsed.inboxWorkingCompact,
     inboxWorkingScope: parsed.inboxWorkingScope,
     showDocs: parsed.showDocs,
@@ -263,6 +268,7 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     projectsCollapsed: prefs.projectsCollapsed,
     issuesCollapsed: prefs.issuesCollapsed,
     inboxWorkingCollapsed: prefs.inboxWorkingCollapsed,
+    inboxWorkingOthersCollapsed: prefs.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: prefs.inboxWorkingCompact,
     inboxWorkingScope: prefs.inboxWorkingScope,
     showDocs: prefs.showDocs,
@@ -395,6 +401,13 @@ export function computeSetInboxWorkingCollapsed(
   collapsed: boolean,
 ): V1WorkspaceSidebarPrefs {
   return { ...prev, inboxWorkingCollapsed: collapsed };
+}
+
+export function computeSetInboxWorkingOthersCollapsed(
+  prev: V1WorkspaceSidebarPrefs,
+  collapsed: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingOthersCollapsed: collapsed };
 }
 
 export function computeSetInboxWorkingCompact(

@@ -15,6 +15,7 @@ import {
   computeReorderSections,
   computeResetSidebarLayout,
   computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
   computeSetSectionVisible,
@@ -156,6 +157,12 @@ describe("v1-sidebar-store route helpers", () => {
     expect(collapsed.inboxWorkingCollapsed).toBe(true);
     const expanded = computeSetInboxWorkingCollapsed(collapsed, false);
     expect(expanded.inboxWorkingCollapsed).toBe(false);
+
+    expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingOthersCollapsed).toBe(false);
+    const othersCollapsed = computeSetInboxWorkingOthersCollapsed(DEFAULT_V1_SIDEBAR_PREFS, true);
+    expect(othersCollapsed.inboxWorkingOthersCollapsed).toBe(true);
+    const othersExpanded = computeSetInboxWorkingOthersCollapsed(othersCollapsed, false);
+    expect(othersExpanded.inboxWorkingOthersCollapsed).toBe(false);
 
     expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingCompact).toBe(true);
     expect(DEFAULT_V1_SIDEBAR_PREFS.inboxWorkingScope).toBe("mine");
@@ -609,6 +616,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       projectsCollapsed: true,
       issuesCollapsed: true,
       inboxWorkingCollapsed: true,
+      inboxWorkingOthersCollapsed: true,
       inboxWorkingCompact: false,
       inboxWorkingScope: "workspace" as const,
       showDocs: false,
@@ -625,6 +633,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       dismissedAgents: { "agent:a-2": 42, "bad-key": 100, "agent:nan": "nope" },
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
+      inboxWorkingOthersCollapsed: "nope",
       inboxWorkingCompact: "no",
       inboxWorkingScope: "everything",
       showDocs: "yes",
@@ -636,6 +645,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.dismissedAgents).toEqual({ "agent:a-2": 42 });
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
+    expect(resilient.inboxWorkingOthersCollapsed).toBe(false);
     expect(resilient.inboxWorkingCompact).toBe(true);
     expect(resilient.inboxWorkingScope).toBe("mine");
     expect(resilient.showDocs).toBe(true);
