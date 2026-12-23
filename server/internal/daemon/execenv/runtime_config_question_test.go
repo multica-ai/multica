@@ -29,6 +29,8 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			// A multi-thread run must not end at the first card (MUL-11802).
 			"in a run that answers several threads, once every thread has its reply in the listed order",
 			"it replaces the `blocked` route",
+			// The proposal and its card stay one comment (MUL-12055).
+			"via `--attachment`, never in a separate comment before it",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)
