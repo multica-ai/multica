@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -79,30 +82,52 @@ const (
 	RequestAborted
 )
 
+// followUpGrace is how long the server may take to follow up on a run after
+// marking it ended: post the final reply of a completed one, or retry a failed
+// one. Past this, the server that was about to has gone away.
+const followUpGrace = time.Minute
+
 // RequestRuns answers RequestProgress for the requests of one issue.
 type RequestRuns struct {
-	queries *db.Queries
-	runs    []db.ListRequestRunsRow
-	online  map[pgtype.UUID]bool
+	queries  *db.Queries
+	handled  pgtype.UUID
+	runs     []db.ListRequestRunsRow
+	online   map[pgtype.UUID]bool
+	replying map[pgtype.UUID]bool // Completed runs whose final reply is on its way.
 }
 
-// LoadRequestRuns reads the runs behind an issue's requests. finished is the run
-// whose completion is being handled, or invalid; naming it only makes sure
-// Request knows it. pending is the issue's pending reports, oldest first.
-func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, finished pgtype.UUID, pending []db.IssuePendingReport) (*RequestRuns, error) {
-	since := pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
-	if len(pending) > 0 {
-		since = pending[0].CreatedAt
+// LoadRequestRuns reads the runs behind an issue's requests. handled is the run
+// whose end is being handled, or invalid: whatever had to follow it, a final
+// reply or a retry, already has. pending is the issue's pending reports, oldest
+// first.
+func LoadRequestRuns(ctx context.Context, q *db.Queries, issueID, handled pgtype.UUID, pending []db.IssuePendingReport) (*RequestRuns, error) {
+	replyingSince := time.Now().Add(-followUpGrace)
+	since := replyingSince
+	if len(pending) > 0 && pending[0].CreatedAt.Time.Before(since) {
+		since = pending[0].CreatedAt.Time
 	}
-	runs, err := q.ListRequestRuns(ctx, db.ListRequestRunsParams{IssueID: issueID, FinishedTaskID: finished, Since: since})
+	runs, err := q.ListRequestRuns(ctx, db.ListRequestRunsParams{
+		IssueID: issueID, HandledTaskID: handled, Since: pgtype.Timestamptz{Time: since, Valid: true},
+	})
 	if err != nil {
 		return nil, err
 	}
-	r := &RequestRuns{queries: q, runs: runs, online: map[pgtype.UUID]bool{}}
+	r := &RequestRuns{queries: q, handled: handled, runs: runs, online: map[pgtype.UUID]bool{}, replying: map[pgtype.UUID]bool{}}
 	var waiting []pgtype.UUID
 	for _, run := range runs {
 		if isWaitingToStart(run.Status) && run.RuntimeID.Valid {
 			waiting = append(waiting, run.RuntimeID)
+		}
+		if run.Status == "completed" && run.ID != handled && run.EndedAt.Time.After(replyingSince) {
+			task, err := q.GetAgentTask(ctx, run.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			reply, _ := owedFinalReply(ctx, q, task)
+			r.replying[run.ID] = reply != ""
 		}
 	}
 	if len(waiting) > 0 {
@@ -142,7 +167,8 @@ func (r *RequestRuns) RunIDs(request pgtype.UUID) []pgtype.UUID {
 	return ids
 }
 
-// Running reports whether the request still has a run going or about to start.
+// Running reports whether the request still has a run going or about to start, or
+// one whose final reply is still to be posted.
 // A queued run counts only while its runtime is online, so a runtime that went
 // away cannot hold a report back. An automatic retry counts either way: it
 // decides whether the attempt before it failed.
@@ -152,7 +178,7 @@ func (r *RequestRuns) Running(request pgtype.UUID) bool {
 			continue
 		}
 		switch {
-		case run.Status == "running", run.Status == "waiting_local_directory":
+		case run.Status == "running", run.Status == "waiting_local_directory", r.replying[run.ID]:
 			return true
 		case isWaitingToStart(run.Status) && (run.IsRetry || !run.RuntimeID.Valid || r.online[run.RuntimeID]):
 			return true
@@ -185,6 +211,11 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 		return RequestFinished, nil
 	}
 	if last.Status == "failed" {
+		// Runs lost with their runtime are marked failed together, then retried
+		// one by one.
+		if last.ID != r.handled && time.Since(last.EndedAt.Time) < followUpGrace {
+			return RequestRunning, nil
+		}
 		// A coordinator is about to take the failed run over.
 		recovering, err := r.queries.TaskHasActiveDelegatedRecovery(ctx, last.ID)
 		if err != nil || recovering {

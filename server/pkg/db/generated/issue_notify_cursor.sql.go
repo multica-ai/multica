@@ -425,9 +425,9 @@ ORDER BY l.run_id, l.depth DESC
 `
 
 type ListRequestRunsParams struct {
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	FinishedTaskID pgtype.UUID        `json:"finished_task_id"`
-	Since          pgtype.Timestamptz `json:"since"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	HandledTaskID pgtype.UUID        `json:"handled_task_id"`
+	Since         pgtype.Timestamptz `json:"since"`
 }
 
 type ListRequestRunsRow struct {
@@ -442,9 +442,10 @@ type ListRequestRunsRow struct {
 // The runs that decide whether this issue's requests are finished, each with
 // the request it belongs to (the same walk as GetTaskRequest):
 //   - unfinished runs;
-//   - runs that ended at or after @since, the oldest pending report. A failed
-//     attempt with an automatic retry is left out: the retry answers for it;
-//   - @finished_task_id, the run whose completion is being handled.
+//   - runs that ended at or after @since, which is no later than the oldest
+//     pending report. A failed attempt with an automatic retry is left out: the
+//     retry answers for it;
+//   - @handled_task_id, the run whose end is being handled.
 //
 // Reading both in one statement gives them one snapshot, so a retry moving from
 // deferred to failed cannot slip between two reads (MUL-11687).
@@ -453,7 +454,7 @@ type ListRequestRunsRow struct {
 // agent_runtime is left out because its heartbeats invalidate every cached plan
 // that reads it (MUL-11289); ListOnlineRuntimeIDs answers for queued runs.
 func (q *Queries) ListRequestRuns(ctx context.Context, arg ListRequestRunsParams) ([]ListRequestRunsRow, error) {
-	rows, err := q.db.Query(ctx, listRequestRuns, arg.IssueID, arg.FinishedTaskID, arg.Since)
+	rows, err := q.db.Query(ctx, listRequestRuns, arg.IssueID, arg.HandledTaskID, arg.Since)
 	if err != nil {
 		return nil, err
 	}

@@ -5654,77 +5654,17 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 
 	// Invariant: every completed issue task must have at least one agent
 	// comment on the issue, so the user always sees something when a run
-	// ends. If the agent posted a comment during execution (result, progress
-	// ping, or CLI reply), HasAgentCommentedSince returns true and we skip.
-	// Otherwise, synthesize one from the final output. For comment-triggered
-	// tasks, TriggerCommentID threads the fallback under the original comment;
-	// for assignment-triggered tasks it is NULL and the fallback is top-level.
-	// Chat tasks have no IssueID and are handled separately below.
-	if task.IssueID.Valid {
-		suppressNoActionComment, noActionErr := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
-		if noActionErr != nil {
-			slog.Warn("checking squad leader no_action evaluation failed",
-				"task_id", util.UUIDToString(task.ID),
-				"issue_id", util.UUIDToString(task.IssueID),
-				"agent_id", util.UUIDToString(task.AgentID),
-				"error", noActionErr,
-			)
-		}
-		agentCommented, commentedErr := s.Queries.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
-			IssueID:  task.IssueID,
-			AuthorID: task.AgentID,
-			Since:    task.StartedAt,
-		})
-		if commentedErr != nil {
-			slog.Warn("checking agent comments before fallback comment failed",
-				"task_id", util.UUIDToString(task.ID),
-				"issue_id", util.UUIDToString(task.IssueID),
-				"agent_id", util.UUIDToString(task.AgentID),
-				"error", commentedErr,
-			)
-		}
-		hasSupplement, err := s.Queries.TaskHasSupplement(ctx, task.ID)
-		if err != nil {
-			slog.Warn("checking task supplements before fallback comment failed",
-				"task_id", util.UUIDToString(task.ID),
-				"error", err,
-			)
-			// Fail closed: never suppress a fallback comment when a steered
-			// follow-up comment may have been bound to this run.
-			hasSupplement = true
-		}
-		// A scheduled check or repeating raw-event wakeup that found nothing
-		// worth a reply ends with a check-in instead of a comment
-		// (see IssueWakeupService.CheckIn), unless a follow-up comment was
-		// appended to the running turn.
-		if !suppressNoActionComment && !agentCommented && (!HasWakeupCheckin(task) || hasSupplement) {
-			var payload protocol.TaskCompletedPayload
-			if err := json.Unmarshal(result, &payload); err == nil {
-				if payload.Output != "" {
-					// An agent that emitted its whole answer as one escaped blob gets
-					// its literal `\n` decoded; formatted output is stored verbatim.
-					// See util.DecodeEscapedAgentOutput for the exact contract.
-					body := util.DecodeEscapedAgentOutput(payload.Output)
-					if task.TriggerCommentID.Valid && isTrivialDoneOutput(body) {
-						slog.Warn("suppressing trivial comment-trigger fallback output",
-							"task_id", util.UUIDToString(task.ID),
-							"issue_id", util.UUIDToString(task.IssueID),
-							"agent_id", util.UUIDToString(task.AgentID),
-						)
-					} else {
-						// Redact first, then bound: a runaway raw-stream Output (GH #5455)
-						// must never reach the issue thread, even as a clipped excerpt.
-						content := truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
-						issue, comment, created := s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
-						// A failed check still shows the output, but it may repeat a
-						// comment that already started its mentions, or follow a
-						// recorded no_action, so it must not start anyone.
-						if created && noActionErr == nil && commentedErr == nil && s.CommentTriggers != nil {
-							s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
-						}
-					}
-				}
-			}
+	// ends. For comment-triggered tasks, TriggerCommentID threads the fallback
+	// under the original comment; for assignment-triggered tasks it is NULL and
+	// the fallback is top-level. Chat tasks have no IssueID and are handled
+	// separately below.
+	if content, certain := owedFinalReply(ctx, s.Queries, task); content != "" {
+		issue, comment, created := s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+		// A failed check still shows the output, but it may repeat a comment
+		// that already started its mentions, or follow a recorded no_action, so
+		// it must not start anyone.
+		if created && certain && s.CommentTriggers != nil {
+			s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
 		}
 	}
 

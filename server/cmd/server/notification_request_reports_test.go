@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -734,8 +736,8 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 		fx.complete(t, fx.workerB, other[0])
 	})
 
-	// The platform posts a missing reply after the run has completed, so any
-	// other event on the issue can settle the request from then on.
+	// The platform posts a missing reply after the run has completed. Once it is
+	// there, any other event on the issue can settle the request.
 	t.Run("another request finishes during the live delivery", func(t *testing.T) {
 		fx := newRequestFixture(t, nil)
 		ann, ben := fx.member(t, "ann", "manual"), fx.member(t, "ben", "manual")
@@ -801,4 +803,135 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 		fx.complete(t, fx.workerA, runs[0])
 		fx.wantResults(t, "at the end", me, report)
 	})
+}
+
+// commitHook runs after every transaction CompleteTask commits. The first one
+// marks the run completed; its final reply is posted afterwards.
+type commitHook struct{ after func() }
+
+func (h commitHook) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := testPool.Begin(ctx)
+	return hookedTx{tx, h.after}, err
+}
+
+type hookedTx struct {
+	pgx.Tx
+	after func()
+}
+
+func (tx hookedTx) Commit(ctx context.Context) error {
+	err := tx.Tx.Commit(ctx)
+	if err == nil {
+		tx.after()
+	}
+	return err
+}
+
+// The platform posts a silent run's final output as its reply once the run is
+// marked completed. Whatever settles the issue in between leaves the draft that
+// came before the reply alone.
+func TestRequestReports_FinalReplyOnItsWay(t *testing.T) {
+	// A worker's draft, handed to the leader who is about to finish.
+	setup := func(t *testing.T) (fx *requestFixture, me, draft, leader string) {
+		fx = newRequestFixture(t, nil)
+		me = fx.member(t, "me", "manual")
+		ask, runs := fx.ask(t, me, "", fx.workerA)
+		draft = fx.say(t, fx.workerA, runs[0], ask, "draft for the leader")
+		leader = fx.run(t, fx.leaderID, testutil.Cols{
+			"trigger_comment_id": draft, "is_leader_task": true, "squad_id": fx.squadID, "started_at": time.Now(),
+		})
+		fx.complete(t, fx.workerA, runs[0])
+		fx.wantResults(t, "while the leader runs", me)
+		return fx, me, draft, leader
+	}
+	const answer = `{"output": "Here is the final verified answer."}`
+
+	for _, meanwhile := range []string{"another request finishes", "the sweep runs", "a run of the same request finishes"} {
+		t.Run(meanwhile, func(t *testing.T) {
+			fx, me, _, leader := setup(t)
+			var others []string
+			finishOther := func() {}
+			switch meanwhile {
+			case "another request finishes":
+				ask, runs := fx.ask(t, me, "", fx.workerB)
+				others = append(others, fx.say(t, fx.workerB, runs[0], ask, "B is done"))
+				finishOther = func() { fx.complete(t, fx.workerB, runs[0]) }
+			case "a run of the same request finishes":
+				helper := fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": leader})
+				finishOther = func() { fx.complete(t, fx.workerB, helper) }
+			}
+			interleaved := false
+			interleave := func() {
+				if interleaved {
+					return
+				}
+				interleaved = true
+				finishOther()
+				sweepReports(t, fx.bus)
+				fx.wantResults(t, "before the final reply is posted", me, others...)
+			}
+			tasks := service.NewTaskService(db.New(testPool), commitHook{interleave}, nil, fx.bus)
+			if _, err := tasks.CompleteTask(t.Context(), parseUUID(leader), []byte(answer), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			var reply string
+			if err := testPool.QueryRow(t.Context(), `SELECT id FROM comment WHERE issue_id = $1 AND source_task_id = $2`, fx.issueID, leader).Scan(&reply); err != nil {
+				t.Fatal(err)
+			}
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "at the end", me, append(others, reply)...)
+		})
+	}
+
+	// A run that owes no reply holds nothing up, and neither does one whose
+	// server went away before posting it.
+	for name, tc := range map[string]struct{ result, endedAgo string }{
+		"nothing to post":    {`{"output": "Done."}`, "0 seconds"},
+		"the server stopped": {answer, "2 minutes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx, me, draft, leader := setup(t)
+			fx.f.Exec(t, `
+				UPDATE agent_task_queue
+				SET status = 'completed', result = $2, completed_at = now() - $3::interval, started_at = now() - interval '5 minutes'
+				WHERE id = $1`, leader, tc.result, tc.endedAgo)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after the sweep", me, draft)
+		})
+	}
+}
+
+// Runs lost with their runtime are marked failed together, then handled one by
+// one. Handling the first does not take back what another has already reported:
+// that one is about to be retried.
+func TestRequestReports_FailedTogether(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	me := fx.member(t, "me", "manual")
+	_, given := fx.ask(t, me, "", fx.workerA)
+	ask, retried := fx.ask(t, me, "", fx.workerB)
+	report := fx.say(t, fx.workerB, retried[0], ask, "B is done")
+	fx.f.Exec(t, `
+		UPDATE agent_task_queue
+		SET status = 'failed', failure_reason = 'runtime_offline', completed_at = now(),
+		    max_attempts = 2, attempt = CASE WHEN id = $1 THEN 2 ELSE 1 END
+		WHERE id IN ($1, $2)`, given[0], retried[0])
+	q := db.New(testPool)
+	var lost []db.AgentTaskQueue
+	for _, id := range []string{given[0], retried[0]} {
+		task, err := q.GetAgentTask(t.Context(), parseUUID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost = append(lost, task)
+	}
+	if n := service.NewTaskService(q, testPool, nil, fx.bus).HandleFailedTasks(t.Context(), lost); n != 1 {
+		t.Fatalf("retried %d runs, want 1", n)
+	}
+	var retry string
+	if err := testPool.QueryRow(t.Context(), `SELECT id FROM agent_task_queue WHERE retry_of_task_id = $1`, retried[0]).Scan(&retry); err != nil {
+		t.Fatal(err)
+	}
+	fx.wantResults(t, "while the retry waits", me)
+	fx.complete(t, fx.workerB, retry)
+	fx.wantResults(t, "after a retry with nothing to add", me, report)
 }

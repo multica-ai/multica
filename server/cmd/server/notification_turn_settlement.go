@@ -187,7 +187,7 @@ const oldServerDelivery = time.Minute
 // settlement is what settleReports did.
 type settlement struct {
 	delivered int
-	// For the request of the run whose completion was handled: whether it is
+	// For the request of the run whose end was handled: whether it is
 	// still being worked on, and whether it has a report, delivered now or kept
 	// for the sweeper, which marks the issue unread. Known on failure too, unless
 	// the pending reports could not be read.
@@ -195,8 +195,8 @@ type settlement struct {
 }
 
 // settleReports delivers the report of every request on the issue that has
-// finished and drops the reports of aborted ones. finished is the run whose
-// completion is being handled, or invalid.
+// finished and drops the reports of aborted ones. handled is the run whose end is
+// being handled, or invalid.
 //
 // A report leaves the pending list in the transaction that stores its
 // notifications. If any of that fails, nothing is stored, nobody is told, and
@@ -207,10 +207,10 @@ func settleReports(
 	queries *db.Queries,
 	bus *events.Bus,
 	workspaceID string,
-	issueID, finished pgtype.UUID,
+	issueID, handled pgtype.UUID,
 ) (settlement, error) {
 	var result settlement
-	var waiting bool // The finished run's request has a pending report.
+	var waiting bool // The handled run's request has a pending report.
 	var announcements inbox.Deferred
 	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueID, func(q *db.Queries) error {
 		issue, err := q.LockIssueForReports(ctx, issueID)
@@ -225,14 +225,14 @@ func settleReports(
 			return err
 		}
 		pending, err := q.ListPendingReports(ctx, issueID)
-		if err != nil || (len(pending) == 0 && !finished.Valid) {
+		if err != nil || (len(pending) == 0 && !handled.Valid) {
 			return err
 		}
-		runs, err := service.LoadRequestRuns(ctx, q, issueID, finished, pending)
+		runs, err := service.LoadRequestRuns(ctx, q, issueID, handled, pending)
 		if err != nil {
 			return err
 		}
-		request := runs.Request(finished)
+		request := runs.Request(handled)
 		result.running = request.Valid && runs.Running(request)
 		for _, report := range pending {
 			waiting = waiting || (request.Valid && report.RequestTaskID == request)
@@ -454,7 +454,7 @@ func settleEndedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Querie
 	if err != nil {
 		return
 	}
-	if _, err := settleReports(ctx, pool, queries, bus, workspaceID, issueUUID, pgtype.UUID{}); err != nil {
+	if _, err := settleReports(ctx, pool, queries, bus, workspaceID, issueUUID, optionalUUID(taskID)); err != nil {
 		slog.Warn("request report: settle ended task failed",
 			"issue_id", issueID, "task_id", taskID, "error", err)
 	}

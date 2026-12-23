@@ -44,9 +44,10 @@ SELECT id FROM lineage ORDER BY depth DESC LIMIT 1;
 -- The runs that decide whether this issue's requests are finished, each with
 -- the request it belongs to (the same walk as GetTaskRequest):
 --   * unfinished runs;
---   * runs that ended at or after @since, the oldest pending report. A failed
---     attempt with an automatic retry is left out: the retry answers for it;
---   * @finished_task_id, the run whose completion is being handled.
+--   * runs that ended at or after @since, which is no later than the oldest
+--     pending report. A failed attempt with an automatic retry is left out: the
+--     retry answers for it;
+--   * @handled_task_id, the run whose end is being handled.
 -- Reading both in one statement gives them one snapshot, so a retry moving from
 -- deferred to failed cannot slip between two reads (MUL-11687).
 -- Wakeups are not work: an agent that stopped to wait has finished for now, so
@@ -59,7 +60,7 @@ WITH RECURSIVE run AS (
     FROM agent_task_queue t
     WHERE t.issue_id = @issue_id::uuid
       AND (
-          t.id = sqlc.narg('finished_task_id')::uuid
+          t.id = sqlc.narg('handled_task_id')::uuid
           OR t.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
           OR (
               t.status IN ('completed', 'failed', 'cancelled')
