@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -25,7 +26,11 @@ func (h *Handler) agentChatRecovery(ctx context.Context, cs db.ChatSession, curr
 	tail, err := h.Queries.ListRecentChatMessagesForHandoff(ctx, db.ListRecentChatMessagesForHandoffParams{
 		ChatSessionID: cs.ID, Limit: opening + recent + 1,
 	})
-	if err != nil || len(tail) == 0 {
+	if err != nil {
+		slog.WarnContext(ctx, "load recent chat recovery messages failed", "session_id", cs.ID, "error", err)
+		return ""
+	}
+	if len(tail) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -37,7 +42,9 @@ func (h *Handler) agentChatRecovery(ctx context.Context, cs db.ChatSession, curr
 	}
 	if len(tail) > opening+recent {
 		first, err := h.Queries.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{ChatSessionID: cs.ID, RowLimit: opening})
-		if err == nil {
+		if err != nil {
+			slog.WarnContext(ctx, "load opening chat recovery messages failed", "session_id", cs.ID, "error", err)
+		} else {
 			for _, m := range first {
 				appendMessage(m.ID, m.Role, m.Content)
 			}

@@ -2563,15 +2563,34 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 }
 
 func TestBuildChatPromptPrivateRecovery(t *testing.T) {
-	task := Task{ChatSessionID: "chat", PriorSessionID: "session", ChatMessage: "current question", ChatRecoveryContext: "user: \"original constraint\"\n"}
-	if warm := buildChatPrompt(task); strings.Contains(warm, "original constraint") || strings.Count(warm, "current question") != 1 {
-		t.Fatalf("warm session duplicated history: %s", warm)
-	}
-	// Local resume rejection rebuilds the prompt after clearing PriorSessionID.
-	task.PriorSessionID = ""
-	task.PriorSessionResumeUnavailable = true
-	cold := buildChatPrompt(task)
-	if !strings.Contains(cold, "original constraint") || !strings.Contains(cold, "multica chat search") || strings.Count(cold, "current question") != 1 || strings.Index(cold, "original constraint") > strings.Index(cold, "User message:") {
-		t.Fatalf("cold start lost historical context or mixed it with input: %s", cold)
+	for _, tc := range []struct {
+		name        string
+		prior       string
+		unavailable bool
+		options     []PromptOption
+		wantHistory bool
+	}{
+		{name: "warm", prior: "current"},
+		{name: "cold", wantHistory: true},
+		{name: "resume earlier session", prior: "older", unavailable: true, wantHistory: true},
+		{name: "live resume rejection", prior: "current", options: []PromptOption{WithFreshFallbackContext()}, wantHistory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := Task{
+				ChatSessionID: "chat", ChatMessage: "current question",
+				PriorSessionID: tc.prior, PriorSessionResumeUnavailable: tc.unavailable,
+				ChatRecoveryContext: "user: \"original constraint\"\nassistant: \"recent reply\"\n",
+			}
+			for _, provider := range []string{"codex", "hermes"} {
+				got, _ := buildRuntimePrompt(task, provider, nil, tc.options...)
+				if strings.Count(got, task.ChatMessage) != 1 || !strings.Contains(got, "multica chat search") {
+					t.Fatalf("%s: missing history hint or incorrect current input: %s", provider, got)
+				}
+				before, after, found := strings.Cut(got, "User message:")
+				if !found || strings.Contains(before, task.ChatRecoveryContext) != tc.wantHistory || strings.Contains(after, "original constraint") {
+					t.Errorf("%s: want history before the input = %t: %s", provider, tc.wantHistory, got)
+				}
+			}
+		})
 	}
 }
