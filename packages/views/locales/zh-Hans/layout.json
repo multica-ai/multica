@@ -331,7 +331,6 @@
     "browse_agents": "浏览全部智能体 ({{count}})",
     "no_sidebar_projects": "尚未加入任何项目",
     "browse_projects": "浏览全部项目 ({{count}})",
-    "issues_working_summary": "任务 · {{count}} 个运行中",
     "customize_sidebar": "自定义侧栏...",
     "customize_sidebar_title": "自定义侧栏",
     "reset_sidebar_layout": "恢复默认",

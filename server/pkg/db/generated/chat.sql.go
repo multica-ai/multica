@@ -1830,6 +1830,100 @@ func (q *Queries) GetTaskContextTokenUsage(ctx context.Context, taskID pgtype.UU
 	return i, err
 }
 
+const getVisibleChatMessageInSession = `-- name: GetVisibleChatMessageInSession :one
+SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.id = $1
+  AND message.chat_session_id = $2
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (
+    $3::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = $3::bigint
+          OR ($3::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = $3::bigint
+          OR ($3::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $2
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+`
+
+type GetVisibleChatMessageInSessionParams struct {
+	ID                     pgtype.UUID `json:"id"`
+	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+}
+
+// Loads a single visible message scoped strictly to chat_session_id (and
+// channel_context_revision when pinned) as the anchor for
+// `multica chat history --around <message_id>`. Uses the exact same visibility
+// filter as SearchChatSessionMessages so hidden inputs and queued future user
+// turns fail closed with pgx.ErrNoRows (404).
+func (q *Queries) GetVisibleChatMessageInSession(ctx context.Context, arg GetVisibleChatMessageInSessionParams) (ChatMessage, error) {
+	row := q.db.QueryRow(ctx, getVisibleChatMessageInSession, arg.ID, arg.ChatSessionID, arg.ChannelContextRevision)
+	var i ChatMessage
+	err := row.Scan(
+		&i.ID,
+		&i.ChatSessionID,
+		&i.Role,
+		&i.Content,
+		&i.TaskID,
+		&i.CreatedAt,
+		&i.FailureReason,
+		&i.ElapsedMs,
+		&i.MessageKind,
+		&i.ChannelMediaPendingUntil,
+		&i.ChannelIngested,
+		&i.QuickActions,
+		&i.ChannelContextRevision,
+		&i.ChannelOutboundType,
+		&i.ChannelOutboundInstallationID,
+		&i.ChannelOutboundChatID,
+		&i.ChannelOutboundMessageIds,
+		&i.ChannelTypingSettled,
+		&i.WakeupID,
+	)
+	return i, err
+}
+
 const hasActiveChatTaskForSession = `-- name: HasActiveChatTaskForSession :one
 SELECT EXISTS (
   SELECT 1 FROM agent_task_queue
@@ -2512,6 +2606,236 @@ ORDER BY message.created_at ASC, message.id ASC
 // claimed during the backoff and then becomes the visible claimed head.
 func (q *Queries) ListChatMessages(ctx context.Context, chatSessionID pgtype.UUID) ([]ChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatMessages, chatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatMessage{}
+	for rows.Next() {
+		var i ChatMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatSessionID,
+			&i.Role,
+			&i.Content,
+			&i.TaskID,
+			&i.CreatedAt,
+			&i.FailureReason,
+			&i.ElapsedMs,
+			&i.MessageKind,
+			&i.ChannelMediaPendingUntil,
+			&i.ChannelIngested,
+			&i.QuickActions,
+			&i.ChannelContextRevision,
+			&i.ChannelOutboundType,
+			&i.ChannelOutboundInstallationID,
+			&i.ChannelOutboundChatID,
+			&i.ChannelOutboundMessageIds,
+			&i.ChannelTypingSettled,
+			&i.WakeupID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatMessagesAfterAnchor = `-- name: ListChatMessagesAfterAnchor :many
+SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = $1
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (message.created_at, message.id) > ($2::timestamptz, $3::uuid)
+  AND (
+    $4::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = $4::bigint
+          OR ($4::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = $4::bigint
+          OR ($4::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+ORDER BY message.created_at ASC, message.id ASC
+LIMIT $5
+`
+
+type ListChatMessagesAfterAnchorParams struct {
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	AnchorCreatedAt        pgtype.Timestamptz `json:"anchor_created_at"`
+	AnchorID               pgtype.UUID        `json:"anchor_id"`
+	ChannelContextRevision pgtype.Int8        `json:"channel_context_revision"`
+	RowLimit               int32              `json:"row_limit"`
+}
+
+// Returns visible messages strictly after an anchor (nearest-to-anchor first)
+// for `multica chat history --around <message_id>`, applying the exact same
+// visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
+func (q *Queries) ListChatMessagesAfterAnchor(ctx context.Context, arg ListChatMessagesAfterAnchorParams) ([]ChatMessage, error) {
+	rows, err := q.db.Query(ctx, listChatMessagesAfterAnchor,
+		arg.ChatSessionID,
+		arg.AnchorCreatedAt,
+		arg.AnchorID,
+		arg.ChannelContextRevision,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatMessage{}
+	for rows.Next() {
+		var i ChatMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatSessionID,
+			&i.Role,
+			&i.Content,
+			&i.TaskID,
+			&i.CreatedAt,
+			&i.FailureReason,
+			&i.ElapsedMs,
+			&i.MessageKind,
+			&i.ChannelMediaPendingUntil,
+			&i.ChannelIngested,
+			&i.QuickActions,
+			&i.ChannelContextRevision,
+			&i.ChannelOutboundType,
+			&i.ChannelOutboundInstallationID,
+			&i.ChannelOutboundChatID,
+			&i.ChannelOutboundMessageIds,
+			&i.ChannelTypingSettled,
+			&i.WakeupID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatMessagesBeforeAnchor = `-- name: ListChatMessagesBeforeAnchor :many
+SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = $1
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (message.created_at, message.id) < ($2::timestamptz, $3::uuid)
+  AND (
+    $4::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = $4::bigint
+          OR ($4::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = $4::bigint
+          OR ($4::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+ORDER BY message.created_at DESC, message.id DESC
+LIMIT $5
+`
+
+type ListChatMessagesBeforeAnchorParams struct {
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	AnchorCreatedAt        pgtype.Timestamptz `json:"anchor_created_at"`
+	AnchorID               pgtype.UUID        `json:"anchor_id"`
+	ChannelContextRevision pgtype.Int8        `json:"channel_context_revision"`
+	RowLimit               int32              `json:"row_limit"`
+}
+
+// Returns visible messages strictly before an anchor (nearest-to-anchor first)
+// for `multica chat history --around <message_id>`, applying the exact same
+// visibility filter as SearchChatSessionMessages and GetVisibleChatMessageInSession.
+func (q *Queries) ListChatMessagesBeforeAnchor(ctx context.Context, arg ListChatMessagesBeforeAnchorParams) ([]ChatMessage, error) {
+	rows, err := q.db.Query(ctx, listChatMessagesBeforeAnchor,
+		arg.ChatSessionID,
+		arg.AnchorCreatedAt,
+		arg.AnchorID,
+		arg.ChannelContextRevision,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -4405,6 +4729,161 @@ func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg Repla
 		&i.SessionRolloverAt,
 	)
 	return i, err
+}
+
+const searchChatSessionMessages = `-- name: SearchChatSessionMessages :many
+SELECT
+  message.id,
+  message.role,
+  message.content,
+  message.message_kind,
+  message.created_at,
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  )::boolean AS is_checkin
+FROM chat_message AS message
+LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+WHERE message.chat_session_id = $1
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
+  AND (
+    $2::bigint IS NULL
+    OR (
+      (
+        message.role = 'user'
+        AND (
+          message.channel_context_revision = $2::bigint
+          OR ($2::bigint = 1 AND message.channel_context_revision IS NULL)
+        )
+      )
+      OR (
+        message.role != 'user'
+        AND (
+          owner.channel_context_revision = $2::bigint
+          OR ($2::bigint = 1 AND owner.channel_context_revision IS NULL)
+        )
+      )
+    )
+  )
+  AND NOT (
+    message.role = 'user'
+    AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue AS task
+      WHERE task.chat_session_id = message.chat_session_id
+        AND task.status = 'queued'
+        AND task.id = message.task_id
+        AND task.id <> (
+          SELECT head.id
+          FROM agent_task_queue AS head
+          WHERE head.chat_session_id = $1
+            AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.regenerate_quick_actions_for IS NULL
+          ORDER BY
+            CASE
+              WHEN head.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+              WHEN head.status = 'deferred' THEN 1
+              ELSE 2
+            END,
+            head.priority DESC,
+            head.created_at ASC,
+            head.id ASC
+          LIMIT 1
+        )
+    )
+  )
+  AND (
+    NOT $3::boolean
+    OR NOT (
+      message.role = 'assistant'
+      AND (
+        COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+        OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+        OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+      )
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM unnest($4::text[]) AS pat
+    WHERE message.content NOT ILIKE pat ESCAPE '\'
+  )
+ORDER BY
+  (
+    message.role = 'assistant'
+    AND (
+      COALESCE((owner.context->>'isolated_session')::boolean, FALSE)
+      OR COALESCE((owner.context->>'project_checkin')::boolean, FALSE)
+      OR COALESCE((owner.context->>'autopilot_chat_turn')::boolean, FALSE)
+    )
+  ) ASC,
+  message.created_at DESC,
+  message.id DESC
+LIMIT $5
+`
+
+type SearchChatSessionMessagesParams struct {
+	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+	ExcludeCheckins        bool        `json:"exclude_checkins"`
+	Patterns               []string    `json:"patterns"`
+	RowLimit               int32       `json:"row_limit"`
+}
+
+type SearchChatSessionMessagesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Role        string             `json:"role"`
+	Content     string             `json:"content"`
+	MessageKind string             `json:"message_kind"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	IsCheckin   bool               `json:"is_checkin"`
+}
+
+// Session-scoped keyword search over visible conversation messages for
+// `multica chat search`. Uses the existing (chat_session_id, created_at) index
+// to scan only this session's transcript, matches all supplied ILIKE patterns
+// (escaped by the caller with '\'), excludes all hidden/internal inputs
+// (project_checkin, wakeup, project_kickoff, onboarding_kickoff,
+// channel_command, no_response), compaction dividers, and queued future user
+// turns behind the active head (regardless of whether channel_context_revision
+// is pinned), and demotes visible automated check-in briefs (isolated, manual,
+// and autopilot chat_turn) below interactive discussion unless excluded.
+func (q *Queries) SearchChatSessionMessages(ctx context.Context, arg SearchChatSessionMessagesParams) ([]SearchChatSessionMessagesRow, error) {
+	rows, err := q.db.Query(ctx, searchChatSessionMessages,
+		arg.ChatSessionID,
+		arg.ChannelContextRevision,
+		arg.ExcludeCheckins,
+		arg.Patterns,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchChatSessionMessagesRow{}
+	for rows.Next() {
+		var i SearchChatSessionMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Content,
+			&i.MessageKind,
+			&i.CreatedAt,
+			&i.IsCheckin,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setChatMessageChannelOutboundProvenanceByTask = `-- name: SetChatMessageChannelOutboundProvenanceByTask :execrows

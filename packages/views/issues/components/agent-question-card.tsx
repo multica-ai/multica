@@ -364,7 +364,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         </div>
       </div>
 
-      <div className="border-t border-border/60 bg-muted/25 transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70 dark:bg-muted/15 dark:focus-within:bg-background">
+      <div className="peer border-t border-border/60 bg-muted/25 transition-colors focus-within:border-border focus-within:bg-background dark:bg-muted/15 dark:focus-within:bg-background">
         <textarea
           ref={noteRef}
           rows={1}
@@ -382,7 +382,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         />
       </div>
 
-      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
+      <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
           <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>

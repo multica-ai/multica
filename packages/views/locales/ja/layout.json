@@ -331,7 +331,6 @@
     "browse_agents": "すべてのエージェント ({{count}}) を開く",
     "no_sidebar_projects": "サイドバーにプロジェクトがありません",
     "browse_projects": "すべてのプロジェクト ({{count}}) を開く",
-    "issues_working_summary": "課題 · {{count}} 件実行中",
     "customize_sidebar": "サイドバーをカスタマイズ...",
     "customize_sidebar_title": "サイドバーをカスタマイズ",
     "reset_sidebar_layout": "リセット",

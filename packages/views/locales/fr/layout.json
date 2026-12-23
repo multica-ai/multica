@@ -342,7 +342,6 @@
     "browse_agents": "Voir tous les agents ({{count}})",
     "no_sidebar_projects": "Aucun projet dans la barre latérale",
     "browse_projects": "Voir tous les projets ({{count}})",
-    "issues_working_summary": "Tâches · {{count}} en cours",
     "customize_sidebar": "Personnaliser la barre latérale...",
     "customize_sidebar_title": "Personnaliser la barre latérale",
     "reset_sidebar_layout": "Réinitialiser",

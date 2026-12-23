@@ -376,6 +376,7 @@ export function BillingPlanCards({
       t(($) => $.workspace.upgrade.features.business_storage),
       t(($) => $.workspace.upgrade.features.business_dashboard),
       t(($) => $.workspace.upgrade.features.business_secret_scanning),
+      t(($) => $.workspace.upgrade.features.business_support),
     ],
     scale: [
       t(($) => $.workspace.upgrade.features.scale_everything),

@@ -331,7 +331,6 @@
     "browse_agents": "瀏覽全部智能體 ({{count}})",
     "no_sidebar_projects": "尚未加入任何專案",
     "browse_projects": "瀏覽全部專案 ({{count}})",
-    "issues_working_summary": "任務 · {{count}} 個執行中",
     "customize_sidebar": "自訂側欄...",
     "customize_sidebar_title": "自訂側欄",
     "reset_sidebar_layout": "恢復預設",
