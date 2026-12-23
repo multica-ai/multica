@@ -81,6 +81,11 @@ function getCliVersion(metadata: Record<string, unknown>): string | null {
   return null;
 }
 
+function isCommandLookupFailure(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return lower.includes("not found") || lower.includes("not executable");
+}
+
 // 30s tick keeps derived runtime health honest as time-based windows
 // (recently_lost → offline → long_offline) cross thresholds without any new
 // query data arriving. Agent presence has no time windows anymore, so it
@@ -262,9 +267,11 @@ export function RuntimeDetail({
                     <code className="font-mono text-foreground">{configuredCommand}</code>
                   </p>
                 )}
-                <p className="text-muted-foreground">
-                  {t(($) => $.detail.registration_error_hint)}
-                </p>
+                {isCommandLookupFailure(registrationFailure) && (
+                  <p className="text-muted-foreground">
+                    {t(($) => $.detail.registration_error_hint)}
+                  </p>
+                )}
               </div>
             </div>
           )}

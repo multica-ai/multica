@@ -550,7 +550,7 @@ describe("RuntimeDetail visibility section", () => {
         metadata: {
           runtime_profile_registration_error: true,
           runtime_profile_failure_reason:
-            'command "missing-codex" not found on PATH',
+            "command not found on PATH or provider discovery: missing-codex",
           command_name: "missing-codex",
         },
       }),
@@ -558,11 +558,33 @@ describe("RuntimeDetail visibility section", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Custom runtime failed to register");
-    expect(alert).toHaveTextContent('command "missing-codex" not found on PATH');
+    expect(alert).toHaveTextContent(
+      "command not found on PATH or provider discovery: missing-codex",
+    );
     expect(alert).toHaveTextContent("missing-codex");
     expect(alert).toHaveTextContent(/Verify the command is installed/);
     // Shown in both the header badge and the Properties panel Status row.
     expect(screen.getAllByText("Registration error")).toHaveLength(2);
+  });
+
+  it("omits the PATH hint for non-lookup failures such as unsupported runtime_type", () => {
+    renderDetail(
+      makeRuntime({
+        profile_id: "profile-1",
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason: "unsupported runtime_type: custom-xyz",
+          command_name: "custom-xyz",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Custom runtime failed to register");
+    expect(alert).toHaveTextContent("unsupported runtime_type: custom-xyz");
+    expect(alert).toHaveTextContent("custom-xyz");
+    expect(alert).not.toHaveTextContent(/Verify the command is installed/);
   });
 
   it("does not render a registration error alert for healthy runtimes", () => {
