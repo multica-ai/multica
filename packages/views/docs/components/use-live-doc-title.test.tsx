@@ -74,6 +74,15 @@ it("saves a title typed just before leaving the page", async () => {
   expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, { baseRevision: 1, title: "Renamed" });
 });
 
+it("saves a title typed just before the page is reloaded, once", async () => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, { baseRevision: 1, title: "Renamed" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  expect(api.updateDoc).toHaveBeenCalledOnce();
+});
+
 it("saves at once when the field loses focus", async () => {
   const view = mount({ doc, enabled: true });
   act(() => view.result.current.change("Renamed"));

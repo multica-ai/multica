@@ -689,6 +689,19 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     expect(storedBody()).toBe("Steps and the last words");
   });
 
+  it("saves text typed inside the editor's pause when the page goes away", async () => {
+    mount(doc.content);
+    fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });
+    expect(apiMock.updateDoc).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(apiMock.updateDoc).toHaveBeenCalledExactlyOnceWith(
+      doc.id,
+      expect.objectContaining({ content: "Steps and the last words" }),
+    );
+  });
+
   it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const latest = { ...doc, content: "Steps from another editor", revision: 2 };

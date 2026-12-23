@@ -64,8 +64,18 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, typed, doc.title]);
 
-  // Leaving the page within the debounce still saves the title.
-  useEffect(() => () => send(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the page within the debounce still saves the title. A reload
+  // neither unmounts nor takes the focus away, so it is caught by `pagehide`.
+  useEffect(() => {
+    const onPageHide = () => {
+      if (timer.current) send();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      send();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     value: typed ?? doc.title,

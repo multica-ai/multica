@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -62,6 +62,9 @@ export function useDocDraft(doc: Doc, enabled = true) {
     statusRef.current = next;
     if (alive.current) setStatus(next);
   };
+  const saveOnLeave = useCallback(() => {
+    if (enabledRef.current && statusRef.current === "saved") void saveRef.current();
+  }, []);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -69,19 +72,26 @@ export function useDocDraft(doc: Doc, enabled = true) {
       // Child editor cleanup can still publish its final pending update.
       // StrictMode's effect replay remounts before this microtask runs.
       queueMicrotask(() => {
-        if (!alive.current && enabledRef.current && statusRef.current === "saved")
-          void saveRef.current();
+        if (!alive.current) saveOnLeave();
       });
     };
-  }, []);
+  }, [saveOnLeave]);
   useEffect(() => {
     const current = useDocDraftStore.getState().draft.entries[key];
-    if (
-      current &&
-      !saving.current &&
-      current.title === current.baseTitle &&
-      current.content === current.baseContent
-    ) {
+    if (!current || saving.current) return;
+    const unchanged =
+      current.title === current.baseTitle && current.content === current.baseContent;
+    // A save sent as the page closed reached the server, but its answer had no
+    // page to come back to: the draft is still here, against the old revision.
+    const landed =
+      current.baseRevision < doc.revision &&
+      current.title.trim() === doc.title &&
+      current.content === doc.content;
+    if (unchanged || landed) {
+      if (landed && statusRef.current === "conflict") {
+        statusRef.current = "saved";
+        setStatus("saved");
+      }
       if (!current.backup) removeDocDraft(key);
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
@@ -214,5 +224,5 @@ export function useDocDraft(doc: Doc, enabled = true) {
       backup: { title: current.title, content: current.content },
     });
   };
-  return { draft: value, status, tooLong, dirty, change, retry: save, reload, setAside };
+  return { draft: value, status, tooLong, dirty, change, retry: save, saveOnLeave, reload, setAside };
 }

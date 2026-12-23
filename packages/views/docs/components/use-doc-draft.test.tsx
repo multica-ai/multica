@@ -1,9 +1,9 @@
 import { act, renderHook, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, useEffect, type ReactNode } from "react";
 import type { Doc } from "@multica/core/types";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { setDocDraft, useDocDraftStore } from "@multica/core/docs";
 import {
   clearClientSessionData,
@@ -545,4 +545,48 @@ it("sets unsaved edits aside as a backup instead of saving them", async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
   expect(api.updateDoc).not.toHaveBeenCalled();
+});
+
+describe("a save sent as the page closed", () => {
+  // Its answer had no page left to reach, so the draft outlives it.
+  const landed = { ...doc, content: "Last words", revision: 2 };
+  const leftover = {
+    title: doc.title,
+    content: "Last words",
+    baseTitle: doc.title,
+    baseContent: doc.content,
+    baseRevision: 1,
+  };
+  const open = (initial: Doc) =>
+    renderHook((props: { doc: Doc }) => useDocDraft(props.doc), {
+      initialProps: { doc: initial },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      ),
+    });
+
+  it("does not send the draft again once the server has it", async () => {
+    setDocDraft("ws-review:doc-review", leftover);
+    const view = open(landed);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+
+    expect(api.updateDoc).not.toHaveBeenCalled();
+    expect(useDocDraftStore.getState().draft.entries["ws-review:doc-review"]).toBeUndefined();
+    expect(view.result.current.draft.content).toBe("Last words");
+  });
+
+  it("settles the conflict when the page came back before the save landed", async () => {
+    vi.mocked(api.updateDoc).mockRejectedValueOnce(
+      new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+    );
+    setDocDraft("ws-review:doc-review", leftover);
+    const view = open(doc);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(view.result.current.status).toBe("conflict");
+
+    view.rerender({ doc: landed });
+
+    expect(view.result.current.status).toBe("saved");
+    expect(useDocDraftStore.getState().draft.entries["ws-review:doc-review"]).toBeUndefined();
+  });
 });
