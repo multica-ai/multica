@@ -29,6 +29,9 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			// A multi-thread run must not end at the first card (MUL-11802).
 			"in a run that answers several threads, once every thread has its reply in the listed order",
 			"it replaces the `blocked` route",
+			// An unanswered question is the agent's call, never an approval (MUL-12056).
+			"People may leave questions unanswered",
+			"that is not approval",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)

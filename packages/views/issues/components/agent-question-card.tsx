@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
+import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -31,9 +31,10 @@ import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-questio
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
 // comment carrying a structured `question`; this card is how people answer
 // it. Submitting posts the answer as the member's reply under the question,
-// which starts the asking agent's next run. Dismissing (the card's ×) closes
-// it without an answer and starts nothing (MUL-11760). The comment's
-// `content` stays a Markdown copy for every client that does not draw the
+// which starts the asking agent's next run. Any question may be left
+// unanswered; the answer tells the agent which ones were (MUL-12056).
+// Dismissing closes the card without an answer and starts nothing
+// (MUL-11760). The comment's `content` stays a Markdown copy for every client that does not draw the
 // card.
 
 const OTHER = QUESTION_OTHER_OPTION;
@@ -49,18 +50,13 @@ export function isOpenQuestion(entry: TimelineEntry): boolean {
   return entry.type === "comment" && !!commentQuestion(entry) && !entry.question_answered_at;
 }
 
-function isDraftComplete(draft: QuestionItemDraft | undefined): boolean {
-  if (!draft || draft.selected.length === 0) return false;
-  return !draft.selected.includes(OTHER) || draft.other.trim() !== "";
-}
-
-function toAnswer(question: AgentQuestionItem, draft: QuestionItemDraft): AgentQuestionAnswerItem {
+/** What a draft answers, or null while it answers nothing. Other counts once it has text. */
+function toAnswer(question: AgentQuestionItem, draft: QuestionItemDraft | undefined): AgentQuestionAnswerItem | null {
+  if (!draft) return null;
+  const optionIds = draft.selected.filter((id) => id !== OTHER);
   const other = draft.selected.includes(OTHER) ? draft.other.trim() : "";
-  return {
-    question_id: question.id,
-    option_ids: draft.selected.filter((id) => id !== OTHER),
-    ...(other ? { other } : {}),
-  };
+  if (optionIds.length === 0 && !other) return null;
+  return { question_id: question.id, option_ids: optionIds, ...(other ? { other } : {}) };
 }
 
 /**
@@ -144,7 +140,12 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const draft = drafts[current.id];
   const multi = questions.length > 1;
   const isLast = step >= questions.length - 1;
-  const allComplete = questions.every((q) => isDraftComplete(drafts[q.id]));
+  const answers = questions.flatMap((q) => toAnswer(q, drafts[q.id]) ?? []);
+  const isAnswered = (id: string) => answers.some((a) => a.question_id === id);
+  const currentAnswered = isAnswered(current.id);
+  const unanswered = questions.length - answers.length;
+  const trimmedNote = note.trim();
+  const canSubmit = answers.length > 0 || trimmedNote !== "";
   const choiceIds = useMemo(
     () => [...current.options.map((o) => o.id), ...(current.allow_other ? [OTHER] : [])],
     [current],
@@ -175,16 +176,15 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       const cur = prev.drafts[current.id] ?? { selected: [], other: "" };
       const selected = current.type === "multiple"
         ? cur.selected.includes(id) ? cur.selected.filter((x) => x !== id) : [...cur.selected, id]
-        : [id];
+        // Choosing the same option again clears it: the question may stay unanswered.
+        : cur.selected.includes(id) ? [] : [id];
       return { ...prev, drafts: { ...prev.drafts, [current.id]: { ...cur, selected } } };
     });
     if (id === OTHER) requestAnimationFrame(() => otherRef.current?.focus());
   };
 
   const submit = () => {
-    if (!allComplete || busy) return;
-    const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
-    const trimmedNote = note.trim();
+    if (!canSubmit || busy) return;
     answer.mutateAsync({
       commentId: entry.id,
       answers,
@@ -215,24 +215,9 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     );
   };
 
-  const dismissButton = (
-    <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={t(($) => $.comment.question.dismiss)}
-        onClick={dismiss}
-        disabled={busy}
-        data-testid="agent-question-dismiss"
-        className="shrink-0 text-muted-foreground"
-      >
-        <X />
-      </Button>
-    </TooltipHint>
-  );
-
+  // Enter only moves on from an answered question; skipping one takes a click.
   const advance = () => {
-    if (!isDraftComplete(draft)) return;
+    if (!currentAnswered) return;
     if (isLast) submit();
     else setStep(step + 1);
   };
@@ -245,7 +230,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     if (target.tagName === "TEXTAREA") {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        if (allComplete) submit();
+        if (isLast || unanswered === 0) submit();
       }
       return;
     }
@@ -275,7 +260,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       {multi && (
         <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5" role="tablist">
           {questions.map((q, i) => {
-            const done = isDraftComplete(drafts[q.id]);
+            const done = isAnswered(q.id);
             return (
               <button
                 key={q.id}
@@ -296,15 +281,11 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
           <span className="ml-auto shrink-0 pr-1 text-micro tabular-nums text-muted-foreground">
             {step + 1} / {questions.length}
           </span>
-          {dismissButton}
         </div>
       )}
 
       <div className="px-3 pt-3 pb-2">
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1 text-body font-medium">{current.title}</div>
-          {!multi && <div className="-mt-0.5 -mr-1">{dismissButton}</div>}
-        </div>
+        <div className="text-body font-medium">{current.title}</div>
         {(current.description || current.type === "multiple") && (
           <div className="mt-0.5 text-label text-muted-foreground">
             {current.description}
@@ -385,22 +366,48 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2 transition-colors peer-focus-within:border-border">
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
-          <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>
+          <span className="truncate">
+            {isLast && canSubmit && unanswered > 0
+              ? t(($) => $.comment.question.unanswered_hint, { count: unanswered, name: agentName })
+              : t(($) => $.comment.question.continues, { name: agentName })}
+          </span>
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={dismiss}
+              disabled={busy}
+              data-testid="agent-question-dismiss"
+              className="text-muted-foreground"
+            >
+              {multi ? t(($) => $.comment.question.dismiss_all) : t(($) => $.comment.question.dismiss)}
+            </Button>
+          </TooltipHint>
           {multi && step > 0 && (
             <Button size="sm" variant="ghost" onClick={() => setStep(step - 1)} disabled={busy}>
               {t(($) => $.comment.question.previous)}
             </Button>
           )}
           {isLast ? (
-            <Button size="sm" onClick={submit} disabled={!allComplete || busy} data-testid="agent-question-submit">
+            <Button size="sm" onClick={submit} disabled={!canSubmit || busy} data-testid="agent-question-submit">
               {request === "answer" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.comment.question.submit)}
             </Button>
           ) : (
-            <Button size="sm" variant="outline" onClick={advance} disabled={!isDraftComplete(draft)}>
-              {t(($) => $.comment.question.next)}
+            <Button size="sm" variant="outline" onClick={() => setStep(step + 1)} disabled={busy} data-testid="agent-question-next">
+              {/* Both labels hold the width, so choosing an option does not resize the button. */}
+              <span className="grid justify-items-center">
+                {[t(($) => $.comment.question.skip), t(($) => $.comment.question.next)].map((label, i) => {
+                  const hidden = (i === 1) !== currentAnswered;
+                  return (
+                    <span key={i} aria-hidden={hidden || undefined} className={cn("col-start-1 row-start-1", hidden && "invisible")}>
+                      {label}
+                    </span>
+                  );
+                })}
+              </span>
             </Button>
           )}
         </div>
@@ -542,7 +549,7 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
   icon: ReactNode;
   summary: string;
   question: AgentQuestion;
-  value: (q: AgentQuestionItem) => string;
+  value: (q: AgentQuestionItem) => ReactNode;
   extraRows?: Array<{ label: string; value: string }>;
 }) {
   const [open, setOpen] = useState(false);
@@ -619,7 +626,11 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
         ? t(($) => $.comment.question.answered_by, { name: answeredBy })
         : t(($) => $.comment.question.answered)}
       question={question}
-      value={(q) => answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(separator) || "—"}
+      value={(q) => {
+        if (!answers) return "—";
+        return answerLabels(q, answers.find((a) => a.question_id === q.id)).join(separator)
+          || <span className="text-muted-foreground">{t(($) => $.comment.question.not_answered)}</span>;
+      }}
       extraRows={note ? [{ label: t(($) => $.comment.question.note_label), value: note }] : undefined}
     />
   );
@@ -650,7 +661,8 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
         {question.questions.map((q) => (
           <div key={q.id}>
             {question.questions.length > 1 && <span className="text-muted-foreground">{q.title} · </span>}
-            {answerLabels(q, answers.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator))}
+            {answerLabels(q, answers.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator))
+              || <span className="text-muted-foreground">{t(($) => $.comment.question.not_answered)}</span>}
           </div>
         ))}
       </div>
