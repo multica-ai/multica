@@ -1235,6 +1235,15 @@ const ChatQuickActionSchema = z.object({
   primary: z.boolean().optional(),
 }).loose();
 
+// A malformed quote only drops the quote line, never the message carrying it.
+const ChatQuotedMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(["user", "assistant"]).optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  attachment_name: z.string().optional().catch(undefined),
+  unavailable: z.boolean().optional().catch(undefined),
+}).loose().optional().catch(undefined);
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   chat_session_id: z.string(),
@@ -1254,6 +1263,7 @@ export const ChatMessageSchema = z.object({
   // must not hide the assistant reply that contains it.
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -3009,6 +3019,7 @@ const CancelledChatMessageSchema = z.object({
   // Attachments detached from the deleted message so a restored draft can
   // re-bind them on re-send. Absent on servers that predate the field.
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const CancelTaskResponseSchema = AgentTaskSchema.extend({
@@ -3087,6 +3098,7 @@ const ChatDraftRestoreSchema = z.object({
   task_id: z.string().optional(),
   content: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
   created_at: z.string().optional(),
 }).loose();
 
@@ -3111,6 +3123,7 @@ export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
     "project_checkin",
   ]).optional().catch(undefined),
   content: z.string().optional(),
+  quoted_message: ChatQuotedMessageSchema,
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();
 

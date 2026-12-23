@@ -19,12 +19,18 @@ var ErrChatSubmissionConflict = errors.New("submission_id was already accepted w
 
 var ErrChatSessionNotFound = errors.New("chat session not found")
 
+// ErrQuotedMessageUnavailable rejects a quote whose original is not a
+// readable message of the same chat. Nothing is persisted.
+var ErrQuotedMessageUnavailable = errors.New("quoted message is not available in this chat")
+
 // ChatSendMode distinguishes ordinary steering (including its forced queue
 // fallback) from a deliberate one-message override. Omitted fields preserve
 // existing callers and submission fingerprints.
 type ChatSendMode struct {
 	Steer         bool `json:"steer,omitempty"`
 	PreserveOrder bool `json:"preserve_order,omitempty"`
+	// QuotedMessageID is the earlier message of this chat being replied to.
+	QuotedMessageID string `json:"quoted_message_id,omitempty"`
 }
 
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,

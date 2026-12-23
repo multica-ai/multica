@@ -1045,6 +1045,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeChatSubmissionError(w, err)
 		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
+		case errors.Is(err, service.ErrQuotedMessageUnavailable):
+			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
@@ -1108,6 +1110,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Content:       req.Content,
 		TaskID:        uuidToString(msg.TaskID),
 		CreatedAt:     timestampToString(msg.CreatedAt),
+		QuotedMessage: h.chatQuotePreviews(r.Context(), session.ID, session.WorkspaceID, []pgtype.UUID{msg.QuotedMessageID})[msg.QuotedMessageID],
 	})
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
@@ -1432,6 +1435,8 @@ type QueuedChatTaskResponse struct {
 	// WakeupID marks a turn a chat wakeup started. Its input is for the
 	// runtime, so Content is empty and clients show the wakeup's title.
 	WakeupID string `json:"wakeup_id,omitempty"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *protocol.ChatQuotedMessage `json:"quoted_message,omitempty"`
 }
 
 type PrioritizeQueuedChatTaskResponse struct {
@@ -1494,6 +1499,8 @@ type ChatDraftRestoreResponse struct {
 	Content       string               `json:"content"`
 	Attachments   []AttachmentResponse `json:"attachments,omitempty"`
 	CreatedAt     string               `json:"created_at"`
+	// QuotedMessage is the quote the draft was sent with.
+	QuotedMessage *protocol.ChatQuotedMessage `json:"quoted_message,omitempty"`
 }
 
 type ChatDraftRestoresResponse struct {
@@ -1523,10 +1530,12 @@ func (h *Handler) ListChatDraftRestores(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var attachmentIDs []pgtype.UUID
+	var attachmentIDs, quotedIDs []pgtype.UUID
 	for _, row := range rows {
 		attachmentIDs = append(attachmentIDs, row.AttachmentIds...)
+		quotedIDs = append(quotedIDs, row.QuotedMessageID)
 	}
+	quotes := h.chatQuotePreviews(r.Context(), session.ID, session.WorkspaceID, quotedIDs)
 	attachmentsByID := map[string]AttachmentResponse{}
 	if len(attachmentIDs) > 0 {
 		attRows, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{
@@ -1551,6 +1560,7 @@ func (h *Handler) ListChatDraftRestores(w http.ResponseWriter, r *http.Request) 
 			TaskID:        uuidToString(row.TaskID),
 			Content:       row.Content,
 			CreatedAt:     timestampToString(row.CreatedAt),
+			QuotedMessage: quotes[row.QuotedMessageID],
 		}
 		for _, attID := range row.AttachmentIds {
 			if a, ok := attachmentsByID[uuidToString(attID)]; ok {
@@ -1610,6 +1620,8 @@ type CancelledChatMessageResponse struct {
 	Content        string               `json:"content"`
 	RestoreToInput bool                 `json:"restore_to_input"`
 	Attachments    []AttachmentResponse `json:"attachments,omitempty"`
+	// QuotedMessage is the quote the cancelled message was sent with.
+	QuotedMessage *protocol.ChatQuotedMessage `json:"quoted_message,omitempty"`
 }
 
 type CancelTaskByUserResponse struct {
@@ -1767,7 +1779,7 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := tasks[0]
-	queued := queuedChatPreviews(tasks[1:])
+	queued := h.queuedChatResponses(r.Context(), session, tasks[1:])
 
 	// Only advertise mid-turn steering when the session's CURRENT active agent
 	// has a running turn capable of receiving supplements. After a Project Lead
@@ -1842,6 +1854,23 @@ func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedCh
 			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
 		}
 		queued = append(queued, item)
+	}
+	return queued
+}
+
+// queuedChatResponses is queuedChatPreviews plus the quotes of the queued
+// messages, so two follow-ups waiting on different quotes can be told apart.
+func (h *Handler) queuedChatResponses(ctx context.Context, session db.ChatSession, tasks []db.ListPendingChatTasksForSessionRow) []QueuedChatTaskResponse {
+	queued := queuedChatPreviews(tasks)
+	quotedByTask := make(map[string]pgtype.UUID, len(tasks))
+	quotedIDs := make([]pgtype.UUID, 0, len(tasks))
+	for _, task := range tasks {
+		quotedByTask[uuidToString(task.ID)] = task.QuotedMessageID
+		quotedIDs = append(quotedIDs, task.QuotedMessageID)
+	}
+	quotes := h.chatQuotePreviews(ctx, session.ID, session.WorkspaceID, quotedIDs)
+	for i := range queued {
+		queued[i].QuotedMessage = quotes[quotedByTask[queued[i].TaskID]]
 	}
 	return queued
 }
@@ -2090,7 +2119,7 @@ func (h *Handler) ReorderQueuedChatTasks(w http.ResponseWriter, r *http.Request)
 
 	var queued []QueuedChatTaskResponse
 	if len(updatedPending) > 1 {
-		queued = queuedChatPreviews(updatedPending[1:])
+		queued = h.queuedChatResponses(r.Context(), session, updatedPending[1:])
 	} else {
 		queued = []QueuedChatTaskResponse{}
 	}
@@ -2216,6 +2245,7 @@ func (h *Handler) UpdateQueuedChatTask(w http.ResponseWriter, r *http.Request) {
 		MessageID:        uuidToString(updatedMsg.ID),
 		MessageKind:      target.MessageKind,
 		Content:          updatedMsg.Content,
+		QuotedMessage:    h.chatQuotePreviews(r.Context(), session.ID, session.WorkspaceID, []pgtype.UUID{target.QuotedMessageID})[target.QuotedMessageID],
 	})
 }
 
@@ -2418,6 +2448,9 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			RestoreToInput: cancelled.CancelledChatMessage.RestoreToInput,
 			Attachments:    attachments,
 		}
+		if quotedID := cancelled.CancelledChatMessage.QuotedMessageID; quotedID.Valid {
+			resp.CancelledChatMessage.QuotedMessage = h.chatQuotePreviews(r.Context(), cancelled.Task.ChatSessionID, wsUUID, []pgtype.UUID{quotedID})[quotedID]
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -2599,6 +2632,8 @@ type ChatMessageResponse struct {
 	// agent can `multica attachment download <id>` rather than guessing
 	// from a markdown URL that may expire.
 	Attachments []AttachmentResponse `json:"attachments,omitempty"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *protocol.ChatQuotedMessage `json:"quoted_message,omitempty"`
 }
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
@@ -2624,10 +2659,12 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 // own task_id for transcript loading.
 func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID string, messages []db.ChatMessage) []ChatMessageResponse {
 	messageIDs := make([]pgtype.UUID, len(messages))
+	quotedIDs := make([]pgtype.UUID, len(messages))
 	var assistantTaskIDs []pgtype.UUID
 	seenTask := make(map[string]struct{})
 	for i, m := range messages {
 		messageIDs[i] = m.ID
+		quotedIDs[i] = m.QuotedMessageID
 		if m.Role == "assistant" && m.TaskID.Valid {
 			key := uuidToString(m.TaskID)
 			if _, ok := seenTask[key]; !ok {
@@ -2638,10 +2675,15 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 	}
 	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
 	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
+	var quotes map[pgtype.UUID]*protocol.ChatQuotedMessage
+	if len(messages) > 0 {
+		quotes = h.chatQuotePreviews(ctx, messages[0].ChatSessionID, parseUUID(workspaceID), quotedIDs)
+	}
 
 	resp := make([]ChatMessageResponse, len(messages))
 	for i, m := range messages {
 		item := chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
+		item.QuotedMessage = quotes[m.QuotedMessageID]
 		if m.Role == "assistant" && m.TaskID.Valid {
 			taskKey := uuidToString(m.TaskID)
 			if ownerID, ok := inputOwners[taskKey]; ok && ownerID != "" && ownerID != taskKey {

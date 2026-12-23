@@ -222,6 +222,7 @@ export type {
   CancelledChatMessage,
   CancelTaskResponse,
   ChatDraftRestore,
+  ChatQuotedMessage,
   ChatDraftRestoresResponse,
   ChatWakeup,
   ChatWakeupKind,
