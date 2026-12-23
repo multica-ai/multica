@@ -144,14 +144,34 @@ test.describe("Issues", () => {
     await titleInput.fill(title);
     await page.getByRole("button", { name: "Create issue" }).click();
 
-    await expect(page.getByText("Issue created")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Issue created", { exact: true })).toBeVisible({ timeout: 10000 });
     await expect(
-      page.getByRole("region", { name: /Notifications/ }).getByText(title),
+      page.getByRole("region", { name: /Notifications/ }).getByRole("listitem").filter({ hasText: title }),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "View issue" }).click();
     await page.waitForURL(/\/issues\/[\w-]+/);
     await expect(page.locator("text=Properties")).toBeVisible();
+  });
+
+  test("narrow issue creation keeps writing space and the footer above the keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press("c");
+    const dialog = page.getByRole("dialog");
+    const editor = dialog.locator('[contenteditable="true"]').nth(1);
+    const create = dialog.getByRole("button", { name: "Create issue" });
+    await expect(editor).toBeFocused();
+    await expect.poll(() => editor.evaluate((el) => el.clientHeight)).toBeGreaterThan(400);
+
+    // Emulate the visual viewport shrinking without resizing the layout viewport.
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, "height", { value: 432, configurable: true });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(() => create.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(432);
+    await expect(editor).toBeInViewport();
+    await expect(create).toBeInViewport();
   });
 
   test("can create a new issue from description alone with auto-title", async ({ page }) => {
@@ -171,7 +191,7 @@ test.describe("Issues", () => {
 
     await dialog.getByRole("button", { name: "Create issue" }).click();
 
-    await expect(page.getByText("Issue created")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Issue created", { exact: true })).toBeVisible({ timeout: 10000 });
     await page.getByRole("button", { name: "View issue" }).click();
     await page.waitForURL(/\/issues\/[\w-]+/);
     await expect(page.getByText(firstSentence).first()).toBeVisible({ timeout: 10000 });

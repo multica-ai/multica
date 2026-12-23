@@ -169,13 +169,13 @@ export function QuickAssigneeBar({
   const clearLabel = t(($) => $.create_issue.clear_assignee_aria);
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-      <span className="text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
+    <div className="flex min-w-0 items-center gap-2 text-caption">
+      <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
       {hasChips && (
         <div
           role="group"
           aria-label={t(($) => $.create_issue.frequent_assignees_aria)}
-          className="flex min-w-0 flex-wrap items-center gap-0.5"
+          className="flex min-w-0 items-center gap-0.5"
         >
           {frequentActors.map((a, i) => (
             <AssigneeChip
@@ -220,7 +220,7 @@ export function QuickAssigneeBar({
             type="button"
             aria-label={hasChips ? allActorsLabel : undefined}
             className={cn(
-              "flex h-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-accent-foreground transition-colors cursor-pointer",
+              "flex h-6 shrink-0 max-sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-accent-foreground transition-colors cursor-pointer",
               hasChips ? "w-6" : "px-1.5",
             )}
           />
@@ -257,9 +257,9 @@ function AssigneeChip({
   return (
     <span
       className={cn(
-        "inline-flex h-6 min-w-0 max-w-40 items-center rounded-md transition-colors",
+        "inline-flex h-6 max-sm:h-8 min-w-0 max-w-40 items-center rounded-md transition-colors",
         selected
-          ? "bg-surface-selected font-medium text-surface-selected-foreground"
+          ? "bg-surface-selected text-surface-selected-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
       )}
     >
@@ -273,7 +273,8 @@ function AssigneeChip({
           onClick={onSelect}
           className={cn(
             "inline-flex h-full min-w-0 items-center gap-1.5 pl-1 cursor-pointer",
-            selected ? "pr-1" : "pr-2",
+            // Reserve the clear button slot so selecting a chip never moves its neighbors.
+            selected ? "pr-1" : "pr-6",
           )}
         >
           <ActorAvatar
