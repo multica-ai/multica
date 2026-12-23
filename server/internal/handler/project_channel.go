@@ -59,8 +59,8 @@ type channelInput struct {
 // supplement's input to a new batch, while retries keep the original batch.
 // Only a requeued supplement owns a turn of its own.
 const channelPosts = `
-WITH posts AS (
- SELECT DISTINCT ON (p.id) p.id,p.root_id,p.reply_id,p.author_id,p.body,p.excerpt,p.broadcast,
+WITH batches AS (
+ SELECT DISTINCT ON (p.id) p.id,p.root_id,p.reply_id,p.author_id,p.proactive,p.body AS original,p.excerpt,p.broadcast,
    p.created_at,p.request_id,p.lead_id,p.workspace_id,p.project_id,p.session_id,t.id AS task_id,t.status AS task_status
  FROM project_channel_post p
  LEFT JOIN chat_message i ON i.id=p.id AND i.chat_session_id=p.session_id AND i.role='user'
@@ -69,21 +69,28 @@ WITH posts AS (
    AND (s.status IS NULL OR s.status='requeued')
  WHERE p.workspace_id=$1 AND p.project_id=$2
  ORDER BY p.id,t.attempt DESC,t.created_at DESC,t.id DESC
+), posts AS (
+ SELECT b.*,CASE WHEN b.proactive THEN coalesce((
+    SELECT string_agg(m.content,chr(10) ORDER BY m.created_at,m.id)
+    FROM chat_message m WHERE m.chat_session_id=b.session_id AND m.task_id=b.task_id
+    AND m.role='assistant' AND m.message_kind='message' AND m.failure_reason IS NULL
+ ),'') ELSE b.original END AS body FROM batches b
 )`
 
 const channelFeed = channelPosts + `, feed AS (
- SELECT p.id,p.root_id,p.reply_id,p.author_id,coalesce(u.name,''),false,p.body,p.excerpt,p.broadcast,p.created_at,p.task_id,coalesce(p.task_status,''),
- CASE WHEN p.author_id=$3 THEN p.request_id END,coalesce(a.name,''),
- coalesce(EXISTS(SELECT 1 FROM task_supplement_capability cap WHERE cap.task_id=p.task_id AND cap.capability='task-supplement-v1') AND p.task_status='running' AND p.author_id=$3 AND p.lead_id=$4,false),
+ SELECT p.id,p.root_id,p.reply_id,CASE WHEN p.proactive THEN p.lead_id ELSE p.author_id END,coalesce(CASE WHEN p.proactive THEN a.name ELSE u.name END,''),p.proactive,p.body,p.excerpt,p.broadcast,p.created_at,p.task_id,coalesce(p.task_status,''),
+ CASE WHEN NOT p.proactive AND p.author_id=$3 THEN p.request_id END,coalesce(a.name,''),
+ coalesce(EXISTS(SELECT 1 FROM task_supplement_capability cap WHERE cap.task_id=p.task_id AND cap.capability='task-supplement-v1') AND NOT p.proactive AND p.task_status='running' AND p.author_id=$3 AND p.lead_id=$4,false),
  ARRAY(SELECT CASE lower(tm.tool) WHEN 'read' THEN 'read' WHEN 'edit' THEN 'edit' WHEN 'write' THEN 'edit' WHEN 'bash' THEN 'command' WHEN 'grep' THEN 'search' ELSE 'tool' END
  FROM task_message tm WHERE tm.task_id=p.task_id AND tm.tool IS NOT NULL ORDER BY tm.seq DESC LIMIT 6) steps
  FROM posts p LEFT JOIN "user" u ON u.id=p.author_id
  LEFT JOIN agent a ON a.id=p.lead_id AND a.workspace_id=p.workspace_id
+ WHERE NOT p.proactive OR p.body<>'' OR p.task_status <> 'completed'
  UNION ALL
  SELECT m.id,p.root_id,p.id,p.lead_id,coalesce(a.name,''),true,m.content,'',false,m.created_at,NULL::uuid,'',NULL::uuid,'',false,ARRAY[]::text[]
  FROM posts p JOIN chat_message m ON m.chat_session_id=p.session_id AND m.task_id=p.task_id
  JOIN agent a ON a.id=p.lead_id AND a.workspace_id=p.workspace_id
- WHERE m.role='assistant' AND m.message_kind='message' AND m.failure_reason IS NULL AND m.content <> ''
+ WHERE NOT p.proactive AND m.role='assistant' AND m.message_kind='message' AND m.failure_reason IS NULL AND m.content <> ''
 )
 SELECT f.*,r.following,r.seen_at FROM feed f
 LEFT JOIN project_channel_reader r ON r.workspace_id=$1 AND r.project_id=$2 AND r.user_id=$3 AND r.root_id=f.root_id
@@ -158,7 +165,7 @@ func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Stop.Valid {
 		var permitted bool
-		err = h.DB.QueryRow(ctx, channelPosts+` SELECT EXISTS(SELECT 1 FROM posts WHERE author_id=$3 AND task_id=$4)`, m.WorkspaceID, id, m.UserID, in.Stop).Scan(&permitted)
+		err = h.DB.QueryRow(ctx, channelPosts+` SELECT EXISTS(SELECT 1 FROM posts WHERE NOT proactive AND author_id=$3 AND task_id=$4)`, m.WorkspaceID, id, m.UserID, in.Stop).Scan(&permitted)
 		if err != nil || !permitted {
 			writeError(w, 403, "cannot stop this reply")
 			return
@@ -321,7 +328,7 @@ func (h *Handler) projectDiscussionPrompt(ctx context.Context, projectID pgtype.
  WHERE (p.created_at,p.id)<(r.created_at,r.id)
 ), history AS (
  SELECT coalesce(u.name,'Member') || ': ' || p.body AS body,p.created_at,p.id
- FROM previous p LEFT JOIN "user" u ON u.id=p.author_id
+ FROM previous p LEFT JOIN "user" u ON u.id=p.author_id WHERE NOT p.proactive
  UNION ALL
  SELECT coalesce(a.name,'Lead') || ': ' || c.content,c.created_at,c.id
  FROM previous p JOIN chat_message c ON c.task_id=p.task_id AND c.chat_session_id=p.session_id

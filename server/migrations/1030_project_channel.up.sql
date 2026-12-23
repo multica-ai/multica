@@ -29,3 +29,7 @@ CREATE TABLE IF NOT EXISTS project_channel_reader (
     seen_at timestamptz,
     PRIMARY KEY (workspace_id, project_id, user_id, root_id)
 );
+
+-- Existing schedules keep their private destination until explicitly reconfigured.
+ALTER TABLE project ADD COLUMN IF NOT EXISTS channel_checkin_user_id uuid;
+ALTER TABLE project_channel_post ADD COLUMN IF NOT EXISTS proactive boolean NOT NULL DEFAULT false;

@@ -232,14 +232,14 @@ SELECT id FROM project
 WHERE checkin_enabled = TRUE
   AND archived_at IS NULL
   AND lead_agent_id IS NOT NULL
-  AND chat_session_id IS NOT NULL
+  AND (chat_session_id IS NOT NULL OR channel_checkin_user_id IS NOT NULL)
   AND checkin_next_at IS NOT NULL
   AND checkin_next_at <= now()
   -- Leave a due slot intact while a check-in is in flight. Don't let a
   -- batch of long-running reviews starve other projects in the meantime.
   AND NOT EXISTS (
     SELECT 1 FROM agent_task_queue t
-    WHERE t.chat_session_id = project.chat_session_id
+    WHERE (t.chat_session_id = project.chat_session_id OR project.channel_checkin_user_id IS NOT NULL)
       AND (t.id = project.checkin_last_task_id OR t.chat_input_task_id = project.checkin_last_task_id)
       AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   )
@@ -318,8 +318,23 @@ RETURNING *;
 -- A user message (including an old steer) always takes precedence.
 SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM project p
-    WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+    WHERE p.checkin_last_silent_task_id = @task_id AND (p.chat_session_id = @chat_session_id OR EXISTS (SELECT 1 FROM chat_session cs WHERE cs.id = @chat_session_id AND cs.is_project_channel AND cs.project_id=p.id))
 )) AND NOT EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'
 ))::boolean AS is_silent;
+
+-- name: SetChannelCheckinUser :exec
+UPDATE project SET channel_checkin_user_id = @requester
+WHERE id = @project_id AND workspace_id = @workspace_id;
+
+-- name: ReserveProjectAnnouncement :one
+-- Never copy the private dispatch instruction into the public post.
+INSERT INTO project_channel_post (id,workspace_id,project_id,session_id,lead_id,author_id,request_id,root_id,body,proactive)
+SELECT @input_id, @workspace_id, @project_id, @session_id, @lead_id, @requester, @input_id,
+       COALESCE(src.root_id, @input_id), '', true
+FROM (SELECT 1) AS seed
+LEFT JOIN project_channel_post src ON src.id = sqlc.narg(source_id)::uuid
+ AND src.workspace_id = @workspace_id AND src.project_id = @project_id AND src.session_id = @session_id
+WHERE sqlc.narg(source_id)::uuid IS NULL OR src.id IS NOT NULL
+RETURNING id;

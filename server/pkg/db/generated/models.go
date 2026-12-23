@@ -2031,6 +2031,7 @@ type Project struct {
 	CheckinLastOverviewHash  pgtype.Text        `json:"checkin_last_overview_hash"`
 	CheckinLastResourcesHash pgtype.Text        `json:"checkin_last_resources_hash"`
 	CheckinQuietHours        []byte             `json:"checkin_quiet_hours"`
+	ChannelCheckinUserID     pgtype.UUID        `json:"channel_checkin_user_id"`
 }
 
 type ProjectChannelPost struct {
@@ -2047,6 +2048,7 @@ type ProjectChannelPost struct {
 	SessionID   pgtype.UUID        `json:"session_id"`
 	LeadID      pgtype.UUID        `json:"lead_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	Proactive   bool               `json:"proactive"`
 }
 
 type ProjectChannelReader struct {

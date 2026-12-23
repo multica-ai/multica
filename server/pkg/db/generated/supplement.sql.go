@@ -602,7 +602,6 @@ SELECT atq.status,
                        WHERE p.chat_session_id = cs.id
                          AND p.workspace_id = cs.workspace_id
                          AND p.archived_at IS NULL
-                         AND p.lead_agent_id = atq.agent_id
                    )
                )
                AND EXISTS (

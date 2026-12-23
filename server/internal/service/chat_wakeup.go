@@ -259,7 +259,9 @@ func sourceMessage(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) p
 					return w.SourceMessageID
 				}
 			}
-		case protocol.ChatMessageKindOnboardingKickoff, protocol.ChatMessageKindProjectKickoff, protocol.ChatMessageKindProjectCheckin:
+		case protocol.ChatMessageKindProjectKickoff, protocol.ChatMessageKindProjectCheckin:
+			return row.ID
+		case protocol.ChatMessageKindOnboardingKickoff:
 		default:
 			return row.ID
 		}
@@ -971,7 +973,7 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	session db.ChatSession,
 	expectedAgentID pgtype.UUID,
 ) error {
-	if !session.IsProjectMain {
+	if !session.IsProjectMain && !session.IsProjectChannel {
 		return nil
 	}
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
@@ -997,10 +999,10 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	if err != nil {
 		return err
 	}
-	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || project.ChatSessionID != session.ID {
+	if project.ArchivedAt.Valid || (session.IsProjectMain && project.ChatSessionID != session.ID) {
 		return ErrChatSessionArchived
 	}
-	if !project.LeadAgentID.Valid || project.LeadAgentID != session.AgentID || (expectedAgentID.Valid && project.LeadAgentID != expectedAgentID) {
+	if expectedAgentID.Valid && session.AgentID != expectedAgentID {
 		return errChatWakeupForbidden
 	}
 	return nil
@@ -1198,13 +1200,9 @@ func (s *ChatWakeupService) PublishWakeupChanged(ctx context.Context, w db.ChatW
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
 
-// CheckClaim re-applies session/project/Lead ownership, workspace rollout
-// gating, invocation authorization, and private-project scope checks when a
-// daemon claims a chat task. For project main chats, every turn type (human
-// follow-ups, kickoffs, check-ins, wakeups, and chat_turn autopilots) must
-// match the active project, main chat session, current Lead Agent, and
-// workspace rollout flag before launch. Ordinary non-project Agent Chats keep
-// their standard wakeup and session checks unaffected by the workbench flag.
+// CheckClaim checks rollout, project access and invocation permission again
+// at dispatch. A shared turn keeps its assigned agent, and a legacy private
+// room stays pinned to its own agent across project lead changes.
 func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQueue) error {
 	if !task.ChatSessionID.Valid {
 		return nil
@@ -1272,7 +1270,7 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 	isCheckin := hasWakeupRow && row.MessageKind == protocol.ChatMessageKindProjectCheckin
 	isKickoff := IsProjectKickoffTask(task)
 	isAutopilotChat := task.AutopilotRunID.Valid
-	if !session.IsProjectMain && !isCheckin && !isKickoff && !isAutopilotChat {
+	if !session.IsProjectMain && !session.IsProjectChannel && !isCheckin && !isKickoff && !isAutopilotChat {
 		return nil
 	}
 
@@ -1371,14 +1369,18 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 			return db.ChatWakeup{}, err
 		}
 	}
+	session, err := s.Tasks.Queries.GetChatSession(ctx, w.ChatSessionID)
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	agent, err := s.Tasks.Queries.GetAgent(ctx, w.AgentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refuse("dispatch_failed", errChatWakeupNoAgent)
+	}
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
 	if w.Kind == "condition" {
-		agent, err := s.Tasks.Queries.GetAgent(ctx, w.AgentID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse("dispatch_failed", errChatWakeupNoAgent)
-		}
-		if err != nil {
-			return db.ChatWakeup{}, err
-		}
 		if err := checkChatConditionAccess(ctx, s.Tasks.Queries, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
 			if errors.Is(err, errChatConditionHidden) {
 				return refuse("access_lost", errChatWakeupAccessLost)
@@ -1386,7 +1388,12 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 			return db.ChatWakeup{}, err
 		}
 	}
-	prepared, err := s.Tasks.PrepareChatTaskEnqueue(ctx, w.AgentID, w.RequesterID)
+	var prepared PreparedChatTaskEnqueue
+	if session.IsProjectChannel {
+		prepared, err = s.Tasks.prepareChatAttribution(ctx, nil, agent, w.RequesterID)
+	} else {
+		prepared, err = s.Tasks.prepareChatTaskEnqueue(ctx, nil, agent, w.RequesterID)
+	}
 	if errors.Is(err, ErrChatTaskAgentArchived) || errors.Is(err, ErrChatTaskAgentNoRuntime) {
 		return refuse("dispatch_failed", errChatWakeupNoAgent)
 	}

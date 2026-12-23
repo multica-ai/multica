@@ -4512,7 +4512,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		resp.IsProjectMainChat = cs.IsProjectMain
+		resp.IsProjectMainChat = cs.IsProjectMain || cs.IsProjectChannel
 		forceFresh := cs.IsProjectChannel || task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced

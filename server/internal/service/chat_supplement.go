@@ -362,7 +362,7 @@ func checkActiveChatSessionForSupplement(
 		WorkspaceID:   session.WorkspaceID,
 		ChatSessionID: session.ID,
 	})
-	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
+	if pErr != nil || loadedProj.ArchivedAt.Valid {
 		return false, db.Project{}, false
 	}
 	return true, loadedProj, true

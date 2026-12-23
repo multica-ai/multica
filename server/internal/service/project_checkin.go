@@ -167,7 +167,29 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, wsQu
 	if !p.CheckinLastTaskID.Valid {
 		return state, snapshot, nil
 	}
-	row, err := q.GetProjectCheckinRun(ctx, db.GetProjectCheckinRunParams{TaskID: p.CheckinLastTaskID, ChatSessionID: p.ChatSessionID})
+	room := p.ChatSessionID
+	if p.ChannelCheckinUserID.Valid {
+		task, e := q.GetAgentTask(ctx, p.CheckinLastTaskID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return state, snapshot, nil
+		}
+		if e != nil {
+			return state, snapshot, e
+		}
+		session, e := q.GetChatSession(ctx, task.ChatSessionID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return state, snapshot, nil
+		}
+		if e != nil {
+			return state, snapshot, e
+		}
+		// A former private brief must never be displayed after switching destinations.
+		if !session.IsProjectChannel || session.ProjectID != p.ID || session.WorkspaceID != p.WorkspaceID {
+			return state, snapshot, nil
+		}
+		room = session.ID
+	}
+	row, err := q.GetProjectCheckinRun(ctx, db.GetProjectCheckinRunParams{TaskID: p.CheckinLastTaskID, ChatSessionID: room})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, snapshot, nil
 	}
@@ -215,7 +237,7 @@ type checkinRequest struct {
 }
 
 // ProjectCheckin reads the current turn or starts (or joins) one on demand.
-// Both paths recheck the session owner and the actual Lead before exposing any state.
+// Both paths check the requester and the destination before exposing a brief.
 func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, run bool) (ProjectCheckinStatus, error) {
 	req := checkinRequest{workspaceID: workspaceID, userID: userID, readOnly: !run}
 	err := s.evaluate(ctx, projectID, &req)
@@ -312,7 +334,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			}
 			return record("", "")
 		}
-		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || !proj.ChatSessionID.Valid {
+		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || (!proj.ChannelCheckinUserID.Valid && !proj.ChatSessionID.Valid) {
 			return pause("project_closed", "paused_closed", "Project archived or closed")
 		}
 
@@ -324,32 +346,57 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 				return record("", "")
 			}
 		}
-		loadSession := qtx.LockChatSessionForEnqueue
-		if readOnly {
-			loadSession = qtx.GetChatSession
-		}
-		session, err := loadSession(ctx, proj.ChatSessionID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID || session.ProjectID != proj.ID || session.AgentID != proj.LeadAgentID)) {
-			return pause("session_archived", "paused_closed", "Project chat session is inactive")
-		}
-		if err != nil {
-			return err
-		}
-		if manual && session.CreatorID != req.userID {
-			return ErrCheckinForbidden
+		public := proj.ChannelCheckinUserID.Valid
+		requester := proj.ChannelCheckinUserID
+		if public {
+			if manual {
+				requester = req.userID
+			}
+		} else {
+			load := qtx.LockChatSessionForEnqueue
+			if readOnly {
+				load = qtx.GetChatSession
+			}
+			session, err := load(ctx, proj.ChatSessionID)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID || session.ProjectID != proj.ID || session.AgentID != proj.LeadAgentID)) {
+				return pause("session_archived", "paused_closed", "Project chat session is inactive")
+			}
+			if err != nil {
+				return err
+			}
+			requester = session.CreatorID
+			if manual && requester != req.userID {
+				// Teammates may configure a public schedule but cannot read
+				// the former private brief or run a turn in someone else's room.
+				if readOnly {
+					a, e := qtx.GetAgent(ctx, proj.LeadAgentID)
+					if e != nil {
+						return e
+					}
+					allowed, e := memberMayInvokeAgent(ctx, qtx, a, req.userID, proj.WorkspaceID)
+					if e != nil {
+						return e
+					}
+					if allowed {
+						req.state.Status = "idle"
+						return nil
+					}
+				}
+				return ErrCheckinForbidden
+			}
 		}
 		loadAgent := qtx.GetAgentForClaimUpdate
 		if readOnly {
 			loadAgent = qtx.GetAgent
 		}
-		agent, err := loadAgent(ctx, session.AgentID)
+		agent, err := loadAgent(ctx, proj.LeadAgentID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.WorkspaceID != proj.WorkspaceID) {
 			return pause("project_closed", "paused_closed", "Lead Agent no longer exists")
 		}
 		if err != nil {
 			return err
 		}
-		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, session.CreatorID, proj.WorkspaceID)
+		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, requester, proj.WorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -357,7 +404,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			return pause("permission_revoked", "paused_permission", "Lead Agent invocation permission revoked")
 		}
 		if proj.Visibility == projectaccess.VisibilityPrivate {
-			principals := []pgtype.UUID{session.CreatorID}
+			principals := []pgtype.UUID{requester}
 			if agent.OwnerID.Valid {
 				principals = append(principals, agent.OwnerID)
 			}
@@ -382,7 +429,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			due := proj.CheckinNextAt.Time
 			result.CheckinNextAt.Time = due.Add((now.Sub(due)/interval + 1) * interval)
 		}
-		// Read the original reply only when the owner opens the panel. Even a
+		// Read the original reply only when an authorized member opens the panel. Even a
 		// long conversation needs neither page walking nor a duplicate message.
 		if readOnly && state.Status == "reported" {
 			msg, err := qtx.GetChatMessage(ctx, util.MustParseUUID(state.MessageID))
@@ -396,10 +443,12 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		var busy bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_task_queue
+		if !public {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_task_queue
 			WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))`,
-			proj.ChatSessionID).Scan(&busy); err != nil {
-			return err
+				proj.ChatSessionID).Scan(&busy); err != nil {
+				return err
+			}
 		}
 		if busy {
 			if manual {
@@ -462,9 +511,9 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 
 		changes.Manual = manual
-		if !manual && wsSettings.CheckinDedupeInbox && session.CreatorID.Valid && len(changes.RelevantIssueIDs) > 0 {
+		if !public && !manual && wsSettings.CheckinDedupeInbox && requester.Valid && len(changes.RelevantIssueIDs) > 0 {
 			needsMe, err := s.listInboxNeedsMeIssuesForCheckin(
-				ctx, tx, qtx, proj.WorkspaceID, proj.ID, session.CreatorID, changes.RelevantIssueIDs, now,
+				ctx, tx, qtx, proj.WorkspaceID, proj.ID, requester, changes.RelevantIssueIDs, now,
 			)
 			if err != nil {
 				return err
@@ -484,9 +533,16 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if err != nil {
 			return err
 		}
+		room := proj.ChatSessionID
+		if public {
+			session, err := NewProjectTopic(ctx, qtx, proj, requester)
+			if err != nil {
+				return err
+			}
+			room = session.ID
+		}
 		task, err := s.Tasks.EnqueueAutomatedChatTurnTx(ctx, qtx, AutomatedChatTurnParams{
-			ChatSessionID:     proj.ChatSessionID,
-			RequesterID:       session.CreatorID,
+			ChatSessionID: room, RequesterID: requester,
 			Content:           prompt,
 			MessageKind:       protocol.ChatMessageKindProjectCheckin,
 			TaskContext:       ctxMeta,
@@ -549,7 +605,12 @@ func (s *ProjectCheckinService) resolveLastActivity(ctx context.Context, tx pgx.
 	if maxIssueAt.Valid && maxIssueAt.Time.After(latest) {
 		latest = maxIssueAt.Time
 	}
-	if proj.ChatSessionID.Valid {
+	if proj.ChannelCheckinUserID.Valid {
+		var last pgtype.Timestamptz
+		if err := tx.QueryRow(ctx, `SELECT max(created_at) FROM project_channel_post WHERE workspace_id=$1 AND project_id=$2 AND NOT proactive`, proj.WorkspaceID, proj.ID).Scan(&last); err == nil && last.Valid && last.Time.After(latest) {
+			latest = last.Time
+		}
+	} else if proj.ChatSessionID.Valid {
 		var maxHumanMsgAt pgtype.Timestamptz
 		_ = tx.QueryRow(ctx, `
 			SELECT MAX(created_at) FROM chat_message
@@ -806,7 +867,7 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	if err != nil {
 		return db.Project{}, err
 	}
-	if !proj.ChatSessionID.Valid || proj.ChatSessionID != task.ChatSessionID {
+	if proj.ChatSessionID != task.ChatSessionID && !(session.IsProjectChannel && session.ProjectID == proj.ID) {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent must be called from this project's main chat", ErrProjectCheckinInput)
 	}
 	if session.AgentID != task.AgentID {
