@@ -232,7 +232,7 @@ export function RuntimeDetail({
             trailing={
               <>
                 {registrationFailure ? (
-                  <Badge variant="secondary" className="bg-destructive/10 text-destructive">
+                  <Badge variant="destructive">
                     <AlertTriangle aria-hidden="true" className="size-3" />
                     {t(($) => $.list.pending_health_error)}
                   </Badge>
@@ -272,11 +272,13 @@ export function RuntimeDetail({
                     <code className="font-mono text-foreground">{configuredCommand}</code>
                   </p>
                 )}
-                {isCommandLookupFailure(registrationFailure) && (
-                  <p className="text-muted-foreground">
-                    {t(($) => $.detail.registration_error_hint)}
-                  </p>
-                )}
+                {/* The daemon skips disabled profiles, so a restart won't retry them. */}
+                {runtimeProfile?.enabled !== false &&
+                  isCommandLookupFailure(registrationFailure) && (
+                    <p className="text-muted-foreground">
+                      {t(($) => $.detail.registration_error_hint)}
+                    </p>
+                  )}
               </div>
             </div>
           )}

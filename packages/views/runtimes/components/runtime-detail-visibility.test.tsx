@@ -610,6 +610,30 @@ describe("RuntimeDetail visibility section", () => {
     expect(alert).not.toHaveTextContent(/Verify the command is installed/);
   });
 
+  it.each([
+    { enabled: true, shown: true },
+    { enabled: false, shown: false },
+  ])("shows the restart hint only while the custom runtime is enabled ($enabled)", ({ enabled, shown }) => {
+    const profile = makeProfile({ enabled });
+    mockQueryData.profiles = [profile];
+    renderDetail(
+      makeRuntime({
+        profile_id: profile.id,
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason:
+            "command not found on PATH or provider discovery: missing-codex",
+          command_name: "missing-codex",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("command not found on PATH");
+    expect(/then restart the daemon/.test(alert.textContent ?? "")).toBe(shown);
+  });
+
   it("does not render a registration error alert for healthy runtimes", () => {
     renderDetail(makeRuntime({ status: "online", metadata: {} }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
