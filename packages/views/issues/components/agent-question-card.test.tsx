@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
@@ -154,6 +155,51 @@ describe("agent question card", () => {
     expect(mutateAsync).toHaveBeenCalledWith({
       commentId: "q-1",
       answers: [{ question_id: "fields", option_ids: ["items"] }],
+    });
+  });
+
+  it.each([2, 3])("keeps repeated Enter on the unanswered second question of %i", async (count) => {
+    const user = userEvent.setup();
+    const entry = questionEntry();
+    const questions = entry.question!.questions;
+    if (count === 3) questions.push({ ...questions[0]!, id: "format", title: "Export format?" });
+    render(entry);
+
+    await user.click(screen.getByRole("radio", { name: /Current filter/ }));
+    screen.getByRole("button", { name: "Next" }).focus();
+    await user.keyboard("{Enter}{Enter}{Enter}");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: "Which extra columns?" })).toHaveFocus();
+
+    // Explicitly focusing Skip or Submit still allows keyboard activation.
+    if (count === 3) {
+      screen.getByRole("button", { name: "Skip" }).focus();
+      await user.keyboard("{Enter}{Enter}");
+      expect(mutateAsync).not.toHaveBeenCalled();
+      expect(screen.getByRole("radiogroup", { name: "Export format?" })).toHaveFocus();
+    }
+    screen.getByRole("button", { name: "Submit answer" }).focus();
+    await user.keyboard("{Enter}");
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["filtered"] }],
+    });
+  });
+
+  it("submits a single question with Tab and Enter from the note", async () => {
+    const user = userEvent.setup();
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    await user.click(screen.getByRole("radio", { name: /All orders/ }));
+    await user.type(screen.getByTestId("agent-question-note"), "Include refunds");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Submit answer" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(dismissAsync).not.toHaveBeenCalled();
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["all"] }],
+      note: "Include refunds",
     });
   });
 

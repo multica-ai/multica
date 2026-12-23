@@ -130,6 +130,8 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const answer = useAnswerCommentQuestion(issueId);
   const dismissal = useDismissCommentQuestion(issueId);
   const busy = request !== null;
+  const choicesRef = useRef<HTMLDivElement>(null);
+  const focusAfterStep = useRef(false);
   const otherRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
@@ -168,8 +170,18 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
 
   const setStep = (nextStep: number) => {
     const clamped = Math.min(Math.max(0, nextStep), questions.length - 1);
+    if (clamped === step) return;
+    focusAfterStep.current = true;
     updateCard((prev) => ({ ...prev, step: clamped }));
   };
+
+  // React reuses Next for Skip or Submit. Move focus after navigation so a
+  // second Enter cannot activate the new action. Restoring a draft stays quiet.
+  useLayoutEffect(() => {
+    if (!focusAfterStep.current) return;
+    focusAfterStep.current = false;
+    choicesRef.current?.focus();
+  }, [step]);
 
   const toggle = (id: string) => {
     updateCard((prev) => {
@@ -215,7 +227,22 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     );
   };
 
-  // Enter only moves on from an answered question; skipping one takes a click.
+  const dismissButton = (
+    <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
+      <Button
+        size="xs"
+        variant="ghost"
+        onClick={dismiss}
+        disabled={busy}
+        data-testid="agent-question-dismiss"
+        className="text-muted-foreground"
+      >
+        {multi ? t(($) => $.comment.question.dismiss_all) : t(($) => $.comment.question.dismiss)}
+      </Button>
+    </TooltipHint>
+  );
+
+  // The card shortcut only advances an answered question. Buttons keep native Enter.
   const advance = () => {
     if (!currentAnswered) return;
     if (isLast) submit();
@@ -258,34 +285,42 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       className="mt-3 overflow-hidden rounded-lg border border-border bg-background outline-none"
     >
       {multi && (
-        <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5" role="tablist">
-          {questions.map((q, i) => {
-            const done = isAnswered(q.id);
-            return (
-              <button
-                key={q.id}
-                type="button"
-                role="tab"
-                aria-selected={i === step}
-                onClick={() => setStep(i)}
-                className={cn(
-                  "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-2 text-caption font-medium transition-colors",
-                  i === step ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {done ? <Check className="size-3 shrink-0 text-success" /> : <span className="tabular-nums text-faint-foreground">{i + 1}</span>}
-                <span className="truncate">{q.title}</span>
-              </button>
-            );
-          })}
-          <span className="ml-auto shrink-0 pr-1 text-micro tabular-nums text-muted-foreground">
-            {step + 1} / {questions.length}
-          </span>
+        <div className="flex flex-wrap-reverse items-center gap-1 border-b border-border/60 px-2 py-1.5">
+          <div role="tablist" className="flex min-w-0 grow basis-48 items-center gap-1">
+            {questions.map((q, i) => {
+              const done = isAnswered(q.id);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === step}
+                  onClick={() => setStep(i)}
+                  className={cn(
+                    "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-2 text-caption font-medium transition-colors",
+                    i === step ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {done ? <Check className="size-3 shrink-0 text-success" /> : <span className="tabular-nums text-faint-foreground">{i + 1}</span>}
+                  <span className="truncate">{q.title}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <span className="pr-1 text-micro tabular-nums text-muted-foreground">
+              {step + 1} / {questions.length}
+            </span>
+            {dismissButton}
+          </div>
         </div>
       )}
 
       <div className="px-3 pt-3 pb-2">
-        <div className="text-body font-medium">{current.title}</div>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1 text-body font-medium">{current.title}</div>
+          {!multi && <div className="-mt-0.5 -mr-1">{dismissButton}</div>}
+        </div>
         {(current.description || current.type === "multiple") && (
           <div className="mt-0.5 text-label text-muted-foreground">
             {current.description}
@@ -295,7 +330,9 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
           </div>
         )}
         <div
-          className="-mx-1 mt-3 flex flex-col gap-0.5"
+          ref={choicesRef}
+          tabIndex={-1}
+          className="-mx-1 mt-3 flex flex-col gap-0.5 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           role={current.type === "single" ? "radiogroup" : "group"}
           aria-label={current.title}
         >
@@ -374,18 +411,6 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
           </span>
         </span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={dismiss}
-              disabled={busy}
-              data-testid="agent-question-dismiss"
-              className="text-muted-foreground"
-            >
-              {multi ? t(($) => $.comment.question.dismiss_all) : t(($) => $.comment.question.dismiss)}
-            </Button>
-          </TooltipHint>
           {multi && step > 0 && (
             <Button size="sm" variant="ghost" onClick={() => setStep(step - 1)} disabled={busy}>
               {t(($) => $.comment.question.previous)}
