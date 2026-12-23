@@ -82,6 +82,7 @@ export {
   TABLE_SYSTEM_COLUMNS,
   DEFAULT_TABLE_COLUMNS,
   type ViewMode,
+  type ListGrouping,
   type SortField,
   type SortDirection,
   type CardProperties,

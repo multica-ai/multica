@@ -1335,3 +1335,99 @@ describe("IssueFilterMenu scalar property filter", () => {
     expect(store.getState().propertyFilters).toEqual({ [PROP]: ["hello"] });
   });
 });
+
+describe("IssueDisplayControls list grouping", () => {
+  function renderListDisplay(setup?: (store: StoreApi<IssueViewState>) => void) {
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listProperties: async () => ({ properties: [] }),
+    } as unknown as ApiClient);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    store.getState().setViewMode("list");
+    setup?.(store);
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <ViewStoreProvider store={store}>
+          <ColumnStatusesProvider statuses={["backlog", "todo", "in_progress", "done", "cancelled"]}>
+            <IssueDisplayControls scopedIssues={[]} hideFilter />
+          </ColumnStatusesProvider>
+        </ViewStoreProvider>
+      </QueryClientProvider>,
+    );
+    return store;
+  }
+
+  it("shows Grouping (Status / No grouping), hides Manual sort when ungrouped, and keeps status visibility chips", async () => {
+    const user = userEvent.setup();
+    const store = renderListDisplay((s) => {
+      s.getState().setSortBy("position");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    const groupingTrigger = await screen.findByRole("combobox", { name: "Grouping" });
+    expect(groupingTrigger).toHaveTextContent("Status");
+
+    await user.click(groupingTrigger);
+    await user.click(await screen.findByRole("option", { name: "No grouping" }));
+
+    expect(store.getState().listGrouping).toBe("none");
+    expect(store.getState().sortBy).toBe("updated_at");
+    expect(store.getState().sortDirection).toBe("desc");
+
+    // Status visibility chips stay available in ungrouped list so cancelled stays hidden by default.
+    const cancelledChip = screen.getByRole("button", { name: /Cancelled/i });
+    expect(cancelledChip).toHaveAttribute("aria-pressed", "false");
+    await user.click(cancelledChip);
+    expect(store.getState().hiddenStatuses).not.toContain("cancelled");
+
+    // Manual ordering is omitted while list is ungrouped.
+    const orderingTrigger = screen.getByRole("combobox", { name: "Ordering" });
+    await user.click(orderingTrigger);
+    expect(screen.queryByRole("option", { name: "Manual" })).not.toBeInTheDocument();
+  });
+
+  it("shows status-specific lock copy when a status filter is active in ungrouped list", async () => {
+    const user = userEvent.setup();
+    renderListDisplay((s) => {
+      s.getState().setListGrouping("none");
+      s.getState().toggleStatusFilter("todo");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    expect(
+      await screen.findByText("Clear the status filter to show or hide statuses."),
+    ).toBeInTheDocument();
+  });
+
+  it("hides Card properties when hideCardProperties is set (compact Project Chat workbench)", async () => {
+    const user = userEvent.setup();
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listProperties: async () => ({ properties: [] }),
+    } as unknown as ApiClient);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    store.getState().setViewMode("list");
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <ViewStoreProvider store={store}>
+          <ColumnStatusesProvider statuses={["todo", "in_progress", "done", "cancelled"]}>
+            <IssueDisplayControls
+              scopedIssues={[]}
+              hideViewToggle
+              hideFilter
+              hideCardProperties
+              iconOnly
+            />
+          </ColumnStatusesProvider>
+        </ViewStoreProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    expect(await screen.findByRole("combobox", { name: "Grouping" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Cancelled/i })).toBeInTheDocument();
+    expect(screen.queryByText("Card properties")).not.toBeInTheDocument();
+  });
+});

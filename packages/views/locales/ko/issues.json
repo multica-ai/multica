@@ -323,6 +323,7 @@
     "card_properties_section": "카드 속성",
     "columns_section": "열",
     "columns_locked_by_filter": "열을 표시하거나 숨기려면 상태 필터를 해제하세요.",
+    "statuses_locked_by_filter": "상태를 표시하거나 숨기려면 상태 필터를 해제하세요.",
     "columns_shown": "{{count}}개 표시",
     "ascending_title": "오름차순",
     "descending_title": "내림차순",
