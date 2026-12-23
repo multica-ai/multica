@@ -621,8 +621,8 @@
   },
   "automation": {
     "tabs": {
-      "routines": "例行推進",
-      "followups": "進行中跟進"
+      "routines": "例行",
+      "followups": "跟進"
     },
     "carriers": {
       "all": "全部",
@@ -642,10 +642,10 @@
       "customize": "覆寫"
     },
     "routines": {
-      "new_routine": "新增例行推進",
+      "new_routine": "新增例行",
       "project_checkin_title": "定期巡檢",
       "project_checkins_heading": "專案例行巡檢（{{count}}）",
-      "project_checkins_hint": "與工作區例行推進共用免打擾時段與去重護欄",
+      "project_checkins_hint": "與工作區例行共用免打擾時段與去重護欄",
       "guardrails_bar": "已啟用「無變化零呼叫跳過」與「收件匣已有待辦去重」護欄"
     },
     "followups": {
@@ -665,15 +665,15 @@
     "popover": {
       "inbox_dedupe_active": "已自動避開收件匣「需要我」已有項目",
       "all_automation": "全部自動化",
-      "agent_routines": "智能體例行推進",
-      "agent_routines_empty": "此智能體暫未設定例行推進。"
+      "agent_routines": "智能體例行",
+      "agent_routines_empty": "此智能體暫未設定例行。"
     },
     "silence": {
       "button": "靜默與消音規則",
       "title": "工作區靜默與消音規則",
       "subtitle": "一次設定，統一套用於所有專案、智能體與任務自動化。",
       "quiet_title": "預設免打擾時段",
-      "quiet_description": "定時例行推進落入此時段時自動順延至結束時刻，夜間零空轉；單條例行可單獨覆寫，手動執行不受限制。",
+      "quiet_description": "定時例行落入此時段時自動順延至結束時刻，夜間零空轉；單條可單獨覆寫，手動執行不受限制。",
       "cross_entry_title": "跨入口靜默與去重",
       "self_handled_title": "喚醒時注入已自理上下文並允許靜默退出",
       "self_handled_description": "始終先喚醒智能體核實；若你已在收件匣或任務頁親手辦結且無新增彙整，智能體可直接靜默銷帳，不發重複回聲。",
