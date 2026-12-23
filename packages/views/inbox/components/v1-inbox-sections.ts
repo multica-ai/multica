@@ -1,4 +1,4 @@
-import { nextInboxRow } from "@multica/core/inbox/open-row";
+import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
 import type { InboxItem, IssueStatus } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
@@ -95,13 +95,17 @@ function taskTimestampOf(activity: IssueActivityState | undefined): string {
   return task.started_at ?? task.created_at ?? "";
 }
 
+function parseTimestampMs(raw: string): number {
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 function entrySortTime(entry: V1InboxWorkingEntry): number {
   const raw =
     entry.kind === "inbox"
       ? (entry.taskCreatedAt ?? entry.item.created_at)
       : entry.createdAt;
-  const parsed = Date.parse(raw);
-  return Number.isNaN(parsed) ? 0 : parsed;
+  return parseTimestampMs(raw);
 }
 
 function compareWorkingEntriesNewestFirst(
@@ -111,6 +115,51 @@ function compareWorkingEntriesNewestFirst(
   const diff = entrySortTime(b) - entrySortTime(a);
   if (diff !== 0) return diff;
   return a.issueId.localeCompare(b.issueId);
+}
+
+/**
+ * Orders inbox-backed `Working` notifications in the exact active-task recency
+ * order displayed by the `Working` shelf (`buildV1WorkingEntries`), so
+ * advancing under `agent = running` follows on-screen order across both
+ * `IssueInboxBar` and `InboxPage` list menus.
+ */
+export function orderV1WorkingInboxItems(
+  items: readonly InboxItem[],
+  activityByIssueId: ReadonlyMap<string, IssueActivityState>,
+): InboxItem[] {
+  const timestampOf = (item: InboxItem): number => {
+    const raw =
+      (item.issue_id ? taskTimestampOf(activityByIssueId.get(item.issue_id)) : "") ||
+      item.created_at;
+    return parseTimestampMs(raw);
+  };
+  return [...items].sort((a, b) => {
+    const diff = timestampOf(b) - timestampOf(a);
+    if (diff !== 0) return diff;
+    return inboxRowKey(a).localeCompare(inboxRowKey(b));
+  });
+}
+
+/**
+ * Computes the next actionable notification to advance to in Multica 1.0 Inbox
+ * while filtered to `agent = running`: follows the `Working` shelf's active-task
+ * recency order and steps only across actionable inbox notifications (skipping
+ * subscribed-only running issues that have no inbox notification).
+ */
+export function nextV1WorkingInboxRow(
+  rows: readonly InboxItem[],
+  key: string,
+  activityByIssueId: ReadonlyMap<string, IssueActivityState>,
+  leaving: (item: InboxItem) => boolean = () => false,
+): InboxItem | null {
+  const activeWorking = orderV1WorkingInboxItems(
+    rows.filter((item) => Boolean(item.issue_id && activityByIssueId.has(item.issue_id))),
+    activityByIssueId,
+  );
+  if (activeWorking.some((item) => inboxRowKey(item) === key)) {
+    return nextInboxRow(activeWorking, key, leaving);
+  }
+  return activeWorking.find((item) => inboxRowKey(item) !== key && !leaving(item)) ?? null;
 }
 
 /**

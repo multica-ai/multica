@@ -36,7 +36,7 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
-import { nextV1InboxRow } from "../../inbox/components/v1-inbox-sections";
+import { nextV1InboxRow, nextV1WorkingInboxRow } from "../../inbox/components/v1-inbox-sections";
 import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
@@ -55,7 +55,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
-  const { rows, kept, activeIssueIds, agentFilter } = useFilteredInboxRows(
+  const { rows, kept, activityByIssueId, activeIssueIds, agentFilter } = useFilteredInboxRows(
     wsId,
     isSnoozedView ? null : issueId,
     !isSnoozedView,
@@ -66,8 +66,10 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
   const next = row
-    ? v1Enabled && agentFilter !== "running"
-      ? nextV1InboxRow(rows, issueId, activeIssueIds)
+    ? v1Enabled
+      ? agentFilter === "running"
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId)
+        : nextV1InboxRow(rows, issueId, activeIssueIds)
       : nextInboxRow(rows, issueId)
     : null;
 

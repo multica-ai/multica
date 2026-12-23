@@ -1017,6 +1017,33 @@ describe("IssueInboxBar once an action is undone", () => {
 
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
   });
+
+  it("advances in active-task order across actionable notifications when filtering agent=running under Multica 1.0", async () => {
+    // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
+    const v1Rows = [
+      item({ id: "n-a", issue_id: "issue-a", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-b", issue_id: "issue-b", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-c", issue_id: "issue-c", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    useInboxFilterStore.getState().setAgent("ws", "running");
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-b",
+      v1Enabled: true,
+      tasks: [
+        { id: "task-b", issue_id: "issue-b", agent_id: "agent-1", status: "running", started_at: "2026-11-12T10:30:00Z" } as AgentTask,
+        { id: "task-d", issue_id: "issue-sub-only", agent_id: "agent-4", status: "running", started_at: "2026-11-12T10:25:00Z" } as AgentTask,
+        { id: "task-a", issue_id: "issue-a", agent_id: "agent-2", status: "running", started_at: "2026-11-12T10:20:00Z" } as AgentTask,
+        { id: "task-c", issue_id: "issue-c", agent_id: "agent-3", status: "running", started_at: "2026-11-12T10:10:00Z" } as AgentTask,
+      ],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-b"));
+    // Must land on A (next on-screen actionable row), never skipping A to C or landing on subscribed-only D.
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
+  });
 });
 
 describe("IssueSnoozeBar (non-inbox issue header)", () => {

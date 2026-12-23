@@ -7,6 +7,8 @@ import {
   countV1InboxWorking,
   countV1NeedsMeUnread,
   nextV1InboxRow,
+  nextV1WorkingInboxRow,
+  orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
 
@@ -344,5 +346,126 @@ describe("v1-inbox-sections", () => {
     expect(
       nextV1InboxRow(rows, "needs-1", active, (item) => item.issue_id === "needs-2"),
     ).toBeNull();
+  });
+
+  it("sorts an older unarchived notification ahead of a subscribed issue when its active task is newer", () => {
+    const olderNotifNewerTask = makeItem({
+      id: "i-old-notif",
+      issue_id: "issue-unarchived",
+      issue_title: "Unarchived active issue",
+      issue_identifier: "DEV-11",
+      issue_status: "in_progress",
+      created_at: "2026-12-20T00:00:00Z",
+    });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-unarchived",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-newer",
+              issue_id: "issue-unarchived",
+              agent_id: "agent-active",
+              status: "running",
+              started_at: "2026-12-22T05:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-subscribed-older",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-older",
+              issue_id: "issue-subscribed-older",
+              agent_id: "agent-older",
+              status: "running",
+              started_at: "2026-12-22T03:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    const entries = buildV1WorkingEntries({
+      workingInboxItems: [olderNotifNewerTask],
+      activityByIssueId,
+      subscribedIssueIds: new Set(["issue-unarchived", "issue-subscribed-older"]),
+      snoozedIssueIds: new Set(),
+      includeSubscribedActive: true,
+    });
+
+    expect(entries.map((e) => e.issueId)).toEqual([
+      "issue-unarchived",
+      "issue-subscribed-older",
+    ]);
+    expect(entries[0]).toMatchObject({
+      kind: "inbox",
+      issueId: "issue-unarchived",
+      agentId: "agent-active",
+      issueTitle: "Unarchived active issue",
+      issueIdentifier: "DEV-11",
+      issueStatus: "in_progress",
+      status: "running",
+      taskCreatedAt: "2026-12-22T05:00:00Z",
+    });
+  });
+
+  it("advances running-only triage in on-screen active-task order across actionable notifications", () => {
+    // Notification order: A, B, C. Task start order (newest first): B, A, C.
+    const itemA = makeItem({ id: "i-a", issue_id: "issue-a", created_at: "2026-12-22T09:00:00Z" });
+    const itemB = makeItem({ id: "i-b", issue_id: "issue-b", created_at: "2026-12-22T08:00:00Z" });
+    const itemC = makeItem({ id: "i-c", issue_id: "issue-c", created_at: "2026-12-22T07:00:00Z" });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-b",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-b", issue_id: "issue-b", status: "running", started_at: "2026-12-22T10:30:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-a",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-a", issue_id: "issue-a", status: "running", started_at: "2026-12-22T10:20:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-c",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-c", issue_id: "issue-c", status: "running", started_at: "2026-12-22T10:10:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    expect(
+      orderV1WorkingInboxItems([itemA, itemB, itemC], activityByIssueId).map((i) => i.issue_id),
+    ).toEqual(["issue-b", "issue-a", "issue-c"]);
+
+    // Leaving top on-screen row B advances to A (not C).
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-b", activityByIssueId)?.issue_id).toBe(
+      "issue-a",
+    );
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-a", activityByIssueId)?.issue_id).toBe(
+      "issue-c",
+    );
+    expect(nextV1WorkingInboxRow([itemA, itemB, itemC], "issue-c", activityByIssueId)?.issue_id).toBe(
+      "issue-a",
+    );
   });
 });
