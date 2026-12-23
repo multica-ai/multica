@@ -1205,9 +1205,9 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const unreadBadge = document.querySelector('[data-slot="v1-inbox-unread-badge"]');
     expect(unreadBadge).not.toBeNull();
     expect(unreadBadge?.textContent).toBe("2");
-    expect(unreadBadge?.className).toContain("bg-brand");
-    expect(unreadBadge?.className).toContain("text-brand-foreground");
-    expect(unreadBadge?.className).not.toContain("bg-brand/12");
+    expect(unreadBadge).toHaveClass("bg-brand/12", "text-brand", "font-medium");
+    expect(unreadBadge).not.toHaveClass("bg-brand");
+    expect(unreadBadge).not.toHaveClass("text-brand-foreground");
 
     const inboxLink = workingBadge?.closest("a");
     expect(inboxLink?.textContent).toContain("2");
