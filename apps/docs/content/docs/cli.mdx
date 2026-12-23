@@ -338,14 +338,19 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### Agent run history
 
-`multica agent tasks <agent-id> --limit 200` returns the newest page of runs.
-The default and maximum page size is 200. If more runs exist, stderr prints a
-cursor; pass it unchanged as `--before '<cursor>'` to read the next page.
-`--output json` keeps the array output and includes usage for that page only.
+`multica agent tasks <agent-id>` returns the newest page of runs. A page holds
+50 runs by default; `--limit` raises that to 200 at most. If more runs exist,
+stderr prints a cursor; pass it unchanged as `--before '<cursor>'` to read the
+next page. `--output json` keeps the array output and includes usage for that
+page only. Each run carries its complete final output in `result`; trim the
+rows to the fields you need with `--output json --fields id,issue_id,status`.
 
-The corresponding `GET /api/agents/{id}/tasks` endpoint accepts `limit` and
-`before`, and keeps its JSON array response. The `X-Agent-Tasks-Next-Cursor`
-response header supplies the next cursor; its absence marks the final page.
+The corresponding `GET /api/agents/{id}/tasks` endpoint accepts `limit` (200 by
+default), `before` and `fields`, and keeps its JSON array response. `fields` is
+a comma-separated list of the keys to return for each run; unknown names are
+ignored, and leaving it out returns complete runs. The
+`X-Agent-Tasks-Next-Cursor` response header supplies the next cursor; its
+absence marks the final page.
 Cursors preserve `(created_at, id)` order, including timestamp precision.
 Invalid limits or cursors return HTTP 400; limits above 200 are capped.
 Clients that do not follow the cursor receive only the newest 200 runs.

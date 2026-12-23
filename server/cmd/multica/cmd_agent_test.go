@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +19,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/handler"
 )
 
 // freshAgentEnvSetCmd returns a standalone cobra.Command with the three
@@ -38,6 +42,7 @@ func newAgentTasksTestCmd() *cobra.Command {
 	cmd.Flags().String("output", "json", "")
 	cmd.Flags().Int("limit", 200, "")
 	cmd.Flags().String("before", "", "")
+	cmd.Flags().String("fields", "", "")
 	cmd.Flags().String("profile", "", "")
 	return cmd
 }
@@ -53,6 +58,9 @@ func TestRunAgentTasksRequestsUsageForJSON(t *testing.T) {
 		}
 		if got := r.URL.Query().Get("include_usage"); got != "true" {
 			t.Errorf("include_usage = %q, want true for JSON output", got)
+		}
+		if r.URL.Query().Has("fields") {
+			t.Errorf("fields = %q, want omitted so JSON output keeps complete runs", r.URL.Query().Get("fields"))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode([]map[string]any{{
@@ -117,6 +125,9 @@ func TestRunAgentTasksKeepsTableRequestLightweight(t *testing.T) {
 		if got := r.URL.Query().Get("include_usage"); got != "" {
 			t.Errorf("include_usage = %q, want omitted for table output", got)
 		}
+		if got := r.URL.Query().Get("fields"); got != "id,issue_id,status,created_at" {
+			t.Errorf("fields = %q, want only the printed columns", got)
+		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "task-1", "status": "completed"}})
 	}))
 	defer srv.Close()
@@ -133,6 +144,84 @@ func TestRunAgentTasksKeepsTableRequestLightweight(t *testing.T) {
 	}
 	if !strings.Contains(out, "task-1") {
 		t.Fatalf("output = %s", out)
+	}
+}
+
+func TestRunAgentTasksFields(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("MULTICA_AGENT_ID", "")
+	t.Setenv("MULTICA_TASK_ID", "")
+
+	var query url.Values
+	requests := 0
+	// Answers like a server without the fields parameter: complete rows.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		query = r.URL.Query()
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"id": "task-1", "status": "completed", "result": map[string]any{"output": "final output"},
+			"usage": []map[string]any{{"input_tokens": 12}},
+		}})
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+
+	for _, tc := range []struct {
+		fields, wantUsage string
+		want              []string
+	}{
+		{"id, status", "", []string{"id", "status"}},
+		{"id,usage", "true", []string{"id", "usage"}},
+	} {
+		cmd := newAgentTasksTestCmd()
+		_ = cmd.Flags().Set("fields", tc.fields)
+		out, err := captureStdout(t, func() error { return runAgentTasks(cmd, []string{"agent-123"}) })
+		if err != nil {
+			t.Fatalf("--fields %q: %v", tc.fields, err)
+		}
+		if got := query.Get("fields"); got != strings.Join(tc.want, ",") {
+			t.Errorf("--fields %q sent fields = %q", tc.fields, got)
+		}
+		if got := query.Get("include_usage"); got != tc.wantUsage {
+			t.Errorf("--fields %q sent include_usage = %q, want %q", tc.fields, got, tc.wantUsage)
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatalf("--fields %q output is not JSON: %s", tc.fields, out)
+		}
+		got := slices.Sorted(maps.Keys(rows[0]))
+		if len(rows) != 1 || !slices.Equal(got, tc.want) {
+			t.Errorf("--fields %q printed keys %v, want %v", tc.fields, got, tc.want)
+		}
+	}
+
+	requests = 0
+	cmd := newAgentTasksTestCmd()
+	_ = cmd.Flags().Set("fields", "id,bogus")
+	err := runAgentTasks(cmd, []string{"agent-123"})
+	if err == nil || !strings.Contains(err.Error(), `"bogus"`) || requests != 0 {
+		t.Errorf("unknown field: err = %v after %d requests, want a local error naming it", err, requests)
+	}
+}
+
+func TestAgentTasksDefaultLimit(t *testing.T) {
+	if got := agentTasksCmd.Flags().Lookup("limit").DefValue; got != "50" {
+		t.Errorf("default --limit = %s, want the documented 50", got)
+	}
+}
+
+// TestValidAgentTaskFieldsMatchHandler keeps --fields from offering a name the
+// server's run object does not have, which would print rows without it.
+func TestValidAgentTaskFieldsMatchHandler(t *testing.T) {
+	known := map[string]bool{}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[handler.AgentTaskResponse]()) {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		known[name] = true
+	}
+	for _, field := range slices.Concat(validAgentTaskFields, agentTaskTableFields) {
+		if !known[field] {
+			t.Errorf("%q is not a field of handler.AgentTaskResponse", field)
+		}
 	}
 }
 

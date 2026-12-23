@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -232,8 +234,9 @@ func init() {
 
 	// agent tasks
 	agentTasksCmd.Flags().String("output", "table", "Output format: table or json")
-	agentTasksCmd.Flags().Int("limit", 200, "Maximum runs per page (1-200)")
+	agentTasksCmd.Flags().Int("limit", 50, "Maximum runs per page (1-200)")
 	agentTasksCmd.Flags().String("before", "", "Cursor from the previous page")
+	agentTasksCmd.Flags().String("fields", "", "JSON output only: comma-separated list of run fields to include (e.g. id,issue_id,status,created_at). Omit for the full run object, which carries each run's complete final output in result. Valid fields: "+strings.Join(validAgentTaskFields, ", "))
 
 	// agent avatar
 	agentAvatarCmd.Flags().String("file", "", "Path to the avatar image file (required)")
@@ -918,13 +921,44 @@ func runAgentRestore(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// agentTaskTableFields are the only run fields the table output prints.
+var agentTaskTableFields = []string{"id", "issue_id", "status", "created_at"}
+
+// validAgentTaskFields are the --fields values `agent tasks` accepts: the
+// top-level keys GET /api/agents/{id}/tasks fills. The rest of
+// handler.AgentTaskResponse is only sent to a daemon claiming a run.
+// TestValidAgentTaskFieldsMatchHandler guards against names that struct does
+// not have.
+var validAgentTaskFields = []string{
+	"id", "agent_id", "runtime_id", "issue_id", "workspace_id", "kind",
+	"status", "priority", "created_at", "dispatched_at", "started_at",
+	"completed_at", "result", "error", "failure_reason", "attempt",
+	"max_attempts", "parent_task_id", "trigger_comment_id", "trigger_summary",
+	"coalesced_comment_ids", "delivered_comment_ids", "chat_session_id",
+	"autopilot_run_id", "doc_id", "doc_thread_id", "doc_comment_id",
+	"wakeup_id", "wakeup_system_rule", "wakeup_joined", "handoff_note",
+	"squad_id", "is_leader_task", "work_dir", "relative_work_dir",
+	"durable_work_dir", "relative_durable_work_dir", "branch_name",
+	"attribution", "usage", "cancelled_by", "cancelled_by_comment_change",
+	"reassigned_to_task_id", "reassigned_to_agent_id",
+	"supplement_capability", "supplement_comment_ids", "can_supplement",
+	"transcript_purged_at", "transcript_purged_by", "restricted",
+}
+
 func runAgentTasks(cmd *cobra.Command, args []string) error {
+	fields, err := parseFieldsFlag(cmd, validAgentTaskFields)
+	if err != nil {
+		return err
+	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
 
 	output, _ := cmd.Flags().GetString("output")
+	if output != "json" {
+		fields = agentTaskTableFields
+	}
 	params := url.Values{}
 	limit, _ := cmd.Flags().GetInt("limit")
 	if limit < 1 {
@@ -935,7 +969,10 @@ func runAgentTasks(cmd *cobra.Command, args []string) error {
 	if before != "" {
 		params.Set("before", before)
 	}
-	if output == "json" {
+	if len(fields) > 0 {
+		params.Set("fields", strings.Join(fields, ","))
+	}
+	if output == "json" && (len(fields) == 0 || slices.Contains(fields, "usage")) {
 		params.Set("include_usage", "true")
 	}
 	path := "/api/agents/" + args[0] + "/tasks?" + params.Encode()
@@ -953,6 +990,12 @@ func runAgentTasks(cmd *cobra.Command, args []string) error {
 	}
 
 	if output == "json" {
+		if len(fields) > 0 {
+			// Servers without the fields parameter return complete rows.
+			for _, t := range tasks {
+				maps.DeleteFunc(t, func(k string, _ any) bool { return !slices.Contains(fields, k) })
+			}
+		}
 		return cli.PrintJSON(os.Stdout, tasks)
 	}
 

@@ -4443,9 +4443,9 @@ func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {
 	return actors.actor(aType, aID)
 }
 
-// parseIssueFieldsFlag validates --fields against valid, the fields the
+// parseFieldsFlag validates --fields against valid, the fields the
 // command's endpoint returns; nil means the flag was not given.
-func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
+func parseFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
 	v, _ := cmd.Flags().GetString("fields")
 	if v == "" {
 		return nil, nil
@@ -4471,7 +4471,7 @@ func parseIssueListFieldsFlag(cmd *cobra.Command) ([]string, error) {
 			return nil, fmt.Errorf("--fields cannot include description: issue list does not return it; read one issue's with `multica issue get <id> --fields description`")
 		}
 	}
-	return parseIssueFieldsFlag(cmd, validIssueListFields)
+	return parseFieldsFlag(cmd, validIssueListFields)
 }
 
 // checkResolvePropertiesFields rejects --resolve-properties combined with a

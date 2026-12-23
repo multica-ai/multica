@@ -329,9 +329,9 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### AI 代理執行記錄
 
-`multica agent tasks <agent-id> --limit 200` 返回最新一頁執行記錄。預設與最大分頁大小都是 200。還有更多執行記錄時，stderr 會印出一個 cursor；原樣帶入 `--before '<cursor>'` 即可讀取下一頁。`--output json` 維持陣列輸出，且只包含該頁的用量。
+`multica agent tasks <agent-id>` 返回最新一頁執行記錄。每頁預設 50 筆，可用 `--limit` 調整，最多 200 筆。還有更多執行記錄時，stderr 會印出一個 cursor；原樣帶入 `--before '<cursor>'` 即可讀取下一頁。`--output json` 維持陣列輸出，且只包含該頁的用量。每筆記錄的 `result` 是這次執行的完整最終輸出；用 `--output json --fields id,issue_id,status` 可以只取需要的欄位。
 
-對應的 `GET /api/agents/{id}/tasks` 端點接受 `limit` 和 `before`，返回的仍是 JSON 陣列。響應頭 `X-Agent-Tasks-Next-Cursor` 提供下一個 cursor；沒有這個響應頭就表示已是最後一頁。cursor 保留 `(created_at, id)` 的順序，包含時間戳精度。無效的 limit 或 cursor 返回 HTTP 400；超過 200 的 limit 會被截到 200。不跟著 cursor 翻頁的客戶端只會拿到最新的 200 筆執行記錄。
+對應的 `GET /api/agents/{id}/tasks` 端點接受 `limit`（預設 200）、`before` 和 `fields`，返回的仍是 JSON 陣列。`fields` 是用逗號分隔的欄位名稱，每筆記錄只返回這些欄位；不認識的欄位名稱會被忽略，不傳則返回完整記錄。響應頭 `X-Agent-Tasks-Next-Cursor` 提供下一個 cursor；沒有這個響應頭就表示已是最後一頁。cursor 保留 `(created_at, id)` 的順序，包含時間戳精度。無效的 limit 或 cursor 返回 HTTP 400；超過 200 的 limit 會被截到 200。不跟著 cursor 翻頁的客戶端只會拿到最新的 200 筆執行記錄。
 
 ## 守護程序和執行時
 
