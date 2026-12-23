@@ -194,7 +194,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | Web、Desktop、モバイルのサインインセッションの同じ上限。トークンとは別に数える。`0` で無制限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行ごとの一時トークンが 1 時間に送れる API リクエスト数。`0` で無制限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
