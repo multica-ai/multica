@@ -59,7 +59,7 @@ export function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect
     : interval;
   return (
     <Button
-      data-followup={wakeup.id}
+      data-panel-page={wakeup.id}
       variant="ghost"
       size="sm"
       onClick={onSelect}

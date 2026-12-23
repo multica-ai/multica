@@ -243,6 +243,107 @@ describe("Project wakeups", () => {
   });
 });
 
+describe("Daily check-in time", () => {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  it("starts Daily at a clock time, and keeps one that was already chosen", async () => {
+    mount([]);
+    expect(screen.queryByLabelText("Hour")).toBeNull();
+    fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
+      checkin_enabled: true, checkin_interval_seconds: 86400, checkin_daily_time: { time: "10:00", timezone: here },
+    }));
+  });
+
+  it("does not replace a stored time when Daily is picked again", async () => {
+    mount([], { checkin_daily_time: { time: "18:30", timezone: "Asia/Tokyo" } });
+    fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
+      checkin_enabled: true, checkin_interval_seconds: 86400,
+    }));
+  });
+
+  it("shows the current moment of a Daily check-in without a time, and saves only a change", async () => {
+    const next = new Date(2099, 0, 1, 14, 7);
+    mount([], { checkin_interval_seconds: 86400, checkin_next_at: next.toISOString() });
+    const hour = await screen.findByLabelText("Hour");
+    expect(hour).toHaveValue("14");
+    expect(screen.getByLabelText("Minute")).toHaveValue("07");
+    fireEvent.keyDown(hour, { key: "Enter" });
+    expect(api.updateProject).not.toHaveBeenCalled();
+    fireEvent.keyDown(hour, { key: "ArrowUp" });
+    expect(api.updateProject).not.toHaveBeenCalled();
+    fireEvent.keyDown(hour, { key: "Enter" });
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
+      checkin_enabled: true, checkin_interval_seconds: 86400, checkin_daily_time: { time: "15:07", timezone: here },
+    }));
+  });
+});
+
+describe("Check-in instructions", () => {
+  const status = { status: "idle", instructions: "", default_instructions: "Default text" };
+  const row = () => screen.findByRole("button", { name: /^Check-in instructions/ });
+  const field = () => screen.getByRole("textbox", { name: "Check-in instructions" });
+  const open = async (current: string) => {
+    await waitFor(async () => expect(await row()).toHaveAccessibleName(`Check-in instructions${current}`));
+    fireEvent.click(await row());
+  };
+
+  it("saves the text once it differs, then returns to its row", async () => {
+    api.getProjectCheckin.mockResolvedValue(status);
+    mount([], { checkin_enabled: false });
+    await open("Default");
+    expect(field()).toHaveValue("Default text");
+    const save = screen.getByRole("button", { name: "Save" });
+    const restore = screen.getByRole("button", { name: "Restore default" });
+    expect(save).toBeDisabled();
+    expect(restore).toBeDisabled();
+    fireEvent.change(field(), { target: { value: " Default text\n" } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field(), { target: { value: "Only blocked issues.\n" } });
+    api.getProjectCheckin.mockResolvedValue({ ...status, instructions: "Only blocked issues." });
+    fireEvent.click(save);
+    await waitFor(async () => expect(await row()).toHaveAccessibleName("Check-in instructionsCustom"));
+    expect(await row()).toHaveFocus();
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_instructions: "Only blocked issues." });
+  });
+
+  it("restores the default only after saving", async () => {
+    api.getProjectCheckin.mockResolvedValue({ ...status, instructions: "Mine" });
+    mount([]);
+    await open("Custom");
+    fireEvent.click(screen.getByRole("button", { name: "Restore default" }));
+    expect(field()).toHaveValue("Default text");
+    expect(api.updateProject).not.toHaveBeenCalled();
+    api.getProjectCheckin.mockResolvedValue(status);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_instructions: null }));
+    await waitFor(async () => expect(await row()).toHaveAccessibleName("Check-in instructionsDefault"));
+  });
+
+  it("keeps an unsaved text when the popover closes or the save fails", async () => {
+    api.getProjectCheckin.mockResolvedValue(status);
+    const { trigger } = mount([]);
+    await open("Default");
+    fireEvent.change(field(), { target: { value: "Half written" } });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+    fireEvent.click(trigger);
+    await open("Not saved");
+    expect(field()).toHaveValue("Half written");
+    api.updateProject.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith(projects.wakeup.update_failed));
+    expect(field()).toHaveValue("Half written");
+  });
+
+  it("is not offered by a server that cannot store it", async () => {
+    mount([]);
+    await waitFor(() => expect(screen.getByTestId("project-checkin-run")).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /^Check-in instructions/ })).toBeNull();
+  });
+});
+
 describe("Manual project check-ins", () => {
   const started = { status: "running", manual: true, at: new Date().toISOString() };
 

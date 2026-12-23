@@ -2753,7 +2753,7 @@ func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjec
 		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
 			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 		}
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, false, wsQuiet))
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet))
 		if err != nil {
 			return db.Project{}, err
 		}

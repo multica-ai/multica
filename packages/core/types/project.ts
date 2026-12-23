@@ -70,7 +70,18 @@ export interface CheckinQuietHours {
   timezone: string;
 }
 
+/** The local wall-clock time of a Daily check-in. */
+export interface CheckinDailyTime {
+  /** HH:MM, 24-hour. */
+  time: string;
+  timezone: string;
+}
+
 export interface ProjectCheckinStatus {
+  /** The owner's own check-in instructions; empty while the default applies. */
+  instructions?: string;
+  /** What runs without them. Absent from servers that cannot change them. */
+  default_instructions?: string;
   quiet?: boolean;
   quiet_boundary?: string;
   status: "idle" | "running" | "silent" | "reported" | "failed" | "timeout" | "offline" | "cancelled" | "unknown";
@@ -155,6 +166,8 @@ export interface Project {
   checkin_quiet_hours?: CheckinQuietHours | null;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
+  /** Unset for a Daily check-in that still counts 24 hours from the last one. */
+  checkin_daily_time?: CheckinDailyTime | null;
   checkin_paused_reason?: string | null;
   checkin_last_checked_at?: string | null;
   checkin_last_outcome?: string | null;
@@ -219,6 +232,9 @@ export interface UpdateProjectRequest {
   checkin_quiet_hours?: CheckinQuietHours | null;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
+  checkin_daily_time?: CheckinDailyTime;
+  /** null restores the default instructions. */
+  checkin_instructions?: string | null;
 }
 
 export interface EditProjectDescriptionRequest {

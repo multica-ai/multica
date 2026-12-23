@@ -10,6 +10,7 @@ import type { ChatWakeup, Project } from "@multica/core/types";
 import { activeWakeupsByDeadline, EndedWakeups } from "../../chat/components/chat-wakeups";
 import { useLocale, useT } from "../../i18n";
 import { ProjectCheckinSection, useCheckinLabel } from "./project-checkin-control";
+import { CheckinInstructionsPage, INSTRUCTIONS_PAGE } from "./project-checkin-instructions";
 import { FollowupDetail, FollowupRow } from "./project-wakeup-followup";
 
 interface WakeupProps {
@@ -26,6 +27,8 @@ export function ProjectWakeupControl({
   const { t } = useT("projects");
   const locale = useLocale();
   const [open, setOpen] = useState(false);
+  // Closing the popover to check something in the chat must not lose the text.
+  const [draft, setDraft] = useState<string>();
   const arranging = useRef(false);
   const active = activeWakeupsByDeadline(wakeups);
   const title = t(($) => $.wakeup.title);
@@ -84,6 +87,8 @@ export function ProjectWakeupControl({
           sessionId={sessionId}
           wakeups={wakeups}
           active={active}
+          draft={draft}
+          onDraftChange={setDraft}
           onArrange={onArrange && (() => {
             arranging.current = true;
             setOpen(false);
@@ -95,21 +100,25 @@ export function ProjectWakeupControl({
   );
 }
 
-// Keep only the selection in the popover. A live update may change progress or
+// Keep only the open page in the popover. A live update may change progress or
 // finish a follow-up while its detail is open, even on a different client.
 function WakeupPanel({
-  project, sessionId, wakeups, active, onArrange,
-}: WakeupProps & { active: ChatWakeup[] }) {
+  project, sessionId, wakeups, active, draft, onDraftChange, onArrange,
+}: WakeupProps & {
+  active: ChatWakeup[];
+  draft: string | undefined;
+  onDraftChange: (draft: string | undefined) => void;
+}) {
   const { t } = useT("projects");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = active.find((w) => w.id === selectedId);
+  const [page, setPage] = useState<string | null>(null);
+  const selected = active.find((w) => w.id === page);
   const panel = useRef<HTMLDivElement>(null);
   const previous = useRef<string | null>(null);
-  const current = selected?.id ?? null;
+  const current = page === INSTRUCTIONS_PAGE ? page : selected?.id ?? null;
   useLayoutEffect(() => {
     if (previous.current === current) return;
     const buttons = panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
-    const returning = Array.from(buttons ?? []).find((b) => b.dataset.followup === previous.current);
+    const returning = Array.from(buttons ?? []).find((b) => b.dataset.panelPage === previous.current);
     (returning ?? buttons?.[0])?.focus();
     previous.current = current;
   }, [current]);
@@ -117,8 +126,16 @@ function WakeupPanel({
   return (
     <AnimatedHeight reserveHeight className="shrink-0 overflow-clip">
       <div ref={panel} key={current} className="animate-in fade-in-0 duration-150 ease-ui-out motion-reduce:animate-none">
-        {selected ? (
-          <FollowupDetail wakeup={selected} sessionId={sessionId} onBack={() => setSelectedId(null)} />
+        {current === INSTRUCTIONS_PAGE ? (
+          <CheckinInstructionsPage
+            projectId={project.id}
+            sessionId={sessionId}
+            draft={draft}
+            onDraftChange={onDraftChange}
+            onBack={() => setPage(null)}
+          />
+        ) : selected ? (
+          <FollowupDetail wakeup={selected} sessionId={sessionId} onBack={() => setPage(null)} />
         ) : (
           <>
             <PopoverTitle className="sr-only">{t(($) => $.wakeup.title)}</PopoverTitle>
@@ -139,12 +156,16 @@ function WakeupPanel({
               )}
               <div className="max-h-60 overflow-y-auto">
                 {active.map((w) => (
-                  <FollowupRow key={w.id} wakeup={w} onSelect={() => setSelectedId(w.id)} />
+                  <FollowupRow key={w.id} wakeup={w} onSelect={() => setPage(w.id)} />
                 ))}
                 <EndedWakeups wakeups={wakeups} sessionId={sessionId} />
               </div>
             </section>
-            <ProjectCheckinSection project={project} />
+            <ProjectCheckinSection
+              project={project}
+              instructionsDraft={draft}
+              onEditInstructions={() => setPage(INSTRUCTIONS_PAGE)}
+            />
           </>
         )}
       </div>

@@ -30,7 +30,8 @@ import { AutopilotRowActions } from "./autopilot-list-actions";
 import { actorFilterValue, countActiveFilterDimensions, matchesAutopilotFilters } from "./autopilot-list-toolbar";
 import type { AutopilotTemplate } from "./autopilot-templates";
 import { AutopilotsIntro } from "./autopilots-intro";
-import { quietHoursException, useScheduleSummary } from "./routine-summary";
+import { quietHoursException, useScheduleReadback, useScheduleSummary } from "./routine-summary";
+import { getDefaultScheduleConfig } from "./schedule-editor/model";
 import { useRunAutopilotNow } from "./use-run-autopilot-now";
 
 type Routine =
@@ -339,12 +340,19 @@ function CheckinRoutine({
   const paths = useWorkspacePaths();
   const { push } = useNavigation();
   const time = useAutomationTime();
+  const readback = useScheduleReadback();
   const userId = useAuthStore((s) => s.user?.id);
   const update = useUpdateProject();
   const start = useRunProjectCheckin(project.id, project.chat_session_id ?? "");
   const enabled = Boolean(project.checkin_enabled);
   const seconds = intervalOf(project);
   const interval = tProjects(($) => $.wakeup.intervals[seconds]);
+  const daily = seconds === 86400 ? project.checkin_daily_time : null;
+  const cadence = daily
+    ? readback({ ...getDefaultScheduleConfig(daily.timezone), time: { kind: "at", time: daily.time } })
+    : seconds === 86400
+      ? interval
+      : tProjects(($) => $.wakeup.every, { interval });
   const blocked =
     project.chat_session_owner_id && project.chat_session_owner_id !== userId
       ? t(($) => $.automation.routines.checkin_owner_only)
@@ -368,7 +376,7 @@ function CheckinRoutine({
       }
       href={paths.projectDetail(project.id)}
       meta={[
-        seconds === 86400 ? interval : tProjects(($) => $.wakeup.every, { interval }),
+        cadence,
         enabled && project.checkin_last_outcome === "skipped_offline" && (
           <span className="text-warning">{tProjects(($) => $.wakeup.outcomes.skipped_offline)}</span>
         ),

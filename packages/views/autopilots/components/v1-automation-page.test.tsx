@@ -281,6 +281,27 @@ describe("Routines", () => {
     expect(await row("Hook")).toHaveTextContent("On webhook event");
   });
 
+  it("names the time of a daily project check-in, and its timezone when it is not the viewer's", async () => {
+    const daily = { checkin_interval_seconds: 86400 };
+    vi.mocked(api.listProjects).mockResolvedValue({
+      projects: [
+        project({ ...daily, id: "1", title: "Here", checkin_daily_time: { time: "10:00", timezone: "UTC" } }),
+        project({ ...daily, id: "2", title: "Away", checkin_daily_time: { time: "07:30", timezone: "Pacific/Apia" } }),
+        project({ ...daily, id: "3", title: "Unset" }),
+        project({ id: "4", title: "Interval", checkin_daily_time: { time: "10:00", timezone: "UTC" } }),
+      ],
+      total: 4,
+    });
+    mount();
+
+    expect(await row("Here")).toHaveTextContent("Every day at 10:00");
+    expect(await row("Here")).not.toHaveTextContent("UTC");
+    expect(await row("Away")).toHaveTextContent("Every day at 07:30 · Pacific/Apia");
+    expect(await row("Unset")).toHaveTextContent("Daily");
+    expect(await row("Interval")).toHaveTextContent("Every 4 hr");
+    expect(await row("Interval")).not.toHaveTextContent("10:00");
+  });
+
   it("pauses and runs a routine from its row", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
     mount();

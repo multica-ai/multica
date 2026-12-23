@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -16,21 +17,27 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { toast } from "sonner";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
-import { ArrowRight, Moon } from "@multica/ui/icons";
+import { ArrowRight, Clock, Moon } from "@multica/ui/icons";
+import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { browserTimezone } from "../../common/timezone-select";
+import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
 import { formatDeadlineClock } from "../../chat/components/chat-wakeups";
 import { failureReasonLabel, FAILURE_REASON_I18N_KEYS } from "../../agents/components/tabs/task-failure";
+import { clockInTimeZone } from "../../autopilots/components/automation-time";
 import { QuietHoursOverrideControl } from "../../autopilots/components/automation-silence-sheet";
+import { TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
 import { AppLink } from "../../navigation";
 import { RichContent } from "../../rich-content";
 import { useLocale, useT } from "../../i18n";
-import type { Project, ProjectCheckinStatus } from "@multica/core/types";
+import type { CheckinDailyTime, Project, ProjectCheckinStatus } from "@multica/core/types";
+import { CheckinInstructionsRow } from "./project-checkin-instructions";
 
 const INTERVALS = [1800, 3600, 14400, 86400] as const;
+const DAILY = 86400;
 const DEFAULT_INTERVAL = 14400;
+const DEFAULT_DAILY_TIME = "10:00";
 
 export function intervalOf(project: Project) {
   return INTERVALS.find((seconds) => seconds === project.checkin_interval_seconds) ?? DEFAULT_INTERVAL;
@@ -80,7 +87,72 @@ function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknow
   }
 }
 
-export function ProjectCheckinSection({ project }: { project: Project }) {
+/**
+ * When a Daily check-in runs. One that never got a time keeps its own moment,
+ * so show that until someone picks another.
+ */
+function DailyTimeControl({ value, nextAt, disabled, onSave }: {
+  value: CheckinDailyTime | null | undefined;
+  nextAt: string | null | undefined;
+  disabled: boolean;
+  onSave: (next: CheckinDailyTime) => void;
+}) {
+  const { t } = useT("autopilots");
+  const [draft, setDraft] = useState<string>();
+  const timezone = value?.timezone ?? browserTimezone();
+  const saved = value?.time ?? (clockInTimeZone(nextAt ?? "", timezone) || DEFAULT_DAILY_TIME);
+
+  function commit() {
+    if (draft && draft !== saved && !disabled) onSave({ time: draft, timezone });
+    setDraft(undefined);
+  }
+
+  return (
+    <div className="flex items-center gap-2 pt-2">
+      <InputGroup
+        className="h-7 w-24 shrink-0 rounded-md"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) commit();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          }
+        }}
+      >
+        <InputGroupAddon className="pl-2 pr-0">
+          <Clock className="size-3.5 text-muted-foreground" />
+        </InputGroupAddon>
+        <InputGroupTimeInput
+          className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
+          disabled={disabled}
+          showIcon={false}
+          value={draft ?? saved}
+          hourLabel={t(($) => $.schedule_editor.a11y.fixed_hour)}
+          minuteLabel={t(($) => $.schedule_editor.a11y.fixed_minute)}
+          onChange={setDraft}
+        />
+      </InputGroup>
+      <TimezonePicker
+        className="-ml-1 h-7 w-auto min-w-0 max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
+        value={timezone}
+        options={timezoneOptions(timezone)}
+        disabled={disabled}
+        ariaLabel={t(($) => $.schedule_editor.a11y.timezone)}
+        onChange={(next) => {
+          if (next !== timezone) onSave({ time: draft ?? saved, timezone: next });
+        }}
+      />
+    </div>
+  );
+}
+
+export function ProjectCheckinSection({ project, instructionsDraft, onEditInstructions }: {
+  project: Project;
+  instructionsDraft: string | undefined;
+  onEditInstructions: () => void;
+}) {
   const { t } = useT("projects");
   const { t: tAutopilots } = useT("autopilots");
   const reduceMotion = useReducedMotion();
@@ -111,11 +183,13 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
   const retry = refresh || !!issue || ["offline", "failed", "cancelled", "timeout"].includes(run?.status ?? "");
   const feedback = useCheckinFeedback(start.isPending ? undefined : run, issue);
   const { hours } = resolveEffectiveQuietHours(project.checkin_quiet_hours, wsSettings.quietHours);
-  const otherZone = hours?.enabled && hours.timezone !== browserTimezone();
+  const dailyTime = interval === DAILY ? project.checkin_daily_time : null;
+  const zone = dailyTime?.timezone ?? (hours?.enabled ? hours.timezone : undefined);
+  const otherZone = !!zone && zone !== browserTimezone();
   const localNext = otherZone && run?.next_at
     ? formatInTimeZone(run.next_at, undefined, locale)
     : formatDeadlineClock(run?.next_at, locale);
-  const next = otherZone && run?.next_at ? formatInTimeZone(run.next_at, hours.timezone, locale) : localNext;
+  const next = otherZone && run?.next_at ? formatInTimeZone(run.next_at, zone, locale) : localNext;
   const overdue = !update.isPending && run?.overdue;
   const lastScheduled = project.checkin_last_outcome;
   const checkedAt = formatDeadlineClock(project.checkin_last_checked_at, locale);
@@ -123,12 +197,13 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
     ? t(($) => $.wakeup.outcomes[lastScheduled])
     : "";
 
-  function save(checked: boolean, seconds: number) {
-    if (disabled || (checked === enabled && seconds === interval)) return;
+  function save(checked: boolean, seconds: number, daily?: CheckinDailyTime) {
+    if (disabled || (checked === enabled && seconds === interval && !daily)) return;
     void update.mutateAsync({
       id: project.id,
       checkin_enabled: checked,
       checkin_interval_seconds: seconds,
+      ...(daily && { checkin_daily_time: daily }),
     }).catch(() => toast.error(t(($) => $.wakeup.update_failed)));
   }
 
@@ -185,7 +260,15 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
       )}
       {enabled && (
         <>
-          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-3">
+          <Tabs
+            value={interval}
+            onValueChange={(value) => {
+              const seconds = Number(value);
+              const pickTime = seconds === DAILY && interval !== DAILY && !project.checkin_daily_time;
+              save(true, seconds, pickTime ? { time: DEFAULT_DAILY_TIME, timezone: browserTimezone() } : undefined);
+            }}
+            className="mt-3"
+          >
             <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
               {INTERVALS.map((seconds) => (
                 <TabsTrigger
@@ -200,6 +283,16 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
               ))}
             </TabsList>
           </Tabs>
+          <Collapsible open={interval === DAILY}>
+            <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
+              <DailyTimeControl
+                value={project.checkin_daily_time}
+                nextAt={project.checkin_next_at}
+                disabled={disabled}
+                onSave={(daily) => save(true, DAILY, daily)}
+              />
+            </CollapsibleContent>
+          </Collapsible>
           <QuietHoursOverrideControl
             compact
             value={project.checkin_quiet_hours ?? null}
@@ -210,28 +303,38 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
                 .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
             }}
           />
-          <div className="mt-3 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
-            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
-              {hours?.enabled && run?.quiet && !update.isPending && (
-                <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Moon aria-hidden className="size-3.5" />{t(($) => $.wakeup.quiet_active)}
-                </span>
-              )}
-              {overdue ? t(($) => $.wakeup.overdue) : next && !update.isPending
-                ? t(($) => $.wakeup.next_checkin, { time: next })
-                : t(($) => $.wakeup.scheduled)}
-              {otherZone && localNext && !overdue && !update.isPending && (
-                <span>({t(($) => $.wakeup.local_time, { time: localNext })})</span>
-              )}
-            </span>
-            {lastSkip && !running && !update.isPending && (
-              <span>
-                {lastScheduled === "skipped_no_change" && checkedAt && `${t(($) => $.wakeup.last, { time: checkedAt })} · `}
-                {lastSkip}
+        </>
+      )}
+      {!closed && !forbidden && (
+        // The cached state is enough here, and keeps the row focusable on the way back from its page.
+        <CheckinInstructionsRow
+          saved={status.isError ? undefined : status.data}
+          draft={instructionsDraft}
+          onOpen={onEditInstructions}
+        />
+      )}
+      {enabled && (
+        <div className="mt-2 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            {hours?.enabled && run?.quiet && !update.isPending && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <Moon aria-hidden className="size-3.5" />{t(($) => $.wakeup.quiet_active)}
               </span>
             )}
-          </div>
-        </>
+            {overdue ? t(($) => $.wakeup.overdue) : next && !update.isPending
+              ? t(($) => $.wakeup.next_checkin, { time: next })
+              : t(($) => $.wakeup.scheduled)}
+            {otherZone && localNext && !overdue && !update.isPending && (
+              <span>({t(($) => $.wakeup.local_time, { time: localNext })})</span>
+            )}
+          </span>
+          {lastSkip && !running && !update.isPending && (
+            <span>
+              {lastScheduled === "skipped_no_change" && checkedAt && `${t(($) => $.wakeup.last, { time: checkedAt })} · `}
+              {lastSkip}
+            </span>
+          )}
+        </div>
       )}
       {wsPaths && (
         <div className="mt-3 flex items-center justify-end border-t border-surface-border/70 pt-3">
