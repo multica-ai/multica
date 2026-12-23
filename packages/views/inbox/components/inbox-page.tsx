@@ -3,6 +3,7 @@
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useDeferredValue,
   useMemo,
@@ -353,6 +354,7 @@ export function InboxPage() {
     () => () => {
       const store = useInboxSelectionStore.getState();
       store.dropRow(wsId, INBOX_PAGE_LIST);
+      store.clearWorkingIssue(wsId);
       store.clearManualUnread(wsId);
     },
     [wsId],
@@ -493,13 +495,65 @@ export function InboxPage() {
   // the shell's progress bar covers the swap on both platforms.
   useReportNavigating(detailSwapping);
 
-  const selectedIsV1WorkingIssue = v1WorkingIssueKeySet.has(selectedKey);
+  const keptV1WorkingIssueKey = useInboxSelectionStore((s) =>
+    v1Enabled && tab === "inbox" ? s.keptWorkingIssueKeyByWorkspace[wsId] : undefined,
+  );
+  const hasSelected = selected != null;
+  const selectedIsLiveV1WorkingIssue = Boolean(selectedKey) && v1WorkingIssueKeySet.has(selectedKey);
+  const selectedIsV1WorkingIssue =
+    selectedIsLiveV1WorkingIssue ||
+    (Boolean(selectedKey) && keptV1WorkingIssueKey === selectedKey);
   const v1WorkingLoading =
     v1Enabled &&
     !isGuest &&
     tab === "inbox" &&
     includeSubscribedWorking &&
     (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+
+  // Decouple reading an opened non-notification Working issue from the live
+  // `Working` list: hold only when entering a live non-notification Working
+  // selection (click, J/K, or deep-link hydration). Keeping
+  // `keptV1WorkingIssueKey` out of the hold effect ensures clearing it on
+  // `forgetRows` (realtime issue deletion) never re-holds the deleted issue
+  // while `agentTaskSnapshot` is still refreshing.
+  const workingHoldEligible =
+    v1Enabled && tab === "inbox" && Boolean(wsId) && !hasSelected && selectedIsLiveV1WorkingIssue;
+  const prevWorkingHoldRef = useRef<{ wsId: string; key: string; hadSelected: boolean } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    const prev = prevWorkingHoldRef.current;
+    const sameSelection = prev?.wsId === wsId && prev?.key === selectedKey;
+    const transitionedFromSelected = sameSelection && prev.hadSelected && !hasSelected;
+    prevWorkingHoldRef.current = {
+      wsId,
+      key: selectedKey,
+      hadSelected: hasSelected || (sameSelection && prev.hadSelected),
+    };
+    if (!workingHoldEligible || transitionedFromSelected) return;
+    useInboxSelectionStore.getState().holdWorkingIssue(wsId, selectedKey);
+  }, [wsId, selectedKey, hasSelected, workingHoldEligible]);
+
+  // Release the retained Working issue when leaving V1 Inbox, switching tabs,
+  // handing off to a real inbox notification, or navigating away once the
+  // deferred detail pane has settled off the retained key.
+  useLayoutEffect(() => {
+    if (!wsId || !keptV1WorkingIssueKey) return;
+    const store = useInboxSelectionStore.getState();
+    if (!v1Enabled || tab !== "inbox") {
+      store.clearWorkingIssue(wsId);
+      return;
+    }
+    if (hasSelected) {
+      if (keptV1WorkingIssueKey === selectedKey || keptV1WorkingIssueKey !== detailKey) {
+        store.clearWorkingIssue(wsId);
+      }
+      return;
+    }
+    if (keptV1WorkingIssueKey !== selectedKey && keptV1WorkingIssueKey !== detailKey) {
+      store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
+    }
+  }, [v1Enabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -529,6 +583,16 @@ export function InboxPage() {
     setSelectedKeyState(key);
     push(inboxTabHref(wsPaths, tab, key));
   }, [isCompact, setSelectedKey, push, wsPaths, tab]);
+
+  const handleSelectWorkingIssue = useCallback(
+    (issueId: string) => {
+      if (wsId) {
+        useInboxSelectionStore.getState().holdWorkingIssue(wsId, issueId);
+      }
+      openFromList(issueId);
+    },
+    [wsId, openFromList],
+  );
 
   // Switching tabs always clears the selection: the lists are mutually
   // exclusive, so a key carried across would never resolve, and the fallback
@@ -699,7 +763,6 @@ export function InboxPage() {
   // the agent filter this pins a row that matched when the user opened it.
   const agentFilter = effectiveFilters.agent;
   const unreadOnlyActive = effectiveFilters.unreadOnly;
-  const hasSelected = selected != null;
   useEffect(() => {
     if (agentFilter && hasSelected && selectedKey) {
       pinnedAgentRef.current = { key: selectedKey, agent: agentFilter };
@@ -1287,7 +1350,7 @@ export function InboxPage() {
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           onSelect={handleSelect}
-          onSelectIssue={openFromList}
+          onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
@@ -1416,13 +1479,19 @@ export function InboxPage() {
     </PageHeader>
   ) : null;
 
-  // The issue the detail shows: the open notification's, a subscribed active
-  // issue selected from the V1 Working shelf, or on the Snoozed tab the
-  // snoozed issue itself.
-  const detailIssueId =
-    isSnoozedView || (detailKey && v1WorkingIssueKeySet.has(detailKey))
-      ? detailKey || null
-      : (detailItem?.issue_id ?? null);
+  // The issue the detail shows: on Snoozed the snoozed issue itself; otherwise
+  // a live or retained V1 Working issue, the open notification's issue, or a
+  // newly selected V1 Working issue when the deferred key is already stale.
+  const detailIsV1WorkingIssue =
+    Boolean(detailKey) &&
+    (v1WorkingIssueKeySet.has(detailKey) ||
+      (Boolean(selectedKey) && keptV1WorkingIssueKey === detailKey));
+  const detailIssueId = isSnoozedView
+    ? detailKey || null
+    : detailIsV1WorkingIssue
+      ? detailKey
+      : (detailItem?.issue_id ??
+        (detailKey && detailKey !== selectedKey && selectedIsV1WorkingIssue ? selectedKey : null));
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
     bar: (controls) =>

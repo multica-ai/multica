@@ -352,6 +352,7 @@ function reset() {
     transitionByWorkspace: {},
     heldRows: {},
     leftRowKeyByWorkspace: {},
+    keptWorkingIssueKeyByWorkspace: {},
     lastClearedByWorkspace: {},
     manualUnreadIdByWorkspace: {},
   });
@@ -1652,10 +1653,10 @@ describe("InboxPage", () => {
 
     // Task completes and drops from the snapshot before any new inbox notification lands.
     listData.tasks = [];
-  listData.subscribed = [];
-  listData.pendingAppRequests = [];
-  listData.tasksLoading = false;
-  listData.subscribedLoading = false;
+    listData.subscribed = [];
+    listData.pendingAppRequests = [];
+    listData.tasksLoading = false;
+    listData.subscribedLoading = false;
     rerender(
       <SidebarProvider>
         <AppShellProvider v1Enabled>
@@ -1664,8 +1665,9 @@ describe("InboxPage", () => {
       </SidebarProvider>,
     );
 
-    // Must stay on /acme/inbox (clearing selection), never redirecting to /acme/issues/issue-queued.
-    expect(replace).toHaveBeenCalledWith("/acme/inbox");
+    // Must keep the issue open in Inbox without clearing selection or redirecting to /acme/issues/issue-queued.
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-queued");
+    expect(replace).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-queued");
     listData.subscribed = [];
   });
@@ -2313,6 +2315,347 @@ describe("InboxPage", () => {
       configStore.setState({ featureFlags: prevFlags });
       listData.tasks = [];
       listData.pendingAppRequests = [];
+    }
+  });
+
+  it("keeps reading a workspace teammate's Working task after it finishes and leaves Working, until the user navigates away", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingOthersCollapsed: false,
+    };
+    listData.active = [
+      item({ id: "inbox-needs", issue_id: "issue-needs", title: "Needs me item", read: false }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-other",
+        issue_id: "issue-other",
+        agent_id: "agent-2",
+        status: "running",
+        started_at: "2026-12-23T10:10:00Z",
+        issue_title: "Teammate task",
+        issue_identifier: "MUL-99",
+      } as AgentTask,
+    ];
+
+    try {
+      const view = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      // Click the teammate's running task in Working.
+      fireEvent.click(screen.getByTestId("working-row-issue-other"));
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other");
+      replace.mockClear();
+
+      // The teammate's task finishes: it leaves the live Working shelf, with no inbox notification for the viewer.
+      listData.tasks = [];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      // Left Working list removes the finished entry, while the right detail stays open without clearing or redirecting.
+      expect(screen.queryByTestId("working-row-issue-other")).not.toBeInTheDocument();
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
+      expect(replace).not.toHaveBeenCalled();
+
+      // Moving to another item releases the retained working issue cleanly.
+      fireEvent.click(screen.getByRole("button", { name: "inbox-needs" }));
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-needs");
+      expect(useInboxSelectionStore.getState().keptWorkingIssueKeyByWorkspace["workspace-1"]).toBeUndefined();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
+  });
+
+  it("keeps reading a subscribed Working task without a live notification across completion and seamlessly hands off when a new notification arrives", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "mine",
+    };
+    listData.subscribed = ["issue-sub"];
+    listData.tasks = [
+      {
+        id: "task-sub",
+        issue_id: "issue-sub",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T10:15:00Z",
+        issue_title: "Subscribed task",
+        issue_identifier: "MUL-101",
+      } as AgentTask,
+    ];
+
+    try {
+      const view = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId("working-row-issue-sub"));
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-sub");
+      replace.mockClear();
+
+      // Task finishes before any inbox:new notification arrives (or silently without one).
+      listData.tasks = [];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(screen.queryByTestId("working-row-issue-sub")).not.toBeInTheDocument();
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-sub");
+      expect(replace).not.toHaveBeenCalled();
+
+      // A follow-up notification arrives for the same issue: detail stays on issue-sub and hands off retention to inbox rows.
+      listData.active = [
+        item({ id: "inbox-sub-new", issue_id: "issue-sub", title: "Subscribed task", read: false }),
+      ];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-sub");
+      expect(replace).not.toHaveBeenCalled();
+      expect(useInboxSelectionStore.getState().keptWorkingIssueKeyByWorkspace["workspace-1"]).toBeUndefined();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.subscribed = [];
+      listData.tasks = [];
+    }
+  });
+
+  it("closes a retained finished Working task when the issue is deleted via forgetRows, without redirecting to a 404", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingOthersCollapsed: false,
+    };
+    listData.tasks = [
+      {
+        id: "task-other",
+        issue_id: "issue-other",
+        agent_id: "agent-2",
+        status: "running",
+        started_at: "2026-12-23T10:10:00Z",
+        issue_title: "Teammate task",
+      } as AgentTask,
+    ];
+
+    try {
+      const view = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId("working-row-issue-other"));
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
+
+      listData.tasks = [];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
+      replace.mockClear();
+
+      // Realtime issue:deleted calls forgetRows(wsId, [issueId]).
+      act(() => {
+        useInboxSelectionStore.getState().forgetRows("workspace-1", ["issue-other"]);
+      });
+
+      expect(screen.queryByTestId("issue-detail")).not.toBeInTheDocument();
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+      expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-other");
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
+  });
+
+  it("does not re-hold a deleted Working task when forgetRows arrives before the agent task snapshot refreshes", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingOthersCollapsed: false,
+    };
+    listData.tasks = [
+      {
+        id: "task-other",
+        issue_id: "issue-other",
+        agent_id: "agent-2",
+        status: "running",
+        started_at: "2026-12-23T10:10:00Z",
+        issue_title: "Teammate task",
+      } as AgentTask,
+    ];
+
+    try {
+      const view = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId("working-row-issue-other"));
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
+      expect(useInboxSelectionStore.getState().keptWorkingIssueKeyByWorkspace["workspace-1"]).toBe(
+        "issue-other",
+      );
+      replace.mockClear();
+
+      // Realtime issue:deleted arrives while `listData.tasks` still carries the deleted issue.
+      act(() => {
+        useInboxSelectionStore.getState().forgetRows("workspace-1", ["issue-other"]);
+      });
+      // Must NOT re-hold the deleted issue just because the stale task snapshot still lists it.
+      expect(
+        useInboxSelectionStore.getState().keptWorkingIssueKeyByWorkspace["workspace-1"],
+      ).toBeUndefined();
+
+      // Once the task snapshot refreshes and removes the deleted issue, detail closes cleanly.
+      listData.tasks = [];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(screen.queryByTestId("issue-detail")).not.toBeInTheDocument();
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+      expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-other");
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
+  });
+
+  it("does not hold an inbox-backed Working issue when its issue is deleted before the task snapshot refreshes", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingOthersCollapsed: false,
+    };
+    listData.active = [
+      item({ id: "inbox-running", issue_id: "issue-running", title: "Running inbox issue", read: true }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-running",
+        issue_id: "issue-running",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T10:10:00Z",
+        issue_title: "Running inbox issue",
+      } as AgentTask,
+    ];
+    searchParams = new URLSearchParams("issue=issue-running");
+
+    try {
+      const view = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-running");
+      replace.mockClear();
+
+      // onInboxIssueDeleted prunes the inbox row and forgets held rows while the task snapshot is still stale.
+      listData.active = [];
+      act(() => {
+        useInboxSelectionStore.getState().forgetRows("workspace-1", ["issue-running"]);
+      });
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(
+        useInboxSelectionStore.getState().keptWorkingIssueKeyByWorkspace["workspace-1"],
+      ).toBeUndefined();
+
+      // Task snapshot refreshes afterwards -> detail closes and returns to /acme/inbox.
+      listData.tasks = [];
+      view.rerender(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(screen.queryByTestId("issue-detail")).not.toBeInTheDocument();
+      expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+      expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-running");
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.active = [];
+      listData.tasks = [];
+    }
+  });
+
+  it("still redirects a fresh deep link for an already-finished non-inbox Working issue to its issue detail page", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+    };
+    searchParams = new URLSearchParams("issue=issue-already-done");
+
+    try {
+      render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      expect(replace).toHaveBeenCalledWith("/acme/issues/issue-already-done");
+    } finally {
+      listData.v1Prefs = undefined;
     }
   });
 });
