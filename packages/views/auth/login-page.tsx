@@ -27,7 +27,8 @@ import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
-import type { User } from "@multica/core/types";
+import { twoFactorChallengeFromError } from "@multica/core/two-factor";
+import type { TwoFactorChallenge, TwoFactorMethod, User } from "@multica/core/types";
 import { useT } from "../i18n";
 import {
   validateCliCallback,
@@ -36,6 +37,7 @@ import {
   redirectToCliCallback,
 } from "./cli-callback";
 import { CliAuthorizeCard } from "./cli-authorize-card";
+import { TwoFactorStep } from "./two-factor-step";
 import {
   createGoogleOAuthState,
   type GoogleOAuthStateMetadata,
@@ -98,7 +100,7 @@ export function LoginPage({
   const { t } = useT("auth");
   const qc = useQueryClient();
   const reduceMotion = useReducedMotion();
-  const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
+  const [step, setStep] = useState<"email" | "code" | "two_factor" | "cli_confirm">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -106,6 +108,9 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [existingUser, setExistingUser] = useState<User | null>(null);
+  // Set while the account's second step is pending: the email code was
+  // accepted, but there is no session until this challenge is answered.
+  const [twoFactor, setTwoFactor] = useState<TwoFactorChallenge | null>(null);
   const otpInputRef = useRef<HTMLInputElement>(null);
   const otpClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -207,6 +212,37 @@ export function LoginPage({
     [email, t],
   );
 
+  // What follows a sign-in, whichever step completed it (the email code, or
+  // the second step when the account has two-step verification on).
+
+  // CLI path: hold the fresh token and require an explicit confirmation step
+  // showing the target callback host before redirecting it.
+  const continueToCliConfirm = useCallback(
+    ({ token, user }: { token: string; user?: User | null }) => {
+      localStorage.setItem("multica_token", token);
+      api.setToken(token);
+      onTokenObtained?.();
+      pendingCliTokenRef.current = token;
+      authSourceRef.current = "verified";
+      setExistingUser(user ?? ({ id: "", email, name: "" } as User));
+      setTwoFactor(null);
+      setStep("cli_confirm");
+      setLoading(false);
+    },
+    [email, onTokenObtained],
+  );
+
+  // Normal path: seed the workspace list into the Query cache so the
+  // caller's onSuccess can read it synchronously to compute a destination
+  // URL (first workspace's slug, or /workspaces/new for zero-workspace
+  // users).
+  const continueSignedIn = useCallback(async () => {
+    const wsList = await api.listWorkspaces();
+    qc.setQueryData(workspaceKeys.list(), wsList);
+    onTokenObtained?.();
+    onSuccess();
+  }, [qc, onTokenObtained, onSuccess]);
+
   const handleVerify = useCallback(
     async (value: string) => {
       if (value.length !== 6) return;
@@ -214,30 +250,22 @@ export function LoginPage({
       setError("");
       try {
         if (cliCallback) {
-          // CLI path: verify credentials, then require an explicit confirmation
-          // step showing the target callback host before redirecting the token.
-          const { token, user } = await api.verifyCode(email, value);
-          localStorage.setItem("multica_token", token);
-          api.setToken(token);
-          onTokenObtained?.();
-          pendingCliTokenRef.current = token;
-          authSourceRef.current = "verified";
-          setExistingUser(user ?? ({ id: "", email, name: "" } as User));
-          setStep("cli_confirm");
-          setLoading(false);
+          continueToCliConfirm(await api.verifyCode(email, value));
           return;
         }
 
-        // Normal path: seed the workspace list into the Query cache so the
-        // caller's onSuccess can read it synchronously to compute a destination
-        // URL (first workspace's slug, or /workspaces/new for zero-workspace
-        // users).
         await useAuthStore.getState().verifyCode(email, value);
-        const wsList = await api.listWorkspaces();
-        qc.setQueryData(workspaceKeys.list(), wsList);
-        onTokenObtained?.();
-        onSuccess();
+        await continueSignedIn();
       } catch (err) {
+        const challenge = twoFactorChallengeFromError(err);
+        if (challenge) {
+          cancelPendingOtpClear();
+          setTwoFactor(challenge);
+          setCode("");
+          setLoading(false);
+          setStep("two_factor");
+          return;
+        }
         setError(
           err instanceof Error
             ? err.message
@@ -260,8 +288,32 @@ export function LoginPage({
         }
       }
     },
-    [email, onSuccess, cliCallback, onTokenObtained, qc, t, reduceMotion, cancelPendingOtpClear],
+    [email, cliCallback, continueToCliConfirm, continueSignedIn, t, reduceMotion, cancelPendingOtpClear],
   );
+
+  // The second step ends in the same place the email code would have: the
+  // CLI confirmation when authorizing a CLI, otherwise a session in the store.
+  const handleTwoFactorVerify = useCallback(
+    async (method: TwoFactorMethod, value: string) => {
+      if (!twoFactor) return;
+      if (cliCallback) {
+        continueToCliConfirm(
+          await api.verifyTwoFactorLogin({ challenge: twoFactor.challenge, method, code: value }),
+        );
+        return;
+      }
+      await useAuthStore.getState().completeTwoFactor(twoFactor.challenge, method, value);
+      await continueSignedIn();
+    },
+    [twoFactor, cliCallback, continueToCliConfirm, continueSignedIn],
+  );
+
+  const leaveTwoFactor = useCallback((message: string) => {
+    setTwoFactor(null);
+    setCode("");
+    setError(message);
+    setStep("email");
+  }, []);
 
   const handleResend = async () => {
     if (cooldown > 0) return;
@@ -331,9 +383,11 @@ export function LoginPage({
   const activeStep =
     step === "cli_confirm" && existingUser && cliCallback
       ? "cli_confirm"
-      : step === "code"
-        ? "code"
-        : "email";
+      : step === "two_factor" && twoFactor
+        ? "two_factor"
+        : step === "code"
+          ? "code"
+          : "email";
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6">
@@ -369,6 +423,15 @@ export function LoginPage({
                   setError("");
                   setStep("email");
                 }}
+              />
+            ) : activeStep === "two_factor" && twoFactor ? (
+              <TwoFactorStep
+                embedded
+                logo={logo}
+                methods={twoFactor.methods}
+                onVerify={handleTwoFactorVerify}
+                onExpired={() => leaveTwoFactor(t(($) => $.two_factor.expired))}
+                onBack={() => leaveTwoFactor("")}
               />
             ) : activeStep === "code" ? (
               <>

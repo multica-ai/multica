@@ -29,8 +29,10 @@ function renderWithI18n(ui: ReactElement) {
 
 const mockSendCode = vi.hoisted(() => vi.fn());
 const mockVerifyCode = vi.hoisted(() => vi.fn());
+const mockCompleteTwoFactor = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
+const mockApiVerifyTwoFactorLogin = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
 const mockApiGetMe = vi.hoisted(() => vi.fn());
 const mockApiIssueCliToken = vi.hoisted(() => vi.fn());
@@ -61,6 +63,7 @@ vi.mock("@multica/core/auth", () => ({
       getState: () => ({
         sendCode: mockSendCode,
         verifyCode: mockVerifyCode,
+        completeTwoFactor: mockCompleteTwoFactor,
       }),
     },
   ),
@@ -70,6 +73,7 @@ vi.mock("@multica/core/api", () => ({
   api: {
     listWorkspaces: mockApiListWorkspaces,
     verifyCode: mockApiVerifyCode,
+    verifyTwoFactorLogin: mockApiVerifyTwoFactorLogin,
     setToken: mockApiSetToken,
     getMe: mockApiGetMe,
     issueCliToken: mockApiIssueCliToken,
@@ -82,6 +86,7 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { ApiError } from "@multica/core/api/errors";
 import { configStore } from "@multica/core/config";
 import { externalNavigation } from "./cli-callback";
 import { LoginPage, validateCliCallback } from "./login-page";
@@ -863,6 +868,283 @@ describe("LoginPage", () => {
       vi.advanceTimersByTime(300);
     });
     expect(getOTPInput()).toHaveValue("");
+  });
+
+  // -------------------------------------------------------------------------
+  // Two-step verification
+  // -------------------------------------------------------------------------
+
+  describe("two-step verification", () => {
+    const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"]) =>
+      new ApiError("two-step verification required", 403, "Forbidden", {
+        error: "two-step verification required",
+        code: "two_factor_required",
+        challenge: "challenge-1",
+        methods,
+        expires_in: 600,
+      });
+
+    // Email, then the emailed code, which the account answers with a challenge.
+    async function reachSecondStep(user: ReturnType<typeof userEvent.setup>) {
+      mockSendCode.mockResolvedValueOnce(undefined);
+      await user.type(screen.getByLabelText(/email/i), "test@example.com");
+      await user.click(screen.getByRole("button", { name: /continue/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+      });
+      await user.type(getOTPInput(), "123456");
+      await waitFor(() => {
+        expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+      });
+    }
+
+    it("asks for an authenticator code after the email code, then finishes sign-in", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor.mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([{ id: "ws-1" }]);
+      const onTokenObtained = vi.fn();
+
+      const { container } = renderWithI18n(
+        <LoginPage onSuccess={onSuccess} onTokenObtained={onTokenObtained} />,
+      );
+      const card = container.querySelector("[data-slot='login-card']");
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      // The email code was accepted, but nobody is signed in yet.
+      expect(screen.getByText(/code from your authenticator app/i)).toBeInTheDocument();
+      expect(container.querySelector("[data-slot='login-card']")).toBe(card);
+      expect(container.querySelector("[data-slot='login-step-pane']")).toHaveAttribute(
+        "data-step",
+        "two_factor",
+      );
+      expect(mockApiListWorkspaces).not.toHaveBeenCalled();
+      expect(onTokenObtained).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      await user.type(getOTPInput(), "654321");
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", "totp", "654321");
+        expect(mockSetQueryData).toHaveBeenCalledWith(
+          expect.arrayContaining(["workspaces", "list"]),
+          [{ id: "ws-1" }],
+        );
+        expect(onTokenObtained).toHaveBeenCalled();
+        expect(onSuccess).toHaveBeenCalled();
+      });
+      expect(mockApiVerifyTwoFactorLogin).not.toHaveBeenCalled();
+    });
+
+    it("takes a recovery code instead, sent as typed", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor.mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      await user.click(screen.getByRole("button", { name: /use a recovery code/i }));
+      expect(screen.getByText(/enter one of your recovery codes/i)).toBeInTheDocument();
+      const verify = screen.getByRole("button", { name: /^verify$/i });
+      expect(verify).toBeDisabled();
+
+      await user.type(screen.getByLabelText(/recovery code/i), "abcd-efgh-jkmn-pqrs");
+      await user.click(verify);
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith(
+          "challenge-1",
+          "recovery_code",
+          "abcd-efgh-jkmn-pqrs",
+        );
+        expect(onSuccess).toHaveBeenCalled();
+      });
+
+      // And back again.
+      expect(screen.getByRole("button", { name: /use your authenticator app/i })).toBeInTheDocument();
+    });
+
+    it("stays on the step after a wrong code and answers the same challenge again", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor
+        .mockRejectedValueOnce(
+          new ApiError("invalid code", 400, "Bad Request", { code: "invalid_code" }),
+        )
+        .mockResolvedValueOnce({ id: "u-1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      await user.type(getOTPInput(), "000000");
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent(/that code didn't work/i);
+      });
+      expect(getOTPInput()).toHaveValue("");
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      await user.type(getOTPInput(), "654321");
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenLastCalledWith("challenge-1", "totp", "654321");
+        expect(onSuccess).toHaveBeenCalled();
+      });
+    });
+
+    it("starts sign-in over, with a reason, when the challenge has expired", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor.mockRejectedValueOnce(
+        new ApiError("challenge expired", 400, "Bad Request", {
+          code: "two_factor_challenge_expired",
+        }),
+      );
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      await user.type(getOTPInput(), "654321");
+
+      await waitFor(() => {
+        expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(/verification timed out/i);
+      expect(screen.getByLabelText(/email/i)).toHaveValue("test@example.com");
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
+    it("says when to try again after too many wrong codes", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor.mockRejectedValueOnce(
+        new ApiError(
+          "too many attempts",
+          429,
+          "Too Many Requests",
+          { code: "two_factor_locked" },
+          15 * 60 * 1000,
+        ),
+      );
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      // On the hour, so the lockout ends at a quarter past whatever the test takes.
+      vi.setSystemTime(new Date(2026, 0, 5, 10, 0, 0));
+      await user.type(getOTPInput(), "000000");
+
+      const until = new Intl.DateTimeFormat("en", { timeStyle: "short" }).format(
+        new Date(2026, 0, 5, 10, 15, 0),
+      );
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent(/too many wrong codes\. try again after/i);
+      });
+      expect(screen.getByRole("alert").textContent).toContain(until);
+      expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
+    it("leaves the step with Back, and a new sign-in gets a new challenge", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      await user.click(screen.getByRole("button", { name: /^back$/i }));
+
+      expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+    });
+
+    it("says so when the account needs a method this client does not have", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["passkey"]));
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      expect(screen.getByText(/doesn't support/i)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { hidden: true })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^back$/i })).toBeInTheDocument();
+    });
+
+    it("offers no switch when only one method is accepted", async () => {
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(["totp"]));
+
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await reachSecondStep(user);
+
+      expect(screen.queryByRole("button", { name: /use a recovery code/i })).not.toBeInTheDocument();
+    });
+
+    it("CLI sign-in answers the second step, then still asks to confirm the callback host", async () => {
+      mockSendCode.mockResolvedValueOnce(undefined);
+      mockApiVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      mockApiVerifyTwoFactorLogin.mockResolvedValueOnce({
+        token: "two-factor-jwt",
+        user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
+      });
+      const onTokenObtained = vi.fn();
+
+      renderWithI18n(
+        <LoginPage
+          onSuccess={onSuccess}
+          onTokenObtained={onTokenObtained}
+          cliCallback={{ url: "http://localhost:9876/callback", state: "xyz" }}
+        />,
+      );
+
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/email/i), "cli@example.com");
+      await user.click(screen.getByRole("button", { name: /continue/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+      });
+      await user.type(getOTPInput(), "123456");
+
+      await waitFor(() => {
+        expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+      });
+      // No token exists yet, so nothing can have been handed to the CLI.
+      expect(localStorage.getItem("multica_token")).toBeNull();
+      expect(mockApiSetToken).not.toHaveBeenCalledWith(expect.any(String));
+      expect(mockNavigateExternal).not.toHaveBeenCalled();
+
+      await user.type(getOTPInput(), "654321");
+
+      await waitFor(() => {
+        expect(mockApiVerifyTwoFactorLogin).toHaveBeenCalledWith({
+          challenge: "challenge-1",
+          method: "totp",
+          code: "654321",
+        });
+        expect(screen.getByText(/authorize cli/i)).toBeInTheDocument();
+      });
+      expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
+      expect(screen.getByTestId("cli-callback-host")).toHaveTextContent("localhost:9876");
+      expect(mockNavigateExternal).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: /^authorize$/i }));
+
+      await waitFor(() => {
+        expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+          expect.stringContaining(
+            "http://localhost:9876/callback?token=two-factor-jwt&state=xyz",
+          ),
+        );
+      });
+      // The CLI path never starts a session in the store.
+      expect(mockVerifyCode).not.toHaveBeenCalled();
+      expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
   });
 
 });

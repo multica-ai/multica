@@ -1034,6 +1034,58 @@
         "deleting": "Eliminando..."
       }
     },
+    "two_factor": {
+      "title": "Verificación en dos pasos",
+      "authenticator_label": "Aplicación de autenticación",
+      "off_description": "Pide un código de tu aplicación de autenticación cada vez que inicias sesión.",
+      "on": "Activada",
+      "on_since": "Activada desde el {{date}}",
+      "turn_on": "Activar",
+      "turn_off": "Desactivar",
+      "recovery_label": "Códigos de recuperación",
+      "recovery_remaining": "Sin usar: {{count}}",
+      "recovery_low": "Quedan pocos. Regenéralos para obtener un conjunto nuevo.",
+      "regenerate": "Regenerar",
+      "toast_disabled": "Verificación en dos pasos desactivada",
+      "copy_failed": "No se pudo copiar. Selecciona el texto y cópialo manualmente.",
+      "setup": {
+        "title": "Activar la verificación en dos pasos",
+        "email_sending": "Enviando un código de verificación a {{email}}...",
+        "email_description": "Hemos enviado un código de verificación a {{email}}. Introdúcelo para continuar.",
+        "email_code_label": "Código de verificación",
+        "resend_code": "Reenviar código",
+        "resend_in": "Reenviar en {{seconds}} s",
+        "send_failed": "No se pudo enviar el código.",
+        "email_code_invalid": "Código no válido o caducado.",
+        "scan_description": "Escanea el código QR con tu aplicación de autenticación y luego introduce el código de 6 dígitos que muestra.",
+        "secret_label": "¿No puedes escanearlo? Introduce esta clave en la aplicación.",
+        "copy_secret": "Copiar clave",
+        "expired": "La configuración ha caducado. Empieza de nuevo.",
+        "already_enabled": "La verificación en dos pasos ya está activada.",
+        "failed": "No se pudo activar la verificación en dos pasos. Inténtalo de nuevo.",
+        "cancel": "Cancelar",
+        "continue": "Continuar",
+        "submit": "Activar",
+        "submitting": "Activando..."
+      },
+      "codes": {
+        "title": "Guarda tus códigos de recuperación",
+        "description": "Si no puedes usar tu aplicación de autenticación, cada código te permite iniciar sesión una vez. No se volverán a mostrar.",
+        "copy": "Copiar",
+        "download": "Descargar",
+        "saved": "He guardado estos códigos"
+      },
+      "confirm": {
+        "regenerate_title": "Regenerar códigos de recuperación",
+        "regenerate_description": "Tus códigos de recuperación actuales dejarán de funcionar.",
+        "disable_title": "Desactivar la verificación en dos pasos",
+        "disable_description": "Al iniciar sesión ya no se pedirá un segundo código.",
+        "not_enabled": "La verificación en dos pasos ya no está activada.",
+        "cancel": "Cancelar",
+        "regenerate_submit": "Regenerar",
+        "disable_submit": "Desactivar"
+      }
+    },
     "git_identity": {
       "section_title": "Identidad Git",
       "section_description": "Atribuye tus commits y pull requests cuando los agentes suben código por ti.",

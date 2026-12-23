@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "@multica/core/api/errors";
 import { configStore } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "@multica/views/locales/en/common.json";
@@ -40,6 +42,7 @@ const {
     state: {
       sendCode: vi.fn(),
       verifyCode: vi.fn(),
+      completeTwoFactor: vi.fn(),
       user: null as null | { id: string; email: string; onboarded_at?: string | null },
       isLoading: false,
     },
@@ -243,6 +246,79 @@ describe("LoginPage", () => {
         configurable: true,
         value: originalLocation,
       });
+    }
+  });
+
+  // The second step of a form sign-in ends in the same store session a plain
+  // email code does, so the Desktop handoff that watches for it still runs.
+  it("hands off to Desktop once a form sign-in completes its second step", async () => {
+    searchParamsState.params = new URLSearchParams({
+      platform: "desktop",
+      desktop_nonce: "nonce-1",
+    });
+    authStateRef.state.sendCode.mockResolvedValue(undefined);
+    authStateRef.state.verifyCode.mockRejectedValue(
+      new ApiError("two-step verification required", 403, "Forbidden", {
+        code: "two_factor_required",
+        challenge: "challenge-1",
+        methods: ["totp", "recovery_code"],
+        expires_in: 600,
+      }),
+    );
+    authStateRef.state.completeTwoFactor.mockImplementation(async () => {
+      authStateRef.state.user = { id: "u1", email: "test@multica.ai" };
+      return authStateRef.state.user;
+    });
+    mockIssueCliToken.mockResolvedValue({ token: "handoff-jwt" });
+
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, set href(value: string) { hrefSetter(value); } },
+    });
+
+    try {
+      const { rerender } = render(<LoginPage />, { wrapper: createWrapper() });
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Email"), "test@multica.ai");
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByText("Check your email");
+      await user.type(screen.getByRole("textbox", { hidden: true }), "123456");
+
+      await user.type(await screen.findByLabelText("Authenticator code"), "654321");
+      await waitFor(() => {
+        expect(authStateRef.state.completeTwoFactor).toHaveBeenCalledWith(
+          "challenge-1",
+          "totp",
+          "654321",
+        );
+      });
+      // Nothing is handed to Desktop before there is a session.
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
+
+      // The mocked store is not reactive; a real one re-renders the page here.
+      rerender(<LoginPage />);
+
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith(
+          "multica://auth/callback?token=handoff-jwt&nonce=nonce-1",
+        );
+      });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+      authStateRef.state.sendCode.mockReset();
+      authStateRef.state.verifyCode.mockReset();
+      authStateRef.state.completeTwoFactor.mockReset();
+      mockIssueCliToken.mockReset();
+      // input-otp leaves short selection-sync timers behind; let them fire
+      // while this test still owns the jsdom window.
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
   });
 

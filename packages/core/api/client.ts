@@ -1,5 +1,6 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
+import type { TwoFactorStatus, TwoFactorTotpSetup, TwoFactorVerification } from "../types/two-factor";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -423,6 +424,12 @@ import {
   EMPTY_USER,
   AccountDeletionPreflightSchema,
   EMPTY_ACCOUNT_DELETION_PREFLIGHT,
+  TwoFactorLoginResponseSchema,
+  TwoFactorRecoveryCodesSchema,
+  TwoFactorStatusSchema,
+  TwoFactorTotpSetupSchema,
+  TWO_FACTOR_TURNED_OFF,
+  TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
@@ -1566,6 +1573,27 @@ export class ApiClient {
     });
   }
 
+  /**
+   * The second step of sign-in, for an account with two-step verification on
+   * (MUL-11964). `challenge` comes from the 403 `two_factor_required` that
+   * `verifyCode` / `googleLogin` reject with (see `parseTwoFactorRequired`).
+   * Resolves with the same session as the first step would have. Rejects with
+   * 400 `invalid_code`, 400 `two_factor_challenge_expired` (start sign-in
+   * again) or 429 `two_factor_locked`. An answer that is not a session is an
+   * error too: nobody is signed in as an empty user.
+   */
+  async verifyTwoFactorLogin(data: { challenge: string } & TwoFactorVerification): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/two-factor", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    const parsed = TwoFactorLoginResponseSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.user.id) {
+      throw new Error("Invalid sign-in response");
+    }
+    return parsed.data as LoginResponse;
+  }
+
   async logout(): Promise<void> {
     await this.fetch("/auth/logout", { method: "POST" });
   }
@@ -1793,6 +1821,99 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  // Two-step verification settings (MUL-11964). Session-only on the server: a
+  // personal access token or an agent task token is refused with 403.
+
+  /**
+   * Whether two-step verification is offered and on. A server without the
+   * feature answers 404, which reads the same as one that has it off.
+   */
+  async getTwoFactorStatus(): Promise<TwoFactorStatus> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/me/two-factor");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return TWO_FACTOR_UNAVAILABLE;
+      throw err;
+    }
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_UNAVAILABLE, {
+      endpoint: "GET /api/me/two-factor",
+    });
+  }
+
+  /**
+   * Emails the code that starts turning two-step verification on. Rejects
+   * with 429 within a minute of the last one, or 409
+   * `two_factor_already_enabled`.
+   */
+  async sendTwoFactorEmailCode(): Promise<void> {
+    await this.fetch<unknown>("/api/me/two-factor/email-code", { method: "POST" });
+  }
+
+  /**
+   * Trades the emailed code for an authenticator secret to scan. Nothing is
+   * on yet: `confirmTwoFactorTotp` finishes it. Rejects with 400
+   * `invalid_code`, 409 `two_factor_already_enabled` or 429.
+   */
+  async setupTwoFactorTotp(emailCode: string): Promise<TwoFactorTotpSetup> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/setup", {
+      method: "POST",
+      body: JSON.stringify({ email_code: emailCode }),
+    });
+    const parsed = TwoFactorTotpSetupSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid two-step verification setup response");
+    return parsed.data as TwoFactorTotpSetup;
+  }
+
+  /**
+   * Turns two-step verification on with a code from the authenticator that
+   * scanned the secret. Resolves with the recovery codes, which the server
+   * shows only this once. Rejects with 400 `invalid_code` or 400
+   * `two_factor_setup_expired` (start setup again).
+   */
+  async confirmTwoFactorTotp(code: string): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    return this.parseTwoFactorRecoveryCodes(raw);
+  }
+
+  /**
+   * Replaces the recovery codes; the old ones stop working. Rejects with 400
+   * `invalid_code`, 409 `two_factor_not_enabled` or 429 `two_factor_locked`.
+   */
+  async regenerateTwoFactorRecoveryCodes(data: TwoFactorVerification): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/recovery-codes", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return this.parseTwoFactorRecoveryCodes(raw);
+  }
+
+  /**
+   * Turns two-step verification off. A 2xx means it is off, so that is what
+   * an unreadable answer falls back to. Rejects like
+   * `regenerateTwoFactorRecoveryCodes`.
+   */
+  async disableTwoFactor(data: TwoFactorVerification): Promise<TwoFactorStatus> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/disable", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_TURNED_OFF, {
+      endpoint: "POST /api/me/two-factor/disable",
+    });
+  }
+
+  // The codes are shown once and cannot be asked for again, so a list that
+  // cannot be read is an error to act on, not an empty list to show.
+  private parseTwoFactorRecoveryCodes(raw: unknown): string[] {
+    const parsed = TwoFactorRecoveryCodesSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid recovery codes response");
+    return parsed.data.recovery_codes;
   }
 
   async updateMe(data: UpdateMeRequest): Promise<User> {

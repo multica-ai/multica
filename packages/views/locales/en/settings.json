@@ -1034,6 +1034,58 @@
         "deleting": "Deleting..."
       }
     },
+    "two_factor": {
+      "title": "Two-step verification",
+      "authenticator_label": "Authenticator app",
+      "off_description": "Ask for a code from an authenticator app each time you sign in.",
+      "on": "On",
+      "on_since": "On since {{date}}",
+      "turn_on": "Turn on",
+      "turn_off": "Turn off",
+      "recovery_label": "Recovery codes",
+      "recovery_remaining": "{{count}} unused",
+      "recovery_low": "Running low. Regenerate to get a new set.",
+      "regenerate": "Regenerate",
+      "toast_disabled": "Two-step verification turned off",
+      "copy_failed": "Couldn't copy. Select the text and copy it manually.",
+      "setup": {
+        "title": "Turn on two-step verification",
+        "email_sending": "Sending a verification code to {{email}}...",
+        "email_description": "We sent a verification code to {{email}}. Enter it to continue.",
+        "email_code_label": "Verification code",
+        "resend_code": "Resend code",
+        "resend_in": "Resend in {{seconds}}s",
+        "send_failed": "Couldn't send the code.",
+        "email_code_invalid": "Invalid or expired code.",
+        "scan_description": "Scan the QR code with your authenticator app, then enter the 6-digit code it shows.",
+        "secret_label": "Can't scan it? Enter this key in the app instead.",
+        "copy_secret": "Copy key",
+        "expired": "Setup timed out. Start again.",
+        "already_enabled": "Two-step verification is already on.",
+        "failed": "Couldn't turn on two-step verification. Try again.",
+        "cancel": "Cancel",
+        "continue": "Continue",
+        "submit": "Turn on",
+        "submitting": "Turning on..."
+      },
+      "codes": {
+        "title": "Save your recovery codes",
+        "description": "If you can't use your authenticator app, each code signs you in once. They won't be shown again.",
+        "copy": "Copy",
+        "download": "Download",
+        "saved": "I've saved these codes"
+      },
+      "confirm": {
+        "regenerate_title": "Regenerate recovery codes",
+        "regenerate_description": "Your current recovery codes will stop working.",
+        "disable_title": "Turn off two-step verification",
+        "disable_description": "Signing in will no longer ask for a second code.",
+        "not_enabled": "Two-step verification is no longer on.",
+        "cancel": "Cancel",
+        "regenerate_submit": "Regenerate",
+        "disable_submit": "Turn off"
+      }
+    },
     "git_identity": {
       "section_title": "Git identity",
       "section_description": "Attributes your commits and pull requests when agents push code for you.",

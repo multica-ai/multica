@@ -144,6 +144,14 @@ export type {
   AccountDeletionErrorCode,
 } from "./account-deletion";
 export type {
+  TwoFactorMethod,
+  TwoFactorChallenge,
+  TwoFactorVerification,
+  TwoFactorStatus,
+  TwoFactorTotpSetup,
+  TwoFactorErrorCode,
+} from "./two-factor";
+export type {
   PluginInstallation,
   PluginConfigField,
   PluginConfigFieldType,

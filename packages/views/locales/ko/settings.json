@@ -1024,6 +1024,58 @@
         "deleting": "삭제 중..."
       }
     },
+    "two_factor": {
+      "title": "2단계 인증",
+      "authenticator_label": "인증 앱",
+      "off_description": "로그인할 때마다 인증 앱의 코드를 추가로 요구합니다.",
+      "on": "켜짐",
+      "on_since": "{{date}}부터 켜짐",
+      "turn_on": "켜기",
+      "turn_off": "끄기",
+      "recovery_label": "복구 코드",
+      "recovery_remaining": "미사용 {{count}}개",
+      "recovery_low": "얼마 남지 않았습니다. 다시 생성해 새 코드를 받으세요.",
+      "regenerate": "다시 생성",
+      "toast_disabled": "2단계 인증을 껐습니다",
+      "copy_failed": "복사하지 못했습니다. 텍스트를 선택해 직접 복사하세요.",
+      "setup": {
+        "title": "2단계 인증 켜기",
+        "email_sending": "{{email}}로 인증 코드를 보내는 중...",
+        "email_description": "{{email}}로 인증 코드를 보냈습니다. 코드를 입력해 계속하세요.",
+        "email_code_label": "인증 코드",
+        "resend_code": "코드 다시 보내기",
+        "resend_in": "{{seconds}}초 후 다시 보내기",
+        "send_failed": "코드를 보내지 못했습니다.",
+        "email_code_invalid": "코드가 올바르지 않거나 만료되었습니다.",
+        "scan_description": "인증 앱으로 QR 코드를 스캔한 다음 앱에 표시된 6자리 코드를 입력하세요.",
+        "secret_label": "스캔할 수 없나요? 앱에 이 키를 직접 입력하세요.",
+        "copy_secret": "키 복사",
+        "expired": "설정 시간이 초과되었습니다. 처음부터 다시 시작하세요.",
+        "already_enabled": "2단계 인증이 이미 켜져 있습니다.",
+        "failed": "2단계 인증을 켜지 못했습니다. 다시 시도하세요.",
+        "cancel": "취소",
+        "continue": "계속",
+        "submit": "켜기",
+        "submitting": "켜는 중..."
+      },
+      "codes": {
+        "title": "복구 코드 저장",
+        "description": "인증 앱을 사용할 수 없을 때 각 코드로 한 번씩 로그인할 수 있습니다. 이 코드는 다시 표시되지 않습니다.",
+        "copy": "복사",
+        "download": "다운로드",
+        "saved": "코드를 저장했습니다"
+      },
+      "confirm": {
+        "regenerate_title": "복구 코드 다시 생성",
+        "regenerate_description": "현재 복구 코드는 더 이상 사용할 수 없게 됩니다.",
+        "disable_title": "2단계 인증 끄기",
+        "disable_description": "로그인할 때 두 번째 코드를 더 이상 요구하지 않습니다.",
+        "not_enabled": "2단계 인증이 이미 꺼져 있습니다.",
+        "cancel": "취소",
+        "regenerate_submit": "다시 생성",
+        "disable_submit": "끄기"
+      }
+    },
     "git_identity": {
       "section_title": "Git 신원",
       "section_description": "에이전트가 대신 커밋하거나 PR을 생성할 때 작성자 귀속에 사용됩니다.",

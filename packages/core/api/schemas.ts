@@ -134,6 +134,8 @@ import type {
   WorkspaceMcpServer,
   AccountDeletionBlocker,
   AccountDeletionPreflight,
+  TwoFactorChallenge,
+  TwoFactorStatus,
 } from "../types";
 import type { CreateFeedbackResponse } from "../feedback/types";
 
@@ -3832,6 +3834,86 @@ export function parseAccountDeletionChanged(body: unknown): AccountDeletionPrefl
 export function parseAccountDeletionBlockers(body: unknown): AccountDeletionBlocker[] | null {
   const result = AccountDeletionBlockedBodySchema.safeParse(body);
   return result.success ? (result.data.blockers as AccountDeletionBlocker[]) : null;
+}
+
+// Two-step verification (`/auth/two-factor`, `/api/me/two-factor/*`,
+// MUL-11964). Lenient like the rest, with one rule on top: an answer that
+// cannot be read never turns into a state the account is not in. A status
+// that fails to parse reads as "not available" and the settings section stays
+// hidden; a sign-in, setup or recovery-code answer that fails to parse is an
+// error, never an empty session, QR code or code list.
+
+export const TwoFactorStatusSchema = z
+  .object({
+    available: z.boolean(),
+    enabled: z.boolean().default(false),
+    enabled_at: z.string().nullable().default(null),
+    recovery_codes_remaining: z.number().int().nonnegative().catch(0),
+  })
+  .loose();
+
+/** Feature off, or a server that does not have it: nothing is shown. */
+export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
+  available: false,
+  enabled: false,
+  enabled_at: null,
+  recovery_codes_remaining: 0,
+};
+
+/** What a successful turn-off means, should its answer not parse. */
+export const TWO_FACTOR_TURNED_OFF: TwoFactorStatus = {
+  available: true,
+  enabled: false,
+  enabled_at: null,
+  recovery_codes_remaining: 0,
+};
+
+export const TwoFactorTotpSetupSchema = z
+  .object({
+    secret: z.string().min(1),
+    otpauth_url: z.string().min(1),
+    expires_in: z.number().positive().catch(900),
+  })
+  .loose();
+
+export const TwoFactorRecoveryCodesSchema = z
+  .object({
+    recovery_codes: z.array(z.string().min(1)).min(1),
+  })
+  .loose();
+
+/** The session a completed second step returns; same shape as the first step's. */
+export const TwoFactorLoginResponseSchema = z
+  .object({
+    token: z.string().min(1),
+    user: UserSchema,
+  })
+  .loose();
+
+const TWO_FACTOR_DEFAULT_METHODS = ["totp", "recovery_code"];
+
+const TwoFactorRequiredBodySchema = z
+  .object({
+    code: z.literal("two_factor_required"),
+    challenge: z.string().min(1),
+    // A list that is missing or unreadable offers both known methods rather
+    // than none. An empty or unknown-only list is kept as sent: the server
+    // did say what it accepts, and this client cannot provide it.
+    methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    expires_in: z.number().positive().nullable().catch(null),
+  })
+  .loose();
+
+/**
+ * The challenge a 403 `two_factor_required` from `POST /auth/verify-code` or
+ * `POST /auth/google` carries: the first step passed, and the account asks for
+ * a second one before any session exists. Null for any other error body.
+ */
+export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
+  const result = TwoFactorRequiredBodySchema.safeParse(body);
+  if (!result.success) return null;
+  const { challenge, methods, expires_in } = result.data;
+  return { challenge, methods, expiresIn: expires_in };
 }
 
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).

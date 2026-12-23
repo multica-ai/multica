@@ -1034,6 +1034,58 @@
         "deleting": "Excluindo..."
       }
     },
+    "two_factor": {
+      "title": "Verificação em duas etapas",
+      "authenticator_label": "Aplicativo autenticador",
+      "off_description": "Pede um código do aplicativo autenticador sempre que você entra.",
+      "on": "Ativada",
+      "on_since": "Ativada desde {{date}}",
+      "turn_on": "Ativar",
+      "turn_off": "Desativar",
+      "recovery_label": "Códigos de recuperação",
+      "recovery_remaining": "Não usados: {{count}}",
+      "recovery_low": "Restam poucos. Gere-os novamente para obter um novo conjunto.",
+      "regenerate": "Regerar",
+      "toast_disabled": "Verificação em duas etapas desativada",
+      "copy_failed": "Não foi possível copiar. Selecione o texto e copie manualmente.",
+      "setup": {
+        "title": "Ativar a verificação em duas etapas",
+        "email_sending": "Enviando um código de verificação para {{email}}...",
+        "email_description": "Enviamos um código de verificação para {{email}}. Digite-o para continuar.",
+        "email_code_label": "Código de verificação",
+        "resend_code": "Reenviar código",
+        "resend_in": "Reenviar em {{seconds}}s",
+        "send_failed": "Não foi possível enviar o código.",
+        "email_code_invalid": "Código inválido ou expirado.",
+        "scan_description": "Escaneie o código QR com o aplicativo autenticador e digite o código de 6 dígitos que ele mostrar.",
+        "secret_label": "Não consegue escanear? Digite esta chave no aplicativo.",
+        "copy_secret": "Copiar chave",
+        "expired": "A configuração expirou. Comece de novo.",
+        "already_enabled": "A verificação em duas etapas já está ativada.",
+        "failed": "Não foi possível ativar a verificação em duas etapas. Tente novamente.",
+        "cancel": "Cancelar",
+        "continue": "Continuar",
+        "submit": "Ativar",
+        "submitting": "Ativando..."
+      },
+      "codes": {
+        "title": "Salve seus códigos de recuperação",
+        "description": "Se você não puder usar o aplicativo autenticador, cada código permite entrar uma vez. Eles não serão mostrados novamente.",
+        "copy": "Copiar",
+        "download": "Baixar",
+        "saved": "Salvei estes códigos"
+      },
+      "confirm": {
+        "regenerate_title": "Regerar códigos de recuperação",
+        "regenerate_description": "Seus códigos de recuperação atuais deixarão de funcionar.",
+        "disable_title": "Desativar a verificação em duas etapas",
+        "disable_description": "Entrar não pedirá mais um segundo código.",
+        "not_enabled": "A verificação em duas etapas não está mais ativada.",
+        "cancel": "Cancelar",
+        "regenerate_submit": "Regerar",
+        "disable_submit": "Desativar"
+      }
+    },
     "git_identity": {
       "section_title": "Identidade Git",
       "section_description": "Atribui seus commits e pull requests quando agentes fazem push em seu nome.",
