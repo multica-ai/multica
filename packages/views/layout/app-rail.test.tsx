@@ -369,7 +369,9 @@ describe("AppRail label disclosure", () => {
       expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).toBeNull();
       await unhover(autopilots);
 
-      // Full-name labeled tile stays quiet until truncated.
+      // Full-name labeled tile stays quiet until truncated. The key press
+      // marks the focus that follows as keyboard focus.
+      fireEvent.keyDown(document.body, { key: "Tab" });
       await act(async () => chat.focus());
       expect(tooltip()).toBeNull();
 

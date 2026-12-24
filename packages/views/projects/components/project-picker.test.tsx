@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enProjects from "../../locales/en/projects.json";
@@ -129,6 +129,8 @@ describe("ProjectPicker", () => {
       clientWidth: { configurable: true, value: 120 },
     });
 
+    // A key press marks the focus that follows as keyboard focus.
+    fireEvent.keyDown(document.body, { key: "Tab" });
     await act(async () => {
       shortRow.focus();
     });

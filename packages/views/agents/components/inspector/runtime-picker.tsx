@@ -418,7 +418,11 @@ export function RuntimePicker({
           const extraProviders =
             machine.providerNames.length - MACHINE_PROVIDER_PREVIEW;
           return (
-            <TruncatedTooltip key={machine.id} content={machine.title}>
+            <TruncatedTooltip
+              key={machine.id}
+              content={machine.title}
+              labelSelector="[data-machine-name]"
+            >
               <button
                 type="button"
                 data-picker-item
@@ -427,7 +431,7 @@ export function RuntimePicker({
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate text-body font-medium">
+                    <span data-machine-name className="truncate text-body font-medium">
                       {machine.title}
                     </span>
                     {machine.mode === "cloud" && (
