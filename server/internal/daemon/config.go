@@ -79,6 +79,8 @@ const (
 	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
 	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
 	DefaultGCGoCacheMaxBytes              int64 = 20 * 1024 * 1024 * 1024 // 20 GiB — size cap of the Go build cache tasks share (0 leaves tasks on the user's own GOCACHE)
+	DefaultGCDiskLowWatermark             int64 = 30 * 1024 * 1024 * 1024 // 30 GiB — free space below which a GC cycle runs at once instead of on the next tick (0 disables)
+	DefaultGCDiskCriticalWatermark        int64 = 5 * 1024 * 1024 * 1024  // 5 GiB — free space below which no new task is claimed (0 disables)
 	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
 	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
 	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
@@ -163,6 +165,8 @@ type Config struct {
 	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup
 	GCMaxBytes                     int64                 // soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (default: 50 GiB; 0 disables)
 	GCGoCacheMaxBytes              int64                 // size cap of the daemon-owned Go build cache that tasks get as GOCACHE; least recently used entries are evicted past it (default: 20 GiB; 0 leaves tasks on the user's own GOCACHE and the daemon touches no Go cache). A GOCACHE the user set, in the environment or with `go env -w`, is always left in charge
+	GCDiskLowWatermark             int64                 // free space on the volume holding WorkspacesRoot below which a GC cycle runs immediately, build cache first and then the workspace quota tightened by the shortfall (default: 30 GiB, never more than 15% of the volume; 0 disables)
+	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB; 0 disables)
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
 	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
@@ -653,6 +657,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcDiskLowWatermark, err := bytesFromEnv("MULTICA_GC_DISK_LOW_WATERMARK", DefaultGCDiskLowWatermark)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskCriticalWatermark, err := bytesFromEnv("MULTICA_GC_DISK_CRITICAL_WATERMARK", DefaultGCDiskCriticalWatermark)
+	if err != nil {
+		return Config{}, err
+	}
 	gcCodexSessionTTL, err := durationFromEnv("MULTICA_GC_CODEX_SESSION_TTL", DefaultGCCodexSessionTTL)
 	if err != nil {
 		return Config{}, err
@@ -744,6 +756,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCArtifactPatterns:              gcArtifactPatterns,
 		GCMaxBytes:                      gcMaxBytes,
 		GCGoCacheMaxBytes:               gcGoCacheMaxBytes,
+		GCDiskLowWatermark:              gcDiskLowWatermark,
+		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,

@@ -43,6 +43,8 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"max_bytes", d.cfg.GCMaxBytes,
 		"go_cache_max_bytes", d.cfg.GCGoCacheMaxBytes,
 		"go_cache_dir_managed", d.goCacheDir != "",
+		"disk_low_watermark", d.cfg.GCDiskLowWatermark,
+		"disk_critical_watermark", d.cfg.GCDiskCriticalWatermark,
 		"repo_ttl", d.cfg.GCRepoTTL,
 		"repo_maintenance_enabled", d.cfg.GCRepoMaintenanceEnabled,
 		"repo_prune_age", d.cfg.GCRepoMaintenancePruneAge,
@@ -101,27 +103,32 @@ func (d *Daemon) runGC(ctx context.Context) {
 	d.runGCWithContext(ctx, newGCRunContext(false, d.cfg.GCMaxBytes, nil))
 }
 
-func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
+// runGCWithContext runs one GC cycle and returns the bytes it reclaimed.
+func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	dryRun := rc != nil && rc.dryRun
 	stats := &gcStats{byPattern: map[string]int{}}
 	if !dryRun {
 		// Build output is the cheapest thing on the disk to lose, so it goes
 		// before anything a task directory holds. It lives outside
 		// WorkspacesRoot, which neither the walk nor the quota below sees.
-		d.pruneTaskGoCache(ctx, 0, stats)
+		var extraBytes int64
+		if rc != nil {
+			extraBytes = rc.diskShortfall
+		}
+		d.pruneTaskGoCache(ctx, extraBytes, stats)
 	}
 
 	root := d.cfg.WorkspacesRoot
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return
+			return stats.bytesReclaimed
 		}
 		if rc != nil && rc.report != nil {
 			rc.report.Errors = append(rc.report.Errors, err.Error())
 		}
 		d.logger.Warn("gc: read workspaces root failed", "error", err)
-		return
+		return stats.bytesReclaimed
 	}
 
 	for _, wsEntry := range entries {
@@ -254,6 +261,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			)
 		}
 	}
+	return stats.bytesReclaimed
 }
 
 // gcWorkspace scans task directories inside a single workspace directory.
