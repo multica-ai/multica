@@ -20,17 +20,18 @@ const (
 )
 
 // effectiveDiskLowWatermark returns the free-space level that counts as low
-// on a volume of totalBytes.
-func effectiveDiskLowWatermark(configured, totalBytes int64) int64 {
+// on a volume of totalBytes. It is never below the critical watermark: a daemon
+// that stopped claiming for lack of space must also be trying to free some, or
+// it could stay stopped while holding plenty it is allowed to remove.
+func effectiveDiskLowWatermark(configured, critical, totalBytes int64) int64 {
 	if configured <= 0 {
 		return 0
 	}
+	low := configured
 	if totalBytes > 0 {
-		if share := totalBytes / 100 * diskLowWatermarkMaxPercent; configured > share {
-			return share
-		}
+		low = min(low, totalBytes/100*diskLowWatermarkMaxPercent)
 	}
-	return configured
+	return max(low, critical)
 }
 
 // diskPressureLoop watches free space on the volume holding WorkspacesRoot.
@@ -69,9 +70,15 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 		// Unreadable is not the same as full: leave everything as it is.
 		return notBefore
 	}
+	wasPaused := d.claimsPausedForDisk() != ""
 	d.updateDiskClaimPause(free)
+	if !wasPaused && d.claimsPausedForDisk() != "" {
+		// Claiming just stopped, so a wait set while the disk was merely low no
+		// longer applies.
+		notBefore = time.Time{}
+	}
 
-	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, total)
+	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, d.cfg.GCDiskCriticalWatermark, total)
 	if low <= 0 || free >= low || now.Before(notBefore) {
 		return notBefore
 	}
@@ -88,9 +95,10 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 	if free, _, ok := d.diskSpace(); ok {
 		d.updateDiskClaimPause(free)
 	}
-	if reclaimed == 0 {
-		// Nothing the daemon owns is left to give back, so repeating the walk
-		// every few minutes would only cost I/O. The regular cycle still runs.
+	if reclaimed == 0 && d.claimsPausedForDisk() == "" {
+		// Nothing the daemon owns can be given back yet, so repeating the walk
+		// every few minutes would only cost I/O. While claiming is paused it is
+		// worth repeating: tasks finish and cache entries become idle.
 		return now.Add(max(d.cfg.GCInterval, diskPressureGCMinInterval))
 	}
 	return now.Add(diskPressureGCMinInterval)

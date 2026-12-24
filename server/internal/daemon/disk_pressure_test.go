@@ -22,16 +22,19 @@ const testGiB = int64(1) << 30
 func TestEffectiveDiskLowWatermark(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name              string
-		configured, total int64
-		want              int64
+		name                        string
+		configured, critical, total int64
+		want                        int64
 	}{
-		{"large volume keeps the configured level", 30 * testGiB, 1000 * testGiB, 30 * testGiB},
-		{"small volume is bounded by its size", 30 * testGiB, 100 * testGiB, 15 * testGiB},
-		{"unknown volume size keeps the configured level", 30 * testGiB, 0, 30 * testGiB},
-		{"zero disables", 0, 1000 * testGiB, 0},
+		{"large volume keeps the configured level", 30 * testGiB, 5 * testGiB, 1000 * testGiB, 30 * testGiB},
+		{"small volume is bounded by its size", 30 * testGiB, 5 * testGiB, 100 * testGiB, 15 * testGiB},
+		{"the size bound stops at the critical level", 30 * testGiB, 5 * testGiB, 30 * testGiB, 5 * testGiB},
+		{"a level configured below critical is raised to it", 3 * testGiB, 5 * testGiB, 1000 * testGiB, 5 * testGiB},
+		{"without a critical level only the size bounds it", 30 * testGiB, 0, 100 * testGiB, 15 * testGiB},
+		{"unknown volume size keeps the configured level", 30 * testGiB, 5 * testGiB, 0, 30 * testGiB},
+		{"zero disables", 0, 5 * testGiB, 1000 * testGiB, 0},
 	} {
-		if got := effectiveDiskLowWatermark(tc.configured, tc.total); got != tc.want {
+		if got := effectiveDiskLowWatermark(tc.configured, tc.critical, tc.total); got != tc.want {
 			t.Errorf("%s: low watermark = %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -124,6 +127,58 @@ func TestCheckDiskPressureReclaimsBuildCacheAtOnceAndPacesItself(t *testing.T) {
 	next = d.checkDiskPressure(context.Background(), now, time.Time{})
 	if want := now.Add(d.cfg.GCInterval); !next.Equal(want) {
 		t.Fatalf("next pressure cycle = %v, want %v after a cycle that freed nothing", next, want)
+	}
+}
+
+// 15% of a 30 GiB volume is less than the critical watermark. Claiming must not
+// stop there without the daemon also reclaiming what it can.
+func TestCheckDiskPressureReclaimsWheneverClaimsArePausedOnASmallVolume(t *testing.T) {
+	t.Parallel()
+	free := 48 * testGiB / 10
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.diskSpaceProbe = func(string) (int64, int64, error) { return free, 30 * testGiB, nil }
+	d.cfg.GCGoCacheMaxBytes = 20 * testGiB
+	d.goCacheDir = t.TempDir()
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+
+	d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+
+	if d.claimsPausedForDisk() == "" {
+		t.Fatal("fixture did not pause claims")
+	}
+	if pathExists(t, stale) {
+		t.Fatal("claims are paused but nothing was reclaimed")
+	}
+}
+
+func TestCheckDiskPressureDoesNotWaitOutABackoffOnceClaimsPause(t *testing.T) {
+	t.Parallel()
+	free := 29 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.cfg.GCGoCacheMaxBytes = 100 * testGiB
+	d.goCacheDir = t.TempDir()
+	now := time.Now()
+
+	// Low with nothing to free: wait for the regular interval.
+	next := d.checkDiskPressure(context.Background(), now, time.Time{})
+	if want := now.Add(d.cfg.GCInterval); !next.Equal(want) {
+		t.Fatalf("next pressure cycle = %v, want %v", next, want)
+	}
+
+	// Space falls below critical during that wait, with an entry now idle.
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+	free = 4 * testGiB
+	now = now.Add(time.Minute)
+	next = d.checkDiskPressure(context.Background(), now, next)
+	if pathExists(t, stale) {
+		t.Fatal("claims paused, but reclaiming waited out the earlier backoff")
+	}
+
+	// Still paused with nothing left: keep trying at the short interval, not every minute.
+	now = next
+	next = d.checkDiskPressure(context.Background(), now, next)
+	if want := now.Add(diskPressureGCMinInterval); !next.Equal(want) {
+		t.Fatalf("next pressure cycle while paused = %v, want %v", next, want)
 	}
 }
 

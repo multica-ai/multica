@@ -1345,9 +1345,10 @@ require_contains "$out" "Cancelled."
 # A killed Go command leaves its work directory behind. `gc` collects one only
 # when it has sat untouched for a day and no process mentions it.
 (
+  # A trailing slash must not hide a running process from the sweep.
+  export MULTICA_DEV_TMPDIR="$tmp_dir/sweep-tmp/"
   # shellcheck disable=SC1090
   source "$root_dir/scripts/dev-env.sh"
-  DEV_TMPDIR="$tmp_dir/sweep-tmp"
   stale() {
     command mkdir -p "$1/b001/exe"
     : > "$1/b001/exe/server"
@@ -1364,7 +1365,7 @@ require_contains "$out" "Cancelled."
     stale "$DEV_TMPDIR/elsewhere"
     ln -s "$DEV_TMPDIR/elsewhere" "$DEV_TMPDIR/go-build-link"
   }
-  ps() { printf '%s\n' "/usr/bin/true" "$DEV_TMPDIR/go-build-running/b001/exe/server --port 1"; }
+  ps() { printf '%s\n' "/usr/bin/true" "$tmp_dir/sweep-tmp/go-build-running/b001/exe/server --port 1"; }
 
   seed
   sweep_dev_tmp 1 > "$out"

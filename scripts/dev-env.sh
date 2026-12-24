@@ -48,6 +48,8 @@ DEFAULT_COMPONENTS="api collab web"
 # gets a TMPDIR that outlives the run: one directory per environment under
 # DEV_TMPDIR, removed when the environment is destroyed.
 DEV_TMPDIR="${MULTICA_DEV_TMPDIR:-$HOME/.multica/dev-tmp}"
+# The sweep looks for these paths in the process table, where `//` never shows.
+DEV_TMPDIR="${DEV_TMPDIR%/}"
 # How long a Go work directory under DEV_TMPDIR must sit untouched, with no
 # process using it, before `gc` removes it.
 DEV_TMP_IDLE_MINUTES=1440

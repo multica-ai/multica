@@ -175,13 +175,18 @@ type goCachePruneResult struct {
 }
 
 // pruneGoBuildCache evicts the least recently used entries of the cache at dir
-// until it holds at most targetBytes. Entries used within minIdle are never
-// evicted, so the cache can stay above the target while builds are busy.
+// until it holds at most maxBytes and, when extraBytes is positive, until that
+// much has been freed. Entries used within minIdle are never evicted, so the
+// cache can stay above the target while builds are busy.
 // executableInUse reports whether a process is running a cached executable;
 // those are skipped, and so is every executable when it cannot tell.
-func pruneGoBuildCache(dir string, targetBytes int64, minIdle time.Duration, now time.Time, executableInUse func(dir string) bool) goCachePruneResult {
+func pruneGoBuildCache(dir string, maxBytes, extraBytes int64, minIdle time.Duration, now time.Time, executableInUse func(dir string) bool) goCachePruneResult {
 	entries, total := scanGoBuildCache(dir)
 	result := goCachePruneResult{remainingBytes: total}
+	targetBytes := maxBytes
+	if extraBytes > 0 {
+		targetBytes = max(min(maxBytes, total-extraBytes), 0)
+	}
 	if total <= targetBytes {
 		return result
 	}
@@ -238,11 +243,6 @@ func (d *Daemon) pruneTaskGoCache(ctx context.Context, extraBytes int64, stats *
 	if d.goCacheDir == "" || ctx.Err() != nil {
 		return
 	}
-	target := d.cfg.GCGoCacheMaxBytes
-	if extraBytes > 0 {
-		_, total := scanGoBuildCache(d.goCacheDir)
-		target = max(min(target, total-extraBytes), 0)
-	}
 	// Listed once, and only when an executable is actually up for eviction.
 	var commandLines []string
 	var listErr error
@@ -263,7 +263,7 @@ func (d *Daemon) pruneTaskGoCache(ctx context.Context, extraBytes int64, stats *
 		}
 		return false
 	}
-	result := pruneGoBuildCache(d.goCacheDir, target, goCacheMinIdle, time.Now(), executableInUse)
+	result := pruneGoBuildCache(d.goCacheDir, d.cfg.GCGoCacheMaxBytes, extraBytes, goCacheMinIdle, time.Now(), executableInUse)
 	if result.removed == 0 {
 		return
 	}

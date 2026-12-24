@@ -61,7 +61,7 @@ func TestPruneGoBuildCacheEvictsLeastRecentlyUsedDownToTarget(t *testing.T) {
 	newer := writeGoCacheEntry(t, cache, "3c", "cccc-d", 4000, 5*time.Hour)
 
 	// 12100 bytes held, 8100 allowed: only the oldest output has to go.
-	got := pruneGoBuildCache(cache, 8100, 2*time.Hour, time.Now(), nil)
+	got := pruneGoBuildCache(cache, 8100, 0, 2*time.Hour, time.Now(), nil)
 
 	if got.removed != 1 || got.freedBytes != 4000 || got.remainingBytes != 8100 {
 		t.Fatalf("prune = %+v, want 1 entry / 4000 bytes freed / 8100 remaining", got)
@@ -84,7 +84,7 @@ func TestPruneGoBuildCacheNeverEvictsRecentlyUsedEntries(t *testing.T) {
 	inUse := writeGoCacheEntry(t, cache, "00", "bbbb-d", 4000, 90*time.Minute)
 	fresh := writeGoCacheEntry(t, cache, "01", "cccc-d", 4000, time.Minute)
 
-	got := pruneGoBuildCache(cache, 0, 2*time.Hour, time.Now(), nil)
+	got := pruneGoBuildCache(cache, 0, 0, 2*time.Hour, time.Now(), nil)
 
 	if got.removed != 1 || got.remainingBytes != 8000 {
 		t.Fatalf("prune = %+v, want only the entry idle past the floor removed", got)
@@ -101,11 +101,11 @@ func TestPruneGoBuildCacheSkipsExecutablesInUseOrUnknown(t *testing.T) {
 	finished := writeGoCacheExecutable(t, cache, "bb", "2222", 4000, 29*time.Hour)
 
 	// Without a way to tell, no executable is touched.
-	if got := pruneGoBuildCache(cache, 0, 2*time.Hour, time.Now(), nil); got.removed != 0 || got.skippedInUse != 2 {
+	if got := pruneGoBuildCache(cache, 0, 0, 2*time.Hour, time.Now(), nil); got.removed != 0 || got.skippedInUse != 2 {
 		t.Fatalf("prune without a process check = %+v, want both executables skipped", got)
 	}
 
-	got := pruneGoBuildCache(cache, 0, 2*time.Hour, time.Now(), func(dir string) bool { return dir == running })
+	got := pruneGoBuildCache(cache, 0, 0, 2*time.Hour, time.Now(), func(dir string) bool { return dir == running })
 
 	if got.removed != 1 || got.skippedInUse != 1 || got.freedBytes != 4000 {
 		t.Fatalf("prune = %+v, want the finished executable removed and the running one skipped", got)
@@ -130,7 +130,7 @@ func TestPruneGoBuildCacheOnlyTouchesCacheEntries(t *testing.T) {
 	}
 	entry := writeGoCacheEntry(t, cache, "0a", "aaaa-d", 4000, old)
 
-	got := pruneGoBuildCache(cache, 0, 2*time.Hour, time.Now(), nil)
+	got := pruneGoBuildCache(cache, 0, 0, 2*time.Hour, time.Now(), nil)
 
 	if got.removed != 1 || pathExists(t, entry) {
 		t.Fatalf("prune = %+v, want exactly the cache entry removed", got)
