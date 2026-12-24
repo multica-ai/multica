@@ -137,7 +137,7 @@ import {
   V1_SECTION_ACTION_BUTTON_CLASS,
   V1_SECTION_ACTIONS_REVEAL_CLASS,
 } from "./panels/sidebar-settings";
-import { useTeamAgentStatus } from "./panels/team-status";
+import { useOwnOfflineRunsAlert, useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
 import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
@@ -464,19 +464,19 @@ function BuiltinIssueViewIcon({
 
 /**
  * Dismissible on-demand runtime anomaly pill in the V1 sidebar footer. Renders
- * nothing while all runtimes are healthy; surfaces a single calm warning row
- * linking straight to Settings -> Runtimes when queued tasks wait on an offline
- * runtime, and lets the user dismiss it for the current incident count.
+ * nothing unless runs wait on the viewer's own offline machine; then names the
+ * machine, links to it, and lets the user dismiss it for the current incident
+ * count.
  */
 function V1RuntimeAnomalyPill({
   wsId,
-  waitingTasks,
+  alert,
 }: {
   wsId: string;
-  waitingTasks: number;
+  alert: ReturnType<typeof useOwnOfflineRunsAlert>;
 }) {
   const { t } = useT("layout");
-  const p = useWorkspacePaths();
+  const waitingTasks = alert?.count ?? 0;
   const [dismissedCount, setDismissedCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -489,7 +489,7 @@ function V1RuntimeAnomalyPill({
     setDismissedCount(null);
   }, [wsId]);
 
-  if (waitingTasks <= 0 || (dismissedCount !== null && waitingTasks <= dismissedCount)) {
+  if (!alert || (dismissedCount !== null && waitingTasks <= dismissedCount)) {
     return null;
   }
 
@@ -499,14 +499,15 @@ function V1RuntimeAnomalyPill({
       className="flex h-8 items-center gap-1 rounded-lg bg-warning-soft pr-0.5 pl-2 text-caption font-medium text-warning"
     >
       <AppLink
-        href={p.runtimes()}
+        href={alert.href}
+        title={alert.label}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 transition-opacity outline-none hover:opacity-85 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
         </span>
         <span className="min-w-0 flex-1 truncate">
-          {t(($) => $.panels.team.stuck, { count: waitingTasks })}
+          {alert.label}
         </span>
       </AppLink>
       <button
@@ -940,11 +941,8 @@ function V1WorkspaceSidebarContent({
     : null;
   const pins = usePanelPins(wsId || undefined, userId ?? undefined, pathname, currentIssueId);
 
-  const { agents, byAgent, stuck, loading: agentsLoading } = useTeamAgentStatus(memberWsId);
-  const waitingTasks = stuck.reduce(
-    (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
-    0,
-  );
+  const { agents, byAgent, loading: agentsLoading } = useTeamAgentStatus(memberWsId);
+  const offlineRuns = useOwnOfflineRunsAlert(memberWsId);
   const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
@@ -1808,7 +1806,7 @@ function V1WorkspaceSidebarContent({
         <div className="flex flex-col gap-1.5">
           {!guest && wsId ? (
             <div className="flex flex-col gap-1 empty:hidden">
-              <V1RuntimeAnomalyPill wsId={wsId} waitingTasks={waitingTasks} />
+              <V1RuntimeAnomalyPill wsId={wsId} alert={offlineRuns} />
               <RealtimeConnectionStatus />
               <TrialStatus wsId={wsId} />
             </div>
@@ -1842,7 +1840,7 @@ function V1WorkspaceSidebarContent({
                       className={dockIconClass(onRuntimes)}
                     >
                       <Monitor aria-hidden="true" className="size-[15px]" />
-                      {waitingTasks > 0 ? (
+                      {offlineRuns ? (
                         <span
                           aria-hidden="true"
                           className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
@@ -2011,7 +2009,8 @@ function V1CollapsedRailContent({
     inboxWorkingCount,
     inboxWorkingTooltip,
   ]);
-  const { agents, byAgent, stuck, loading: agentsLoading } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
+  const { agents, byAgent, loading: agentsLoading } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
+  const offlineRuns = useOwnOfflineRunsAlert(!guest && wsId ? wsId : undefined);
   const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(wsId),
     enabled: !guest && !!wsId,
@@ -2400,10 +2399,6 @@ function V1CollapsedRailContent({
       {/* Bottom utility icons */}
       <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-3">
         {(() => {
-          const waitingTasks = stuck.reduce(
-            (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
-            0,
-          );
           const onRuntimes = isPathWithin(pathname, p.runtimes());
           const onUsage = isPathWithin(pathname, p.usage());
           return (
@@ -2422,7 +2417,7 @@ function V1CollapsedRailContent({
                       className={railItemClass(onRuntimes)}
                     >
                       <Monitor aria-hidden="true" className="size-[16px]" />
-                      {waitingTasks > 0 ? (
+                      {offlineRuns ? (
                         <span
                           aria-hidden="true"
                           className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
