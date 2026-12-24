@@ -1,6 +1,6 @@
 "use client";
 
-import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
+import { ProjectReplyMark, useHasProjectReply } from "../../projects/components/project-chat-activity";
 import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -42,6 +42,7 @@ import {
   panelRowAnchor,
   panelRowStateClass,
 } from "../panel-nav";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import {
   PinnedSectionSettings,
@@ -407,6 +408,7 @@ function PinRow({
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
   const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
+  const hasReply = useHasProjectReply(isIssue ? "" : pin.item_id);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -448,7 +450,7 @@ function PinRow({
         unread={!!unread}
         trailing={
           (agents || waitingWakeup || unread) && (
-            <IssueRowSignals wsId={wsId} agents={agents} waitingWakeup={waitingWakeup} unread={unread} />
+            <IssueRowSignals wsId={wsId} agents={agents} waitingWakeup={waitingWakeup} unread={unread} v1={v1} />
           )
         }
         issue={issue}
@@ -475,15 +477,20 @@ function PinRow({
       label={project.title}
       active={active}
       v1={v1}
-      labelSuffix={<>{project.visibility === "private" && <PrivateProjectLock />}<ProjectReplyMark projectId={project.id} /></>}
+      labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
       trailing={
-        project.archived_at ? (
-          <Archive
-            role="img"
-            aria-label={tProjects(($) => $.archive.badge)}
-            className="size-3 shrink-0 text-muted-foreground"
-          />
-        ) : undefined
+        (project.archived_at || hasReply) && (
+          <span className="flex items-center gap-1">
+            {project.archived_at && (
+              <Archive
+                role="img"
+                aria-label={tProjects(($) => $.archive.badge)}
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            )}
+            <ProjectReplyMark projectId={project.id} className={v1 ? V1_UNREAD_DOT_SLOT_CLASS : "size-4"} />
+          </span>
+        )
       }
       iconNode={
         v1 ? (

@@ -676,7 +676,10 @@ export function ProjectWorkbench({
               onClick={() => toggleNarrow(false)}
             >
               <ArrowLeft />
-              <ProjectReplyMark projectId={project.id} overlay />
+              <ProjectReplyMark
+                projectId={project.id}
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-page-canvas ring-2 ring-page-canvas"
+              />
             </Button>
           )}
           <Tabs

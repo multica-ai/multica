@@ -142,7 +142,12 @@ import {
 import { useChatUnreadCount } from "../chat/use-chat-unread-count";
 import { useOwnOfflineRunsAlert, useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
-import { NAV_COLUMN_MOTION_CLASS, V1_UNREAD_BADGE_CLASS } from "./rail-styles";
+import {
+  NAV_COLUMN_MOTION_CLASS,
+  V1_RAIL_DOT_CLASS,
+  V1_UNREAD_BADGE_CLASS,
+  V1_UNREAD_DOT_SLOT_CLASS,
+} from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
@@ -387,7 +392,7 @@ function ProjectSidebarRow({
           />
         </span>
         <span className="min-w-0 flex-1 truncate">{entry.project.title}</span>
-        <ProjectReplyMark projectId={entry.project.id} />
+        <ProjectReplyMark projectId={entry.project.id} className={V1_UNREAD_DOT_SLOT_CLASS} />
       </AppLink>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
@@ -1450,7 +1455,7 @@ function V1WorkspaceSidebarContent({
                       <span className="min-w-0 flex-1 truncate">
                         {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
                       </span>
-                      <ProjectReplyMark />
+                      <ProjectReplyMark className={V1_UNREAD_DOT_SLOT_CLASS} />
                     </AppLink>
                     <button
                       type="button"
@@ -1503,7 +1508,7 @@ function V1WorkspaceSidebarContent({
                             <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
-                          <ProjectReplyMark exclude={visibleProjectIds} />
+                          <ProjectReplyMark exclude={visibleProjectIds} className={V1_UNREAD_DOT_SLOT_CLASS} />
                         </AppLink>
                       </li>
                     ) : null}
@@ -1793,8 +1798,10 @@ function V1WorkspaceSidebarContent({
                   data-slot="v1-inbox-updates-dot"
                   role="img"
                   aria-label={`${tInbox(($) => $.list.updates_title)} ${inboxUpdates}`}
-                  className="mr-1.5 size-1.5 shrink-0 rounded-full bg-brand"
-                />
+                  className={V1_UNREAD_DOT_SLOT_CLASS}
+                >
+                  <span className="size-1.5 rounded-full bg-brand" />
+                </span>
               ) : null}
             </AppLink>
           </li>
@@ -1985,7 +1992,7 @@ function V1CollapsedPinItem({
         aria-current={active ? "page" : undefined}
         className={className}
       >
-        <ProjectReplyMark overlay projectId={pin.item_id} />
+        <ProjectReplyMark projectId={pin.item_id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
         {project ? (
           <ProjectIcon
             project={project}
@@ -2280,7 +2287,7 @@ function V1CollapsedRailContent({
                   aria-current={entry.active ? "page" : undefined}
                   className={railItemClass(entry.active)}
                 >
-                  <ProjectReplyMark projectId={entry.project.id} overlay />
+                  <ProjectReplyMark projectId={entry.project.id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
                   <ProjectIcon
                     project={entry.project}
                     size="sm"
@@ -2298,7 +2305,7 @@ function V1CollapsedRailContent({
                 aria-current={onAllProjects ? "page" : undefined}
                 className={railItemClass(onAllProjects)}
               >
-                <ProjectReplyMark overlay exclude={visibleIds} />
+                <ProjectReplyMark exclude={visibleIds} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
                 <Folder aria-hidden="true" className="size-[16px]" />
               </AppLink>
             </TooltipHint>
@@ -2420,7 +2427,7 @@ function V1CollapsedRailContent({
               <span
                 data-slot="v1-inbox-rail-unread-dot"
                 aria-hidden="true"
-                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-brand ring-2 ring-app-shell"
+                className={cn(V1_RAIL_DOT_CLASS, "bg-brand")}
               />
             ) : null}
           </AppLink>
@@ -2520,7 +2527,7 @@ function V1CollapsedRailContent({
                       {offlineRuns ? (
                         <span
                           aria-hidden="true"
-                          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
+                          className={cn(V1_RAIL_DOT_CLASS, "bg-warning")}
                         />
                       ) : null}
                     </AppLink>
