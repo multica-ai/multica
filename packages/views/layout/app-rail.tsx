@@ -62,7 +62,7 @@ import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
-import { useTeamAgentStatus } from "./panels/team-status";
+import { useOwnOfflineRunsAlert } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { routeIconForPath } from "./route-icon-components";
@@ -110,12 +110,12 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
     [chatSessions, viewedChatSessionId],
   );
 
-  const { stuck } = useTeamAgentStatus(memberWsId);
+  const offlineRuns = useOwnOfflineRunsAlert(memberWsId);
 
   const badges: Partial<Record<RailSpaceId, RailBadge>> = {};
   if (inboxBadge && inboxUnread > 0) badges.work = { kind: "count", value: inboxUnread, tone: "brand" };
   if (chatUnread > 0) badges.chat = { kind: "count", value: chatUnread, tone: "neutral" };
-  if (stuck.length > 0) badges.team = { kind: "dot" };
+  if (offlineRuns) badges.team = { kind: "dot" };
   return badges;
 }
 

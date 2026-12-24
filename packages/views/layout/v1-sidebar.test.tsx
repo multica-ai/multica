@@ -517,21 +517,23 @@ vi.mock("../billing/trial-status", () => ({
 }));
 
 vi.mock("./panels/team-status", () => ({
-  useTeamAgentStatus: () => {
-    const stuck =
-      navState.stuckCount > 0 && navState.agents[0] ? [navState.agents[0]] : [];
-    const byAgent = new Map(
-      navState.stuckCount > 0
-        ? [["ag-1", { availability: "offline", workload: "idle", runningCount: 0, queuedCount: navState.stuckCount }]]
-        : [["ag-1", { availability: "online", workload: "idle", runningCount: 0, queuedCount: 0 }]],
-    );
-    return {
-      agents: navState.agents,
-      stuck,
-      working: [],
-      byAgent,
-    };
-  },
+  useTeamAgentStatus: () => ({
+    agents: navState.agents,
+    stuck: [],
+    working: [],
+    byAgent: new Map([
+      ["ag-1", { availability: "online", workload: "idle", runningCount: 0, queuedCount: 0 }],
+    ]),
+  }),
+  // The real hook reports nothing without a workspace id, which guests don't pass.
+  useOwnOfflineRunsAlert: (wsId: string | undefined) =>
+    wsId && navState.stuckCount > 0
+      ? {
+          count: navState.stuckCount,
+          label: `Studio offline · ${navState.stuckCount} runs waiting`,
+          href: "/acme/runtimes/m1",
+        }
+      : null,
 }));
 
 vi.mock("../settings/components/use-settings-tabs", () => ({
@@ -1121,12 +1123,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
   });
 
-  it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
+  it("surfaces a dismissible pill naming and linking to the offline machine", async () => {
     navState.stuckCount = 2;
     const { container } = renderV1Sidebar();
 
-    const pill = await screen.findByText(/2 runs waiting on an offline runtime/i);
-    expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
+    const pill = await screen.findByText("Studio offline · 2 runs waiting");
+    expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes/m1");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
 
     const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;

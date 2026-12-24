@@ -939,7 +939,7 @@ function RuntimeStatusCell({
     case "qoder": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="warning">
+          <Badge variant="secondary">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );

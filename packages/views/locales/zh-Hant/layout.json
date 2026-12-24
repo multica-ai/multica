@@ -211,6 +211,7 @@
       "new_agent": "新建 AI 代理",
       "needs_attention": "需要處理",
       "stuck_other": "{{count}} 次執行正在等待離線的執行時",
+      "machine_offline_other": "{{machine}} 已離線 · {{count}} 次執行等待中",
       "working_now": "正在工作",
       "show_more_agents": "再顯示 {{count}} 項...",
       "show_fewer_agents": "收起",
