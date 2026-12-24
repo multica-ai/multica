@@ -312,7 +312,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     act(() => {
       state.menuHandler!("toggle-chat");
     });
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?session=s-existing");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
     expect(state.chat.toggle).not.toHaveBeenCalled();
 
     state.navPush.mockClear();

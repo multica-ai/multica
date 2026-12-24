@@ -113,7 +113,29 @@ const navState = vi.hoisted(() => ({
     },
   ] as Array<Record<string, unknown>>,
   activeWorkspaceView: null as string | null,
+  // The agents section is switched off in the product; the tests that cover it
+  // turn it on.
+  agentsSection: false,
+  chat: { activeSessionId: null as string | null, isOpen: false },
 }));
+
+vi.mock("../common/use-app-foreground", () => ({ useAppForeground: () => true }));
+
+vi.mock("@multica/core/chat", () => ({
+  useChatStore: (selector: (s: typeof navState.chat) => unknown) => selector(navState.chat),
+}));
+
+vi.mock("@multica/core/navigation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/navigation")>();
+  return {
+    ...actual,
+    get V1_SIDEBAR_AGENTS_ENABLED() {
+      return navState.agentsSection;
+    },
+    availableV1Sections: (order: Parameters<typeof actual.availableV1Sections>[0]) =>
+      navState.agentsSection ? [...order] : actual.availableV1Sections(order),
+  };
+});
 
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (s: { user: { id: string; name: string } }) => unknown) =>
@@ -630,6 +652,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.globalPins = [];
     navState.isActivePinnedRoute = false;
     navState.activeWorkspaceView = null;
+    navState.agentsSection = false;
+    navState.chat = { activeSessionId: null, isOpen: false };
     navState.agents = [
       { id: "ag-1", name: "Lambda", owner_id: "u-1", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
       { id: "ag-2", name: "ColleagueBot", owner_id: "u-2", avatar_url: null, created_at: "2026-06-02T00:00:00Z", updated_at: "2026-06-02T00:00:00Z", archived_at: null },
@@ -709,6 +733,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("renders Agents (dynamic), Projects (static), and independent Issues section with standalone Docs/Automation and no Workbench heading", async () => {
+    navState.agentsSection = true;
     const { container } = renderV1Sidebar();
 
     // Unified Agents: shows owned/chatted Lambda & squads, hides unrelated ColleagueBot
@@ -738,7 +763,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const topNavLinks = Array.from(
       container.querySelectorAll('[data-slot="v1-top-global-nav"] a'),
     ).map((el) => el.textContent?.trim());
-    expect(topNavLinks).toEqual(["Inbox", "Docs", "Automation"]);
+    expect(topNavLinks).toEqual(["Inbox", "Chat", "Docs", "Automation"]);
 
     // Sections inside scroll nav: Agents, Projects, Issues — NO Workbench section anywhere
     const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
@@ -754,11 +779,15 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
   // The expanded sidebar and the rail are both mounted, whichever is showing.
   describe("with the saved layout arriving last", () => {
+    beforeEach(() => {
+      navState.agentsSection = true;
+    });
+
     const layouts = (container: HTMLElement) =>
       ['[data-slot="v1-sidebar-content"]', '[data-slot="v1-sidebar-rail"]'].map((root) => {
         const nav = container.querySelector(`${root} nav`)!;
         return {
-          top: ["inbox", "docs", "autopilots"].filter((path) => nav.querySelector(`a[href="/acme/${path}"]`)),
+          top: ["inbox", "chat", "docs", "autopilots"].filter((path) => nav.querySelector(`a[href="/acme/${path}"]`)),
           sections: Array.from(nav.querySelectorAll('section[aria-label], [data-slot^="v1-rail-section-"]')).map((el) =>
             (el.getAttribute("aria-label") ?? el.getAttribute("data-slot")!.replace("v1-rail-section-", "")).toLowerCase(),
           ),
@@ -793,7 +822,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
       await act(async () => release());
       await waitFor(() =>
-        expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: ["issues", "projects", "agents"] })),
+        expect(layouts(container)).toEqual(both({ top: ["inbox", "chat"], sections: ["issues", "projects", "agents"] })),
       );
     });
 
@@ -802,7 +831,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       await act(async () => fail(new Error("offline")));
       await waitFor(() =>
         expect(layouts(container)).toEqual(
-          both({ top: ["inbox", "docs", "autopilots"], sections: ["agents", "projects", "issues"] }),
+          both({ top: ["inbox", "chat", "docs", "autopilots"], sections: ["agents", "projects", "issues"] }),
         ),
       );
     });
@@ -815,6 +844,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
+    navState.agentsSection = true;
     const { container, unmount, qc } = renderV1Sidebar();
     await screen.findByText("Lambda");
     await waitFor(() =>
@@ -824,7 +854,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     // Open Customize Sidebar from Workspace menu hook
     fireEvent.click(screen.getByTestId("open-customize-sidebar"));
     expect(await screen.findByText("Customize sidebar")).toBeInTheDocument();
-    expect(screen.getByText("Always shown")).toBeInTheDocument();
+    expect(screen.getAllByText("Always shown")).toHaveLength(2);
 
     // Toggle Docs & Automation off
     fireEvent.click(screen.getByRole("switch", { name: "Toggle Docs" }));
@@ -834,7 +864,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
           el.textContent?.trim(),
         ),
-      ).toEqual(["Inbox"]),
+      ).toEqual(["Inbox", "Chat"]),
     );
 
     // Hide Issues section via switch
@@ -879,7 +909,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
           el.textContent?.trim(),
         ),
-      ).toEqual(["Inbox", "Docs", "Automation"]),
+      ).toEqual(["Inbox", "Chat", "Docs", "Automation"]),
     );
     expect(
       Array.from(container.querySelectorAll("nav section")).map((el) =>
@@ -932,7 +962,103 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
   });
 
+  it("leads with Inbox and Chat, and puts agents & squads first in the bottom toolbar", async () => {
+    const { container, unmount } = renderV1Sidebar();
+    await screen.findByText("Multica 1.0");
+
+    const topLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('[data-slot="v1-top-global-nav"] a'),
+    ).map((el) => [el.textContent?.trim(), el.getAttribute("href")]);
+    expect(topLinks).toEqual([
+      ["Inbox", "/acme/inbox"],
+      ["Chat", "/acme/chat"],
+      ["Docs", "/acme/docs"],
+      ["Automation", "/acme/autopilots"],
+    ]);
+    expect(
+      Array.from(container.querySelectorAll("nav section")).map((el) => el.getAttribute("aria-label")),
+    ).toEqual(["Projects", "Issues"]);
+    expect(screen.queryByText("Lambda")).toBeNull();
+    expect(screen.queryByText("JSquad")).toBeNull();
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(
+      Array.from(dock.querySelectorAll("a")).map((el) => [el.getAttribute("aria-label"), el.getAttribute("href")]),
+    ).toEqual([
+      ["Agents & squads", "/acme/agents"],
+      ["Runtimes", "/acme/runtimes"],
+      ["Analytics", "/acme/usage"],
+      ["Settings", "/acme/settings"],
+    ]);
+    unmount();
+
+    // The 52px rail keeps the same split.
+    const rail = renderV1Sidebar(false).container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    await waitFor(() =>
+      expect(rail.querySelector('nav a[aria-label="Chat"]')).toHaveAttribute("href", "/acme/chat"),
+    );
+    expect(rail.querySelector('a[href="/acme/agents"]')).toHaveAttribute("aria-label", "Agents & squads");
+    expect(rail.querySelector('nav a[href="/acme/agents"]')).toBeNull();
+    expect(rail.querySelector('[data-slot="v1-rail-section-agents"]')).toBeNull();
+  });
+
+  it.each([
+    ["/acme/chat", "Chat"],
+    ["/acme/agents", "Agents & squads"],
+    ["/acme/agents/ag-1", "Agents & squads"],
+    ["/acme/squads", "Agents & squads"],
+    ["/acme/squads/sq-1", "Agents & squads"],
+  ])("highlights only its own entry on %s", async (pathname, label) => {
+    navState.pathname = pathname;
+    const { container } = renderV1Sidebar();
+    await screen.findByText("Multica 1.0");
+    const current = Array.from(
+      container.querySelectorAll('[data-slot="v1-sidebar-content"] a[aria-current="page"]'),
+    ).map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim());
+    expect(current).toEqual([label]);
+  });
+
+  it("counts unread replies on Chat, leaving out the chat being read", async () => {
+    navState.sessions = [
+      { ...navState.sessions[0], unread_count: 2 },
+      { ...navState.sessions[0], id: "sess-2", unread_count: 1 },
+    ];
+    // A leftover open flag from the classic floating window shows nothing here.
+    navState.chat = { activeSessionId: "sess-ag-1", isOpen: true };
+
+    const onIssues = renderV1Sidebar();
+    await waitFor(() =>
+      expect(onIssues.container.querySelector('[data-slot="v1-chat-unread-badge"]')?.textContent).toBe("3"),
+    );
+    // Same look as the Inbox count (MUL-12049).
+    expect(onIssues.container.querySelector('[data-slot="v1-chat-unread-badge"]')).toHaveClass(
+      "bg-brand/12",
+      "text-brand",
+      "font-medium",
+    );
+    expect(
+      onIssues.container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Chat · 3"]'),
+    ).not.toBeNull();
+    onIssues.unmount();
+
+    navState.pathname = "/acme/chat";
+    const onChat = renderV1Sidebar();
+    await waitFor(() =>
+      expect(onChat.container.querySelector('[data-slot="v1-chat-unread-badge"]')?.textContent).toBe("1"),
+    );
+  });
+
+  it("offers no agents row under Customize sidebar and marks Inbox and Chat as fixed", async () => {
+    renderV1Sidebar();
+    await screen.findByText("Multica 1.0");
+    fireEvent.click(screen.getByTestId("open-customize-sidebar"));
+    await screen.findByText("Customize sidebar");
+    expect(screen.getAllByText("Always shown")).toHaveLength(2);
+    expect(screen.queryByRole("switch", { name: "Toggle Agents" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Toggle Projects" })).toBeInTheDocument();
+  });
+
   it("assigns every section + button strictly to creation (New agent / New project / New issue)", async () => {
+    navState.agentsSection = true;
     renderV1Sidebar();
     await screen.findByText("Lambda");
 
@@ -947,6 +1073,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("removes an agent or squad via context menu immediately even while active, with no pin/unpin or hover × controls", async () => {
+    navState.agentsSection = true;
     navState.pathname = "/acme/chat";
     navState.searchParams = new URLSearchParams("session=sess-ag-1");
     const { qc } = renderV1Sidebar();
@@ -998,6 +1125,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("shows distinct empty states for cold-start empty workspace vs populated workspace with empty personal lists", async () => {
+    navState.agentsSection = true;
     // 1. Cold start: workspace truly empty (0 agents, 0 projects)
     navState.agents = [];
     navState.squads = [];
@@ -1088,6 +1216,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("renders global Pinned section above Agents when pins exist and hides it when empty", async () => {
+    navState.agentsSection = true;
     const emptyRender = renderV1Sidebar();
     await screen.findByText("JSquad");
     expect(emptyRender.container.querySelector("[data-pinned-section]")).toBeNull();
@@ -1105,6 +1234,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {
+    navState.agentsSection = true;
     navState.pathname = "/acme/chat";
     navState.searchParams = new URLSearchParams("session=sess-ag-1");
 
@@ -1257,7 +1387,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 4;
 
     const { unmount } = renderV1Sidebar();
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
 
     const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
     expect(workingBadge).not.toBeNull();
@@ -1296,7 +1426,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 1;
 
     const expanded = renderV1Sidebar();
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     expect(document.querySelector('[data-slot="v1-inbox-unread-badge"]')).toBeNull();
     expect(document.querySelector('[data-slot="v1-inbox-updates-dot"]')?.getAttribute("aria-label")).toBe("Updates 1");
     expanded.unmount();
@@ -1364,7 +1494,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingShowInSidebar: false };
 
     const expanded = renderV1Sidebar(true);
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     await waitFor(() =>
       expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull(),
     );
@@ -1450,7 +1580,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
     // Default scope ("mine") counts only personal active issues (1)
     const first = renderV1Sidebar();
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     expect(
       document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
     ).toBe("1");
@@ -1480,7 +1610,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.inboxUnread = 2;
 
     const first = renderV1Sidebar();
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
     expect(workingBadge?.textContent).toBe("1");
     const inboxLink = workingBadge?.closest("a");
@@ -1528,7 +1658,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       },
     ];
     const first = renderV1Sidebar();
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
     const inboxLink1 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
     expect(inboxLink1?.textContent).toContain("1");
@@ -1599,7 +1729,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         { id: "req-2", issue_id: "iss-app", status: "pending", can_decide: true },
       ];
       const first = renderV1Sidebar();
-      await screen.findByText("JSquad");
+      await screen.findByText("Multica 1.0");
       expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
       expect(
         document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]')?.textContent,
@@ -1689,7 +1819,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
     // 1. Expanded sidebar: 1 running (2 more waiting), Needs me unread = 1 (iss-mention-wait only; iss-pr-wait status_changed excluded).
     const expanded = renderV1Sidebar(true);
-    await screen.findByText("JSquad");
+    await screen.findByText("Multica 1.0");
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,

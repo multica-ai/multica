@@ -470,14 +470,7 @@ function DesktopAppMenuBridge({
           return;
         case "toggle-chat":
           if (isV1) {
-            if (!isGuest) {
-              const activeId = useChatStore.getState().activeSessionId;
-              nav.push(
-                activeId
-                  ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
-                  : `${p.chat()}?new=1`,
-              );
-            }
+            if (!isGuest) nav.push(p.chat());
             return;
           }
           if (canUseFloatingChat()) {

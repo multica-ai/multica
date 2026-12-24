@@ -22,6 +22,22 @@ export const DEFAULT_V1_SECTION_ORDER: readonly V1SidebarSectionKey[] = [
   "issues",
 ];
 
+/**
+ * Whether agents and squads get their own sidebar section, together with
+ * everything that curates it: stars, "Add to sidebar", and adding an agent when
+ * a chat starts. Off while chats are found by title under Chat and people browse
+ * agents and squads in their directory (MUL-12133). Saved preferences are left
+ * as they are, so turning this back on restores each person's list.
+ */
+export const V1_SIDEBAR_AGENTS_ENABLED: boolean = false;
+
+/** The sections the sidebar offers, in the person's saved order. */
+export function availableV1Sections(
+  sectionOrder: readonly V1SidebarSectionKey[],
+): V1SidebarSectionKey[] {
+  return sectionOrder.filter((key) => key !== "agents" || V1_SIDEBAR_AGENTS_ENABLED);
+}
+
 export function isV1SidebarSectionKey(value: string): value is V1SidebarSectionKey {
   return value === "pinned" || value === "agents" || value === "projects" || value === "issues";
 }
@@ -469,9 +485,15 @@ export function computeReorderSections(
   prev: V1WorkspaceSidebarPrefs,
   orderedSections: readonly V1SidebarSectionKey[],
 ): V1WorkspaceSidebarPrefs {
+  // A section the caller does not list (one the sidebar is not offering) keeps
+  // its slot; the listed ones fill the others in their new order.
+  const listed = new Set(orderedSections);
+  const next = [...listed];
   return {
     ...prev,
-    sectionOrder: normalizeSectionOrder(orderedSections),
+    sectionOrder: normalizeSectionOrder(
+      prev.sectionOrder.map((key) => (listed.has(key) ? next.shift()! : key)),
+    ),
   };
 }
 
