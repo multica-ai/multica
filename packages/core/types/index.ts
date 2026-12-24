@@ -33,6 +33,7 @@ export type {
 } from "./issue-workflow";
 export type {
   Agent,
+  AgentDetail,
   AgentConversationStarter,
   AgentStatus,
   AgentRuntimeMode,
@@ -83,6 +84,7 @@ export type {
   Skill,
   SkillSummary,
   SkillVisibility,
+  AgentSkillRef,
   AgentSkillSummary,
   DisabledRuntimeSkill,
   SetAgentRuntimeSkillEnabledRequest,

@@ -4,7 +4,7 @@ import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
 import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
-import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
+import { AGENT_LIST_SUMMARY_CAPABILITY, ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
 import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
@@ -3988,6 +3988,40 @@ describe("workspace guest lists", () => {
 
     const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
     expect(init.headers["X-Client-Capabilities"]).toBe(WORKSPACE_GUESTS_CAPABILITY);
+  });
+});
+
+describe("agent list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Without the capability the server keeps sending web and desktop the
+  // instructions in every row, as builds that render a row as the agent need.
+  it("tells the server the list may leave out instructions and skill descriptions", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").listAgents({
+      workspace_id: "ws-1",
+      include_archived: true,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
+    expect(url).toBe("https://api.example.test/api/agents?workspace_id=ws-1&include_archived=true");
+    expect(init.headers["X-Client-Capabilities"]).toBe(AGENT_LIST_SUMMARY_CAPABILITY);
+  });
+
+  it("does not advertise it when reading one agent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").getAgent("agent-1");
+
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers["X-Client-Capabilities"]).toBeUndefined();
   });
 });
 

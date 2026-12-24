@@ -308,6 +308,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的結果不含 AI 代理的指令和 skill 的描述，需要時用 `multica agent get <agent-id>` 檢視。
+
 要解除多個 skill 的綁定，可向 `remove` 傳入以逗號分隔的 ID。指令遇到第一個錯誤就會停止，已解除的綁定不會復原。重試前先用 `multica agent skills list <agent-id>` 確認目前的綁定。
 
 `set` 會用傳入的 ID 取代 AI 代理的整個 skill 清單，不在清單裡的 skill 會被解除綁定。仍在清單裡的 skill 維持原本的啟用或停用狀態，新加入的 skill 預設啟用。

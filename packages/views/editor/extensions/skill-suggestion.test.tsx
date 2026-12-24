@@ -50,10 +50,11 @@ function I18nWrapper({ children }: { children: ReactNode }) {
 }
 
 describe("buildSkillPickerItems", () => {
+  // As the agent list names an agent's skills: no description.
   const targetSkills = [
-    { id: "s1", name: "pr-review", description: "Code review workflow", enabled: true },
-    { id: "s2", name: "disabled-skill", description: "Hidden because disabled", enabled: false },
-    { id: "s3", name: "restricted-skill", description: "Hidden because restricted", enabled: true, restricted: true },
+    { id: "s1", name: "pr-review", enabled: true },
+    { id: "s2", name: "disabled-skill", enabled: false },
+    { id: "s3", name: "restricted-skill", enabled: true, restricted: true },
   ];
 
   const workspaceSkills = [
@@ -68,6 +69,24 @@ describe("buildSkillPickerItems", () => {
       "agent:s1",
       "workspace:s4",
       "workspace:s5",
+    ]);
+  });
+
+  it("describes an agent's skill from the workspace skills, and matches on that description", () => {
+    const [agentSkill] = buildSkillPickerItems(targetSkills, workspaceSkills, "");
+    expect(agentSkill).toMatchObject({
+      id: "s1",
+      group: "agent",
+      description: "Code review workflow",
+    });
+    expect(
+      buildSkillPickerItems(targetSkills, workspaceSkills, "workflow").map((i) => `${i.group}:${i.id}`),
+    ).toEqual(["agent:s1"]);
+  });
+
+  it("offers an agent's skill by name alone until the workspace skills have loaded", () => {
+    expect(buildSkillPickerItems(targetSkills, [], "")).toEqual([
+      { id: "s1", label: "pr-review", description: "", group: "agent" },
     ]);
   });
 

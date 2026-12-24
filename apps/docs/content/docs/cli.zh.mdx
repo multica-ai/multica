@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的结果不含智能体的指令和 skill 的描述，需要时用 `multica agent get <agent-id>` 查看。
+
 要解除多个 skill 的绑定，可向 `remove` 传入以逗号分隔的 ID。命令遇到第一个错误就会停止，已解除的绑定不会恢复。重试前先用 `multica agent skills list <agent-id>` 确认当前绑定。
 
 `set` 会用传入的 ID 替换智能体的整个 skill 列表，不在列表里的 skill 会被解除绑定。仍在列表里的 skill 保持原来的启用或停用状态，新加入的 skill 默认启用。

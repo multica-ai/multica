@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 결과에는 에이전트의 지시문과 스킬 설명이 포함되지 않습니다. 필요하면 `multica agent get <agent-id>`로 확인하세요.
+
 스킬 여러 개를 해제하려면 `remove`에 ID를 쉼표로 구분해 전달하세요. 첫 오류에서 중지되며 이미 해제한 스킬은 복원되지 않습니다. 다시 시도하기 전에 `multica agent skills list <agent-id>`로 확인하세요.
 
 `set`은 에이전트의 스킬 목록 전체를 전달한 ID로 바꾸며, 목록에 없는 스킬은 해제됩니다. 목록에 남은 스킬은 현재의 활성화 또는 비활성화 상태를 유지하고, 새로 추가한 스킬은 활성화된 상태로 시작합니다.

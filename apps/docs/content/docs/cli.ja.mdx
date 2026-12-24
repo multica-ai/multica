@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` の結果には、エージェントの指示とスキルの説明は含まれません。必要な場合は `multica agent get <agent-id>` で確認してください。
+
 複数のスキルを外すには、`remove` に ID をカンマ区切りで渡します。最初のエラーで停止し、それまでに外したスキルは元に戻りません。再試行の前に `multica agent skills list <agent-id>` で確認してください。
 
 `set` はエージェントのスキル一覧全体を渡した ID で置き換え、一覧にないスキルは外されます。一覧に残るスキルは現在の有効・無効の状態を保ち、新しく追加したスキルは有効な状態で始まります。
