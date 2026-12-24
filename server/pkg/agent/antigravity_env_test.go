@@ -192,10 +192,13 @@ func TestWithDefaultEnvKeyCaseFollowsPlatform(t *testing.T) {
 func TestAntigravityEnvDefaultsToNoAutoUpdate(t *testing.T) {
 	t.Parallel()
 
-	if got, want := antigravityEnv([]string{"PATH=/bin"}), []string{"PATH=/bin", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}; !slices.Equal(got, want) {
+	// An empty HOME keeps the token storage default out of the result on a
+	// Linux host that is itself signed in to agy.
+	home := "HOME=" + t.TempDir()
+	if got, want := antigravityEnv([]string{home}), []string{home, "AGY_CLI_DISABLE_AUTO_UPDATE=true"}; !slices.Equal(got, want) {
 		t.Fatalf("antigravityEnv without the key = %q, want %q", got, want)
 	}
-	if got, want := antigravityEnv([]string{"PATH=/bin", "AGY_CLI_DISABLE_AUTO_UPDATE=false"}), []string{"PATH=/bin", "AGY_CLI_DISABLE_AUTO_UPDATE=false"}; !slices.Equal(got, want) {
+	if got, want := antigravityEnv([]string{home, "AGY_CLI_DISABLE_AUTO_UPDATE=false"}), []string{home, "AGY_CLI_DISABLE_AUTO_UPDATE=false"}; !slices.Equal(got, want) {
 		t.Fatalf("antigravityEnv with an explicit false = %q, want %q", got, want)
 	}
 }
@@ -265,6 +268,7 @@ func TestAntigravitySubprocessesDisableAutoUpdate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearAntigravityAutoUpdateEnv(t)
+			t.Setenv("HOME", t.TempDir())
 			if tt.explicit != "" {
 				t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", tt.explicit)
 			}
@@ -543,6 +547,75 @@ func TestSecretServiceOutputParsers(t *testing.T) {
 	}
 	if parseDbusSendListActivatableNames("method return\n   array [\n      string \"org.freedesktop.systemd1\"\n   ]\n") {
 		t.Fatal("parseDbusSendListActivatableNames should reject absent service")
+	}
+}
+
+// TestProbeLinuxSecretServiceAvailable puts a scripted busctl or dbus-send on
+// PATH. Only an unreachable bus or a definite "not there" may report false;
+// a slow or half-answering bus says nothing about the keyring.
+func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the probe only runs on Linux and the fakes are shell scripts")
+	}
+
+	oldTimeout := antigravitySecretServiceProbeTimeout
+	t.Cleanup(func() { antigravitySecretServiceProbeTimeout = oldTimeout })
+
+	const (
+		unreachable = "echo 'connection refused' >&2; exit 1"
+		slow        = "exec /bin/sleep 30"
+	)
+	clis := []struct {
+		name, notOwned, owned, listWithout, listWith string
+	}{
+		{
+			name:        "busctl",
+			notOwned:    "echo 'b false'",
+			owned:       "echo 'b true'",
+			listWithout: `echo 'as 1 "org.freedesktop.systemd1"'`,
+			listWith:    `echo 'as 1 "org.freedesktop.secrets"'`,
+		},
+		{
+			name:        "dbus-send",
+			notOwned:    "echo '   boolean false'",
+			owned:       "echo '   boolean true'",
+			listWithout: `echo '      string "org.freedesktop.systemd1"'`,
+			listWith:    `echo '      string "org.freedesktop.secrets"'`,
+		},
+	}
+	for _, cli := range clis {
+		tests := []struct {
+			name         string
+			nameHasOwner string
+			listNames    string
+			want         bool
+		}{
+			{"owned", cli.owned, unreachable, true},
+			{"activatable", cli.notOwned, cli.listWith, true},
+			{"confirmed absent", cli.notOwned, cli.listWithout, false},
+			{"bus unreachable", unreachable, unreachable, false},
+			{"NameHasOwner times out", slow, cli.listWithout, true},
+			{"ListActivatableNames fails", cli.notOwned, unreachable, true},
+			{"ListActivatableNames times out", cli.notOwned, slow, true},
+		}
+		for _, tt := range tests {
+			t.Run(cli.name+"/"+tt.name, func(t *testing.T) {
+				bin := t.TempDir()
+				script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*NameHasOwner*) %s ;;\n*) %s ;;\nesac\n", tt.nameHasOwner, tt.listNames)
+				writeTestExecutable(t, filepath.Join(bin, cli.name), []byte(script))
+				t.Setenv("PATH", bin)
+				// Generous unless the case is about the timeout, so a loaded
+				// machine cannot turn a prompt answer into a timed-out one.
+				antigravitySecretServiceProbeTimeout = 30 * time.Second
+				if tt.nameHasOwner == slow || tt.listNames == slow {
+					antigravitySecretServiceProbeTimeout = 200 * time.Millisecond
+				}
+
+				if got := probeLinuxSecretServiceAvailable([]string{"DBUS_SESSION_BUS_ADDRESS=unix:path=/fake"}); got != tt.want {
+					t.Fatalf("probeLinuxSecretServiceAvailable = %v, want %v", got, tt.want)
+				}
+			})
+		}
 	}
 }
 

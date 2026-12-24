@@ -487,17 +487,17 @@ func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) 
 // its own sake; grok gets `--no-auto-update` for the same reason. agy only
 // honours the exact lowercase "true".
 const (
-	antigravityDisableAutoUpdateEnv      = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
-	antigravityForceFileTokenStorageKey  = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
-	antigravityForceFileTokenStorageEnv  = antigravityForceFileTokenStorageKey + "=true"
-	antigravitySecretServiceProbeTimeout = time.Second
+	antigravityDisableAutoUpdateEnv     = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+	antigravityForceFileTokenStorageKey = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+	antigravityForceFileTokenStorageEnv = antigravityForceFileTokenStorageKey + "=true"
 )
 
 // Overridable in tests so headless-Linux token storage rules can be verified
 // on any host OS without touching the host's D-Bus session.
 var (
-	antigravityGOOS                   = runtime.GOOS
-	antigravitySecretServiceAvailable = probeLinuxSecretServiceAvailable
+	antigravityGOOS                      = runtime.GOOS
+	antigravitySecretServiceAvailable    = probeLinuxSecretServiceAvailable
+	antigravitySecretServiceProbeTimeout = time.Second
 )
 
 // antigravityEnv returns env with agy's default guards applied:
@@ -603,62 +603,61 @@ func hasLinuxSessionBus(env []string) bool {
 
 // probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets is
 // currently owned or activatable on the user's D-Bus session bus. It returns
-// false when no session bus exists or D-Bus confirms the service is absent,
-// and fails safe (true) if a session bus exists but neither busctl nor
-// dbus-send is installed to query it.
+// false only when no session bus is reachable or D-Bus confirms the service is
+// absent. Every inconclusive outcome (a probe timeout, a bus that answers one
+// query but not the next, neither busctl nor dbus-send installed) fails safe
+// to true: forcing file storage on a desktop host would bypass the keyring and
+// could run agy as whichever account the token file holds.
 func probeLinuxSecretServiceAvailable(env []string) bool {
 	if !hasLinuxSessionBus(env) {
 		return false
 	}
 	if busctl, err := exec.LookPath("busctl"); err == nil {
-		owned, ok := runSecretServiceProbe(env, busctl, "--user", "call",
+		owned, err := runSecretServiceProbe(env, busctl, "--user", "call",
 			"org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets")
-		if !ok {
-			return false
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
 		}
 		if parseBusctlNameHasOwner(owned) {
 			return true
 		}
-		activatable, ok := runSecretServiceProbe(env, busctl, "--user", "call",
+		activatable, err := runSecretServiceProbe(env, busctl, "--user", "call",
 			"org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus", "ListActivatableNames")
-		if !ok {
-			return false
-		}
-		return parseBusctlListActivatableNames(activatable)
+		return err != nil || parseBusctlListActivatableNames(activatable)
 	}
 	if dbusSend, err := exec.LookPath("dbus-send"); err == nil {
-		owned, ok := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		owned, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
 			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets")
-		if !ok {
-			return false
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
 		}
 		if parseDbusSendNameHasOwner(owned) {
 			return true
 		}
-		activatable, ok := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		activatable, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
 			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus.ListActivatableNames")
-		if !ok {
-			return false
-		}
-		return parseDbusSendListActivatableNames(activatable)
+		return err != nil || parseDbusSendListActivatableNames(activatable)
 	}
 	return true
 }
 
-func runSecretServiceProbe(env []string, bin string, args ...string) (string, bool) {
+// runSecretServiceProbe returns the probe's stdout. A probe killed by the
+// timeout reports context.DeadlineExceeded rather than its exit status, so
+// callers can tell a slow bus from an unreachable one.
+func runSecretServiceProbe(env []string, bin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), antigravitySecretServiceProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
 	out, err := cmd.Output()
-	if err != nil {
-		return "", false
+	if err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
 	}
-	return string(out), true
+	return string(out), err
 }
 
 func parseBusctlNameHasOwner(out string) bool {
