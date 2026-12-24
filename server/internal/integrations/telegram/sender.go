@@ -45,13 +45,13 @@ const (
 	msgBindingGroupHint = "Please message me in a direct chat first, then link your Multica account."
 )
 
-// maxMessageUnits caps one outbound sendMessage body. Telegram hard-caps a
-// message at 4096 UTF-16 code units after entity parsing; 3500 units leaves
-// headroom for the markdown conversion while counting astral characters (such
-// as emoji) correctly.
+// maxMessageUnits caps the Markdown of one outbound message, counting astral
+// characters (such as emoji) correctly. A rich message has room for more, but
+// the plain text fallback is a sendMessage, which Telegram hard-caps at 4096
+// UTF-16 code units.
 const maxMessageUnits = 3500
 
-// sender posts agent replies back to Telegram via sendMessage. Outbound half
+// sender posts agent replies back to Telegram as rich messages. Outbound half
 // only; the installation identity is resolved per message by the Router.
 type sender struct {
 	api    *botAPI
@@ -65,9 +65,9 @@ func newSender(api *botAPI, logger *slog.Logger) *sender {
 	return &sender{api: api, logger: logger}
 }
 
-// Send delivers a text reply, converting Markdown to Telegram HTML and
+// Send delivers a text reply, converting Markdown to a rich message and
 // chunking under the per-message cap. The returned SendResult carries the id
-// of the LAST posted chunk. A rejected HTML payload falls back to plain text
+// of the LAST posted chunk. A rejected rich message falls back to plain text
 // so a conversion edge case can never eat the reply.
 func (s *sender) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {
 	if s.api == nil {
@@ -92,21 +92,20 @@ func (s *sender) Send(ctx context.Context, out channel.OutboundMessage) (channel
 		if replyTo != 0 {
 			reply = &replyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 		}
-		m, err := sendMessageWithRetryAfter(ctx, s.api, sendMessageParams{
+		m, err := sendWithRetryAfter(ctx, s.api.SendRichMessage, sendRichMessageParams{
 			ChatID:          chatID,
-			Text:            formatHTML(chunk),
-			ParseMode:       "HTML",
+			RichMessage:     inputRichMessage{HTML: formatHTML(chunk)},
 			MessageThreadID: threadID,
 			ReplyParameters: reply,
 		})
 		if err != nil {
-			// HTML rejection fallback: send the raw markdown as plain text. Do
+			// Format rejection fallback: send the raw markdown as plain text. Do
 			// not retry transport or unrelated API errors: the first request may
 			// already have reached Telegram, and retrying could duplicate it.
-			if !isHTMLParseError(err) {
-				return channel.SendResult{}, fmt.Errorf("telegram: sendMessage: %w", err)
+			if !isFormatRejected(err) {
+				return channel.SendResult{}, fmt.Errorf("telegram: sendRichMessage: %w", err)
 			}
-			m, err = sendMessageWithRetryAfter(ctx, s.api, sendMessageParams{
+			m, err = sendWithRetryAfter(ctx, s.api.SendMessage, sendMessageParams{
 				ChatID:          chatID,
 				Text:            chunk,
 				MessageThreadID: threadID,
@@ -134,35 +133,42 @@ func parseMessageRef(ref string) int64 {
 
 // chunkMessage splits text into <=maxUnits UTF-16 code-unit pieces on rune
 // boundaries, preferring newline breaks so code blocks and paragraphs split
-// cleanly.
+// cleanly. A table that has to be split repeats its header in the next piece.
 func chunkMessage(text string, maxUnits int) []string {
 	spans := chunkSpans(text, maxUnits)
 	chunks := make([]string, len(spans))
 	for i, span := range spans {
-		chunks[i] = text[span.start:span.end]
+		chunks[i] = span.reopen + text[span.start:span.end]
 	}
 	return chunks
 }
 
-// textSpan is a byte range of the text chunkSpans split.
-type textSpan struct{ start, end int }
+// textSpan is a byte range of the text chunkSpans split. reopen is the header
+// of a table the split cut, to put in front of the piece.
+type textSpan struct {
+	start, end int
+	reopen     string
+}
 
 // chunkSpans is chunkMessage as byte ranges of text, so a caller can map
 // offsets computed on the whole text into each piece.
 func chunkSpans(text string, maxUnits int) []textSpan {
 	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
-		return []textSpan{{0, len(text)}}
+		return []textSpan{{end: len(text)}}
 	}
+	tables := tableSpans(text)
 	var spans []textSpan
+	reopen := ""
 	for offset := 0; offset < len(text); {
 		rest := text[offset:]
+		budget := maxUnits - utf16Units(reopen)
 		n, end, lastNewline := 0, 0, -1
 		for i, r := range rest {
 			units := 1
 			if r > 0xFFFF {
 				units = 2
 			}
-			if n+units > maxUnits {
+			if n+units > budget {
 				break
 			}
 			n += units
@@ -177,11 +183,15 @@ func chunkSpans(text string, maxUnits int) []textSpan {
 		}
 		// Prefer the last newline in the window, but only when it leaves a
 		// substantial first chunk rather than producing tiny fragments.
-		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > maxUnits/2 {
+		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > budget/2 {
 			end = lastNewline + 1
 		}
-		spans = append(spans, textSpan{offset, offset + len(strings.TrimRight(rest[:end], "\n"))})
-		offset += end
+		next, head := cutTable(text, tables, offset, offset+lastNewline+1, offset+end)
+		spans = append(spans, textSpan{offset, offset + len(strings.TrimRight(text[offset:next], "\n")), reopen})
+		offset, reopen = next, head
+		if utf16Units(reopen) > maxUnits/2 {
+			reopen = ""
+		}
 	}
 	return spans
 }
@@ -198,13 +208,18 @@ func utf16Units(s string) int {
 	return n
 }
 
-func isHTMLParseError(err error) bool {
+// isFormatRejected reports that Telegram refused the formatting of a message
+// (RICH_MESSAGE_HTML_INVALID, RICH_MESSAGE_BLOCKS_TOO_MANY, "rich message must
+// be non-empty", …), so the same text without it can go through.
+func isFormatRejected(err error) bool {
 	var ae *apiError
 	if !errors.As(err, &ae) || ae.Code != http.StatusBadRequest {
 		return false
 	}
 	description := strings.ToLower(ae.Description)
-	return strings.Contains(description, "parse entities") ||
+	return strings.Contains(description, "rich_message") ||
+		strings.Contains(description, "rich message") ||
+		strings.Contains(description, "parse entities") ||
 		strings.Contains(description, "unsupported start tag") ||
 		strings.Contains(description, "can't find end tag")
 }

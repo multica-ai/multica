@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"html"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -9,79 +10,151 @@ import (
 	"unicode/utf8"
 )
 
-// This file converts the agent's standard Markdown to Telegram HTML parse
-// mode. HTML is chosen over MarkdownV2 deliberately: MarkdownV2 requires
-// escaping 18 punctuation characters in ALL text (one missed escape fails the
-// whole sendMessage), while HTML only needs &, <, > escaped and unknown tags
-// are the only failure mode. The conversion is line-oriented and intentionally
-// conservative — unrecognized markdown passes through as escaped plain text
-// rather than risking a rejected message.
+// This file converts the agent's standard Markdown to the HTML of Telegram's
+// rich messages. The agent's text is not passed on as rich Markdown: that
+// dialect also reads $…$, ==…==, ||…|| and raw HTML, which would change or hide
+// text the agent meant literally. HTML only needs &, <, > and quotes escaped.
+// The conversion is line-oriented and intentionally conservative: unrecognized
+// markdown passes through as escaped plain text rather than risking a rejected
+// message.
 
 var (
 	reHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
-	reBullet  = regexp.MustCompile(`^(\s*)[-*]\s+`)
+	reBullet  = regexp.MustCompile(`^[-*]\s+`)
 	// The marker needs a space after it, so "> 3" quotes but ">= 3" does not.
 	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
-// formatHTML renders markdown text as Telegram HTML. Code blocks are handled
-// first (their content must stay verbatim, only entity-escaped), then block
-// quotes; the rest is converted line by line.
+// maxRichBlocks is Telegram's limit of 500 blocks in a message, less the quote
+// and the paragraph the list of steps takes under a streamed reply.
+const maxRichBlocks = 500 - 2
+
+// formatHTML renders markdown text as the HTML of a rich message.
 func formatHTML(md string) string {
-	md = strings.ReplaceAll(md, "\r\n", "\n")
-	return formatLines(strings.Split(md, "\n"), true)
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	var w richWriter
+	w.write(lines, true)
+	if w.blocks > maxRichBlocks {
+		// In practice only table rows get a reply this far. One still over
+		// the limit is refused and goes out as plain text.
+		w = richWriter{tablesAsText: true}
+		w.write(lines, true)
+	}
+	return w.out.String()
 }
 
-// formatLines renders lines. allowQuote is false inside a quote: Telegram does
-// not nest them, so an inner marker stays as text.
-func formatLines(lines []string, allowQuote bool) string {
-	var out strings.Builder
-	inCode := false
-	var fenceChar byte
-	var fenceLen int
-	var codeLang string
-	var codeBuf []string
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if inCode {
-			if isFenceClose(trimmed, fenceChar, fenceLen) {
-				out.WriteString(renderCodeBlock(codeLang, codeBuf))
-				out.WriteString("\n")
-				inCode, fenceChar, fenceLen, codeLang, codeBuf = false, 0, 0, "", nil
+// richWriter collects the blocks of a rich message. Telegram reads a newline
+// in the HTML as a space, so lines of text are joined with <br> and a blank
+// line starts a new <p>.
+type richWriter struct {
+	out          strings.Builder
+	paragraph    []string
+	blocks       int
+	tablesAsText bool
+}
+
+// write renders lines. allowQuote is false inside a quote: an inner marker
+// stays as text.
+func (w *richWriter) write(lines []string, allowQuote bool) {
+	for i := 0; i < len(lines); {
+		b := nextBlock(lines[i:], allowQuote)
+		source := lines[i : i+b.lines]
+		i += b.lines
+		switch b.kind {
+		case codeBlock:
+			if code := strings.Join(b.inner, "\n"); strings.TrimSpace(code) != "" {
+				w.block(renderCodeBlock(b.lang, code), 1)
+			}
+		case quoteBlock:
+			quote := richWriter{tablesAsText: w.tablesAsText}
+			quote.write(b.inner, false)
+			if inner := quote.out.String(); hasVisibleText(inner) {
+				w.block("<blockquote>"+inner+"</blockquote>", 1+quote.blocks)
 				continue
 			}
-			codeBuf = append(codeBuf, line)
-			continue
-		}
-		if ch, n, lang, ok := parseFenceOpen(trimmed); ok {
-			inCode = true
-			fenceChar = ch
-			fenceLen = n
-			codeLang = lang
-			continue
-		}
-		if allowQuote {
-			if quoted := quotedLines(lines[i:]); len(quoted) > 0 {
-				if inner := formatLines(quoted, false); hasVisibleText(inner) {
-					out.WriteString("<blockquote>" + inner + "</blockquote>\n")
-				} else {
-					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
-				}
-				i += len(quoted) - 1
+			for _, line := range source {
+				w.line(html.EscapeString(line))
+			}
+		case tableBlock:
+			if w.tablesAsText || len(b.table[0]) > maxTableColumns {
+				w.endParagraph()
+				w.paragraph = tableText(b.table)
+				w.endParagraph()
 				continue
 			}
+			w.block(renderTable(b.table, b.align), 1+len(b.table))
+		default:
+			w.line(formatLine(source[0]))
 		}
-		out.WriteString(formatLine(line))
-		out.WriteString("\n")
 	}
-	if inCode {
-		// Unterminated fence (mid-stream snapshot): render what we have so the
-		// throttled edit still shows the partial block.
-		out.WriteString(renderCodeBlock(codeLang, codeBuf))
-		out.WriteString("\n")
+	w.endParagraph()
+}
+
+func (w *richWriter) block(rendered string, blocks int) {
+	w.endParagraph()
+	w.out.WriteString(rendered)
+	w.blocks += blocks
+}
+
+// line adds a line of text; an empty one ends the paragraph.
+func (w *richWriter) line(rendered string) {
+	if rendered == "" {
+		w.endParagraph()
+		return
 	}
-	return strings.TrimRight(out.String(), "\n")
+	w.paragraph = append(w.paragraph, rendered)
+}
+
+func (w *richWriter) endParagraph() {
+	if len(w.paragraph) == 0 {
+		return
+	}
+	w.out.WriteString("<p>" + strings.Join(w.paragraph, "<br>") + "</p>")
+	w.paragraph = nil
+	w.blocks++
+}
+
+type blockKind int
+
+const (
+	textLine blockKind = iota
+	codeBlock
+	quoteBlock
+	tableBlock
+)
+
+// markdownBlock is what the first of some lines starts, and how many of them
+// it takes.
+type markdownBlock struct {
+	kind  blockKind
+	lines int
+	// inner is the content of a code block, or of a quote without its markers.
+	inner []string
+	lang  string
+	// table is the header and the rows, all of the same length.
+	table [][]string
+	align []string
+}
+
+func nextBlock(lines []string, allowQuote bool) markdownBlock {
+	if ch, n, lang, ok := parseFenceOpen(strings.TrimSpace(lines[0])); ok {
+		end := 1
+		for end < len(lines) && !isFenceClose(strings.TrimSpace(lines[end]), ch, n) {
+			end++
+		}
+		// An unterminated fence (mid-stream snapshot) takes what there is, so
+		// the throttled edit still shows the partial block.
+		return markdownBlock{kind: codeBlock, lines: min(end+1, len(lines)), inner: lines[1:end], lang: lang}
+	}
+	if allowQuote {
+		if quoted := quotedLines(lines); len(quoted) > 0 {
+			return markdownBlock{kind: quoteBlock, lines: len(quoted), inner: quoted}
+		}
+	}
+	if table, align, n := parseTable(lines); n > 0 {
+		return markdownBlock{kind: tableBlock, lines: n, table: table, align: align}
+	}
+	return markdownBlock{kind: textLine, lines: 1}
 }
 
 // quotedLines returns the block quote lines starts with, without the markers.
@@ -98,10 +171,7 @@ func quotedLines(lines []string) []string {
 }
 
 // hasVisibleText reports whether rendered HTML shows any text outside its
-// tags. A quote that renders to nothing visible (blank lines, an empty code
-// block, an empty heading) would leave Telegram an empty message, which it
-// refuses with an error the plain text fallback does not cover. Text "<" and
-// ">" are already escaped, so every "<" opens a tag.
+// tags. Text "<" and ">" are already escaped, so every "<" opens a tag.
 func hasVisibleText(rendered string) bool {
 	inTag := false
 	for _, r := range rendered {
@@ -155,22 +225,35 @@ func isFenceClose(trimmed string, fenceChar byte, fenceLen int) bool {
 	return true
 }
 
-func renderCodeBlock(lang string, lines []string) string {
-	body := html.EscapeString(strings.Join(lines, "\n"))
+// renderCodeBlock expands tabs, which Telegram shows as one space.
+func renderCodeBlock(lang, code string) string {
+	body := html.EscapeString(strings.ReplaceAll(code, "\t", "    "))
 	if lang != "" {
 		return `<pre><code class="language-` + html.EscapeString(lang) + `">` + body + `</code></pre>`
 	}
 	return "<pre>" + body + "</pre>"
 }
 
+// indentSpaces keeps the indent of a line, such as a nested bullet, which
+// Telegram would otherwise trim.
+var indentSpaces = strings.NewReplacer(" ", "&nbsp;", "\t", "&nbsp;&nbsp;&nbsp;&nbsp;")
+
+// formatLine renders a line of text, or "" when it shows nothing.
 func formatLine(line string) string {
+	text := strings.TrimLeft(line, " \t")
+	indent := line[:len(line)-len(text)]
+	rendered := ""
 	if m := reHeading.FindStringSubmatch(line); m != nil {
-		return "<b>" + formatInline(m[1]) + "</b>"
+		rendered = "<b>" + formatInline(m[1]) + "</b>"
+	} else if marker := reBullet.FindString(text); marker != "" {
+		rendered = "• " + formatInline(text[len(marker):])
+	} else {
+		rendered = formatInline(text)
 	}
-	if m := reBullet.FindStringSubmatchIndex(line); m != nil {
-		return line[m[2]:m[3]] + "• " + formatInline(line[m[1]:])
+	if !hasVisibleText(rendered) {
+		return ""
 	}
-	return formatInline(line)
+	return indentSpaces.Replace(indent) + rendered
 }
 
 func formatInline(s string) string {
@@ -627,22 +710,14 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 				open += len("file")
 			}
 			if name, dest, next, ok := idx.parseLink(open, end); ok {
-				out.WriteString(`<a href="`)
-				out.WriteString(html.EscapeString(dest))
-				out.WriteString(`">`)
-				out.WriteString(html.EscapeString(snippetNameUnescaper.Replace(name)))
-				out.WriteString("</a>")
+				out.WriteString(renderLink(dest, html.EscapeString(snippetNameUnescaper.Replace(name))))
 				i = next
 				continue
 			}
 		case '[':
 			if idx.allowLink {
 				if label, dest, next, ok := idx.parseLink(i, end); ok {
-					out.WriteString(`<a href="`)
-					out.WriteString(html.EscapeString(dest))
-					out.WriteString(`">`)
-					out.WriteString(renderInline(label, false))
-					out.WriteString("</a>")
+					out.WriteString(renderLink(dest, renderInline(label, false)))
 					i = next
 					continue
 				}
@@ -762,6 +837,30 @@ func (idx *inlineIndex) renderTag(out *strings.Builder, tag string, start, end, 
 	idx.render(out, start, end, starCur, subEndStarIdx)
 	out.WriteString("</" + tag + ">")
 	return subEndStarIdx
+}
+
+// renderLink links label to dest. An address Telegram cannot open, such as a
+// mention:// link in a streamed frame or a relative path, leaves the label. A
+// quote or a space in an address would make Telegram drop the link.
+func renderLink(dest, label string) string {
+	scheme, _, ok := strings.Cut(dest, ":")
+	switch strings.ToLower(scheme) {
+	case "http", "https", "mailto", "tel", "tg":
+	default:
+		ok = false
+	}
+	if !ok {
+		return label
+	}
+	var href strings.Builder
+	for _, r := range dest {
+		if r == '"' || r == '<' || r == '>' || r == '\u200b' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			href.WriteString(url.PathEscape(string(r)))
+		} else {
+			href.WriteRune(r)
+		}
+	}
+	return `<a href="` + html.EscapeString(href.String()) + `">` + label + "</a>"
 }
 
 func (idx *inlineIndex) parseCodeSpan(start, end int) (string, int, bool) {
