@@ -431,6 +431,7 @@
     "no_upcoming_runs": "Cette expression n'a aucune exécution à venir.",
     "describe": {
       "days_every": "Tous les jours",
+      "days_at": "{{days}} à {{time}}",
       "days_monthly": "Le {{day}} du mois",
       "days_long": {
         "sun": "dim.",
@@ -622,5 +623,88 @@
     "title": "Laissez vos agents se mettre au travail tout seuls",
     "description": "Définissez une planification ou un webhook. À chaque déclenchement, Multica crée une tâche pour un agent, ou lance directement l'agent. Choisissez un modèle et adaptez-le.",
     "templates": "Partir d'un modèle"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "Routines",
+      "followups": "Suivis"
+    },
+    "carriers": {
+      "agent_chat": "Chat avec l’agent",
+      "project_chat": "Chat du projet",
+      "project_chat_named": "Chat du projet {{project}}",
+      "issue": "Suivi de tâche"
+    },
+    "quiet": {
+      "column": "Heures calmes",
+      "header_badge": "Heures calmes {{window}}",
+      "inherited_short": "Par défaut {{window}}",
+      "always_on": "Toujours active",
+      "use_default": "Rétablir",
+      "customize": "Personnaliser"
+    },
+    "routines": {
+      "new_routine": "Nouvelle routine",
+      "active": "Actives",
+      "webhook": "Sur événement webhook",
+      "api": "Sur appel API",
+      "no_trigger": "Aucun déclencheur",
+      "on_event": "Sur événement",
+      "last_failed": "Dernière exécution en échec",
+      "deferred": "reportée à {{time}} (heures calmes)",
+      "deferred_override": "reportée à {{time}} (heures calmes propres)",
+      "checkin_started": "Bilan lancé",
+      "checkin_owner_only": "Seule la personne qui a créé le chat du projet peut gérer ce bilan",
+      "checkin_needs_lead": "Désignez d’abord un agent responsable du projet",
+      "read_only": "Vous ne pouvez pas modifier cette routine",
+      "load_error": "Impossible de charger les routines",
+      "loading": "Chargement des routines...",
+      "no_matches": "Aucune routine correspondante"
+    },
+    "followups": {
+      "scopes": {
+        "active": "En attente",
+        "paused": "En pause automatique",
+        "disabled": "Désactivés",
+        "ended": "Terminés",
+        "all": "Tous les suivis"
+      },
+      "expected": "Prévu",
+      "on_condition": "Dès que la condition est remplie",
+      "cancel": "Annuler le suivi",
+      "cancelled": "Suivi annulé",
+      "cancel_failed": "Impossible d’annuler ce suivi",
+      "undo_failed": "Impossible de rétablir ce suivi",
+      "load_error": "Impossible de charger les suivis",
+      "load_partial": "Certains suivis n’ont pas pu être chargés.",
+      "loading": "Chargement des suivis...",
+      "load_more": "Afficher plus",
+      "no_matches": "Aucun suivi correspondant",
+      "empty_title": "Aucun suivi en attente",
+      "empty_hint": "Demandez à un agent dans le chat de vous prévenir quand une chose est terminée, ou de revenir à une heure précise.",
+      "read_only": "Seuls la personne qui l’a créé et les administrateurs peuvent gérer ce suivi",
+      "auto_paused_one": "{{count}} suivi a été mis en pause automatiquement : {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} suivis ont été mis en pause automatiquement. Dernier : {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Règles par défaut",
+      "child_done_on": "Réveil du responsable de la tâche parente à la fin des sous-tâches : activé",
+      "child_done_off": "Réveil du responsable de la tâche parente à la fin des sous-tâches : désactivé",
+      "adjust": "Ajuster les règles",
+      "view": "Voir les règles",
+      "loading": "Chargement des règles..."
+    },
+    "popover": {
+      "title": "Suivis et routines",
+      "all_automation": "Toute l’automatisation",
+      "next_run": "prochaine : {{time}}",
+      "followups_empty": "Aucun suivi dans ce chat.",
+      "routines_empty": "Cet agent n’a pas encore de routine."
+    },
+    "silence": {
+      "quiet_title": "Heures calmes par défaut",
+      "quiet_description": "Les routines planifiées attendent la fin de cette plage. Chaque routine peut définir la sienne.",
+      "save_error": "Impossible d’enregistrer les réglages d’automatisation"
+    }
   }
 }

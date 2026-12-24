@@ -48,12 +48,18 @@ export function InboxListItem({
   item,
   view,
   isSelected,
+  kept,
+  settled = false,
   onClick,
   onAction,
 }: {
   item: InboxItem;
   view: InboxView;
   isSelected: boolean;
+  /** Why the open row is kept in place (`keepOpenInboxRow`), replacing its stale detail label. */
+  kept?: string | null;
+  /** Kept after leaving the live Inbox (archived/snoozed), so live row actions are suppressed. */
+  settled?: boolean;
   onClick: () => void;
   // Archive in the main list, unarchive in the archived one — the row action is
   // always the reversal of the current view, so the two lists share this row.
@@ -84,8 +90,9 @@ export function InboxListItem({
   const isArchivedView = view === "archived";
   // Archiving deliberately leaves `read` untouched so unarchiving restores the
   // real unread state, so archived rows would otherwise keep an unread marker
-  // the user cannot clear from this view. Suppress the affordance here only.
-  const showUnread = item.read !== true && !isArchivedView;
+  // the user cannot clear from this view. Suppress the affordance here only,
+  // and on rows kept in place after leaving the list.
+  const showUnread = item.read !== true && !isArchivedView && !kept;
   const ActionIcon = isArchivedView ? ArchiveRestore : Archive;
   const actionLabel = isArchivedView
     ? t(($) => $.list.unarchive_tooltip)
@@ -132,7 +139,9 @@ export function InboxListItem({
       // `select-none` mirrors what Base UI's own trigger used to merge in, so
       // right-clicking a row never starts a text selection.
       onContextMenu={
-        openContextMenu ? (e) => openContextMenu(item, e) : undefined
+        openContextMenu && (!settled || Boolean(issueHref))
+          ? (e) => openContextMenu(item, e, settled ? { settled: true } : undefined)
+          : undefined
       }
       className={`group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
         isSelected
@@ -172,29 +181,33 @@ export function InboxListItem({
               {displayTitle}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {/* Pointer-only affordance: revealed on hover, and on keyboard
-                focus anywhere in the row so it is reachable by Tab. Touch has
-                neither, so it stays hidden on a pointer that cannot hover and
-                the compact menu below carries the same action. */}
-            <DeferredTooltip
-              content={actionLabel}
-              trigger={
-                <button
-                  type="button"
-                  aria-label={actionLabel}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onAction();
-                  }}
-                  className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
-                >
-                  <ActionIcon className="h-3.5 w-3.5" />
-                </button>
-              }
-            />
-            <InboxRowMenu item={item} view={view} />
-          </div>
+          {(!settled || (Boolean(issueHref) && Boolean(openContextMenu))) && (
+            <div className="flex shrink-0 items-center gap-1">
+              {/* Pointer-only affordance: revealed on hover, and on keyboard
+                  focus anywhere in the row so it is reachable by Tab. Touch has
+                  neither, so it stays hidden on a pointer that cannot hover and
+                  the compact menu below carries the same action. */}
+              {!settled && (
+                <DeferredTooltip
+                  content={actionLabel}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={actionLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAction();
+                      }}
+                      className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
+                    >
+                      <ActionIcon className="h-3.5 w-3.5" />
+                    </button>
+                  }
+                />
+              )}
+              <InboxRowMenu item={item} view={view} settled={settled} />
+            </div>
+          )}
         </div>
         {/* One flat row, so only the texts give up width when the list is
             narrow. The detail text asks for 80px and grows into whatever is
@@ -202,8 +215,14 @@ export function InboxListItem({
             but never below 32px, so the badge can neither squeeze it to nothing
             nor push the time out (MUL-12021). */}
         <div className="mt-0.5 flex items-center gap-1.5">
-          <p className={`min-w-8 flex-1 shrink-[9999] basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
-            <InboxDetailLabel item={item} />
+          <p className="min-w-8 flex-1 shrink-[9999] basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
+            {kept ? (
+              <span data-slot="inbox-kept-label" title={kept}>
+                {kept}
+              </span>
+            ) : (
+              <InboxDetailLabel item={item} />
+            )}
           </p>
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"
               is worth showing while triaging; the card behind it adds only
@@ -236,7 +255,7 @@ export function InboxListItem({
               />
             </span>
           )}
-          <span className={`shrink-0 whitespace-nowrap text-caption tabular-nums ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
+          <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
             {timeAgo(item.created_at)}
           </span>
         </div>

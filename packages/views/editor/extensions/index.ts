@@ -108,7 +108,7 @@ export const ImageExtension = ImageSchema.extend({
 
 export interface EditorCollaboration {
   document: Y.Doc;
-  provider: { awareness: Awareness | null };
+  provider: { awareness: Awareness | null; hasUnsyncedChanges?: boolean };
   /** Shared with everyone in the session; the caret label shows `name`. */
   user: { name: string; color: string; [field: string]: unknown };
 }

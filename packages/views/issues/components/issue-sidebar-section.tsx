@@ -5,7 +5,9 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronRight } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { PropRow } from "../../common/prop-row";
 
 /**
  * Shared disclosure header; actions stay outside the disclosure button.
@@ -89,26 +91,24 @@ export function IssueSidebarStack({ children, className }: { children: ReactNode
 }
 
 /**
- * Label column sized by `sizerLabels` rather than by the rows present, so
- * values start on the same edge on every issue. Longer labels wrap.
+ * One fixed label column, so values start on the same edge on every issue and
+ * nothing moves when a longer label arrives. Longer labels wrap onto a second
+ * line, which still fits the row's height.
  */
-export function IssueSidebarPropertyGrid({ children, sizerLabels }: { children: ReactNode; sizerLabels?: readonly string[] }) {
-  const sized = !!sizerLabels?.length;
-  return (
-    // Put the zero-height sizer first and space only the real rows. A
-    // negative outer margin would leave the extra gap in the collapsible's
-    // initial scrollHeight, then shrink the section when it switches to auto.
-    <div className={cn(
-      "grid grid-cols-[fit-content(min(44%,11rem))_minmax(0,1fr)] gap-x-2 px-4",
-      sized ? "[&>:not(:first-child,:last-child)]:mb-1" : "gap-y-1",
-    )}>
-      {sized && (
-        <div aria-hidden="true" className="invisible col-start-1 h-0 overflow-hidden text-label">
-          {/* Generated content keeps the labels out of the page's text. */}
-          {sizerLabels.map((label) => <div key={label} data-label={label} className="whitespace-nowrap before:content-[attr(data-label)]" />)}
-        </div>
-      )}
-      {children}
-    </div>
-  );
+export function IssueSidebarPropertyGrid({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-2 gap-y-1 px-4">{children}</div>;
+}
+
+const SKELETON_WIDTHS = [["w-14", "w-16"], ["w-18", "w-28"], ["w-20", "w-32"], ["w-14", "w-24"]] as const;
+
+/** Holds the place of property rows whose names are still loading. */
+export function IssueSidebarPropertySkeleton({ rows }: { rows: number }) {
+  return Array.from({ length: rows }, (_, i) => {
+    const [label, value] = SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]!;
+    return (
+      <PropRow key={i} interactive={false} label={<Skeleton className={cn("h-3", label)} />}>
+        <Skeleton className={cn("h-3", value)} />
+      </PropRow>
+    );
+  });
 }

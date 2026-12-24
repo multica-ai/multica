@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
-import type { PinnedItem } from "@multica/core/types";
+import type { IssueUnread, IssueWaitingSummaryRow, PinnedItem } from "@multica/core/types";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
@@ -20,9 +20,13 @@ vi.mock("../../issues/actions/use-issue-actions", () => ({ useIssueActions: () =
 const state = vi.hoisted(() => ({
   pins: [] as PinnedItem[],
   detail: { isPending: false, isError: false, data: null as unknown, error: null as unknown },
+  unread: [] as IssueUnread[],
+  waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
 }));
 
+vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent A" }) }));
+vi.mock("../../common/use-viewing-timezone", () => ({ useViewingTimezone: () => "UTC" }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
@@ -53,8 +57,10 @@ vi.mock("@multica/core/issue-views/queries", () => ({
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+  useQuery: ({ queryKey, select }: { queryKey: readonly unknown[]; select?: (rows: unknown[]) => unknown }) => {
     if (queryKey[0] === "pins") return { data: state.pins };
+    if (queryKey[0] === "issue-unread") return { data: select?.(state.unread) };
+    if (queryKey[0] === "issue-waiting-summaries") return { data: select?.(state.waiting) };
     if (queryKey[0] === "issue" || queryKey[0] === "project") return state.detail;
     return { isPending: true, isError: false, data: undefined, error: null };
   },
@@ -92,6 +98,8 @@ function Harness({
 beforeEach(() => {
   state.pins = [pin(1)];
   state.detail = { isPending: false, isError: false, data: null, error: null };
+  state.unread = [];
+  state.waiting = [];
   state.deletePin.mockReset();
   activePinnedRoute = false;
   useSidebarTreeStore.setState({ pinnedCollapsed: false });
@@ -123,6 +131,38 @@ describe("PinnedSection", () => {
     expect(row).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText("MUL-123 Keep this pin")).toBeNull();
     expect(activePinnedRoute).toBe(true);
+  });
+
+  it("shows an unread result next to what the pinned issue waits for", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    state.waiting = [
+      {
+        issue_id: "issue-1",
+        id: "w-1",
+        agent_id: "agent-1",
+        agent_name: "Agent A",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        condition: { type: "pull_request", event: "checks_finished" },
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        waiting_source: "self",
+      } as unknown as IssueWaitingSummaryRow,
+    ];
+    state.unread = [
+      { issue_id: "issue-1", outcome: "manual", agent_id: null, task_id: null, created_at: new Date().toISOString(), comment_id: null },
+    ];
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    const row = (await screen.findByText("Keep this pin")).closest("a")!;
+    const [waiting, unread, ...rest] = within(row).getAllByRole("img");
+    expect(waiting?.querySelector("svg")).not.toBeNull();
+    expect(unread?.querySelector(".bg-brand")).not.toBeNull();
+    expect(rest).toEqual([]);
   });
 
   it("opens the sidebar issue menu when a pinned issue is right-clicked", async () => {

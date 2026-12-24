@@ -394,7 +394,8 @@
       "fired": "已回報",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能執行"
+      "failed": "未能執行",
+      "silent_dismissed": "已靜默消音"
     },
     "report": {
       "waiting": "等待回報",
@@ -421,6 +422,13 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "quote": {
+    "reply": "引用回覆",
+    "clear": "移除引用",
+    "you": "你",
+    "unavailable": "原訊息已無法使用",
+    "send_failed_toast": "你引用的訊息已無法使用，移除引用後即可傳送。"
   },
   "minimap": {
     "aria_label": "對話大綱",

@@ -9,11 +9,12 @@ import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues
 import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
 import { useT } from "../../i18n";
 
-export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnotation }: {
+export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnotation, className = "mb-2" }: {
   draftKey: CommentDraftKey;
   annotations: ReplyAnnotation[];
   disabled: boolean;
   onEditAnnotation?: (id: string) => boolean;
+  className?: string;
 }) {
   const { t } = useT("issues");
   const [open, setOpen] = useState(false);
@@ -21,7 +22,7 @@ export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnota
   const returningToSource = useRef(false);
   const label = t(($) => $.reply.annotations.count, { count: annotations.length });
 
-  return <div className="mb-2">
+  return <div className={className}>
     <Popover open={open} onOpenChange={(next) => {
       if (next) returningToSource.current = false;
       setOpen(next);

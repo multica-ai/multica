@@ -563,6 +563,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			// Only an old client's flip of the retired PR switch needs the
 			// stored value; see reconcilePRMergeSettings.
 			var stored map[string]any
@@ -614,6 +618,26 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("update workspace failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to update workspace")
 		return
+	}
+
+	if req.Settings != nil {
+		wsQuiet := service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		effQuiet, _ := service.ResolveEffectiveQuietHours(nil, wsQuiet)
+		if triggers, tErr := h.Queries.ListScheduleTriggersInheritingWorkspaceQuietHours(r.Context(), ws.ID); tErr == nil && len(triggers) > 0 {
+			now := time.Now()
+			for _, trig := range triggers {
+				tz := "UTC"
+				if trig.Timezone.Valid && trig.Timezone.String != "" {
+					tz = trig.Timezone.String
+				}
+				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
+					_ = h.Queries.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
+						ID:        trig.ID,
+						NextRunAt: nextRunTimestamp(next),
+					})
+				}
+			}
+		}
 	}
 
 	slog.Info("workspace updated", append(logger.RequestAttrs(r), "workspace_id", id)...)

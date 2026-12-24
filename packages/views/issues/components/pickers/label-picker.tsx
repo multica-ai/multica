@@ -36,6 +36,9 @@ interface LabelPickerProps {
    * issue once it's created.
    */
   issueId?: string;
+  /** The issue's labels as its own payload has them, shown until the picker's
+   *  own read answers, so chips are there from the first frame. */
+  initialLabels?: Label[];
   /**
    * The skill whose labels are edited. Switches the picker to the skill label
    * catalog; skill labels never draft, so this always runs in attached mode.
@@ -53,9 +56,8 @@ interface LabelPickerProps {
    *  sidebars so a newly-added field immediately enters edit state. */
   defaultOpen?: boolean;
   /** Custom trigger element (e.g. a `PillButton` for the create toolbar).
-   *  When set, the attached-label chips render inside it without their own
-   *  × affordance — a remove <button> can't nest inside a trigger <button>,
-   *  so removal happens by toggling the label off in the open picker. */
+   *  Without it the chips sit in a property row, outlined like the options of
+   *  a custom property. */
   triggerRender?: React.ReactElement;
   /** Hover tooltip naming the property; hidden while the picker is open. */
   tooltip?: React.ReactNode;
@@ -101,6 +103,7 @@ function pickInlineColor(name: string): string {
  */
 export function LabelPicker({
   issueId,
+  initialLabels,
   skillId,
   selectedIds = [],
   onSelectedIdsChange,
@@ -142,7 +145,10 @@ export function LabelPicker({
   const { data: allLabels = [] } = useQuery(labelListOptions(wsId, resourceType));
   // Both by-resource reads disable themselves for an empty id, so only the
   // one matching this picker's resource ever fires.
-  const { data: issueLabels = [] } = useQuery(issueLabelsOptions(wsId, issueId ?? ""));
+  const { data: issueLabels = [] } = useQuery({
+    ...issueLabelsOptions(wsId, issueId ?? ""),
+    placeholderData: initialLabels && { labels: initialLabels },
+  });
   const { data: skillLabels = [] } = useQuery(
     resourceLabelsOptions(wsId, "skill", skillId ?? ""),
   );
@@ -179,14 +185,6 @@ export function LabelPicker({
   const filtered = allLabels.filter((l) => l.name.toLowerCase().includes(queryLower));
   const exactMatch = allLabels.some((l) => l.name.toLowerCase() === queryLower);
   const canCreate = query.length > 0 && !exactMatch && !create.isPending;
-
-  const removeLabel = (labelId: string) => {
-    if (isDraft) {
-      onSelectedIdsChange?.(selectedIds.filter((id) => id !== labelId));
-    } else {
-      detach.mutate(labelId);
-    }
-  };
 
   const toggle = (labelId: string) => {
     if (isDraft) {
@@ -239,11 +237,9 @@ export function LabelPicker({
 
   const hasLabels = selectedLabels.length > 0;
 
-  // In a custom trigger (PillButton) the trigger is itself a button, so the
-  // chips can't carry their own remove button. Otherwise fall back to the
-  // chip-wrap div used by the issue-detail sidebar. Its `py-1.5` puts the
-  // first line of 20px chips at the centre of a 32px property row, level with
-  // the row's label, however many lines the chips wrap onto.
+  // Without a custom trigger the chips sit in a property row. `py-1.5` puts
+  // the first line of 20px chips at the centre of a 32px row, level with the
+  // row's label, however many lines the chips wrap onto.
   const resolvedTriggerRender =
     triggerRender ??
     (hasLabels ? (
@@ -270,11 +266,7 @@ export function LabelPicker({
           hasLabels ? (
             <>
               {selectedLabels.map((l) => (
-                <LabelChip
-                  key={l.id}
-                  label={l}
-                  onRemove={triggerRender ? undefined : () => removeLabel(l.id)}
-                />
+                <LabelChip key={l.id} label={l} variant={triggerRender ? "fill" : "outline"} />
               ))}
             </>
           ) : (
