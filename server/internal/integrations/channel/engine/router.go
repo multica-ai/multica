@@ -1056,7 +1056,7 @@ func (r *Router) scheduleRunMode(
 	if r.batcher == nil {
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, throughMessageID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID,
 		)
 		return
 	}
@@ -1067,7 +1067,7 @@ func (r *Router) scheduleRunMode(
 		// batch key; the pre-boundary flush remains armed independently.
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, throughMessageID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID,
 		)
 	}
 	if replace {
@@ -1092,6 +1092,7 @@ func (r *Router) flushChatRun(
 	routeRevision int64,
 	forceFresh bool,
 	contextRevision int64,
+	recovered bool,
 	throughMessageID pgtype.UUID,
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
@@ -1124,7 +1125,11 @@ func (r *Router) flushChatRun(
 		}
 		return
 	}
-	r.emitIfAgentWaiting(ctx, set, inst, msg, task, sessionID, bindingID, routeRevision)
+	// A recovered run belongs to earlier messages; msg is only the one that
+	// re-armed it, and its own run already sends the notice.
+	if !recovered {
+		r.emitIfAgentWaiting(ctx, set, inst, msg, task, sessionID, bindingID, routeRevision)
+	}
 }
 
 // emitIfAgentWaiting tells the sender when the run just queued cannot start

@@ -106,9 +106,14 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "telegram replier: binding prompt failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
-	case engine.OutcomeAgentOffline, engine.OutcomeAgentWaiting:
+	case engine.OutcomeAgentOffline:
 		if err := r.post(ctx, inst, msg, msgAgentOffline); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: offline notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeAgentWaiting:
+		if err := r.post(ctx, inst, msg, msgAgentWaiting); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: waiting notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeAgentArchived:

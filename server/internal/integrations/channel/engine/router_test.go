@@ -1207,6 +1207,7 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	h := newHarness(t)
 	timers := &fakeTimerFactory{}
 	h.router.batcher = newTestBatcher(timers)
+	h.tasks.runtimeOffline = true
 	h.binder.appendResult.ContextRevision = 2
 	alice := uuidFromString(t, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	bob := h.ident.id.UserID
@@ -1235,6 +1236,19 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := h.tasks.initiatorArgs(); len(got) != 2 || got[0] != alice || got[1] != bob {
 		t.Fatalf("recovered initiators = %v, want [%v %v]", got, alice, bob)
+	}
+	// Both runs wait for the offline runtime, but only this message's own run
+	// may answer it.
+	notices := func() (n int) {
+		for _, r := range h.replier.calls() {
+			if r.Outcome == OutcomeAgentWaiting {
+				n++
+			}
+		}
+		return n
+	}
+	if got := notices(); got != 1 {
+		t.Fatalf("waiting notices = %d, want 1", got)
 	}
 }
 
