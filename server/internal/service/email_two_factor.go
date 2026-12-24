@@ -44,7 +44,8 @@ type TwoFactorNoticeEmail struct {
 	Language string
 	Event    TwoFactorEvent
 	At       time.Time
-	// RecoveryCodesLeft is shown for TwoFactorRecoveryCodeUsed.
+	// RecoveryCodesLeft is shown for TwoFactorRecoveryCodeUsed. Negative when
+	// it is not known: the notice then says nothing about how many are left.
 	RecoveryCodesLeft int
 }
 
@@ -334,7 +335,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail) (subject, body string) 
 		emailText, html.EscapeString(notice.title))
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 12px 0;font-size:15px;line-height:24px;color:%s;">%s</td></tr>`,
 		emailMuted, html.EscapeString(fmt.Sprintf(notice.body, msg.To)))
-	if msg.Event == TwoFactorRecoveryCodeUsed {
+	if msg.Event == TwoFactorRecoveryCodeUsed && msg.RecoveryCodesLeft >= 0 {
 		fmt.Fprintf(&b, `<tr><td style="padding:0 0 12px 0;font-size:15px;line-height:24px;font-weight:600;color:%s;">%s</td></tr>`,
 			emailText, html.EscapeString(c.recoveryCodesLeft(msg.RecoveryCodesLeft)))
 	}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"html"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,22 @@ func TestTwoFactorNoticeCountsRecoveryCodesLeft(t *testing.T) {
 		})
 		if !strings.Contains(body, tc.want) {
 			t.Errorf("%q with %d left: body is missing %q", tc.lang, tc.left, tc.want)
+		}
+	}
+}
+
+// A count that is not known is left out, not reported as none.
+func TestTwoFactorNoticeLeavesOutACountItDoesNotKnow(t *testing.T) {
+	for _, lang := range []string{"", "zh-Hans", "zh-Hant"} {
+		_, body := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{
+			To: "a@example.com", Language: lang, Event: TwoFactorRecoveryCodeUsed, RecoveryCodesLeft: -1,
+		})
+		c := twoFactorEmailLocale(lang)
+		if !strings.Contains(body, html.EscapeString(c.notices[TwoFactorRecoveryCodeUsed].title)) {
+			t.Errorf("%q: the notice lost its title", lang)
+		}
+		if strings.Contains(body, html.EscapeString(c.codesLeftNone)) {
+			t.Errorf("%q: the notice says no recovery codes are left, and the count is not known", lang)
 		}
 	}
 }

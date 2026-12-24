@@ -128,6 +128,19 @@ SELECT count(*) FROM user_recovery_code
 WHERE user_id = $1
   AND used_at IS NULL;
 
+-- name: CountUnusedUserRecoveryCodesInPeriod :one
+-- How many recovery codes the account has left, if it is still in the period
+-- named. No row when it is not: the codes it has now, if any, belong to
+-- another period.
+SELECT (
+    SELECT count(*) FROM user_recovery_code c
+    WHERE c.user_id = t.user_id
+      AND c.used_at IS NULL
+)::bigint AS unused
+FROM user_two_factor t
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.period_id = sqlc.arg(period_id);
+
 -- name: DeleteUserRecoveryCodes :exec
 DELETE FROM user_recovery_code
 WHERE user_id = $1;

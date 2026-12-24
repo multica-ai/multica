@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -391,6 +392,16 @@ func TestMethodBeingAddedWhileTheAccountIsDeletedIsRefused(t *testing.T) {
 
 	wantTwoFactorError(t, <-added, http.StatusBadRequest, twoFactorSetupExpiredCode)
 	wantNoTwoFactorRows(t, userID)
+}
+
+// lockTwoFactorRow takes the row that says two-step verification is on, so a
+// request that goes on to update it (the count of failed attempts) parks
+// there, after its factor was checked.
+func (h lockHolder) lockTwoFactorRow(t *testing.T, userID string) {
+	t.Helper()
+	if _, err := h.tx.Exec(context.Background(), `SELECT 1 FROM user_two_factor WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
+		t.Fatalf("lock the user_two_factor row: %v", err)
+	}
 }
 
 // resetTwoFactor does, in the holder's transaction, what the operator's
@@ -828,4 +839,44 @@ func TestSecondFactorWritesNameWhatTheFactorWasCheckedAgainst(t *testing.T) {
 	if n := failures(); n != 0 {
 		t.Errorf("failed attempts counted = %d, want none after a factor was accepted in this period", n)
 	}
+}
+
+// The notice for a used recovery code says how many are left of the set the
+// code belonged to. Here the code is accepted, and the account is reset and
+// set up again before the notice is written: the codes the account has by
+// then are another set, so the notice gives no count, and the change the code
+// was for is refused.
+func TestRecoveryCodeNoticeDoesNotCountAnotherPeriodsCodes(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	outbox := captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	_, registered := enrollPasskey(t, userID, email)
+	regenerate := func(code string) *testutil.Response {
+		return testutil.Call(t, testHandler.RegenerateRecoveryCodes,
+			sessionRequest(userID, http.MethodPost, "/api/me/two-factor/recovery-codes", recoveryCodeProof(code)))
+	}
+	// One failed attempt on record, so an accepted factor has a count to
+	// clear and waits for the row to do it.
+	wantTwoFactorError(t, regenerate("AAAA-AAAA-AAAA-AAAA"), http.StatusBadRequest, twoFactorInvalidCode)
+
+	holder := holdTwoFactorLock(t, userID)
+	holder.lockTwoFactorRow(t, userID)
+	var requests parkedRequests
+	done := requests.start(func() *testutil.Response { return regenerate(registered.RecoveryCodes[0]) })
+	// Its recovery code was accepted and spent.
+	requests.waitUntilParked(t, holder, 1, "ResetSecondFactorFailures")
+	holder.resetTwoFactor(t, userID)
+	period := holder.setUpAgain(t, userID)
+	holder.release(t)
+
+	wantTwoFactorError(t, <-done, http.StatusConflict, twoFactorNotEnabledCode)
+	notice := outbox.last(t)
+	if notice.To != email || notice.Subject != "A recovery code was used on your Multica account" {
+		t.Fatalf("last notice = %q to %q, want the one for the recovery code that was used", notice.Subject, notice.To)
+	}
+	if strings.Contains(notice.HTML, "recovery code left") || strings.Contains(notice.HTML, "recovery codes left") {
+		t.Errorf("the notice counts recovery codes of a set the used code was not part of: %s", notice.HTML)
+	}
+	wantOnlyThePeriod(t, userID, period)
 }

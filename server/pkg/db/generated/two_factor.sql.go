@@ -127,6 +127,32 @@ func (q *Queries) CountUnusedUserRecoveryCodes(ctx context.Context, userID pgtyp
 	return count, err
 }
 
+const countUnusedUserRecoveryCodesInPeriod = `-- name: CountUnusedUserRecoveryCodesInPeriod :one
+SELECT (
+    SELECT count(*) FROM user_recovery_code c
+    WHERE c.user_id = t.user_id
+      AND c.used_at IS NULL
+)::bigint AS unused
+FROM user_two_factor t
+WHERE t.user_id = $1
+  AND t.period_id = $2
+`
+
+type CountUnusedUserRecoveryCodesInPeriodParams struct {
+	UserID   pgtype.UUID `json:"user_id"`
+	PeriodID pgtype.UUID `json:"period_id"`
+}
+
+// How many recovery codes the account has left, if it is still in the period
+// named. No row when it is not: the codes it has now, if any, belong to
+// another period.
+func (q *Queries) CountUnusedUserRecoveryCodesInPeriod(ctx context.Context, arg CountUnusedUserRecoveryCodesInPeriodParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnusedUserRecoveryCodesInPeriod, arg.UserID, arg.PeriodID)
+	var unused int64
+	err := row.Scan(&unused)
+	return unused, err
+}
+
 const createLoginChallenge = `-- name: CreateLoginChallenge :exec
 INSERT INTO auth_login_challenge (token_hash, user_id, first_factor, expires_at)
 VALUES (

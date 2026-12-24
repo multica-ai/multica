@@ -936,7 +936,7 @@ func (h *Handler) verifySecondFactor(ctx context.Context, user db.User, proof Se
 		slog.Warn("failed to reset second factor failures", "error", err)
 	}
 	if proof.Method == twoFactorMethodRecoveryCode {
-		h.notifyRecoveryCodeUsed(ctx, user)
+		h.notifyRecoveryCodeUsed(ctx, user, state.PeriodID)
 	}
 	return accepted, nil
 }
@@ -1340,13 +1340,22 @@ func (h *Handler) notifyTwoFactor(user db.User, event service.TwoFactorEvent, re
 }
 
 // notifyRecoveryCodeUsed tells the account's owner that one of their recovery
-// codes was just spent, and how many are left.
-func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User) {
-	remaining, err := h.Queries.CountUnusedUserRecoveryCodes(ctx, user.ID)
-	if err != nil {
+// codes was just spent, and how many are left of the set it belonged to:
+// periodID is the period the code was accepted in. When the account has left
+// that period (it was reset meanwhile), the codes it has now are not what the
+// notice is about, and the notice gives no count.
+func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User, periodID pgtype.UUID) {
+	left := -1
+	unused, err := h.Queries.CountUnusedUserRecoveryCodesInPeriod(ctx, db.CountUnusedUserRecoveryCodesInPeriodParams{
+		UserID: user.ID, PeriodID: periodID,
+	})
+	switch {
+	case err == nil:
+		left = int(unused)
+	case !isNotFound(err):
 		slog.Warn("failed to count recovery codes", "error", err)
 	}
-	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodeUsed, int(remaining))
+	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodeUsed, left)
 }
 
 // requireSecondFactorForLogin is called by every sign-in once its first
