@@ -1135,6 +1135,64 @@ describe("SearchCommand", () => {
     });
   });
 
+  describe("chat project picker", () => {
+    async function openPicker() {
+      const user = userEvent.setup();
+      const changeProject = vi.fn();
+      registerContext({
+        kind: "chat",
+        session: {
+          id: "chat-1",
+          workspace_id: "ws-test",
+          agent_id: "agent-1",
+          creator_id: ME,
+          project_id: "orchard",
+          title: "Release plan",
+          status: "active",
+          has_unread: false,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        archive: vi.fn(),
+        changeProject,
+      });
+      seed(projectListOptions("ws-test"), {
+        projects: [
+          { id: "orchard", title: "Orchard" },
+          { id: "north", title: "North Star" },
+        ],
+      });
+      renderSearch();
+      await user.click(await rowText("Link to project..."));
+      return { user, changeProject };
+    }
+
+    it("selects the matching project even when No project appears first", async () => {
+      const { user, changeProject } = await openPicker();
+      await user.type(screen.getByRole("combobox"), "no");
+      expect(renderedValues()).toEqual(["chat-project:none", "chat-project:north"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith("north");
+    });
+
+    it("requires an explicit choice to unlink when only No project matches", async () => {
+      const { user, changeProject } = await openPicker();
+      const field = screen.getByRole("combobox");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "  ");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "no project");
+      expect(renderedValues()).toEqual(["chat-project:none"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(selectedValue()).toBeNull();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith(null);
+    });
+  });
+
   describe("current issue", () => {
     const issue = makeIssue({ id: "issue-1", identifier: "MUL-42", title: "Safari login loop" });
 
