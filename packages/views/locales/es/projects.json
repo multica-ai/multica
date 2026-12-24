@@ -1,4 +1,6 @@
 {
+  "lead_reply": "Nueva respuesta del responsable",
+  "lead_failed": "Falló la ejecución del responsable",
   "wakeup": {
     "followups_one": "{{count}} seguimiento",
     "followups_other": "{{count}} seguimientos",

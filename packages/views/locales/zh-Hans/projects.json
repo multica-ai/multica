@@ -1,4 +1,6 @@
 {
+  "lead_reply": "主管有新回复",
+  "lead_failed": "主管执行失败",
   "wakeup": {
     "followups_other": "{{count}} 条跟进",
     "short_checkin": "巡检",

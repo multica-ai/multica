@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "./project-chat-activity";
 import { useCallback, useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -664,6 +665,7 @@ export function ProjectsPage() {
             icon={<ProjectIcon project={project} size="sm" />}
             title={project.title}
             titleTooltip={project.title}
+            badges={<ProjectReplyMark projectId={project.id} />}
             muted={isProjectArchived(project)}
           />
         ),

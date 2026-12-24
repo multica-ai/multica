@@ -1359,7 +1359,7 @@ if (!gotTheLock) {
             slug: payload.slug,
             itemId: payload.itemId,
             ...(payload.chatSessionId
-              ? { chatSessionId: payload.chatSessionId }
+              ? { chatSessionId: payload.chatSessionId, projectId: payload.projectId }
               : { issueKey: payload.issueKey }),
           },
           mainWindows.findByWorkspace(payload.slug),
