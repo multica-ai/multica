@@ -289,7 +289,7 @@ Codex native subagents are off by default as well: Multica treats the run as fin
 
 ### Codex user hooks [#codex-hooks]
 
-In Desktop, open **Settings → Daemon → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
+In Desktop, open **Settings → Daemon → Advanced → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
 
 Run `multica config set codex_inherit_user_hooks true` and restart the daemon to inherit user hooks for all its Codex runs, including runs requested by other members on shared runtimes. Enable this only if those runs should trigger your local commands. Disabled by default. Set the profile value to `false` and restart to disable. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` overrides the profile.
 

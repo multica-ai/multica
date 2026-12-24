@@ -289,7 +289,7 @@ Les sous-agents natifs de Codex sont eux aussi désactivés par défaut : Multic
 
 ### Hooks utilisateur de Codex [#codex-hooks]
 
-Dans Desktop, ouvrez **Paramètres → Daemon → Hériter des hooks utilisateur de Codex** et redémarrez le daemon au repos. Seul le profil Desktop actuel change. Dans un terminal, ajoutez `--profile <nom>` à la commande ci-dessous pour un profil nommé.
+Dans Desktop, ouvrez **Paramètres → Daemon → Avancé → Hériter des hooks utilisateur de Codex** et redémarrez le daemon au repos. Seul le profil Desktop actuel change. Dans un terminal, ajoutez `--profile <nom>` à la commande ci-dessous pour un profil nommé.
 
 Exécutez `multica config set codex_inherit_user_hooks true` puis redémarrez le daemon. Toutes ses tâches Codex héritent des hooks utilisateur. Sur un runtime partagé, les tâches lancées par d’autres membres peuvent aussi déclencher vos commandes locales. Désactivé par défaut. Pour désactiver, définissez `false` dans le profil et redémarrez. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` est prioritaire sur le profil.
 
