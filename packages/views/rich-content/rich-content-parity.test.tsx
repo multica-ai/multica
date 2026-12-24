@@ -96,32 +96,26 @@ vi.mock("mermaid", () => ({
   },
 }));
 
-// react-virtuoso does not virtualize under jsdom's zero-height viewport, so
-// render every row directly. computeItemKey is still exercised: it is what
-// gives the live row and the persisted row one identity.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+// Render all rows in jsdom's zero-height viewport, keeping the production
+// row keys so the live-to-persisted handoff still exercises React identity.
+vi.mock("../chat/components/chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
-    computeItemKey,
-    components,
-    context,
+    footer,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    components?: { Footer?: (p: { context?: unknown }) => ReactElement | null };
-    context?: unknown;
+    footer: ReactElement;
   }) => {
-    const Footer = components?.Footer;
     return (
       <div>
         {data.map((item, i) => (
-          <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>
+          <div key={item.key} data-row-key={item.key}>
             {itemContent(i, item)}
           </div>
         ))}
-        {Footer ? <Footer context={context} /> : null}
+        {footer}
       </div>
     );
   },

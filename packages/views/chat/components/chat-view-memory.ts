@@ -2,7 +2,7 @@
  * Bounded per-session UI memory for Chat conversations.
  *
  * Keeps reading state intact across session switches and floating-window
- * close/reopen cycles (where Virtuoso remounts):
+ * close/reopen cycles (where the list remounts):
  * - Saved scroll position (`atEnd` / `scrollTop`) so returning to an older
  *   scroll offset lands where the user left off.
  * - Explicitly user-toggled WorkLog fold keys (`taskId` or `messageId`) so
@@ -15,6 +15,8 @@
 export interface ChatSessionScrollState {
   atEnd: boolean;
   scrollTop: number;
+  /** Keep the same row after a remount, even if preceding heights were estimates. */
+  anchor?: { key: string; offset: number; size: number };
 }
 
 interface SessionMemoryEntry {

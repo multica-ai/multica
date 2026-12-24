@@ -5,7 +5,6 @@ import {
   use,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +14,7 @@ import {
 import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
-import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
+import { ChatVirtualList, type ChatListHandle } from "./chat-virtual-list";
 import { cn } from "@multica/ui/lib/utils";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -56,6 +55,7 @@ import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import {
   Attachment as AttachmentRenderer,
   AttachmentDownloadProvider,
+  ImageThumbnailsProvider,
   PreviewSequenceProvider,
   collectPreviewSequence,
 } from "../../editor";
@@ -86,7 +86,6 @@ import { buildTimeline } from "../../common/task-transcript";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
 import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
-import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import {
   LIVE_END_ROW_ATTR,
   REENGAGE_EDGE_PX,
@@ -156,7 +155,6 @@ interface ChatMessageListProps {
   pendingTask: ChatPendingTask | null | undefined;
   /** Resolved presence; pass `undefined` while loading to keep the pill copy neutral. */
   availability: AgentAvailability | undefined;
-  firstItemIndex?: number;
   hasOlderMessages?: boolean;
   isFetchingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
@@ -226,40 +224,13 @@ interface ChatMessageListProps {
 /** Shorter than a message row, so the opening rows always fill the viewport. */
 const MIN_ROW_PX = 44;
 
-/**
- * How many of the newest rows fill the viewport. Virtuoso renders its first
- * range from scroll position 0 and only then scrolls to the newest row, so a
- * list that opens with every row mounts a screenful of the OLDEST ones, unseen,
- * on every chat switch. Opening with just the newest rows makes that range the
- * one the reader lands on; the rest are prepended once it has landed. Null when
- * the viewport has no height to measure.
- */
+// Defer older rows until the first viewport has settled.
 function openingRowCount(viewportHeight: number): number | null {
   return viewportHeight > 0 ? Math.ceil(viewportHeight / MIN_ROW_PX) + 1 : null;
 }
 
-// ─── Virtuoso chrome ─────────────────────────────────────────────────────
-//
-// Header/Footer MUST be stable component references (module scope), never
-// inline arrows in the `components` prop: an inline `components={{ Footer:
-// () => … }}` creates a new component *type* every render, so React unmounts
-// and remounts the whole Header/Footer subtree each time. During task
-// streaming that tore down and rebuilt the entire live timeline — every row
-// and every Markdown parse — on every `task:message` event, freezing the
-// renderer for seconds at a time (MUL-3960). Per-render data flows through
-// Virtuoso's `context` prop instead, which reaches these components as an
-// ordinary prop (re-render, not remount).
-
-interface ChatListContext {
-  isFetchingOlderMessages: boolean;
-  hasOlderMessages: boolean;
-  listHeader?: ReactNode;
-  footerIsLiveEnd: boolean;
-  queue?: InlineChatQueueProps;
-}
-
 /**
- * One Virtuoso row. A live (still-streaming) task and the persisted assistant
+ * One virtual row. A live (still-streaming) task and the persisted assistant
  * message it becomes share ONE key — `task:<taskId>` — so the handoff replaces
  * this item's data in place instead of unmounting a Footer subtree and mounting
  * a different row (MUL-4922). That identity is what keeps an already-rendered
@@ -280,41 +251,14 @@ function messageRowKey(message: ChatMessage): string {
     : message.id;
 }
 
-function ChatListHeader({ context }: { context?: ChatListContext }) {
+function LoadingHistory() {
   const { t } = useT("chat");
   return (
-    <div className={cn(CHAT_COLUMN, "pt-4")}>
-      {context?.isFetchingOlderMessages && (
-        <div className="text-center text-caption text-muted-foreground">
-          {t(($) => $.message_list.loading_older)}
-        </div>
-      )}
-      {!context?.hasOlderMessages && context?.listHeader}
+    <div className="pointer-events-none absolute inset-x-0 top-0 text-center text-caption text-muted-foreground">
+      {t(($) => $.message_list.loading_older)}
     </div>
   );
 }
-
-// The Footer now carries only the constant bottom inset and inline queued
-// follow-up bubbles. The entire live lifecycle (from queued / starting up
-// through thinking, tool calls, and settled completion) lives in the single
-// `task:<taskId>` row so the header never jumps between footer and list.
-function ChatListFooter({ context }: { context?: ChatListContext }) {
-  return (
-    <div
-      className={cn(CHAT_COLUMN, "pb-4 space-y-3")}
-      {...(context?.footerIsLiveEnd ? { [LIVE_END_ROW_ATTR]: "" } : {})}
-    >
-      {context?.queue && context.queue.tasks.length > 0 && (
-        <InlineChatQueue {...context.queue} />
-      )}
-    </div>
-  );
-}
-
-const LIST_COMPONENTS: Components<ChatRenderItem, ChatListContext> = {
-  Header: ChatListHeader,
-  Footer: ChatListFooter,
-};
 
 export function ChatMessageList({
   active = true,
@@ -324,7 +268,6 @@ export function ChatMessageList({
   messages,
   pendingTask,
   availability,
-  firstItemIndex = 0,
   hasOlderMessages = false,
   isFetchingOlderMessages = false,
   onLoadOlderMessages,
@@ -360,37 +303,17 @@ export function ChatMessageList({
     setScrollContainerEl(node);
     setOpeningRows(node ? openingRowCount(node.clientHeight) : null);
   }, []);
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const listRef = useRef<ChatListHandle>(null);
 
   // Restore saved non-bottom reading position when returning to a session (A2).
   const [savedScroll] = useState(() => getSavedChatScroll(revealKey));
-  const shouldRestoreSavedScroll = Boolean(savedScroll && !savedScroll.atEnd && savedScroll.scrollTop > 0);
-  const restoredScrollAppliedRef = useRef(false);
+  const shouldRestoreSavedScroll = savedScroll?.atEnd === false;
   const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
-  // The bottom-stick corrects through Virtuoso, never by writing `scrollTop`
-  // on the container (MUL-6879). Once the list has landed and the newest row
-  // is already mounted in the DOM, prefer Virtuoso's `scrollTo` over
-  // `scrollToIndex`: `scrollToIndex` arms an uncancellable 150ms `listRefresh`
-  // retry loop inside react-virtuoso that keeps yanking back to the bottom on
-  // every streaming chunk if the user scrolls up.
-  const hasReachedLiveEndRef = useRef(shouldRestoreSavedScroll);
-  const pinToLiveEnd = useCallback(() => {
-    const el = scrollRef.current;
-    if (
-      el &&
-      hasReachedLiveEndRef.current &&
-      el.querySelector(`[${LIVE_END_ROW_ATTR}]`) &&
-      typeof virtuosoRef.current?.scrollTo === "function"
-    ) {
-      virtuosoRef.current.scrollTo({ top: el.scrollHeight, behavior: "auto" });
-      return;
-    }
-    virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
-  }, []);
+  const pinToLiveEnd = useCallback(() => listRef.current?.scrollToEnd(), []);
   const isQuoting = Boolean(annotations?.isQuoting);
   const {
-    isFollowing,
+    canJump,
     isLatched,
     following,
     onContentHeightChanged,
@@ -408,19 +331,9 @@ export function ChatMessageList({
       suppressed: isQuoting,
     },
   );
-  hasReachedLiveEndRef.current = hasReachedLiveEnd;
   useEffect(() => {
     if (active && hasReachedLiveEnd) onRevealed?.();
   }, [active, hasReachedLiveEnd, onRevealed]);
-
-  // Apply saved scroll position once on mount when returning mid-thread.
-  useEffect(() => {
-    if (!shouldRestoreSavedScroll || restoredScrollAppliedRef.current || !scrollContainerEl || !savedScroll) return;
-    restoredScrollAppliedRef.current = true;
-    runExplicitScroll(() => {
-      virtuosoRef.current?.scrollTo({ top: savedScroll.scrollTop, behavior: "auto" });
-    });
-  }, [runExplicitScroll, savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
 
   // Continuously remember reading position per session (A2). Persist the actual
   // follow latch (`isLatched`) rather than the 120px `isAtLiveEnd` band so a
@@ -432,9 +345,12 @@ export function ChatMessageList({
     const record = () => {
       raf = 0;
       if (!scrollContainerEl.isConnected) return;
+      const atEnd = isLatched();
+      const anchor = !atEnd && listRef.current?.readingAnchor();
       saveChatScroll(revealKey, {
-        atEnd: isLatched(),
+        atEnd,
         scrollTop: scrollContainerEl.scrollTop,
+        ...(anchor && { anchor }),
       });
     };
     const onScroll = () => {
@@ -443,12 +359,7 @@ export function ChatMessageList({
     scrollContainerEl.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       if (raf) cancelAnimationFrame(raf);
-      if (scrollContainerEl.isConnected) {
-        saveChatScroll(revealKey, {
-          atEnd: isLatched(),
-          scrollTop: scrollContainerEl.scrollTop,
-        });
-      }
+      record();
       scrollContainerEl.removeEventListener("scroll", onScroll);
     };
   }, [isLatched, revealKey, scrollContainerEl]);
@@ -569,8 +480,8 @@ export function ChatMessageList({
     if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
     lastProcessedSendNonceRef.current = sendScrollNonce;
     engage();
-    runExplicitScroll(pinToLiveEnd);
-  }, [engage, pinToLiveEnd, runExplicitScroll, sendScrollNonce]);
+    pinToLiveEnd();
+  }, [engage, pinToLiveEnd, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
   // retry target lookup for FailureBubble (U4 / MUL-11898).
@@ -697,7 +608,7 @@ export function ChatMessageList({
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
       runExplicitScroll(() => {
-        virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+        listRef.current?.scrollToIndex({ index, align: "center" });
       });
       return true;
     };
@@ -708,7 +619,7 @@ export function ChatMessageList({
     (renderIndex: number) => {
       disengage();
       runExplicitScroll(() => {
-        virtuosoRef.current?.scrollToIndex({
+        listRef.current?.scrollToIndex({
           index: renderIndex,
           align: "start",
           behavior: reduceMotion ? "auto" : "smooth",
@@ -721,7 +632,7 @@ export function ChatMessageList({
   const handleJumpToTop = useCallback(() => {
     disengage();
     runExplicitScroll(() => {
-      virtuosoRef.current?.scrollToIndex({
+      listRef.current?.scrollToIndex({
         index: 0,
         align: "start",
         behavior: reduceMotion ? "auto" : "smooth",
@@ -729,17 +640,11 @@ export function ChatMessageList({
     });
   }, [disengage, reduceMotion, runExplicitScroll]);
 
-  const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
   // A restored reading position needs every row above it from the start.
   const heldBackRows =
     openingRows === null || shouldRestoreSavedScroll || hasReachedLiveEnd
       ? 0
       : Math.max(0, renderItems.length - openingRows);
-  const holdsEveryRow = heldBackRows === 0;
-  useLayoutEffect(() => {
-    // Prepending moves the newest row down; pin it again within the same frame.
-    if (holdsEveryRow && openingRows !== null) onContentHeightChanged();
-  }, [holdsEveryRow, openingRows, onContentHeightChanged]);
   const listItems = useMemo(
     () => (heldBackRows > 0 ? renderItems.slice(heldBackRows) : renderItems),
     [heldBackRows, renderItems],
@@ -770,34 +675,9 @@ export function ChatMessageList({
     jumpToLiveEnd.jump();
   }, [engage, jumpToLiveEnd]);
 
-  // Pass literal `false` whenever not actively following: react-virtuoso checks
-  // `followOutput !== false` (ignoring a function's return value) before
-  // auto-scrolling on SIZE_INCREASED and VIEWPORT_HEIGHT_DECREASING, and a
-  // fresh inline arrow function re-arms that listener on every streamed render.
-  const followOutputCallback = useCallback(
-    (atBottom: boolean) =>
-      !isFetchingOlderMessages && atBottom && isFollowing() ? "auto" : false,
-    [isFetchingOlderMessages, isFollowing],
-  );
-  const followOutput =
-    active && !isFetchingOlderMessages && following ? followOutputCallback : false;
-
-  const listContext: ChatListContext = {
-    isFetchingOlderMessages,
-    hasOlderMessages,
-    listHeader,
-    footerIsLiveEnd: renderItems.length === 0,
-    queue,
-  };
-
-  // Every previewable file in this session, in message order, so opening one
-  // lets the reader page through the rest (MUL-5752). Built from the message
-  // data, not from what Virtuoso currently has mounted.
-  //
-  // Persisted messages only: a task transcript's own attachments live behind a
-  // separate query and its blocks are collapsed by default, so a file in there
-  // keeps its standalone preview instead of entering a sequence the reader
-  // can't see the rest of.
+  const canLoadHistory = active && hasReachedLiveEnd && heldBackRows === 0 &&
+    hasOlderMessages && !isFetchingOlderMessages;
+  // Use the full session for the gallery, including currently unmounted rows.
   const previewSequence = useMemo(
     () =>
       collectPreviewSequence(
@@ -824,13 +704,7 @@ export function ChatMessageList({
       // The gutter lives on the scroll container, so it applies once to the
       // whole list — rows, header, footer — and the scrollbar still rides the
       // surface edge rather than being inset with the text.
-      // Hidden until Virtuoso has actually landed on the newest message. The
-      // container paints nothing for that whole window anyway — the rows are
-      // not measured yet — so this costs no visible time and spares the
-      // reader a frame of the wrong messages (see stick-to-bottom.ts).
-      // `[overflow-anchor:none]` keeps Chromium's native scroll anchoring from
-      // fighting react-virtuoso's dynamic paddingTop / height adjustments when
-      // streaming tokens grow or a WorkLog collapses.
+      // Hide the first measurement pass. Only the list should anchor resized rows.
       className={cn("flex-1 overflow-y-auto [overflow-anchor:none]", CHAT_GUTTER, !hasReachedLiveEnd && "invisible", enterClass)}
     >
       {/* Already inside the gutter + column, so this pre-mount frame renders the
@@ -845,45 +719,26 @@ export function ChatMessageList({
       // "near-viewport" against that element rather than the browser viewport —
       // otherwise a diagram only starts loading once it is already on screen.
       <RichContentScrollRootProvider scrollRoot={scrollContainerEl}>
-      <Virtuoso
-        ref={virtuosoRef}
-        customScrollParent={scrollContainerEl}
-        // Measure in the same frame as IssueDetail, before LazyRichBlock's
-        // one-shot observer corrects any remaining shift above the reader.
-        skipAnimationFrameInResizeObserver
+      <ChatVirtualList
+        ref={listRef}
+        scroller={scrollContainerEl}
         data={listItems}
-        firstItemIndex={firstIndex + heldBackRows}
-        // Open pinned to the newest message, or pass numeric 0 + initialScrollTop
-        // when restoring a saved mid-thread offset (never `undefined`, which
-        // crashes react-virtuoso's `typeof t === "number" ? t : t.index`).
-        // Opening rows are rendered, measured and pinned by the bottom-stick,
-        // so they skip Virtuoso's own opening scroll and its four-frame wait.
-        initialTopMostItemIndex={
-          shouldRestoreSavedScroll || openingRows !== null ? 0 : { index: "LAST", align: "end" }
+        initialPosition={shouldRestoreSavedScroll ? savedScroll : undefined}
+        following={following && !isFetchingOlderMessages}
+        canJump={canJump}
+        onHeightChange={onContentHeightChanged}
+        startReached={canLoadHistory ? onLoadOlderMessages : undefined}
+        header={!hasOlderMessages && listHeader && <div className={CHAT_COLUMN}>{listHeader}</div>}
+        footer={
+          <div
+            className={cn(CHAT_COLUMN, "pb-4 space-y-3")}
+            {...(!liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
+          >
+            {queue && queue.tasks.length > 0 && <InlineChatQueue {...queue} />}
+          </div>
         }
-        {...(shouldRestoreSavedScroll && savedScroll
-          ? { initialScrollTop: savedScroll.scrollTop }
-          : {})}
-        increaseViewportBy={{ top: 400, bottom: 600 }}
-        atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
-        // Follow rapid streamed output only while actively following at the
-        // live end. Passing literal `false` when released disables Virtuoso's
-        // internal SIZE_INCREASED / VIEWPORT_HEIGHT_DECREASING auto-scrolls.
-        followOutput={followOutput}
-        // `followOutput` never fires for a single row growing mid-stream, so
-        // content resizes route to the bottom-stick through Virtuoso's own
-        // height signal instead.
-        totalListHeightChanged={onContentHeightChanged}
-        startReached={() => {
-          if (heldBackRows === 0 && hasOlderMessages && !isFetchingOlderMessages) {
-            onLoadOlderMessages?.();
-          }
-        }}
-        computeItemKey={(_, item) => item.key}
-        context={listContext}
-        components={LIST_COMPONENTS}
         itemContent={(index, item) => {
-          const localIndex = index - firstIndex;
+          const localIndex = index + heldBackRows;
           const prevItem = localIndex > 0 ? renderItems[localIndex - 1] : undefined;
           const nextItem = localIndex >= 0 && localIndex < renderItems.length - 1
             ? renderItems[localIndex + 1]
@@ -982,6 +837,7 @@ export function ChatMessageList({
       )}
     </div>
     </div>
+    {isFetchingOlderMessages && <LoadingHistory />}
     {showMinimap && minimapTurns.length >= 3 && (
       <ChatTurnMinimap
         turns={minimapTurns}
@@ -1449,35 +1305,42 @@ function UserMessageBubble({
         >
           {actionsBar}
         </div>
-        <div className="flex min-w-0 max-w-[82%] flex-col items-end gap-1.5">
+        <div
+          className={cn(
+            "flex min-w-0 max-w-[82%] flex-col items-end gap-1.5",
+            media.length > 1 && "w-full",
+          )}
+        >
           <QuotedMessageLine quoted={message.quoted_message} />
           {media.length > 0 && (
-            <AttachmentDownloadProvider attachments={message.attachments ?? []}>
-              <div
-                data-slot="user-message-media"
-                data-layout={media.length > 1 ? "grid" : "single"}
-                className={cn(
-                  media.length > 1
-                    ? "grid w-full grid-cols-2 gap-1.5"
-                    : "max-w-[20rem]",
-                )}
-              >
-                {media.map((att) => (
-                  <div
-                    key={att.id}
-                    className={cn(
-                      "overflow-hidden ring-1 ring-inset ring-foreground/10",
-                      media.length > 1 ? "rounded-xl" : "rounded-2xl",
-                    )}
-                  >
-                    <AttachmentRenderer
-                      attachment={{ kind: "record", attachment: att }}
-                      layout="card"
-                    />
-                  </div>
-                ))}
-              </div>
-            </AttachmentDownloadProvider>
+            <ImageThumbnailsProvider enabled>
+              <AttachmentDownloadProvider attachments={message.attachments ?? []}>
+                <div
+                  data-slot="user-message-media"
+                  data-layout={media.length > 1 ? "grid" : "single"}
+                  className={cn(
+                    media.length > 1
+                      ? "grid w-full grid-cols-2 gap-1.5"
+                      : "max-w-[20rem]",
+                  )}
+                >
+                  {media.map((att) => (
+                    <div
+                      key={att.id}
+                      className={cn(
+                        "overflow-hidden ring-1 ring-inset ring-foreground/10",
+                        media.length > 1 ? "rounded-xl" : "rounded-2xl",
+                      )}
+                    >
+                      <AttachmentRenderer
+                        attachment={{ kind: "record", attachment: att }}
+                        layout="card"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </AttachmentDownloadProvider>
+            </ImageThumbnailsProvider>
           )}
           {(hasTextBody || files.length > 0) && (
             <div
@@ -1737,7 +1600,10 @@ function AssistantMessage({
       {isNoResponse ? (
         <NoResponseNotice />
       ) : message && timeline.length === 0 ? (
-        <div data-comment-content={sourceId}>
+        <div
+          data-chat-awaiting-history={(canFetchTaskMessages && !taskMessages) || undefined}
+          data-comment-content={sourceId}
+        >
           <RichContent
             content={settledContent ?? message.content}
             attachments={message.attachments}
