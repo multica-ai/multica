@@ -56,6 +56,7 @@ import { AppLink, useNavigation } from "../../navigation";
 import { availabilityConfig, workloadConfig } from "../../agents/presence";
 import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
 import { ProviderLogo } from "./provider-logo";
+import { McpLoginSection } from "./mcp-login-section";
 import { UsageSection } from "./usage-section";
 import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
@@ -282,6 +283,11 @@ export function RuntimeDetail({
               </div>
             </div>
           )}
+
+          {isRuntimeOwner && runtime.status === "online" && runtime.runtime_mode === "local" &&
+            (runtime.provider === "codex" || runtime.provider === "cursor") && (
+              <McpLoginSection runtime={runtime} ownerId={user.id} agents={servingAgents} />
+            )}
 
           <ObjectSection
             title={t(($) => $.page.columns.agents)}

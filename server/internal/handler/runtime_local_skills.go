@@ -82,7 +82,7 @@ const (
 // can have POST, heartbeat and poll land on different nodes and still agree
 // on the request's state.
 type LocalSkillListStore interface {
-	Create(ctx context.Context, runtimeID string) (*RuntimeLocalSkillListRequest, error)
+	Create(ctx context.Context, runtimeID string, mcpLoginsOnly bool) (*RuntimeLocalSkillListRequest, error)
 	Get(ctx context.Context, id string) (*RuntimeLocalSkillListRequest, error)
 	// HasPending is a cheap read-only probe that reports whether the runtime
 	// has at least one pending request. Callers on the hot path (e.g. the
@@ -90,7 +90,7 @@ type LocalSkillListStore interface {
 	// never start a claim they might have to abort.
 	HasPending(ctx context.Context, runtimeID string) (bool, error)
 	PopPending(ctx context.Context, runtimeID string) (*RuntimeLocalSkillListRequest, error)
-	Complete(ctx context.Context, id string, skills []RuntimeLocalSkillSummary, supported bool, mcpServers []RuntimeLocalMcpServerSummary, mcpSupported bool) error
+	Complete(ctx context.Context, id string, result RuntimeLocalSkillListResult) error
 	Fail(ctx context.Context, id string, errMsg string) error
 }
 
@@ -202,17 +202,38 @@ type RuntimeLocalMcpServerSummary struct {
 }
 
 type RuntimeLocalSkillListRequest struct {
-	ID           string                         `json:"id"`
-	RuntimeID    string                         `json:"runtime_id"`
-	Status       RuntimeLocalSkillRequestStatus `json:"status"`
+	ID            string                         `json:"id"`
+	RuntimeID     string                         `json:"runtime_id"`
+	Status        RuntimeLocalSkillRequestStatus `json:"status"`
+	McpLoginsOnly bool                           `json:"mcp_logins_only,omitempty"`
+	RuntimeLocalSkillListResult
+	Error        string     `json:"error,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	RunStartedAt *time.Time `json:"-"`
+}
+
+type RuntimeLocalSkillListResult struct {
 	Skills       []RuntimeLocalSkillSummary     `json:"skills,omitempty"`
 	Supported    bool                           `json:"supported"`
 	McpServers   []RuntimeLocalMcpServerSummary `json:"mcp_servers,omitempty"`
 	McpSupported bool                           `json:"mcp_supported"`
-	Error        string                         `json:"error,omitempty"`
-	CreatedAt    time.Time                      `json:"created_at"`
-	UpdatedAt    time.Time                      `json:"updated_at"`
-	RunStartedAt *time.Time                     `json:"-"`
+	// An explicit empty list distinguishes a healthy snapshot from an
+	// older daemon answering an inventory request without login support.
+	McpLogins []protocol.RuntimeMcpLogin `json:"mcp_logins,omitzero"`
+}
+
+func (req *RuntimeLocalSkillListRequest) complete(result RuntimeLocalSkillListResult) {
+	// Never mix owner-only recovery commands into shared discovery, even
+	// if an older daemon answers a login query with its full inventory.
+	if req.McpLoginsOnly {
+		result = RuntimeLocalSkillListResult{McpLogins: result.McpLogins}
+	} else {
+		result.McpLogins = nil
+	}
+	req.RuntimeLocalSkillListResult = result
+	req.Status = RuntimeLocalSkillCompleted
+	req.UpdatedAt = time.Now()
 }
 
 type RuntimeLocalSkillImportRequest struct {
@@ -250,7 +271,7 @@ func NewInMemoryLocalSkillListStore() *InMemoryLocalSkillListStore {
 	return &InMemoryLocalSkillListStore{requests: make(map[string]*RuntimeLocalSkillListRequest)}
 }
 
-func (s *InMemoryLocalSkillListStore) Create(_ context.Context, runtimeID string) (*RuntimeLocalSkillListRequest, error) {
+func (s *InMemoryLocalSkillListStore) Create(_ context.Context, runtimeID string, mcpLoginsOnly bool) (*RuntimeLocalSkillListRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -261,15 +282,17 @@ func (s *InMemoryLocalSkillListStore) Create(_ context.Context, runtimeID string
 	}
 
 	req := &RuntimeLocalSkillListRequest{
-		ID:        randomID(),
-		RuntimeID: runtimeID,
-		Status:    RuntimeLocalSkillPending,
-		Supported: true,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:                          randomID(),
+		RuntimeID:                   runtimeID,
+		Status:                      RuntimeLocalSkillPending,
+		McpLoginsOnly:               mcpLoginsOnly,
+		RuntimeLocalSkillListResult: RuntimeLocalSkillListResult{Supported: true},
+		CreatedAt:                   time.Now(),
+		UpdatedAt:                   time.Now(),
 	}
 	s.requests[req.ID] = req
-	return req, nil
+	snapshot := *req
+	return &snapshot, nil
 }
 
 func (s *InMemoryLocalSkillListStore) Get(_ context.Context, id string) (*RuntimeLocalSkillListRequest, error) {
@@ -281,7 +304,8 @@ func (s *InMemoryLocalSkillListStore) Get(_ context.Context, id string) (*Runtim
 		return nil, nil
 	}
 	applyLocalSkillListTimeout(req, time.Now())
-	return req, nil
+	snapshot := *req
+	return &snapshot, nil
 }
 
 func (s *InMemoryLocalSkillListStore) HasPending(_ context.Context, runtimeID string) (bool, error) {
@@ -321,17 +345,12 @@ func (s *InMemoryLocalSkillListStore) PopPending(_ context.Context, runtimeID st
 	return oldest, nil
 }
 
-func (s *InMemoryLocalSkillListStore) Complete(_ context.Context, id string, skills []RuntimeLocalSkillSummary, supported bool, mcpServers []RuntimeLocalMcpServerSummary, mcpSupported bool) error {
+func (s *InMemoryLocalSkillListStore) Complete(_ context.Context, id string, result RuntimeLocalSkillListResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if req, ok := s.requests[id]; ok {
-		req.Status = RuntimeLocalSkillCompleted
-		req.Skills = skills
-		req.Supported = supported
-		req.McpServers = mcpServers
-		req.McpSupported = mcpSupported
-		req.UpdatedAt = time.Now()
+		req.complete(result)
 	}
 	return nil
 }
@@ -592,10 +611,21 @@ type runtimeIDAndWorkspace struct {
 	ownerID     string
 }
 
+// Recovery commands include machine-local paths. Even on a public runtime
+// only its human owner may request them or poll a known request ID.
+func (h *Handler) canReadMcpLogins(r *http.Request, rt runtimeIDAndWorkspace, member db.Member) bool {
+	return !isTaskTokenRequest(r) && rt.ownerID != "" && rt.ownerID == uuidToString(member.UserID) && h.requestIsUser(r, member.UserID)
+}
+
 func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
+	rt, member, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
+		return
+	}
+	mcpLoginsOnly := r.URL.Query().Get("mcp_logins_only") == "true"
+	if mcpLoginsOnly && !h.canReadMcpLogins(r, rt, member) {
+		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
 	if rt.status != "online" {
@@ -603,7 +633,7 @@ func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	req, err := h.LocalSkillListStore.Create(r.Context(), rt.runtimeID)
+	req, err := h.LocalSkillListStore.Create(r.Context(), rt.runtimeID, mcpLoginsOnly)
 	if err != nil {
 		if writeRequestCancellation(w, r, err) {
 			return
@@ -621,7 +651,7 @@ func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request
 
 func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeLocalSkillPoll, runtimeID)
+	rt, member, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeLocalSkillPoll, runtimeID)
 	if !ok {
 		return
 	}
@@ -636,7 +666,7 @@ func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to load request")
 		return
 	}
-	if req == nil || req.RuntimeID != rt.runtimeID {
+	if req == nil || req.RuntimeID != rt.runtimeID || (req.McpLoginsOnly && !h.canReadMcpLogins(r, rt, member)) {
 		writeError(w, http.StatusNotFound, "request not found")
 		return
 	}
@@ -762,6 +792,7 @@ func (h *Handler) ReportLocalSkillListResult(w http.ResponseWriter, r *http.Requ
 		Skills       []RuntimeLocalSkillSummary     `json:"skills"`
 		Supported    *bool                          `json:"supported"`
 		McpServers   []RuntimeLocalMcpServerSummary `json:"mcp_servers"`
+		McpLogins    []protocol.RuntimeMcpLogin     `json:"mcp_logins"`
 		McpSupported *bool                          `json:"mcp_supported"`
 		Error        string                         `json:"error"`
 	}
@@ -779,7 +810,10 @@ func (h *Handler) ReportLocalSkillListResult(w http.ResponseWriter, r *http.Requ
 		if body.McpSupported != nil {
 			mcpSupported = *body.McpSupported
 		}
-		if err := h.LocalSkillListStore.Complete(r.Context(), requestID, body.Skills, supported, body.McpServers, mcpSupported); err != nil {
+		if err := h.LocalSkillListStore.Complete(r.Context(), requestID, RuntimeLocalSkillListResult{
+			Skills: body.Skills, Supported: supported, McpServers: body.McpServers,
+			McpSupported: mcpSupported, McpLogins: body.McpLogins,
+		}); err != nil {
 			// Surface the store failure as 5xx so the daemon can retry instead
 			// of swallowing the report (leaves the request stuck in running
 			// until the server-side timeout, which is exactly the "looks OK but

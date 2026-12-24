@@ -34,12 +34,25 @@ func TestCodexMcpStartupStatus(t *testing.T) {
 			c.acceptNotification = (&codexTurnNotificationGate{}).accept
 			var msgs []Message
 			c.onMessage = func(m Message) { msgs = append(msgs, m) }
-			c.mcpLoginNotice = func(server string) string { return "log in to " + server }
+			var reports []bool
+			c.onMcpLogin = func(server string, needed bool) {
+				if server != "canva" {
+					t.Errorf("server = %q", server)
+				}
+				reports = append(reports, needed)
+			}
 
 			c.handleLine(`{"jsonrpc":"2.0","method":"mcpServer/startupStatus/updated","params":{` + tc.params + `}}`)
 
-			if tc.login != (len(msgs) == 1 && msgs[0].Type == MessageNotice && msgs[0].Content == "log in to canva") || (!tc.login && len(msgs) != 0) {
-				t.Fatalf("messages = %+v, want a login notice: %t", msgs, tc.login)
+			if len(msgs) != 0 {
+				t.Errorf("MCP status reached transcript: %+v", msgs)
+			}
+			if tc.login || tc.name == "ready" {
+				if len(reports) != 1 || reports[0] != tc.login {
+					t.Errorf("login observations = %v", reports)
+				}
+			} else if len(reports) != 0 {
+				t.Errorf("unexpected login observations = %v", reports)
 			}
 			if c.mcpLoginMissing.Load() != tc.login {
 				t.Fatalf("mcpLoginMissing = %t, want %t", c.mcpLoginMissing.Load(), tc.login)

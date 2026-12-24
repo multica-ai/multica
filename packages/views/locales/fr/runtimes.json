@@ -73,6 +73,13 @@
     "dialog_title": "Où Mika doit-il s'exécuter ?",
     "cancel": "Annuler"
   },
+  "mcp_login": {
+    "title": "Connexion MCP requise",
+    "hint": "Exécutez ces commandes sur la machine du runtime. La connexion prendra effet à la prochaine exécution de l’agent.",
+    "unencrypted": "Les identifiants seront enregistrés en clair. Toute personne pouvant lire le dossier de connexion pourra les utiliser.",
+    "keyring": "Dans la configuration Codex de cette machine, réglez mcp_oauth_credentials_store sur \"auto\", puis relancez l’agent.",
+    "unavailable": "Impossible de préparer la connexion. Consultez le journal du démon sur cette machine."
+  },
   "restart": {
     "action": "Redémarrer la CLI…",
     "terminal": "Redémarrer dans le terminal…",

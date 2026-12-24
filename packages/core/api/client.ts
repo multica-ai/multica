@@ -4151,8 +4151,10 @@ export class ApiClient {
 
   async initiateListLocalSkills(
     runtimeId: string,
+    mcpLoginsOnly = false,
   ): Promise<RuntimeLocalSkillListRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills`, {
+    const query = mcpLoginsOnly ? "?mcp_logins_only=true" : "";
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills${query}`, {
       method: "POST",
     });
   }

@@ -178,9 +178,9 @@ Lorsque l'agent a une configuration MCP, chaque exécution reçoit son propre r�
 
 Si Cursor risque de rattacher la configuration MCP gérée ou une connexion à un dépôt Git parent, le démon initialise un dépôt Git vide dans son propre dossier d’exécution ou de connexion. Pour une exécution sur place avec une configuration MCP gérée, sélectionnez la racine du dépôt. Pour démarrer dans un sous-dossier, utilisez le mode worktree.
 
-Sans configuration MCP, deux sortes d'exécutions ne reçoivent pas de copie, car leur projet Cursor est aussi le vôtre et la copie remplacerait votre propre connexion : les exécutions qui travaillent sur place dans le répertoire local d'un projet, et celles dont le répertoire se trouve dans un dépôt git qui l'englobe de l'extérieur, comme un dépôt de dotfiles dans votre dossier personnel, que Cursor traite alors comme le projet. Ces exécutions utilisent la connexion que Cursor détient déjà pour ce répertoire, et leur transcription ne donne pas de commande de connexion ; connectez-vous en lançant vous-même `cursor-agent mcp login <server>` dans ce répertoire.
+Sans configuration MCP, deux sortes d'exécutions ne reçoivent pas de copie, car leur projet Cursor est aussi le vôtre et la copie remplacerait votre propre connexion : les exécutions qui travaillent sur place dans le répertoire local d'un projet, et celles dont le répertoire se trouve dans un dépôt git qui l'englobe de l'extérieur, comme un dépôt de dotfiles dans votre dossier personnel, que Cursor traite alors comme le projet. Ces exécutions utilisent la connexion que Cursor détient déjà pour ce répertoire. Connectez-vous en lançant vous-même `cursor-agent mcp login <server>` dans ce répertoire.
 
-Si un serveur demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime. Pour un agent avec une configuration MCP, par exemple :
+Seul le propriétaire du runtime peut voir les connexions requises. Dans **Runtimes**, sélectionnez la machine et Cursor. Sur cette machine, lancez la commande de chaque agent concerné. Exemple avec une configuration MCP.
 
 ```bash
 cd ~/.multica/cursor-mcp-auth/<agent-id>/login/workdir && CURSOR_DATA_DIR=~/.multica/cursor-mcp-auth/<agent-id>/login/cursor-data cursor-agent mcp login mobbin
@@ -205,7 +205,7 @@ L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du 
 
 Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
 
-Si un serveur de la configuration de l'agent demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime, par exemple :
+Si une connexion est requise, le propriétaire du runtime peut sélectionner la machine puis Codex dans **Runtimes** et consulter la commande sous **Connexion MCP requise**. Chaque serveur apparaît une seule fois. La commande disparaît quand une exécution ultérieure de l’agent confirme la connexion. Voici un exemple avec Canva.
 
 ```bash
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva

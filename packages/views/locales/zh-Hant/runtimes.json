@@ -73,6 +73,13 @@
     "dialog_title": "讓 Mika 在哪臺機器上執行？",
     "cancel": "取消"
   },
+  "mcp_login": {
+    "title": "需要登入的 MCP 服務",
+    "hint": "在執行環境所在的電腦上執行以下指令，登入從 AI 代理下次執行起生效。",
+    "unencrypted": "登入憑證將以明文儲存，能讀取登入目錄的人都能使用。",
+    "keyring": "將這台電腦的 Codex 設定中 mcp_oauth_credentials_store 改為 \"auto\"，再執行 AI 代理。",
+    "unavailable": "無法準備登入，請查看這台電腦的常駐程式記錄。"
+  },
   "restart": {
     "action": "重新啟動 CLI…",
     "terminal": "在終端機重新啟動…",

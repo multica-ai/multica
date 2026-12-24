@@ -73,6 +73,13 @@
     "dialog_title": "让 Mika 在哪个运行时上运行？",
     "cancel": "取消"
   },
+  "mcp_login": {
+    "title": "需要登录的 MCP 服务",
+    "hint": "在运行时所在的电脑上执行以下命令，登录从智能体下次运行起生效。",
+    "unencrypted": "登录凭据将以明文保存，能读取登录目录的人都能使用。",
+    "keyring": "将这台电脑的 Codex 配置中 mcp_oauth_credentials_store 改为 \"auto\"，再运行智能体。",
+    "unavailable": "无法准备登录，请查看这台电脑的守护进程日志。"
+  },
   "restart": {
     "action": "重启 CLI...",
     "terminal": "在终端重启...",

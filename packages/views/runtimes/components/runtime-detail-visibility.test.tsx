@@ -21,6 +21,8 @@ const mockDeleteRuntimeProfile = vi.hoisted(() => vi.fn());
 const mockQueryData = vi.hoisted(() => ({
   members: [] as Array<Record<string, unknown>>,
   profiles: [] as RuntimeProfile[],
+  agents: [] as Array<Record<string, unknown>>,
+  logins: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -67,6 +69,10 @@ vi.mock("@tanstack/react-query", async () => {
       if (key?.[0] === "workspaces" && key?.[2] === "members") {
         return { data: mockQueryData.members, isLoading: false };
       }
+      if (key?.[0] === "workspaces" && key?.[2] === "agents") {
+        return { data: mockQueryData.agents };
+      }
+      if (key?.[0] === "mcp-logins") return { data: mockQueryData.logins };
       return { data: [], isLoading: false };
     }),
   };
@@ -94,6 +100,7 @@ vi.mock("@multica/core/runtimes", async () => ({
   runtimeProfileListOptions: (wsId: string) => ({
     queryKey: ["runtime-profiles", wsId],
   }),
+  runtimeMcpLoginsOptions: () => ({ queryKey: ["mcp-logins"] }),
   parseRuntimeProfileBoundConflict: () => null,
   useDeleteRuntimeProfile: () => ({
     mutate: vi.fn(),
@@ -228,8 +235,48 @@ describe("RuntimeDetail visibility section", () => {
     vi.clearAllMocks();
     mockQueryData.members = [];
     mockQueryData.profiles = [];
+    mockQueryData.logins = [];
+    mockQueryData.agents = [];
     mockUpdateRuntimeError.value = null;
     mockDeleteRuntimeProfile.mockResolvedValue(undefined);
+  });
+
+  it("groups sign-ins by server and removes the section after recovery", () => {
+    mockQueryData.agents = [
+      { id: "1", name: "Iris", runtime_id: "rt-1" },
+      { id: "2", name: "Evan", runtime_id: "rt-1" },
+    ];
+    mockQueryData.logins = [
+      { agent_id: "1", server: "design", command: "login one", warning: "unencrypted" },
+      { agent_id: "2", server: "design", command: "login two" },
+      { agent_id: "3", server: "unbound", command: "stale" },
+    ];
+    const runtime = makeRuntime({ provider: "codex" });
+    const view = renderDetail(runtime);
+    expect(screen.getAllByText("design")).toHaveLength(1);
+    expect(screen.getByText(/saved unencrypted/)).toBeInTheDocument();
+    expect(screen.getByText("login one")).toBeInTheDocument();
+    expect(screen.getByText("login two")).toBeInTheDocument();
+    expect(screen.queryByText("stale")).not.toBeInTheDocument();
+    view.unmount();
+    mockQueryData.logins = [];
+    renderDetail(runtime);
+    expect(screen.queryByText("MCP sign-in required")).not.toBeInTheDocument();
+  });
+
+  it("does not prompt the owner to run a command when only a configuration fix is available", () => {
+    mockQueryData.agents = [{ id: "1", name: "Iris", runtime_id: "rt-1" }];
+    mockQueryData.logins = [{ agent_id: "1", server: "design", warning: "keyring" }];
+    renderDetail(makeRuntime({ provider: "codex" }));
+    expect(screen.getByText(/mcp_oauth_credentials_store/)).toBeInTheDocument();
+    expect(screen.queryByText(/Run these commands/)).not.toBeInTheDocument();
+  });
+
+  it("keeps login commands off a shared runtime for nonowners", () => {
+    mockQueryData.agents = [{ id: "1", name: "Iris", runtime_id: "rt-1" }];
+    mockQueryData.logins = [{ agent_id: "1", server: "design", command: "login one" }];
+    renderDetail(makeRuntime({ provider: "cursor", owner_id: "other", visibility: "public" }));
+    expect(screen.queryByText("login one")).not.toBeInTheDocument();
   });
 
   it("shows owner-editable visibility choices when the caller owns the runtime", () => {

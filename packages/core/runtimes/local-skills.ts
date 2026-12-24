@@ -1,4 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
+import { z } from "zod";
+import { parseWithFallback } from "../api/schema";
 import { api } from "../api";
 import type {
   CreateRuntimeLocalSkillImportRequest,
@@ -26,10 +28,8 @@ const POLL_TIMEOUT_MS = 30_000;
 // and maxLocalSkillImportBatch in server/internal/handler/daemon.go.
 const IMPORT_POLL_TIMEOUT_MS = 4 * 60_000; // 4 minutes
 
-export async function resolveRuntimeLocalSkills(
-  runtimeId: string,
-): Promise<RuntimeLocalSkillsResult> {
-  const initial = await api.initiateListLocalSkills(runtimeId);
+async function readRuntimeCapabilities(runtimeId: string, mcpLoginsOnly = false) {
+  const initial = await api.initiateListLocalSkills(runtimeId, mcpLoginsOnly);
   const start = Date.now();
   let current = initial;
 
@@ -45,11 +45,51 @@ export async function resolveRuntimeLocalSkills(
     throw new Error(current.error || "runtime local skill discovery failed");
   }
 
+  return current;
+}
+
+const login = z.object({
+  agent_id: z.string().min(1),
+  server: z.string().min(1),
+  command: z.string().catch(""),
+  warning: z.string().default(""),
+});
+
+const loginSnapshot = z.object({
+  status: z.literal("completed"),
+  mcp_logins_only: z.literal(true),
+  mcp_logins: z.array(login),
+}).nullable().catch(null);
+
+// The poll transport is shared with discovery. Commands are owner-only,
+// so never put them in the shared inventory's cache.
+export function runtimeMcpLoginsOptions(wsId: string, runtimeId: string, ownerId: string) {
+  return queryOptions({
+    queryKey: ["runtimes", wsId, "mcp-logins", runtimeId, ownerId] as const,
+    queryFn: async () => {
+      const raw = await readRuntimeCapabilities(runtimeId, true);
+      return parseWithFallback<z.output<typeof loginSnapshot>>(
+        raw, loginSnapshot, null, { endpoint: "runtime MCP logins" },
+      )?.mcp_logins ?? null;
+    },
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+    // An older server may have returned a regular inventory. Do not
+    // keep asking it to rediscover skills.
+    refetchInterval: (query) => query.state.data ? 60_000 : false,
+  });
+}
+
+export async function resolveRuntimeLocalSkills(
+  runtimeId: string,
+): Promise<RuntimeLocalSkillsResult> {
+  const current = await readRuntimeCapabilities(runtimeId);
   return {
     skills: current.skills ?? [],
     supported: current.supported,
-	mcpServers: current.mcp_servers ?? [],
-	mcpSupported: current.mcp_supported === true,
+    mcpServers: current.mcp_servers ?? [],
+    mcpSupported: current.mcp_supported === true,
   };
 }
 
