@@ -8,13 +8,15 @@ import {
   CardTitle,
   CardDescription,
   CardContent,
+  CardFooter,
 } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
-import { Loader2 } from "@multica/ui/icons";
+import { ExternalLink, KeyRound, Loader2 } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import {
   TWO_FACTOR_METHODS,
   TwoFactorCodeEntry,
+  TwoFactorError,
   TwoFactorMethodSwitch,
 } from "./two-factor-code-entry";
 import { usePasskeysUsable, useTwoFactorProofEntry } from "./two-factor-proof";
@@ -87,11 +89,22 @@ export function TwoFactorStep({
   });
   const { method, busy } = entry;
   const inputRef = useRef<HTMLInputElement>(null);
+  const passkeyRef = useRef<HTMLButtonElement>(null);
+  // Set when the person picks another method here, as opposed to arriving.
+  const picked = useRef(false);
 
-  // On arrival, after switching method, and when a rejected code hands the
-  // (disabled while sending) input back.
+  // The code input takes focus on arrival, after switching method, and when a
+  // rejected code hands the (disabled while sending) input back. The passkey
+  // button takes it only when it was just picked: the row that was pressed
+  // is gone, and the next Tab would otherwise skip the button.
   useEffect(() => {
-    if (!busy) inputRef.current?.focus();
+    if (busy) return;
+    if (method === "passkey") {
+      if (picked.current) passkeyRef.current?.focus();
+    } else {
+      inputRef.current?.focus();
+    }
+    picked.current = false;
   }, [busy, method]);
 
   const description = passkeyOutOfReach
@@ -106,60 +119,50 @@ export function TwoFactorStep({
           ? t(($) => $.two_factor.totp_description)
           : t(($) => $.two_factor.recovery_description);
 
+  // What is asked for now, then the other ways to answer, then the way out:
+  // the same three bands as the email-code step this one follows.
   const sections = (
-    <div className="flex flex-col gap-4">
+    <>
       <CardHeader className="text-center">
         {logo && <div className="mx-auto mb-4">{logo}</div>}
-        <CardTitle className="text-display-sm">{t(($) => $.two_factor.title)}</CardTitle>
-        <CardDescription>{description}</CardDescription>
+        <CardTitle className="text-display-sm text-balance">
+          {t(($) => $.two_factor.title)}
+        </CardTitle>
+        <CardDescription className="text-balance">{description}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col items-center gap-3">
+      <CardContent className="flex flex-col gap-2">
         {method === "passkey" ? (
-          <div className="flex w-full flex-col items-center gap-3">
-            <Button
-              type="button"
-              className="w-full"
-              size="lg"
-              disabled={busy}
-              aria-busy={busy || undefined}
-              onClick={entry.submit}
-            >
-              {busy ? (
-                <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              ) : null}
-              {busy
-                ? t(($) => $.two_factor.passkey_waiting)
-                : t(($) => $.two_factor.passkey_button)}
-            </Button>
-            {entry.error ? (
-              <p role="alert" className="text-center text-body text-destructive">
-                {entry.error}
-              </p>
-            ) : null}
-            <TwoFactorMethodSwitch
-              methods={offered}
-              method={method}
-              onMethodChange={entry.setMethod}
-              disabled={busy}
-            />
-          </div>
+          <Button
+            ref={passkeyRef}
+            type="button"
+            className="w-full"
+            size="lg"
+            disabled={busy}
+            aria-busy={busy || undefined}
+            onClick={entry.submit}
+          >
+            {busy ? (
+              <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            ) : (
+              <KeyRound aria-hidden="true" />
+            )}
+            {busy ? t(($) => $.two_factor.passkey_waiting) : t(($) => $.two_factor.passkey_button)}
+          </Button>
         ) : method !== null ? (
           <form
-            className="flex w-full flex-col items-center gap-3"
+            className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
               entry.submit();
             }}
           >
             <TwoFactorCodeEntry
-              methods={offered}
               method={method}
-              onMethodChange={entry.setMethod}
               code={entry.code}
               onCodeChange={entry.setCode}
               onComplete={entry.submitCode}
               disabled={busy}
-              error={entry.error}
+              invalid={Boolean(entry.error)}
               shakeKey={entry.shakeKey}
               inputRef={inputRef}
             />
@@ -169,11 +172,34 @@ export function TwoFactorStep({
                 className="w-full"
                 size="lg"
                 disabled={busy || !entry.canSubmit}
+                aria-busy={busy || undefined}
               >
+                {busy ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : null}
                 {busy ? t(($) => $.two_factor.verifying) : t(($) => $.two_factor.verify)}
               </Button>
             ) : null}
           </form>
+        ) : null}
+        {method !== null ? (
+          <>
+            {/* Room is always kept for the rejection, so it does not push the
+                other methods down. Two lines: none of them runs longer in any
+                language, down to a 320px window. */}
+            <div className="min-h-[2lh] text-body">
+              {entry.error ? <TwoFactorError>{entry.error}</TwoFactorError> : null}
+            </div>
+            <TwoFactorMethodSwitch
+              methods={offered}
+              method={method}
+              onMethodChange={(next) => {
+                picked.current = true;
+                entry.setMethod(next);
+              }}
+              disabled={busy}
+            />
+          </>
         ) : null}
         {passkeyOutOfReach && onBrowserLogin ? (
           <Button
@@ -184,20 +210,17 @@ export function TwoFactorStep({
             disabled={busy}
             onClick={onBrowserLogin}
           >
+            <ExternalLink aria-hidden="true" />
             {t(($) => $.two_factor.browser_login)}
           </Button>
         ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          className="w-full"
-          disabled={busy}
-          onClick={onBack}
-        >
+      </CardContent>
+      <CardFooter>
+        <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onBack}>
           {t(($) => $.common.back)}
         </Button>
-      </CardContent>
-    </div>
+      </CardFooter>
+    </>
   );
 
   if (embedded) return sections;

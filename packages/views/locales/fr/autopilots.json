@@ -14,7 +14,8 @@
       "created": "Création"
     },
     "no_matches": "Aucune automatisation correspondante",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "next_run_after": "Après le {{date}}"
   },
   "status": {
     "active": "Active",

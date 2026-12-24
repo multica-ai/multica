@@ -86,6 +86,7 @@ interface ConfigState {
   }) => void;
   setDaemonConfigStatus: (status: DaemonConfigStatus) => void;
   setFeatureFlags: (flags?: Record<string, boolean>) => void;
+  setFeatureFlag: (key: string, enabled: boolean) => void;
   setServerVersion: (version?: string) => void;
   setLocalWorktreeSupported: (supported?: boolean) => void;
   setAgentConversationStartersSupported: (supported?: boolean) => void;
@@ -151,6 +152,12 @@ export const configStore = createStore<ConfigState>((set) => ({
   }),
   setDaemonConfigStatus: (daemonConfigStatus) => set({ daemonConfigStatus }),
   setFeatureFlags: (flags = {}) => set({ featureFlags: { ...flags } }),
+  setFeatureFlag: (key, enabled) =>
+    set((state) =>
+      state.featureFlags[key] === enabled
+        ? state
+        : { featureFlags: { ...state.featureFlags, [key]: enabled } },
+    ),
   setServerVersion: (version = "") => set({ serverVersion: version }),
   setLocalWorktreeSupported: (supported = false) =>
     set({ localWorktreeSupported: supported === true }),

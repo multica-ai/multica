@@ -14,7 +14,8 @@
       "created": "作成日時"
     },
     "no_matches": "該当する自動化はありません",
-    "retry": "再試行"
+    "retry": "再試行",
+    "next_run_after": "{{date}}以降"
   },
   "status": {
     "active": "アクティブ",

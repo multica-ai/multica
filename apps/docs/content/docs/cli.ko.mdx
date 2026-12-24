@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 결과에는 에이전트의 지시문과 스킬 설명이 포함되지 않습니다. 필요하면 `multica agent get <agent-id>`로 확인하세요.
+
 작업 중 워커는 UUID와 예상 번들 해시로 연결된 스킬을 다운로드할 수 있습니다. 명령은 `SKILL.md` 경로를 출력합니다.
 
 ```bash

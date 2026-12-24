@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast, Toaster } from "sonner";
 import { api } from "@multica/core/api";
+import { configStore } from "@multica/core/config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { EMPTY_AUTOPILOT_FILTERS, useAutopilotsViewStore } from "@multica/core/autopilots/stores";
 import type {
   Autopilot,
@@ -23,8 +25,11 @@ const nights: CheckinQuietHours = { enabled: true, start: "23:00", end: "08:00",
 const workspace = vi.hoisted(() => ({ current: { id: "ws", settings: {} as Record<string, unknown> } }));
 const role = vi.hoisted(() => ({ current: "admin" }));
 
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
+    getAutopilotQuotaUsage: vi.fn(),
+    getWorkspaceSubscriptionSummary: vi.fn(),
     listAutopilots: vi.fn(),
     updateAutopilot: vi.fn(async () => ({})),
     triggerAutopilot: vi.fn(async () => ({ id: "run-1", status: "running" })),
@@ -215,6 +220,8 @@ beforeEach(() => {
   useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS });
   issues = [];
   paused = [];
+  configStore.getState().setFeatureFlags({});
+  vi.mocked(api.getAutopilotQuotaUsage).mockRejectedValue(new Error("offline"));
   vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [], total: 0 });
   vi.mocked(api.listProjects).mockResolvedValue({ projects: [], total: 0 });
   vi.mocked(api.listMembers).mockResolvedValue([] as MemberWithUser[]);
@@ -234,6 +241,55 @@ beforeEach(() => {
 });
 
 describe("Routines", () => {
+  describe("with this month's autopilot runs used up", () => {
+    beforeEach(() => {
+      configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+      vi.mocked(api.getAutopilotQuotaUsage).mockResolvedValue({
+        action: "enforce", used: 10, reserved: 0, total: 10, limit: 10, reached: true,
+        period_start: null, period_end: null, reset_at: "2099-02-01T12:00:00Z", blocked_counts: null,
+      });
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "free", limits: { autopilotRuns: { mode: "limited", limit: 10 } } },
+        humanMembers: 1,
+        availableActions: { checkout: true, startTrial: false },
+        trial: null,
+      } as never);
+      vi.mocked(api.listProjects).mockResolvedValue({
+        projects: [project({ checkin_next_at: "2099-01-01T12:00:00Z" })],
+        total: 1,
+      });
+    });
+
+    it("offers the way out and marks only the autopilot runs that will be skipped", async () => {
+      vi.mocked(api.listAutopilots).mockResolvedValue({
+        autopilots: [
+          routine("Skipped", { next_run_at: "2099-01-02T02:00:00Z" }),
+          routine("After the reset", { next_run_at: "2099-02-03T02:00:00Z" }),
+        ],
+        total: 2,
+      });
+      mount();
+
+      expect(await screen.findByText(/All 10 autopilot runs for this month are used/)).toBeVisible();
+      expect(await row("Skipped")).toHaveTextContent("After Feb 1");
+      expect(await row("After the reset")).toHaveTextContent("Feb 3");
+      // A project check-in does not count toward the allowance.
+      expect(await row("Launch")).toHaveTextContent("Jan 1");
+      expect(await row("Launch")).not.toHaveTextContent("After");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Upgrade to Pro" }));
+      expect(path).toContain("tab=billing&from=autopilot_limit&upgrade=pro");
+    });
+
+    it("says nothing to a workspace that only has project check-ins", async () => {
+      mount();
+
+      await row("Launch");
+      await waitFor(() => expect(api.getAutopilotQuotaUsage).toHaveBeenCalled());
+      expect(screen.queryByText(/autopilot runs for this month/)).toBeNull();
+    });
+  });
+
   it("marks only the routine whose quiet hours differ from the default", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({
       autopilots: [
@@ -308,7 +364,7 @@ describe("Routines", () => {
     const digest = within(await row("Digest"));
 
     fireEvent.click(digest.getByRole("button", { name: "Run now" }));
-    await waitFor(() => expect(api.triggerAutopilot).toHaveBeenCalledWith("Digest"));
+    await waitFor(() => expect(api.triggerAutopilot).toHaveBeenCalledWith("Digest", undefined));
     fireEvent.click(digest.getByRole("switch", { name: "Digest" }));
     await waitFor(() => expect(api.updateAutopilot).toHaveBeenCalledWith("Digest", { status: "paused" }));
   });

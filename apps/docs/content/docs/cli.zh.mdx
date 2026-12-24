@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的结果不含智能体的指令和 skill 的描述，需要时用 `multica agent get <agent-id>` 查看。
+
 任务执行期间，Worker 可以用 UUID 和预期的包哈希值下载已绑定的技能。命令会输出 `SKILL.md` 的路径。
 
 ```bash

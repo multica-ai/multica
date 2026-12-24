@@ -1021,6 +1021,7 @@
       "runtime_reconnect_timeout": "Le démon ne s'est pas reconnecté à temps",
       "runtime_recovery": "Daemon redémarré",
       "runtime_access_revoked": "Accès au runtime révoqué",
+      "project_access_revoked": "Accès au projet perdu",
       "timeout": "Délai d'exécution dépassé",
       "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus de l'agent",
       "cleanup_blocked": "Exécution précédente peut-être en cours ; relancez",

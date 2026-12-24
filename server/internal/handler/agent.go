@@ -1343,7 +1343,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				names = append(names, guestAgentView(h.agentToResponse(a)))
 			}
 		}
-		writeJSON(w, http.StatusOK, names)
+		writeAgentList(w, r, names)
 		return
 	}
 	runtimeAvailabilityByID, err := h.loadAgentRuntimeAvailability(r.Context(), agents, workspaceID, userID, member.Role, time.Now())
@@ -1438,7 +1438,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, resp)
 	}
 
-	writeJSON(w, http.StatusOK, visible)
+	writeAgentList(w, r, visible)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {

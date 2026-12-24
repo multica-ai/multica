@@ -1021,6 +1021,7 @@
       "runtime_reconnect_timeout": "Daemon did not reconnect in time",
       "runtime_recovery": "Daemon restarted",
       "runtime_access_revoked": "Runtime access revoked",
+      "project_access_revoked": "Project access lost",
       "timeout": "Run timed out",
       "cleanup_unconfirmed": "Couldn't confirm the agent process stopped",
       "cleanup_blocked": "Previous run may be active; rerun manually",

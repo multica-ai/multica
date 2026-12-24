@@ -996,6 +996,7 @@
       "runtime_reconnect_timeout": "El daemon no se reconectó a tiempo",
       "runtime_recovery": "El daemon se reinició",
       "runtime_access_revoked": "Acceso al runtime revocado",
+      "project_access_revoked": "Acceso al proyecto perdido",
       "timeout": "La ejecución agotó el tiempo",
       "cleanup_unconfirmed": "No se pudo confirmar que el proceso del agente se detuvo",
       "cleanup_blocked": "Una ejecución previa puede seguir activa; reinicia a mano",

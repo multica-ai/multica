@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` n'inclut ni les instructions des agents ni la description de leurs skills. Utilisez `multica agent get <agent-id>` pour les lire.
+
 Pendant une tâche, le worker peut télécharger une compétence associée avec son UUID et l’empreinte attendue du paquet. La commande affiche le chemin de `SKILL.md`.
 
 ```bash

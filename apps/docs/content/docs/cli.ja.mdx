@@ -317,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` の結果には、エージェントの指示とスキルの説明は含まれません。必要な場合は `multica agent get <agent-id>` で確認してください。
+
 タスクの実行中に、ワーカーは UUID と想定するバンドルのハッシュで紐付け済みのスキルをダウンロードできます。コマンドは `SKILL.md` のパスを出力します。
 
 ```bash

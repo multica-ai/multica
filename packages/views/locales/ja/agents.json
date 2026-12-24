@@ -848,6 +848,7 @@
       "runtime_reconnect_timeout": "デーモンが時間内に再接続しませんでした",
       "runtime_recovery": "デーモンが再起動しました",
       "runtime_access_revoked": "ランタイムへのアクセスが取り消されました",
+      "project_access_revoked": "プロジェクトへのアクセス権を失いました",
       "timeout": "実行がタイムアウトしました",
       "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
       "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",

@@ -513,11 +513,10 @@ describe("V1InboxSplitList", () => {
     fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
     expect(onSelect).toHaveBeenLastCalledWith(news);
 
-    // Nothing to do: one quiet line says so, above the news.
+    // No extra row should push Updates down while the last request exits.
     rerender(list([]));
-    expect(
-      follows(screen.getByText("Nothing waiting on you"), container.querySelector('[data-slot="v1-inbox-updates"]')!),
-    ).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+    expect(container.querySelector('[data-slot="v1-inbox-updates"]')).toHaveTextContent(/^Updates.*1$/);
   });
 
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {

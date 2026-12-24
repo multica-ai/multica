@@ -143,6 +143,15 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
+	// web and desktop builds that read an agent's instructions and skill
+	// descriptions from the agent itself rather than from its row in the agent
+	// list. The list leaves those fields out for every other caller too; only a
+	// web or desktop build without this capability still gets them, because it
+	// renders the list row as the agent's page and would show an empty prompt
+	// that a save then writes over the real one.
+	AppCapabilityAgentListSummaryV1 = "agent-list-summary-v1"
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant

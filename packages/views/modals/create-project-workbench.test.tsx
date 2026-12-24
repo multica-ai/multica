@@ -261,7 +261,6 @@ const AGENT_1: Agent = {
   runtime_id: "rt-1",
   name: "Alpha Lead",
   description: "Generalist lead",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},

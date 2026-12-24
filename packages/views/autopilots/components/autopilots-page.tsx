@@ -18,12 +18,18 @@ import {
   type AutopilotScope,
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { WorkspaceWakeups } from "./workspace-wakeups";
+import {
+  AutopilotLimitBanner,
+  useAutopilotLimit,
+  useFormatLimitDate,
+} from "../../billing/autopilot-limit";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
@@ -180,13 +186,23 @@ function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
   );
 }
 
-function NextRunCell({ autopilot }: { autopilot: Autopilot }) {
-  const { i18n } = useT("autopilots");
+function NextRunCell({
+  autopilot,
+  resumeAt,
+}: {
+  autopilot: Autopilot;
+  /** When a used-up allowance resets; runs due before that are skipped. */
+  resumeAt: string | null;
+}) {
+  const { t, i18n } = useT("autopilots");
+  const formatDate = useFormatLimitDate();
   const next = autopilot.next_run_at;
   if (!next) return <CollectionEmptyValue />;
   return (
     <span className="truncate tabular-nums">
-      {formatInTimeZone(next, undefined, i18n.language)}
+      {isRunSkippedByLimit(next, resumeAt)
+        ? t(($) => $.page.next_run_after, { date: formatDate(resumeAt) })
+        : formatInTimeZone(next, undefined, i18n.language)}
     </span>
   );
 }
@@ -233,6 +249,8 @@ function AutopilotList() {
     ...autopilotListOptions(wsId),
     enabled: !!wsId,
   });
+  const limit = useAutopilotLimit(wsId);
+  const resumeAt = limit.resumeAt;
 
   const { openCreate, dialog: createDialog } = useAutopilotCreate();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
@@ -358,7 +376,7 @@ function AutopilotList() {
         width: 128,
         sortKey: "nextRun",
         hideable: true,
-        cell: (a) => <NextRunCell autopilot={a} />,
+        cell: (a) => <NextRunCell autopilot={a} resumeAt={resumeAt} />,
       },
       {
         key: "mode",
@@ -387,7 +405,7 @@ function AutopilotList() {
         ),
       },
     ],
-    [t, locale],
+    [t, locale, resumeAt],
   );
 
   const sort: CollectionSort = {
@@ -446,6 +464,10 @@ function AutopilotList() {
           </>
         }
       />
+
+      {!listError && !isLoading && !showEmpty && (
+        <AutopilotLimitBanner wsId={wsId} limit={limit} />
+      )}
 
       {listError ? (
         <CollectionPageState

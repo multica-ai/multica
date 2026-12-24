@@ -1,6 +1,6 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, Squad, Workspace } from "../types";
+import type { Agent, AgentDetail, Squad, Workspace } from "../types";
 
 export const workspaceKeys = {
   all: (wsId: string) => ["workspaces", wsId] as const,
@@ -84,7 +84,7 @@ export function agentDetailOptions(wsId: string, agentId: string) {
 export function cacheAgentResponse(
   queryClient: QueryClient,
   wsId: string,
-  agent: Agent,
+  agent: AgentDetail,
   options: { insertIntoList?: boolean } = {},
 ) {
   queryClient.setQueryData(workspaceKeys.agent(wsId, agent.id), agent);

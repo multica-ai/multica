@@ -178,7 +178,7 @@ beforeEach(() => {
   h.toastError.mockReset();
   h.chat.setState({ isOpen: false, floatingChatEnabled: true });
   useTrialNoticeStore.setState({ seen: [] });
-  useModalStore.setState({ modal: null, data: null, limitRecoveryWorkspaceId: null });
+  useModalStore.setState({ modal: null, data: null });
   useSessionPromptStore.setState({
     corner: null,
     prompted: false,

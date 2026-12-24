@@ -157,6 +157,27 @@ function renderSection() {
 }
 
 const dialog = () => within(screen.getByRole("dialog"));
+
+// The rare and destructive actions sit in menus: one for two-step
+// verification itself, one per passkey, one for the authenticator app.
+const SECTION_MENU = "More actions";
+const TURN_OFF = "Turn off two-step verification";
+const menuFor = (name: string) => `Actions for ${name}`;
+
+async function openMenu(user: UserEvent, menu: string) {
+  await user.click(await screen.findByRole("button", { name: menu }));
+  await screen.findByRole("menu");
+}
+
+async function closeMenu(user: UserEvent) {
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+}
+
+async function pick(user: UserEvent, menu: string, item: string) {
+  await openMenu(user, menu);
+  await user.click(screen.getByRole("menuitem", { name: item }));
+}
 const invalidCode = () => new ApiError("invalid code", 400, "Bad Request", { code: "invalid_code" });
 const promptDismissed = () => Object.assign(new Error("dismissed"), { name: "NotAllowedError" });
 const mediumDate = (value: string) =>
@@ -290,7 +311,7 @@ describe("TwoFactorSection", () => {
 
       // The section behind already shows the account as protected.
       expect(await screen.findByText("10 unused")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+      expect(screen.getByText("On")).toBeInTheDocument();
 
       // Neither Escape, a click outside, nor a corner button gets rid of them.
       expect(screen.getByRole("dialog").querySelector("[data-close-button]")).toHaveAttribute(
@@ -452,13 +473,16 @@ describe("TwoFactorSection", () => {
     it("shows since when and how many recovery codes are left", async () => {
       renderSection();
 
-      // Once for the authenticator app, once for two-step verification itself.
-      expect(await screen.findAllByText(`On since ${mediumDate(on.enabled_at!)}`)).toHaveLength(2);
+      // The section says it is on; the authenticator app says since when.
+      expect(await screen.findByText("On")).toBeInTheDocument();
+      expect(screen.getByText(`On since ${mediumDate(on.totp_enabled_at!)}`)).toBeInTheDocument();
       expect(screen.queryByText("Passkeys")).not.toBeInTheDocument();
       // The authenticator app is the only method, so it cannot be removed.
-      expect(screen.queryByRole("button", { name: "Remove authenticator app" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: menuFor("Authenticator app") }),
+      ).not.toBeInTheDocument();
       expect(screen.getByText("8 unused")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: SECTION_MENU })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
       expect(screen.queryByText(/Running low/)).not.toBeInTheDocument();
     });
@@ -471,11 +495,13 @@ describe("TwoFactorSection", () => {
       expect(screen.getByRole("status")).toHaveTextContent("Running low. Regenerate to get a new set.");
     });
 
-    it("says it is on without a date when the server sent none it can read", async () => {
-      vi.mocked(api.getTwoFactorStatus).mockResolvedValue({ ...on, enabled_at: "not a date" });
+    it("says the authenticator app is on without a date when the server sent none it can read", async () => {
+      vi.mocked(api.getTwoFactorStatus).mockResolvedValue({ ...on, totp_enabled_at: "not a date" });
       renderSection();
 
-      expect(await screen.findByText("On")).toBeInTheDocument();
+      // The section's own badge, and the authenticator app's line.
+      expect(await screen.findAllByText("On")).toHaveLength(2);
+      expect(screen.queryByText(/^On since/)).not.toBeInTheDocument();
     });
 
     it("regenerates the recovery codes after an authenticator code and shows the new ones once", async () => {
@@ -525,7 +551,10 @@ describe("TwoFactorSection", () => {
       const user = userEvent.setup();
       renderSection();
 
-      await user.click(await screen.findByRole("button", { name: "Turn off" }));
+      // Turning it off is the one thing in the section's menu.
+      await openMenu(user, SECTION_MENU);
+      expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+      await user.click(screen.getByRole("menuitem", { name: TURN_OFF }));
       expect(dialog().getByText("Turn off two-step verification")).toBeInTheDocument();
       expect(dialog().getByText("Signing in will no longer ask for a second step.")).toBeInTheDocument();
       expect(api.disableTwoFactor).not.toHaveBeenCalled();
@@ -545,7 +574,7 @@ describe("TwoFactorSection", () => {
       const user = userEvent.setup();
       renderSection();
 
-      await user.click(await screen.findByRole("button", { name: "Turn off" }));
+      await pick(user, SECTION_MENU, TURN_OFF);
       await user.type(dialog().getByLabelText("Authenticator code"), "000000");
       await user.click(dialog().getByRole("button", { name: "Turn off" }));
 
@@ -636,18 +665,30 @@ describe("TwoFactorSection", () => {
         expect(
           screen.getByText(`Added ${mediumDate(phone.created_at)} · Not used yet`),
         ).toBeInTheDocument();
+        // What adds or renews stays in sight; renaming and removing wait in
+        // each method's menu.
         for (const name of [
           "Add passkey",
-          "Rename Work laptop",
-          "Remove Work laptop",
-          "Rename Phone",
-          "Remove Phone",
-          "Remove authenticator app",
+          menuFor("Work laptop"),
+          menuFor("Phone"),
+          menuFor("Authenticator app"),
           "Regenerate",
-          "Turn off",
+          SECTION_MENU,
         ]) {
           expect(screen.getByRole("button", { name })).toBeInTheDocument();
         }
+        expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
+
+        const user = userEvent.setup();
+        await openMenu(user, menuFor("Phone"));
+        expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+          "Rename",
+          "Remove",
+        ]);
+        await closeMenu(user);
+        await openMenu(user, menuFor("Authenticator app"));
+        expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Remove"]);
       });
 
       it("offers a passkey to an account that only has an authenticator app", async () => {
@@ -657,19 +698,24 @@ describe("TwoFactorSection", () => {
         expect(await screen.findByRole("button", { name: "Add passkey" })).toBeInTheDocument();
         expect(screen.getByText("Passkeys")).toBeInTheDocument();
         // The only method stays until another one is added.
-        expect(screen.queryByRole("button", { name: "Remove authenticator app" })).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: menuFor("Authenticator app") }),
+        ).not.toBeInTheDocument();
       });
 
       it("keeps the only passkey and offers the authenticator app as a second method", async () => {
         vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onPasskeyOnly);
+        const user = userEvent.setup();
         renderSection();
 
         expect(await screen.findByText("Work laptop")).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Rename Work laptop" })).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Remove Work laptop" })).not.toBeInTheDocument();
         expect(screen.getByText("Not set up")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Set up" })).toBeInTheDocument();
-        expect(screen.getAllByText(`On since ${mediumDate(on.enabled_at!)}`)).toHaveLength(1);
+        expect(screen.getByText("On")).toBeInTheDocument();
+        expect(screen.queryByText(/^On since/)).not.toBeInTheDocument();
+        // It can be renamed, not removed.
+        await openMenu(user, menuFor("Work laptop"));
+        expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename"]);
       });
 
       it("does not count an authenticator app the server cannot check as a method", async () => {
@@ -688,14 +734,18 @@ describe("TwoFactorSection", () => {
         expect(
           await screen.findByText("Set up, but this server can't check its codes."),
         ).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Remove authenticator app" })).toBeInTheDocument();
+        await openMenu(user, menuFor("Authenticator app"));
+        expect(screen.getByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
+        await closeMenu(user);
         // The passkey is the only method that works, so it stays.
         expect(screen.getByText("Work laptop")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Remove Work laptop" })).not.toBeInTheDocument();
+        await openMenu(user, menuFor("Work laptop"));
+        expect(screen.queryByRole("menuitem", { name: "Remove" })).not.toBeInTheDocument();
+        await closeMenu(user);
 
         // A change is confirmed with the passkey or a recovery code, not a code
         // from the app.
-        await user.click(screen.getByRole("button", { name: "Turn off" }));
+        await pick(user, SECTION_MENU, TURN_OFF);
         expect(dialog().getByText("Confirm with your passkey to continue.")).toBeInTheDocument();
         expect(dialog().getByRole("button", { name: "Use a recovery code" })).toBeInTheDocument();
         expect(
@@ -714,7 +764,7 @@ describe("TwoFactorSection", () => {
         ).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Add passkey" })).not.toBeInTheDocument();
 
-        await user.click(screen.getByRole("button", { name: "Turn off" }));
+        await pick(user, SECTION_MENU, TURN_OFF);
         expect(dialog().getByLabelText("Authenticator code")).toBeInTheDocument();
         expect(dialog().queryByRole("button", { name: "Use a passkey" })).not.toBeInTheDocument();
       });
@@ -949,7 +999,7 @@ describe("TwoFactorSection", () => {
         const user = userEvent.setup();
         renderSection();
 
-        await user.click(await screen.findByRole("button", { name: "Remove Phone" }));
+        await pick(user, menuFor("Phone"), "Remove");
         expect(dialog().getByText("Remove passkey")).toBeInTheDocument();
         expect(dialog().getByText("Phone will stop working for sign-in.")).toBeInTheDocument();
         expect(dialog().getByText("Confirm with your passkey to continue.")).toBeInTheDocument();
@@ -973,7 +1023,7 @@ describe("TwoFactorSection", () => {
         const user = userEvent.setup();
         renderSection();
 
-        await user.click(await screen.findByRole("button", { name: "Turn off" }));
+        await pick(user, SECTION_MENU, TURN_OFF);
         await user.click(dialog().getByRole("button", { name: "Turn off" }));
 
         expect(await dialog().findByRole("alert")).toHaveTextContent(
@@ -999,7 +1049,7 @@ describe("TwoFactorSection", () => {
         const user = userEvent.setup();
         renderSection();
 
-        await user.click(await screen.findByRole("button", { name: "Remove authenticator app" }));
+        await pick(user, menuFor("Authenticator app"), "Remove");
         expect(
           dialog().getByText("Codes from your authenticator app will stop working for sign-in."),
         ).toBeInTheDocument();
@@ -1027,7 +1077,7 @@ describe("TwoFactorSection", () => {
         const user = userEvent.setup();
         renderSection();
 
-        await user.click(await screen.findByRole("button", { name: "Remove Phone" }));
+        await pick(user, menuFor("Phone"), "Remove");
         await user.click(dialog().getByRole("button", { name: "Remove" }));
 
         expect(await dialog().findByRole("alert")).toHaveTextContent(
@@ -1066,7 +1116,7 @@ describe("TwoFactorSection", () => {
       const user = userEvent.setup();
       renderSection();
 
-      await user.click(await screen.findByRole("button", { name: "Rename Work laptop" }));
+      await pick(user, menuFor("Work laptop"), "Rename");
       expect(dialog().getByText("Rename passkey")).toBeInTheDocument();
       const name = dialog().getByLabelText("Passkey name");
       expect(name).toHaveValue("Work laptop");
