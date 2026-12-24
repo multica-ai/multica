@@ -134,6 +134,10 @@ describe("QuickAssigneeBar", () => {
       (b) => b.textContent,
     );
     expect(chips).toEqual(["Alice", "JSquad", "Emacs"]);
+    const selected = group.querySelector('[data-mc="assignee-chip"][data-selected="true"]');
+    expect(selected).toHaveTextContent("JSquad");
+    expect(selected?.querySelectorAll("button")).toHaveLength(2);
+    expect(group.querySelectorAll('[data-mc="assignee-chip"][data-selected="false"]')).toHaveLength(2);
     expect(screen.getByRole("button", { name: "JSquad", pressed: true })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Alice", pressed: false }));

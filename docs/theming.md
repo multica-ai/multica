@@ -256,6 +256,10 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="nav-item"]` | A row in the sidebar; `data-active` is `true` on the current one. |
 | `[data-mc="panel-section"]` | A labelled group of rows, headed by an `h3`, in the sidebar or a detail page's property panel. Scope it with `[data-mc="sidebar"] [data-mc="panel-section"]` for the sidebar only. |
 | `[data-mc="page"]` | The rounded canvas that holds the current page. |
+| `[data-mc="pill-button"]` | A property or context pill. On a clearable pill the anchor covers the trigger and its clear action together. |
+| `[data-mc="assignee-chip"]` | A quick assignee choice, including its clear action. `data-selected` is `true` or `false`. |
+| `[data-mc="segmented-toggle"]` | The track of a segmented control. |
+| `[data-mc="segmented-toggle-indicator"]` | The moving background of the selected segment. |
 | `[data-mc="page-header"]` | The bar at the top of a page, with its title and actions. |
 | `[data-mc="window-toolbar"]` | Desktop only: the toolbar above the rail. |
 | `[data-mc="tab-bar"]` | Desktop only: the tab strip above the page. |
@@ -309,12 +313,15 @@ selectors:
 ```
 
 UI primitives carry a `data-slot`; these are public too: `button` (also
-`data-variant` and `data-size`), `input`, `textarea`, `switch`, `checkbox`,
+`data-variant` and `data-size`), `input`, `textarea`, `switch`, `switch-thumb`, `checkbox`,
 `select-trigger`, `select-content`, `select-item`,
 `dropdown-menu-content`, `dropdown-menu-item`, `popover-content`,
 `tooltip-content`, `dialog-overlay`, `dialog-content`,
-`alert-dialog-content`, `sheet-content`, `tabs-list`, `tabs-trigger`,
+`alert-dialog-content`, `sheet-content`, `tabs-list`, `tabs-trigger`, `tabs-indicator`,
 `card`, `kbd`, `separator`. Line icons are `svg.icon`.
+
+On a `tabs-list`, `data-variant` is `default` for a filled track or `line`
+for an underline. Scope the indicator to the variant you want to style.
 
 Every button is `[data-slot="button"]`, including one that opens a menu,
 popover, tooltip or dialog. `data-variant` is `default`, `outline`, `brand`,

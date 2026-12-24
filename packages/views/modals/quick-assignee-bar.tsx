@@ -266,6 +266,8 @@ function AssigneeChip({
   return (
     <span
       ref={chip}
+      data-mc="assignee-chip"
+      data-selected={selected}
       className={cn(
         "inline-flex h-6 max-sm:h-8 shrink-0 max-w-40 items-center rounded-md transition-colors",
         selected
