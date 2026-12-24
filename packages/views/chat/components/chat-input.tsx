@@ -1425,7 +1425,7 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.

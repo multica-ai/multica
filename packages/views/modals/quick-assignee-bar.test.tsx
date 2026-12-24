@@ -130,6 +130,8 @@ describe("QuickAssigneeBar", () => {
     renderBar({ assigneeType: "squad", assigneeId: "squad-1", onChange });
 
     const group = screen.getByRole("group", { name: "Frequently assigned" });
+    expect(group).toHaveAttribute("data-mc", "assignee-track");
+    expect(group.closest('[data-mc="assignee-bar"]')).not.toBeNull();
     const chips = Array.from(group.querySelectorAll("button[aria-pressed]")).map(
       (b) => b.textContent,
     );

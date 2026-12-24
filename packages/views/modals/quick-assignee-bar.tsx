@@ -172,10 +172,11 @@ export function QuickAssigneeBar({
   const fade = useScrollFade(strip, 16, "horizontal");
 
   return (
-    <div className="flex min-w-0 items-center gap-2 text-caption">
+    <div data-mc="assignee-bar" className="flex min-w-0 items-center gap-2 text-caption">
       <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
       <div
         ref={strip}
+        data-mc="assignee-track"
         style={fade}
         role="group"
         aria-label={t(($) => $.create_issue.frequent_assignees_aria)}

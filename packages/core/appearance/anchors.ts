@@ -14,6 +14,10 @@ export const THEME_ANCHORS = {
     "A labelled group of rows, headed by an `h3`, in the sidebar or a detail page's property panel.",
   page: "The rounded canvas that holds the current page.",
   "pill-button": "A property or context pill, including the clear action when present.",
+  "assignee-bar": "The quick assignment row, including the label and the full picker.",
+  "assignee-track": "The scrollable group of frequent and pinned assignees, excluding the full picker.",
+  "issue-form-section":
+    "New issue form. data-section is header, assignees, title, description, properties or footer. The header also carries data-expanded.",
   "assignee-chip": "A quick assignee choice, including its clear action; data-selected is true or false.",
   "segmented-toggle": "The track of a segmented control.",
   "segmented-toggle-indicator": "The moving background of the selected segment.",
@@ -39,6 +43,8 @@ export const THEME_ANCHORS = {
   "comment-composer": "The box for writing a new comment.",
   "chat-window": "The chat panel.",
   "chat-input": "The message box in chat.",
+  "chat-input-editor": "The editable area of the chat composer, excluding context pills and actions.",
+  "chat-add": "The button for adding a file or project context to a chat message.",
   "chat-message": "One message in a chat; `data-role` is user or assistant.",
   "chat-bubble": "The bubble around a user message. Assistant replies have none.",
   "inbox-item":

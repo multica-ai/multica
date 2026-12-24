@@ -257,6 +257,9 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="panel-section"]` | A labelled group of rows, headed by an `h3`, in the sidebar or a detail page's property panel. Scope it with `[data-mc="sidebar"] [data-mc="panel-section"]` for the sidebar only. |
 | `[data-mc="page"]` | The rounded canvas that holds the current page. |
 | `[data-mc="pill-button"]` | A property or context pill. On a clearable pill the anchor covers the trigger and its clear action together. |
+| `[data-mc="assignee-bar"]` | The quick assignment row, including the label and the full picker. |
+| `[data-mc="assignee-track"]` | The scrollable group of frequent and pinned assignees, excluding the full picker. |
+| `[data-mc="issue-form-section"]` | A section of the new issue form. `data-section` is `header`, `assignees`, `title`, `description`, `properties` or `footer`. The header carries `data-expanded` (`true` or `false`) for the form or its source preview. |
 | `[data-mc="assignee-chip"]` | A quick assignee choice, including its clear action. `data-selected` is `true` or `false`. |
 | `[data-mc="segmented-toggle"]` | The track of a segmented control. |
 | `[data-mc="segmented-toggle-indicator"]` | The moving background of the selected segment. |
@@ -277,6 +280,8 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="comment-composer"]` | The box for writing a new comment. |
 | `[data-mc="chat-window"]` | The chat panel. |
 | `[data-mc="chat-input"]` | The message box in chat. |
+| `[data-mc="chat-input-editor"]` | The editable area of the chat composer, excluding context pills and actions. |
+| `[data-mc="chat-add"]` | The button for adding a file or project context to a chat message. |
 | `[data-mc="chat-message"]` | One message in a chat; `data-role` is `user` or `assistant`. |
 | `[data-mc="chat-bubble"]` | The bubble around a user message. Assistant replies have none: they are full-width rich text. |
 | `[data-mc="inbox-item"]` | One notification in the inbox; `data-read` is `true` or `false`, and `data-selected` is `true` on the one open in the detail pane. |
