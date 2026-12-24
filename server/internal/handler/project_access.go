@@ -392,9 +392,10 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 	return hidden.CanSeeProject(session.ProjectID), nil
 }
 
-// visibleAttachmentIDs drops, from ids a write is about to adopt, every
+// visibleAttachmentIDs drops, from ids an issue is about to adopt, every
 // attachment the request cannot see, so a hidden one is skipped exactly like
-// a missing one. It writes a 500 and returns ok=false when access cannot be
+// a missing one. Files in a project chat are dropped for everyone, their owner
+// included: the issue is shared, the chat is not (MUL-12129). It writes a 500 and returns ok=false when access cannot be
 // resolved.
 func (h *Handler) visibleAttachmentIDs(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, ids []pgtype.UUID) ([]pgtype.UUID, bool) {
 	if len(ids) == 0 {
@@ -404,22 +405,29 @@ func (h *Handler) visibleAttachmentIDs(w http.ResponseWriter, r *http.Request, w
 	if !ok {
 		return nil, false
 	}
-	if hidden.Empty() {
-		return ids, true
-	}
-	atts, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{AttachmentIds: ids, WorkspaceID: workspaceID})
+	inChat, err := h.Queries.ListProjectChatAttachmentIDsAmong(r.Context(), db.ListProjectChatAttachmentIDsAmongParams{AttachmentIds: ids, WorkspaceID: workspaceID})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
 		return nil, false
 	}
 	drop := map[pgtype.UUID]bool{}
-	for _, att := range atts {
-		inHidden, err := h.attachmentInHiddenProject(r.Context(), hidden, att)
+	for _, id := range inChat {
+		drop[id] = true
+	}
+	if !hidden.Empty() {
+		atts, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{AttachmentIds: ids, WorkspaceID: workspaceID})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
 			return nil, false
 		}
-		drop[att.ID] = inHidden
+		for _, att := range atts {
+			inHidden, err := h.attachmentInHiddenProject(r.Context(), hidden, att)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+				return nil, false
+			}
+			drop[att.ID] = drop[att.ID] || inHidden
+		}
 	}
 	out := ids[:0:0]
 	for _, id := range ids {

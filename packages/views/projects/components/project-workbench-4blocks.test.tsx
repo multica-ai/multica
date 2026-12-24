@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
-import type { Agent, AgentRuntime, MemberWithUser, Project } from "@multica/core/types";
+import { projectMembersOptions } from "@multica/core/projects/queries";
+import type { Agent, AgentRuntime, MemberWithUser, Project, ProjectMember } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
@@ -13,7 +14,7 @@ import {
   recordRecentLeadAgentId,
   type WorkbenchLeadAgentOption,
 } from "./lead-agent-selector-list";
-import { ProjectLeadChooser } from "./project-workbench-lead-picker";
+import { ProjectLeadChooser, ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
@@ -170,7 +171,7 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  function chooser(agents: Agent[], onSelect = vi.fn(), role = "member") {
+  function leadClient(agents: Agent[], projectMembers?: string[], role = "member") {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(agentListOptions("ws-1").queryKey, agents);
     qc.setQueryData(memberListOptions("ws-1").queryKey, [{ user_id: "user-1", role }] as MemberWithUser[]);
@@ -178,9 +179,60 @@ describe("Project Workbench 4-block redesign", () => {
       { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
       { id: "rt-2", status: "offline", provider: "codex" } as unknown as AgentRuntime,
     ]);
-    render(wrap(<ProjectLeadChooser onSelect={onSelect} />, qc));
+    if (projectMembers) {
+      qc.setQueryData(projectMembersOptions("ws-1", "p1").queryKey, {
+        members: projectMembers.map((user_id) => ({ user_id }) as ProjectMember),
+        total: projectMembers.length,
+        manager_id: null,
+      });
+    }
+    return qc;
+  }
+
+  /** `projectMembers` makes the project private to them. */
+  function chooser(agents: Agent[], projectMembers?: string[]) {
+    const onSelect = vi.fn();
+    const project = { id: "p1", visibility: projectMembers ? "private" : "workspace" } as const;
+    render(wrap(<ProjectLeadChooser project={project} onSelect={onSelect} />, leadClient(agents, projectMembers)));
     return onSelect;
   }
+
+  const sharedByOutsider = {
+    ...makeAgent(3),
+    owner_id: "user-2",
+    permission_mode: "public_to",
+    invocation_targets: [{ target_type: "workspace", target_id: null }],
+  } as Agent;
+
+  it("Block 2: a private project lists only agents whose owner is in it", () => {
+    chooser([makeAgent(1), sharedByOutsider], ["user-1"]);
+    expect(screen.getByTestId("lead-agent-option-agent-1")).toBeTruthy();
+    expect(screen.queryByTestId("lead-agent-option-agent-3")).toBeNull();
+  });
+
+  it("Block 2: the same agent is listed once its owner joins, or when the project is not private", () => {
+    chooser([sharedByOutsider], ["user-1", "user-2"]);
+    expect(screen.getByTestId("lead-agent-option-agent-3")).toBeTruthy();
+    cleanup();
+    chooser([sharedByOutsider]);
+    expect(screen.getByTestId("lead-agent-option-agent-3")).toBeTruthy();
+  });
+
+  it("Block 2: with only outsiders' agents the chooser says why there is nothing to pick", () => {
+    chooser([sharedByOutsider], ["user-1"]);
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Block 2: the swap picker follows the project too, and still names a lead whose owner left", () => {
+    const project = { id: "p1", visibility: "private", lead_agent_id: "agent-3" } as const;
+    render(wrap(<ProjectWorkbenchLeadPicker project={project} onSelect={vi.fn()} />, leadClient([sharedByOutsider], ["user-1"])));
+    const trigger = screen.getByTestId("project-lead-agent-trigger");
+    expect(trigger).toHaveTextContent("Agent 3");
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId("lead-agent-option-agent-3")).toBeNull();
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+  });
 
   it("Block 2: the first-entry chooser preselects nothing, even with one agent and a recent pick", () => {
     recordRecentLeadAgentId("ws-1", "agent-1");

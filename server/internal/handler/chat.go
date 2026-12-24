@@ -525,6 +525,12 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 			Title: title,
 		})
 	} else {
+		// A project chat belongs to its project for good: the project keeps
+		// pointing at it, and its access follows the project (MUL-12129).
+		if session.IsProjectMain {
+			writeError(w, http.StatusConflict, "a project chat cannot be moved to another project")
+			return
+		}
 		projectID := pgtype.UUID{Valid: false}
 		if string(req.ProjectID) != "null" {
 			var rawProjectID string

@@ -182,6 +182,7 @@
     "skip": "跳过",
     "filter_agents_placeholder": "筛选智能体...",
     "no_agents_available": "暂无可用智能体，稍后可在项目顶栏指定 Lead Agent。",
+    "no_agents_in_project": "你能用的智能体，所有者都不是这个项目的成员。可以新建一个，或把智能体的所有者加入项目。",
     "opens_with_agent": "默认进入与",
     "classic_project_note": "经典项目（不绑定 Lead Agent）",
     "agent_online": "在线",

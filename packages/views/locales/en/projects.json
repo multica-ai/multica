@@ -417,6 +417,7 @@
     "lead_chooser_title": "Choose your Lead Agent",
     "lead_chooser_hint": "This only affects your own chat. You can switch at any time.",
     "lead_chooser_no_agents": "You don’t have an agent you can use here yet. Create one, or ask an agent’s owner for access.",
+    "lead_chooser_none_in_project": "The agents you can use belong to people who aren’t members of this project. Create your own, or have an agent’s owner added to the project.",
     "lead_chooser_placeholder": "Choose a Lead Agent to start",
     "guest_chat_note": "Guests can read this project but can’t chat with a Lead Agent.",
     "agent_online": "Online",

@@ -410,6 +410,7 @@
     "lead_chooser_title": "あなたの Lead Agent を選択",
     "lead_chooser_hint": "あなたのチャットにのみ影響します。いつでも切り替えられます。",
     "lead_chooser_no_agents": "ここで使えるエージェントがまだありません。作成するか、所有者にアクセスを依頼してください。",
+    "lead_chooser_none_in_project": "使えるエージェントの所有者が、このプロジェクトのメンバーではありません。新しく作成するか、所有者をプロジェクトに追加してください。",
     "lead_chooser_placeholder": "Lead Agent を選択して開始",
     "guest_chat_note": "ゲストはこのプロジェクトを閲覧できますが、Lead Agent とはチャットできません。",
     "agent_online": "オンライン",

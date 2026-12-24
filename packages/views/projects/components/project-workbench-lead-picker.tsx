@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { isImeComposing } from "@multica/core/utils";
 import {
   ChevronDown,
@@ -16,42 +17,43 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspaceAgentAvailability } from "@multica/core/agents";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { agentListOptions } from "@multica/core/workspace/queries";
+import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   LeadAgentSelectorList,
-  useWorkbenchLeadAgents,
+  useProjectLeadAgents,
 } from "./lead-agent-selector-list";
 
 interface ProjectWorkbenchLeadPickerProps {
-  leadAgentId: string | null | undefined;
+  project: Pick<Project, "id" | "visibility" | "lead_agent_id">;
   onSelect: (agentId: string) => void;
   disabled?: boolean;
 }
 
 /** Swaps the Lead Agent of this person's own project chat. */
 export function ProjectWorkbenchLeadPicker({
-  leadAgentId,
+  project,
   onSelect,
   disabled = false,
 }: ProjectWorkbenchLeadPickerProps) {
+  const leadAgentId = project.lead_agent_id;
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const { t } = useT("projects");
   const zh = useLocale().startsWith("zh");
   const leadLabel = t(($) => $.lead.agent);
-  const options = useWorkbenchLeadAgents(wsId);
+  const { options, onlyOutsideProject } = useProjectLeadAgents(wsId, project);
+  // Named even when it can no longer be picked, e.g. its owner left the project.
+  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const current = agents.find((agent) => agent.id === leadAgentId) ?? null;
 
   const [open, setOpen] = useState(false);
 
-  const currentOption = useMemo(
-    () => options.find((item) => item.agent.id === leadAgentId) ?? null,
-    [options, leadAgentId],
-  );
-
-  if (options.length === 0) return null;
+  if (options.length === 0 && !onlyOutsideProject) return null;
 
   const handleCreateAgent = () => {
     setOpen(false);
@@ -77,8 +79,8 @@ export function ProjectWorkbenchLeadPicker({
       <PopoverTrigger
         disabled={disabled}
         data-testid="project-lead-agent-trigger"
-        aria-label={currentOption ? `${leadLabel} · ${currentOption.agent.name}` : leadLabel}
-        title={currentOption?.agent.name}
+        aria-label={current ? `${leadLabel} · ${current.name}` : leadLabel}
+        title={current?.name}
         render={
           <button
             type="button"
@@ -86,11 +88,11 @@ export function ProjectWorkbenchLeadPicker({
           />
         }
       >
-        {currentOption ? (
+        {current ? (
           <>
             <ActorAvatar
               actorType="agent"
-              actorId={currentOption.agent.id}
+              actorId={current.id}
               size="xs"
               showStatusDot
             />
@@ -100,7 +102,7 @@ export function ProjectWorkbenchLeadPicker({
                 zh ? "@min-[485px]:inline" : "@min-[545px]:inline",
               )}
             >
-              {currentOption.agent.name}
+              {current.name}
             </span>
           </>
         ) : (
@@ -117,6 +119,7 @@ export function ProjectWorkbenchLeadPicker({
           options={options}
           selectedId={leadAgentId}
           autoFocusSearch
+          emptyHint={t(($) => $.workbench.lead_chooser_none_in_project)}
           listMaxHeightClassName="max-h-[240px]"
           onSelect={(id) => {
             setOpen(false);
@@ -134,9 +137,11 @@ export function ProjectWorkbenchLeadPicker({
  * Lead Agent for it. Nothing is preselected.
  */
 export function ProjectLeadChooser({
+  project,
   onSelect,
   disabled = false,
 }: {
+  project: Pick<Project, "id" | "visibility">;
   onSelect: (agentId: string) => void;
   disabled?: boolean;
 }) {
@@ -144,11 +149,12 @@ export function ProjectLeadChooser({
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const { t } = useT("projects");
-  const options = useWorkbenchLeadAgents(wsId);
+  const { options, onlyOutsideProject, isLoading } = useProjectLeadAgents(wsId, project);
   const availability = useWorkspaceAgentAvailability();
   const createAgent = () => router.push(wsPaths.newAgent());
 
-  if (availability === "loading") return null;
+  if (availability === "loading" || isLoading) return null;
+  const none = availability === "none" || onlyOutsideProject;
 
   return (
     <div data-testid="project-lead-chooser">
@@ -156,11 +162,13 @@ export function ProjectLeadChooser({
         {t(($) => $.workbench.lead_chooser_title)}
       </h2>
       <p className="mt-0.5 text-caption text-muted-foreground">
-        {availability === "none"
-          ? t(($) => $.workbench.lead_chooser_no_agents)
-          : t(($) => $.workbench.lead_chooser_hint)}
+        {onlyOutsideProject
+          ? t(($) => $.workbench.lead_chooser_none_in_project)
+          : none
+            ? t(($) => $.workbench.lead_chooser_no_agents)
+            : t(($) => $.workbench.lead_chooser_hint)}
       </p>
-      {availability === "none" ? (
+      {none ? (
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={createAgent}>
           <Plus className="size-3.5" />
           {t(($) => $.workbench.lead_picker_create_agent)}

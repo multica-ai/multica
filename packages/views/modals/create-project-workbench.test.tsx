@@ -386,6 +386,28 @@ describe("CreateProjectModal workbench flow", () => {
     );
   });
 
+  it("offers only agents that can work in the private project being created", async () => {
+    const user = userEvent.setup();
+    const outsiders: Agent = { ...AGENT_1, id: "agent-2", name: "Outsider's Lead", owner_id: "user-2" };
+    useProjectDraftStore.getState().setDraft({ visibility: "private", memberIds: ["user-1"], leadAgentId: "agent-2" });
+    const first = renderModal({ agents: [AGENT_1, outsiders] });
+    await user.type(screen.getByPlaceholderText(/project title/i), "Private plan");
+    // Picked while the project was open to the workspace: no longer a choice.
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    expect(screen.getByTestId("lead-agent-option-agent-1")).toBeTruthy();
+    expect(screen.queryByTestId("lead-agent-option-agent-2")).toBeNull();
+    first.unmount();
+
+    const second = renderModal({ agents: [outsiders] });
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+    second.unmount();
+
+    useProjectDraftStore.getState().setDraft({ memberIds: ["user-1", "user-2"] });
+    renderModal({ agents: [outsiders] });
+    expect(screen.getByTestId("create-project-lead-agent-row")).toHaveTextContent("Outsider's Lead");
+  });
+
   it("flushes draft and passes return params when creating an agent for this project, then restores on return", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

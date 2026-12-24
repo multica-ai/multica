@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -365,5 +370,128 @@ func TestProjectMemberChat_FlagOffKeepsData(t *testing.T) {
 	}
 	if got := p.send(t, p.other, theirs); got != http.StatusCreated {
 		t.Fatalf("send after turning the feature back on = %d", got)
+	}
+}
+
+// A file in a project chat stays in that chat. An issue is shared with the
+// project, so linking the file would show it to people the chat is hidden from.
+func TestProjectMemberChat_FilesNeverMoveToAnIssue(t *testing.T) {
+	p := newProjectPair(t)
+	theirs := *p.join(t).ChatSessionID
+	dbfx.Exec(t, `UPDATE agent_runtime SET metadata=jsonb_build_object('cli_version',$2::text) WHERE id=(SELECT runtime_id FROM agent WHERE id=$1)`,
+		p.leadTwo, agentpkg.MinQuickCreateFieldsCLIVersion)
+	file := func(session any) string {
+		return dbfx.Insert(t, "attachment", testutil.Cols{
+			"workspace_id": testWorkspaceID, "uploader_type": "member", "uploader_id": p.other, "chat_session_id": session,
+			"filename": "notes.txt", "url": "/uploads/notes.txt", "content_type": "text/plain", "size_bytes": 1,
+		})
+	}
+	ordinaryChat := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": testWorkspaceID, "agent_id": p.leadTwo, "creator_id": p.other, "title": "Ordinary chat", "explicitly_created_at": time.Now(),
+	})
+	call := func(h http.HandlerFunc, userID, method, path, id string, body map[string]any, code int) string {
+		t.Helper()
+		var out struct {
+			ID     string `json:"id"`
+			TaskID string `json:"task_id"`
+		}
+		req := withMemberEvalCtx(t, newRequestAs(userID, method, path+"?workspace_id="+testWorkspaceID, body), userID)
+		testutil.Call(t, h, withURLParam(req, "id", id)).Want(code).JSON(&out)
+		return out.ID + out.TaskID
+	}
+	create := func(userID string, ids ...string) string {
+		t.Helper()
+		id := call(p.h.CreateIssue, userID, http.MethodPost, "/api/issues", "", map[string]any{
+			"title": "Has a file", "attachment_ids": ids, "allow_duplicate": true,
+		}, http.StatusCreated)
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, id) })
+		return id
+	}
+	linkedTo := func(attachment string) string {
+		t.Helper()
+		var issueID *string
+		var session *string
+		if err := testPool.QueryRow(t.Context(), `SELECT issue_id::text, chat_session_id::text FROM attachment WHERE id=$1`, attachment).Scan(&issueID, &session); err != nil {
+			t.Fatal(err)
+		}
+		return strOr(issueID)
+	}
+	private, ordinary := file(theirs), file(ordinaryChat)
+
+	attempt := func(who, userID string) {
+		t.Helper()
+		issueID := create(userID, private)
+		call(p.h.UpdateIssue, userID, http.MethodPut, "/api/issues/"+issueID, issueID, map[string]any{
+			"description": "Edited", "attachment_ids": []string{private},
+		}, http.StatusOK)
+		if got := linkedTo(private); got != "" {
+			t.Fatalf("%s moved a project chat file to issue %s", who, got)
+		}
+	}
+	attempt("another member", testUserID)
+	attempt("the chat's owner", p.other)
+
+	// Quick create hands the ids to an agent, so the private one must not get
+	// that far; an ordinary chat's file still does.
+	taskID := call(p.h.QuickCreateIssue, p.other, http.MethodPost, "/api/issues/quick-create", "", map[string]any{
+		"agent_id": p.leadTwo, "prompt": "File this", "attachment_ids": []string{private, ordinary},
+	}, http.StatusAccepted)
+	var raw []byte
+	if err := testPool.QueryRow(t.Context(), `SELECT context FROM agent_task_queue WHERE id=$1`, taskID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), private) || !strings.Contains(string(raw), ordinary) {
+		t.Fatalf("quick create context = %s", raw)
+	}
+
+	// The write itself refuses too: the file may join the chat after the check.
+	issueID := create(p.other, ordinary)
+	if got := linkedTo(ordinary); got != issueID {
+		t.Fatalf("an ordinary chat's file is linked to %q, want %s", got, issueID)
+	}
+	if res, err := p.h.Queries.LinkAttachmentsToIssue(t.Context(), db.LinkAttachmentsToIssueParams{
+		IssueID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID), AttachmentIds: []pgtype.UUID{parseUUID(private)},
+	}); err != nil || res.LinkedCount != 0 {
+		t.Fatalf("direct link = %d, %v", res.LinkedCount, err)
+	}
+
+	p.put(t, testUserID, map[string]any{"visibility": projectaccess.VisibilityPrivate, "member_ids": []string{testUserID}}, http.StatusOK)
+	attempt("a member removed from the project", p.other)
+	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id=$1 AND chat_session_id=$2 AND issue_id IS NULL`, private, theirs); n != 1 {
+		t.Fatal("the file left its chat")
+	}
+}
+
+// The project keeps pointing at its chats, so the chat endpoint cannot move
+// one away; an ordinary chat still changes project freely.
+func TestProjectMemberChat_CannotLeaveItsProject(t *testing.T) {
+	p := newProjectPair(t)
+	theirs := *p.join(t).ChatSessionID
+	elsewhere := createChatProjectTestProject(t, testWorkspaceID, "Elsewhere", "")
+	patch := func(userID, session string, body map[string]any) int {
+		w := httptest.NewRecorder()
+		p.h.UpdateChatSession(w, withURLParam(withMemberEvalCtx(t, newRequestAs(userID, http.MethodPatch, "/api/chat/sessions/"+session, body), userID), "sessionId", session))
+		return w.Code
+	}
+	for userID, session := range map[string]string{testUserID: *p.project.ChatSessionID, p.other: theirs} {
+		for _, target := range []any{nil, elsewhere} {
+			if got := patch(userID, session, map[string]any{"project_id": target}); got != http.StatusConflict {
+				t.Errorf("moving a project chat to %v = %d, want 409", target, got)
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE id=$1 AND project_id=$2`, session, p.project.ID); n != 1 {
+			t.Errorf("chat %s left its project", session)
+		}
+		if got := p.send(t, userID, session); got != http.StatusCreated {
+			t.Errorf("send after the refused move = %d", got)
+		}
+	}
+	ordinary := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": testWorkspaceID, "agent_id": p.leadTwo, "creator_id": p.other, "title": "Ordinary chat", "explicitly_created_at": time.Now(),
+	})
+	for _, target := range []any{elsewhere, nil} {
+		if got := patch(p.other, ordinary, map[string]any{"project_id": target}); got != http.StatusOK {
+			t.Errorf("moving an ordinary chat to %v = %d", target, got)
+		}
 	}
 }

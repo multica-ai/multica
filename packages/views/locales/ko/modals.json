@@ -182,6 +182,7 @@
     "skip": "건너뛰기",
     "filter_agents_placeholder": "에이전트 필터링...",
     "no_agents_available": "사용 가능한 에이전트가 아직 없습니다. 나중에 프로젝트 헤더에서 Lead Agent를 지정할 수 있습니다.",
+    "no_agents_in_project": "사용할 수 있는 에이전트의 소유자가 이 프로젝트의 멤버가 아닙니다. 새로 만들거나 소유자를 프로젝트에 추가하세요.",
     "opens_with_agent": "시작 담당:",
     "classic_project_note": "클래식 프로젝트(Lead Agent 없음)",
     "agent_online": "온라인",

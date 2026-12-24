@@ -417,6 +417,7 @@
     "lead_chooser_title": "Escolha o seu Lead Agent",
     "lead_chooser_hint": "Isso afeta apenas o seu próprio chat. Você pode trocar quando quiser.",
     "lead_chooser_no_agents": "Você ainda não tem um agente que possa usar aqui. Crie um ou peça acesso ao proprietário.",
+    "lead_chooser_none_in_project": "Os agentes que você pode usar pertencem a pessoas que não são membros deste projeto. Crie o seu ou peça para adicionar o proprietário de um agente ao projeto.",
     "lead_chooser_placeholder": "Escolha um Lead Agent para começar",
     "guest_chat_note": "Convidados podem ler este projeto, mas não conversar com um Lead Agent.",
     "agent_online": "Online",

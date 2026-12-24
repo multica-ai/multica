@@ -323,7 +323,7 @@ export function ProjectWorkbenchChat({
         <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
           {!choosing && (
             <ProjectWorkbenchLeadPicker
-              leadAgentId={project.lead_agent_id}
+              project={project}
               onSelect={onSwapLeadAgent}
               disabled={swappingLead || isArchived}
             />
@@ -436,7 +436,7 @@ export function ProjectWorkbenchChat({
                 }
               />
               {choosing ? (
-                <ProjectLeadChooser onSelect={onSwapLeadAgent} disabled={swappingLead} />
+                <ProjectLeadChooser project={project} onSelect={onSwapLeadAgent} disabled={swappingLead} />
               ) : conversation.canSend && (
                 <div className="flex flex-col items-start gap-2">
                   {starters.map((starter, idx) => (
