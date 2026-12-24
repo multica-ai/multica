@@ -20,7 +20,7 @@ import {
   type QuestionItemDraft,
 } from "@multica/core/issues/stores/question-draft-store";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
-import { EMPTY_REPLY_ANNOTATIONS } from "@multica/core/drafts/reply-annotation";
+import { EMPTY_REPLY_ANNOTATIONS, trimQuoteBlankLines } from "@multica/core/drafts/reply-annotation";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
@@ -212,7 +212,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     answer.mutateAsync({
       commentId: entry.id,
       answers,
-      ...(sent.length > 0 ? { annotations: sent.map(({ quote, note }) => ({ quote, note })) } : {}),
+      ...(sent.length > 0 ? { annotations: sent.map(({ quote, note }) => ({ quote: trimQuoteBlankLines(quote), note })) } : {}),
       ...(trimmedNote ? { note: trimmedNote } : {}),
     }).then(
       (result) => {
@@ -738,7 +738,9 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
         <div data-testid="agent-question-answer-annotations" className="mt-2 space-y-3 border-t border-border/60 pt-2">
           {entry.question_answer.annotations.map((a, i) => (
             <div key={i}>
-              <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">{a.quote}</blockquote>
+              <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">
+                {trimQuoteBlankLines(a.quote)}
+              </blockquote>
               <div className="mt-1"><ReadonlyContent content={a.note} /></div>
             </div>
           ))}
