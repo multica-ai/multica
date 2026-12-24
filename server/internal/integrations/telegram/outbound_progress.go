@@ -448,7 +448,7 @@ func (o *Outbound) recoverStreamRemnant(ctx context.Context, target *replyTarget
 
 // tidyRemnant takes the steps off a message whose run is over: the text stays
 // as the agent left it, and a message that was only steps is removed. The turn
-// is closed by now, so nothing else writes to the message.
+// is closed by now, or gone with its chat, so nothing else writes to the message.
 func (o *Outbound) tidyRemnant(ctx context.Context, remnant *streamRemnant) {
 	if remnant == nil {
 		return

@@ -32,6 +32,39 @@ func TestOutboundRemoteCancellationTidiesProgress(t *testing.T) {
 	}
 }
 
+// Archiving or deleting a chat on the web drops its delivery records in the
+// transaction that cancels the run, so the cancel finds nowhere to send. The
+// message already in Telegram still has to lose its steps.
+func TestOutboundTidiesProgressOfAnArchivedChat(t *testing.T) {
+	archive := func(h *progressHarness) {
+		h.o.q.(*fakeTelegramOutboundQueries).channelOrigin = false
+		h.o.handleTaskCancelled(events.Event{
+			TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskCancelled,
+		})
+	}
+
+	t.Run("text stays", func(t *testing.T) {
+		h := newProgressHarness(t, channel.ChatTypeP2P)
+		h.text("Checking the build.")
+		h.tool("exec_command", map[string]any{"command": "make test"})
+		h.last(2)
+		archive(h)
+		if got := h.last(3); got.method != "editMessageText" || got.text != "<p>Checking the build.</p>" {
+			t.Fatalf("after archive = %+v", got)
+		}
+	})
+
+	t.Run("a message of steps alone is removed", func(t *testing.T) {
+		h := newProgressHarness(t, channel.ChatTypeP2P)
+		h.tool("exec_command", map[string]any{"command": "make test"})
+		h.last(1)
+		archive(h)
+		if got := h.last(2); got.method != "deleteMessage" {
+			t.Fatalf("after archive = %+v", got)
+		}
+	})
+}
+
 func seedReplyFragments(t *testing.T, h *progressHarness) {
 	t.Helper()
 	fx := testutil.New(testPool, "", "")

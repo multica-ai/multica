@@ -1045,6 +1045,9 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 			return terminalRequestResult{done: true, err: err}
 		}
 		if target == nil {
+			// Archiving or deleting the chat drops its delivery records along
+			// with the run. The stream still knows the message it left behind.
+			o.tidyRemnant(ctx, reply.remnant)
 			return terminalRequestResult{done: true}
 		}
 		reply.target = target
