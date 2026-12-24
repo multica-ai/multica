@@ -735,6 +735,18 @@ SELECT * FROM issue
 WHERE parent_issue_id = $1
 ORDER BY number ASC;
 
+-- name: GetSubIssueLayout :one
+-- What the issue page needs to reserve its sub-issue list's height: the direct
+-- children the caller can see, how many have a stage, and how many stages.
+SELECT COUNT(*)::int AS total,
+       COUNT(stage)::int AS staged,
+       COUNT(DISTINCT stage)::int AS stages
+FROM issue
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND parent_issue_id = sqlc.arg('parent_issue_id')
+  -- MUL-8472: private projects the caller cannot see.
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
+
 -- name: ListChildrenByParents :many
 -- Batched variant of ListChildIssues: returns all children for the given
 -- parent set in one round trip. Used by Swimlane to avoid an N+1 fan-out

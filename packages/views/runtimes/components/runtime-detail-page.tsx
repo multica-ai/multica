@@ -84,6 +84,8 @@ export interface RuntimeDetailPageProps {
   localMachineName?: string | null;
   localMachineActions?: React.ReactNode;
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   bootstrapping?: boolean;
 }
 
@@ -131,6 +133,7 @@ export function RuntimeDetailPage({
   localMachineName,
   localMachineActions,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimeDetailPageProps) {
   const { t } = useT("runtimes");
@@ -257,7 +260,7 @@ export function RuntimeDetailPage({
 
   const segments = [{ href: paths.runtimes(), label: t(($) => $.page.title) }];
 
-  if (isLoading) {
+  if (isLoading || identityLoading) {
     return (
       <ObjectPage
         type="runtime"

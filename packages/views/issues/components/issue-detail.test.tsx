@@ -1,6 +1,7 @@
 import {
   TEST_RESOURCES,
   mockViewport,
+  mockSidebarPanel,
   mockLocalDirectoryHint,
   contentEditorMounts,
   descriptionSelectionAction,
@@ -19,12 +20,16 @@ import {
 import { IssueDetail } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 import { useIssuePeekActions } from "../surface/peek-context";
-import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue, Label } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
+import { onIssueLabelsChanged, onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { createQueryClient } from "@multica/core/query-client";
 import { ApiError } from "@multica/core/api/client";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
@@ -355,7 +360,7 @@ describe("IssueDetail (shared)", () => {
     expect(contentEditorMounts.count).toBe(1);
   });
 
-  it("reconciles a cached list snapshot so source context appears on first entry", async () => {
+  it("shows a list row until the detail loads, without storing it as the detail", async () => {
     const sourceContext: NonNullable<Issue["source_context"]> = {
       id: "context-1",
       version: 1,
@@ -403,12 +408,12 @@ describe("IssueDetail (shared)", () => {
         ],
       },
     };
-    const cachedWithoutDetailOnlyContext: Issue = {
+    const listRow: Issue = {
       ...mockIssue,
       parent_issue_id: "source-issue",
     };
     const authoritativeDetail: Issue = {
-      ...cachedWithoutDetailOnlyContext,
+      ...listRow,
       source_context: sourceContext,
     };
     const parentIssue: Issue = {
@@ -425,12 +430,13 @@ describe("IssueDetail (shared)", () => {
         mutations: { retry: false },
       },
     });
-    queryClient.setQueryData(
-      ["issues", "ws-1", "detail", "issue-1"],
-      cachedWithoutDetailOnlyContext,
-    );
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [listRow], total: 1 } },
+    });
+    let answerDetail!: (issue: Issue) => void;
+    const detailAnswer = new Promise<Issue>((resolve) => { answerDetail = resolve; });
     mockApiObj.getIssue.mockImplementation((issueId: string) =>
-      Promise.resolve(issueId === "source-issue" ? parentIssue : authoritativeDetail),
+      issueId === "source-issue" ? Promise.resolve(parentIssue) : detailAnswer,
     );
 
     render(
@@ -441,6 +447,11 @@ describe("IssueDetail (shared)", () => {
       </I18nProvider>,
     );
 
+    expect(await screen.findByDisplayValue("Add JWT auth to the backend")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Context snapshot" })).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "issue-1"])).toBeUndefined();
+
+    answerDetail(authoritativeDetail);
     const snapshotAction = await screen.findByRole("button", { name: "Context snapshot" });
     const summary = snapshotAction.closest<HTMLElement>('[data-slot="source-context-summary"]');
     expect(summary).toHaveTextContent("Sub-issue of");
@@ -449,6 +460,83 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
     expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
+  });
+
+  describe("reopening an issue already read (MUL-12113)", () => {
+    const detailReads = () => mockApiObj.getIssue.mock.calls.filter(([id]) => id === "issue-1").length;
+
+    /** Opens the issue, leaves it, and returns what opens it again. */
+    async function readThenLeave() {
+      // staleTime matches the app's client.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+      });
+      onTestFinished(() => queryClient.clear());
+      const open = () =>
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      const { unmount } = open();
+      await screen.findByDisplayValue("Add JWT auth to the backend");
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(detailReads()).toBe(1);
+      unmount();
+      return { queryClient, open };
+    }
+
+    it("shows what changed meanwhile without another request", async () => {
+      const { queryClient, open } = await readThenLeave();
+      onIssueUpdated(queryClient, "ws-1", {
+        ...mockIssue,
+        title: "Renamed elsewhere",
+        description: "Rewritten elsewhere",
+        revision: (mockIssue.revision ?? 0) + 1,
+      });
+
+      open();
+      expect(await screen.findByDisplayValue("Rewritten elsewhere")).toBeInTheDocument();
+      expect(screen.getByText("Renamed elsewhere")).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(detailReads()).toBe(1);
+    });
+
+    it("reads it again once a reconnect or workspace switch invalidated it", async () => {
+      const { queryClient, open } = await readThenLeave();
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, description: "Changed while offline" });
+
+      open();
+      expect(await screen.findByDisplayValue("Changed while offline")).toBeInTheDocument();
+      expect(detailReads()).toBe(2);
+    });
+  });
+
+  it("does not report an issue as deleted when only its list row was shown and the read fails", async () => {
+    const onDelete = vi.fn();
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [mockIssue], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [mockIssue], total: 1 });
+    let failRead!: (error: Error) => void;
+    mockApiObj.getIssue.mockReturnValue(new Promise((_, reject) => { failRead = reject; }));
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" onDelete={onDelete} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    failRead(new ApiError("Server error", 500, "Internal Server Error"));
+
+    expect(await screen.findByText("Could not load issue.")).toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it("names the parent from its list row without storing that row as the parent's detail", async () => {
@@ -531,6 +619,54 @@ describe("IssueDetail (shared)", () => {
     expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
 
     parentTitle = "New parent title";
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+    });
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*New parent title/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
+  });
+
+  it("does not request the issue list when nothing has loaded it (MUL-12118)", async () => {
+    const parent: Issue = { ...mockIssue, id: "parent-1", identifier: "TES-7", number: 7, title: "Parent issue" };
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(issueId === "parent-1" ? parent : { ...mockIssue, parent_issue_id: "parent-1" }),
+    );
+    renderIssueDetail();
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Parent issue/ })).length).toBeGreaterThan(0);
+    expect(mockApiObj.listIssues).not.toHaveBeenCalled();
+  });
+
+  it("follows a parent named from a loaded list once a reconnect invalidated it", async () => {
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Old parent title",
+      description: null,
+    };
+    // staleTime matches the app's client.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    });
+    onTestFinished(() => queryClient.clear());
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [{ ...parentRow, title: "New parent title" }], total: 1 });
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-1" });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
+
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
     });
@@ -699,6 +835,57 @@ describe("IssueDetail (shared)", () => {
     });
     expect(await within(sidebar()).findByText("Release")).toBeInTheDocument();
     expect(rows()).toBe(before);
+  });
+
+  describe("labels carried by the issue", () => {
+    const design = { id: "l-1", workspace_id: "ws-1", name: "Needs design", color: "#8b5cf6" } as Label;
+    const urgent = { id: "l-2", workspace_id: "ws-1", name: "Urgent", color: "#ef4444" } as Label;
+
+    // The app's own client: labels stay fresh until an event says otherwise.
+    function renderWithAppClient(queryClient = createQueryClient()) {
+      onTestFinished(() => queryClient.clear());
+      const { container } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const sidebar = () => within(container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!);
+      return { queryClient, sidebar };
+    }
+
+    it("shows them without a labels request and follows label events", async () => {
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [design], revision: 3 });
+      const { queryClient, sidebar } = renderWithAppClient();
+      await waitFor(() => expect(sidebar().getByText("Needs design")).toBeInTheDocument());
+
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [urgent], revision: 4 });
+      act(() => onIssueLabelsChanged(queryClient, "ws-1", "issue-1", [urgent], 4));
+      await waitFor(() => expect(sidebar().getByText("Urgent")).toBeInTheDocument());
+      expect(sidebar().queryByText("Needs design")).not.toBeInTheDocument();
+
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [], revision: 5 });
+      act(() => onIssueLabelsChanged(queryClient, "ws-1", "issue-1", [], 5));
+      await waitFor(() => expect(sidebar().queryByText("Urgent")).not.toBeInTheDocument());
+      expect(mockApiObj.listLabelsForIssue).not.toHaveBeenCalled();
+    });
+
+    it("shows a list row's labels while the detail loads, then the detail's", async () => {
+      let answer!: (issue: Issue) => void;
+      mockApiObj.getIssue.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const queryClient = createQueryClient();
+      queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+        byStatus: { started: { issues: [{ ...mockIssue, labels: [design], revision: 3 }], total: 1 } },
+      });
+      const { sidebar } = renderWithAppClient(queryClient);
+      await waitFor(() => expect(sidebar().getByText("Needs design")).toBeInTheDocument());
+
+      await act(async () => answer({ ...mockIssue, labels: [urgent], revision: 4 }));
+      await waitFor(() => expect(sidebar().getByText("Urgent")).toBeInTheDocument());
+      expect(sidebar().queryByText("Needs design")).not.toBeInTheDocument();
+      expect(mockApiObj.listLabelsForIssue).not.toHaveBeenCalled();
+    });
   });
 
   it("shows the Project row once the issue has a project, and offers it otherwise", async () => {
@@ -1342,4 +1529,113 @@ describe("IssueDetail (shared)", () => {
     expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("");
   });
 
+  describe("a collapsed sidebar (MUL-12117)", () => {
+    const sidebarApi = {
+      listIssueWakeups: vi.fn(),
+      listIssuePullRequests: vi.fn(),
+      listIssueEnvironments: vi.fn(),
+      listPluginInstallations: vi.fn(),
+    };
+    const getPluginSurfaceLaunch = vi.fn();
+    const expectSidebarRequests = (times: number) => {
+      for (const [name, request] of Object.entries(sidebarApi)) expect(request, name).toHaveBeenCalledTimes(times);
+    };
+
+    beforeEach(() => {
+      mockSidebarPanel.collapsed = true;
+      mockApiObj.getIssue.mockImplementation((id: string) =>
+        Promise.resolve({ ...mockIssue, id, title: `Title of ${id}` }));
+      sidebarApi.listIssueWakeups.mockResolvedValue([]);
+      sidebarApi.listIssuePullRequests.mockResolvedValue({ pull_requests: [] });
+      sidebarApi.listIssueEnvironments.mockResolvedValue({ environments: [], pending_starts: [], failed_starts: [], configs: [] });
+      sidebarApi.listPluginInstallations.mockResolvedValue({
+        plugins: [{
+          id: "installation-1",
+          name: "Panel",
+          package_version_id: "version-1",
+          enabled: true,
+          surfaces: [{ key: "panel", type: "issue_panel", name: "Panel", platforms: [] }],
+        }],
+      });
+      getPluginSurfaceLaunch.mockResolvedValue(null);
+      Object.assign(mockApiObj, sidebarApi, { getPluginSurfaceLaunch });
+      configStore.getState().setFeatureFlags({ [PLUGINS_V1_FLAG]: true });
+    });
+    afterEach(() => {
+      for (const name of [...Object.keys(sidebarApi), "getPluginSurfaceLaunch"]) Reflect.deleteProperty(mockApiObj, name);
+      configStore.getState().setFeatureFlags({});
+    });
+
+    function renderDetail(props: Partial<React.ComponentProps<typeof IssueDetail>> = {}) {
+      const queryClient = createTestQueryClient();
+      const page = (issueId: string) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId={issueId} defaultSidebarOpen={false} {...props} />
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { container, rerender } = render(page("issue-1"));
+      return {
+        sections: () => container.querySelector('[data-issue-sidebar-section="properties"]'),
+        showIssue: (issueId: string) => rerender(page(issueId)),
+      };
+    }
+
+    const loaded = (title: string) => waitFor(() => expect(screen.getByText(title)).toBeInTheDocument());
+
+    function toggleSidebar() {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+      mockSidebarPanel.collapsed = !mockSidebarPanel.collapsed;
+    }
+
+    it("loads nothing until its first expand, then once however often it is toggled", async () => {
+      const { sections } = renderDetail();
+      await loaded("Title of issue-1");
+      expect(sections()).toBeNull();
+      expectSidebarRequests(0);
+
+      toggleSidebar();
+      expect(sections()).not.toBeNull();
+      await waitFor(() => expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1));
+
+      toggleSidebar();
+      expect(sections()).not.toBeNull();
+      toggleSidebar();
+      expectSidebarRequests(1);
+      expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1);
+    });
+
+    it("requests no plugin launch while moving between issues, even after an earlier expand", async () => {
+      const { sections, showIssue } = renderDetail();
+      await loaded("Title of issue-1");
+      toggleSidebar();
+      await waitFor(() => expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1));
+      toggleSidebar();
+
+      for (const id of ["issue-2", "issue-1", "issue-2"]) {
+        showIssue(id);
+        await loaded(`Title of ${id}`);
+        expect(sections()).toBeNull();
+      }
+      expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1);
+      expectSidebarRequests(1);
+    });
+
+    it("waits for the sheet to open on a phone", async () => {
+      mockViewport.isMobile = true;
+      renderDetail({ defaultSidebarOpen: true });
+      await loaded("Title of issue-1");
+      expectSidebarRequests(0);
+
+      toggleSidebar();
+      await waitFor(() => expectSidebarRequests(1));
+    });
+
+    it("loads nothing for a peek, which has no sidebar", async () => {
+      renderDetail({ variant: "peek", defaultSidebarOpen: true });
+      await loaded("Title of issue-1");
+      expectSidebarRequests(0);
+    });
+  });
 });

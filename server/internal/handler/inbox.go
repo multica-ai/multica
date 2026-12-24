@@ -57,6 +57,9 @@ type InboxItemResponse struct {
 	ActorType         *string         `json:"actor_type"`
 	ActorID           *string         `json:"actor_id"`
 	Details           json.RawMessage `json:"details"`
+	// Set on an archived row that points at no comment of its own: its
+	// details.comment_id is the newest one another row on the issue has.
+	CommentIDBorrowed bool `json:"comment_id_borrowed,omitempty"`
 	// When the issue comes back from a snooze (MUL-9333). In the list it is
 	// always past: the issue came back on its own at that time.
 	SnoozedUntil *string `json:"snoozed_until,omitempty"`
@@ -469,12 +472,16 @@ func (h *Handler) MarkInboxRead(w http.ResponseWriter, r *http.Request) {
 	count := row.SiblingsRead + changedCount(!prev.Read)
 
 	logAgentInboxWrite(r, "read", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	// Repeating a read changes no row, so it must not make every open client
+	// refetch its inbox. The other inbox writes follow the same rule.
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -515,12 +522,14 @@ func (h *Handler) MarkInboxUnread(w http.ResponseWriter, r *http.Request) {
 
 	count := changedCount(prev.Read)
 	logAgentInboxWrite(r, "unread", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -582,13 +591,15 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logAgentInboxWrite(r, "archive", "item_id", uuidToString(item.ID), "issue_id", uuidToPtr(item.IssueID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"issue_id":     uuidToPtr(item.IssueID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"issue_id":     uuidToPtr(item.IssueID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -787,10 +798,12 @@ func (h *Handler) MarkAllInboxRead(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: mark all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "mark_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -880,10 +893,12 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -913,10 +928,12 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -952,10 +969,12 @@ func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) 
 
 	slog.Info("inbox: archive completed", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_completed", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }

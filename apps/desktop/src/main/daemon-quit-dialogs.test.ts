@@ -4,13 +4,28 @@ import { quitConfirmationOptions, quitFailureOptions } from "./daemon-quit-dialo
 
 describe("daemon quit dialog copy", () => {
   it.each([
-    [1, "1 run is active on this device."],
-    [3, "3 runs are active on this device."],
-    [null, "Could not confirm whether any runs are active on this device."],
-  ])("distinguishes known run count %s from unknown state", (count, message) => {
-    expect(quitConfirmationOptions("en-US", count)).toMatchObject({
-      message, buttons: ["Cancel", "Stop now and quit"], defaultId: 0, cancelId: 0,
+    [{ runs: 1, environments: false }, "Quitting will interrupt 1 run on this device."],
+    [{ runs: 3, environments: true }, "Quitting will interrupt 3 runs on this device."],
+    [{ runs: 0, environments: true }, "Quitting may affect work in progress on this device."],
+    [{ runs: null, environments: null }, "Quitting may affect work in progress on this device."],
+    [{ runs: 0, environments: false }, "This device will stop accepting work."],
+  ])("states one consequence when stopping with %o", (activity, detail) => {
+    expect(quitConfirmationOptions("en-US", activity, true)).toMatchObject({
+      message: "Quit Multica?", detail, buttons: ["Cancel", "Quit"], defaultId: 0, cancelId: 0,
     });
+  });
+
+  it("uses the same sentence whenever work continues in the background", () => {
+    for (const activity of [
+      { runs: 0, environments: false }, { runs: 2, environments: true }, { runs: null, environments: null },
+    ]) {
+      expect(quitConfirmationOptions("en", activity, false).detail)
+        .toBe("Multica will keep working in the background on this device.");
+    }
+  });
+
+  it("omits the consequence when no daemon exists", () => {
+    expect(quitConfirmationOptions("en", { runs: 0, environments: false, absent: true }, false).detail).toBeUndefined();
   });
 
   it.each([
@@ -27,10 +42,10 @@ describe("daemon quit dialog copy", () => {
     ["ru-RU", "Выйти из Multica"],
     ["", "Quit Multica"],
   ])("resolves OS language %s using the native menu locale policy", (language, title) => {
-    const options = quitConfirmationOptions(language, 3);
+    const options = quitConfirmationOptions(language, { runs: 3, environments: false }, true);
     expect(options.title).toBe(title);
-    expect(options.message).toContain("3");
-    expect(options.message).not.toContain("Agent tasks");
+    expect(options.detail).toContain("3");
+    expect(options.detail).not.toContain("Agent tasks");
   });
 
   it.each(["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "es", "ru"])("distinguishes stopped and unconfirmed daemon states in %s", (language) => {
@@ -40,6 +55,16 @@ describe("daemon quit dialog copy", () => {
     expect(stopped.detail).not.toEqual(unknown.detail);
     expect(stopped).toMatchObject({ defaultId: 0, cancelId: 0 });
     expect(unknown.buttons).toEqual(stopped.buttons);
+  });
+
+  it("offers opt-out only for verified idle", () => {
+    const idle = { runs: 0, environments: false };
+    expect(quitConfirmationOptions("en", idle, false)).toMatchObject({
+      checkboxLabel: "Don’t ask when idle", checkboxChecked: false, defaultId: 0, cancelId: 0,
+    });
+    for (const environments of [true, null]) {
+      expect(quitConfirmationOptions("en", { runs: 0, environments }, true).checkboxLabel).toBeUndefined();
+    }
   });
 
   it("explains the resulting cancellation state without asserting an unconfirmed kill", () => {

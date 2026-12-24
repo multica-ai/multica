@@ -48,6 +48,7 @@
   "rule_stripe_key": "Stripe キー",
   "rule_npm_token": "npm トークン",
   "rule_huggingface_token": "Hugging Face トークン",
+  "rule_xai_api_key": "xAI API キー",
   "rule_connection_string_password": "データベースのパスワード",
   "rule_unknown": "シークレット"
 }

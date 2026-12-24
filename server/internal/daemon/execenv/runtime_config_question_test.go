@@ -1,8 +1,11 @@
 package execenv
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 )
 
 const askQuestionSectionHeading = "### Asking for a decision"
@@ -34,6 +37,10 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			// An unanswered question is the agent's call, never an approval (MUL-12056).
 			"People may leave questions unanswered",
 			"that is not approval",
+			// The card limit is a ceiling, not the usual size (MUL-12155).
+			"usually 1–4 questions",
+			fmt.Sprintf("Go up to %d only when they asked", agentquestion.MaxQuestions),
+			"Leave a question that depends on another answer for the next card",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)

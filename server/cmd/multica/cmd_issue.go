@@ -628,7 +628,7 @@ var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), fun
 // emits it, never GetIssue.
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
-	"source_context", "autopilot_origin", "pinned_comments",
+	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is

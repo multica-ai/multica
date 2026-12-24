@@ -378,10 +378,10 @@ or a GitHub URL (with optional user customization):
      a `human` slot, how to handle a same-name skill with different content,
      or (when the workspace has other members) who may invoke the new agents,
      ask with `multica issue question ask` (see `references/questions.md`) and
-     end the turn to wait for the answer. A card holds at most four questions:
-     ask up to four open choices, then the rest on a new card once those are
-     answered. Create nothing until every open choice, access included, is
-     settled.
+     end the turn to wait for the answer. Put the open choices on one card.
+     It holds at most ten questions; ask any beyond that on a new card once
+     those are answered. Create nothing until every open choice, access
+     included, is settled.
    - Recommend safe defaults (online runtime, requester for human slots, reuse
      existing skill when content differs unless user wants a separate copy,
      private agents). For access, name who will own the new agents and what

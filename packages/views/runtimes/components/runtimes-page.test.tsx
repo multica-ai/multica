@@ -7,6 +7,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
+import { agentsApiOptions } from "@multica/core/runtimes/agents-api";
 import { qoderOptions, type QoderConnection } from "@multica/core/runtimes/qoder";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { Agent, AgentRuntime } from "@multica/core/types";
@@ -152,6 +153,10 @@ function renderPage({
   qc.setQueryData(agentTaskSnapshotOptions(WS).queryKey, []);
   qc.setQueryData(chatSessionsOptions(WS).queryKey, []);
   qc.setQueryData(qoderOptions(WS).queryKey, connection);
+  qc.setQueryData(agentsApiOptions(WS).queryKey, {
+    ...qoder(),
+    passTokenViaEnvironment: false,
+  });
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -202,9 +207,7 @@ describe("RuntimesPage", () => {
 
   it("leaves right-click alone on rows without a menu", () => {
     renderPage();
-    const qoderRow = screen
-      .getByRole("button", { name: "Connect" })
-      .closest<HTMLElement>('[role="row"]')!;
+    const qoderRow = screen.getByRole("row", { name: /Qoder Cloud Agents/ });
     // fireEvent returns false when a handler called preventDefault().
     expect(fireEvent.contextMenu(within(qoderRow).getByText("Qoder Cloud Agents"))).toBe(true);
     expect(qoderRow).not.toHaveAttribute("data-menu-open");
@@ -216,8 +219,11 @@ describe("RuntimesPage", () => {
     expect(screen.getByText("Machines")).toBeInTheDocument();
     expect(screen.getByText("Cloud services")).toBeInTheDocument();
     expect(screen.getByText("dev-machine.local")).toBeInTheDocument();
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
+    for (const name of [/Qoder Cloud Agents/, /ContextDB Agents API/]) {
+      const row = within(screen.getByRole("row", { name }));
+      expect(row.getByText("Not connected")).toBeInTheDocument();
+      expect(row.getByRole("button", { name: "Connect" })).toBeInTheDocument();
+    }
     expect(screen.getByText("Cursor Cloud Agents")).toBeInTheDocument();
     expect(screen.getByText("Claude Managed Agents")).toBeInTheDocument();
   });

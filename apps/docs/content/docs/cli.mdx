@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` returns only top-level comments, each with its reply count and last activity time.
 - `--summary` clips each comment to a short preview.
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
-- With either `--summary` or `--compact`, JSON omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.
+- With `--compact`, JSON also omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 

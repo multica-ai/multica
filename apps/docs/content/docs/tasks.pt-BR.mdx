@@ -72,6 +72,7 @@ No registro de execução você pode:
 - Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
 - Clicar em **Trocar agente** em uma execução de tarefa no estado `queued` (também disponível na linha de execução dentro do comentário e no indicador ao vivo do cabeçalho da tarefa) para transferi-la a outro agente elegível sem cancelar e publicar uma nova `@menção`. Os agentes são agrupados em **Disponível agora**, **Ocupado (continuará na fila)** e **Offline**. Em execuções disparadas por comentário, o comentário e o responsável pela tarefa permanecem inalterados; ao trocar uma execução de atribuição direta, o responsável pela tarefa também é atualizado. Se a execução já tiver começado, a troca é recusada sem interrompê-la.
 - Tentar novamente uma execução que falhou ou foi cancelada.
+- Marcar **Incluir subtarefas**, exibido quando a tarefa tem subtarefas, para somar as execuções de todas as subtarefas, em todos os níveis, à lista, ao número de execuções e ao custo. A escolha fica salva neste dispositivo para todas as tarefas; alterá-la no diálogo **Execuções** afeta apenas esse diálogo.
 
 O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
 

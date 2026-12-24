@@ -58,7 +58,6 @@ import { useAppForeground } from "../../common/use-app-foreground";
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
 
-export const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 const EMPTY_WAKEUPS: ChatWakeup[] = [];
 const EMPTY_QUEUED_TASKS: ChatQueuedTask[] = [];
 const EMPTY_MESSAGE_PAGES: readonly ChatMessagesPage[] = [];
@@ -385,17 +384,6 @@ export function useChatSessionMessages({
     () => messages.filter(isVisibleChatMessage),
     [messages],
   );
-  const olderMessageCount = useMemo(
-    () =>
-      messagePages
-        .slice(1)
-        .reduce((sum, page) => sum + page.messages.length, 0),
-    [messagePages],
-  );
-  const firstItemIndex =
-    messages.length > 0
-      ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
-      : 0;
   const hasMessages = visibleMessages.length > 0 || Boolean(pendingTaskId);
 
   const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
@@ -412,7 +400,6 @@ export function useChatSessionMessages({
     visibleMessages,
     showSkeleton,
     hasMessages,
-    firstItemIndex,
     hasOlderMessages: Boolean(hasOlderMessages),
     isFetchingOlderMessages,
     fetchOlderMessages,

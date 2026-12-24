@@ -186,6 +186,7 @@ describe("primary issue read failures through the production API client", () => 
     qc.setQueryData(issueKeys.detail(scope.wsId, uuid), issue);
     render(surface(uuid, host));
     const title = (await screen.findAllByText("Synthetic issue"))[0];
+    void qc.invalidateQueries({ queryKey: issueKeys.detail(scope.wsId, uuid) });
     await waitFor(() => expect(qc.getQueryState(issueKeys.detail(scope.wsId, uuid))?.status).toBe("error"));
     expect(title).toBeInTheDocument();
     expect(screen.queryByText("Could not load issue.")).not.toBeInTheDocument();

@@ -118,7 +118,8 @@ export type WSEventType =
   | "pull_request:linked"
   | "pull_request:updated"
   | "pull_request:unlinked"
-  | "environment:changed";
+  | "environment:changed"
+  | "wakeup:changed";
 
 export interface WSMessage<T = unknown> {
   type: WSEventType;
@@ -849,6 +850,8 @@ export interface WSEventPayloadMap {
   "pull_request:updated": unknown;
   "pull_request:unlinked": unknown;
   "environment:changed": { issue_id: string };
+  /** Without `issue_id` the change reaches every issue in the workspace. */
+  "wakeup:changed": { issue_id?: string };
 }
 
 /**

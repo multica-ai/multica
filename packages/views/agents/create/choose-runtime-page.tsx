@@ -1,7 +1,7 @@
 "use client";
 
 import { CONTEXTDB_AGENTS_API_NAME } from "@multica/core/runtimes";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Search } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentBuilderSessionListOptions } from "@multica/core/agents";
@@ -17,6 +17,7 @@ import { memberListOptions } from "@multica/core/workspace/queries";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { useBackOrReplace, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
@@ -47,6 +48,7 @@ export interface ChooseRuntimePageProps {
   localMachineName?: string | null;
   /** Desktop-only: this device can run harnesses, even before any registered. */
   hasLocalMachine?: boolean;
+  identityLoading?: boolean;
   /** The bundled daemon is starting and has not registered yet. */
   bootstrapping?: boolean;
 }
@@ -60,6 +62,7 @@ export function ChooseRuntimePage({
   localDaemonId = null,
   localMachineName = null,
   hasLocalMachine = false,
+  identityLoading = false,
   bootstrapping = false,
 }: ChooseRuntimePageProps = {}) {
   const { t } = useT("agents");
@@ -78,9 +81,9 @@ export function ChooseRuntimePage({
     runtimeListOptions(wsId),
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: qoderConnection } = useQuery(qoderOptions(wsId));
-  const { data: agentsAPI } = useQuery(agentsApiOptions(wsId));
-  const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
+  const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
+  const { data: agentsAPI, isLoading: agentsAPILoading } = useQuery(agentsApiOptions(wsId));
+  const { data: sessions = [], isLoading: draftsLoading } = useQuery(agentBuilderSessionListOptions(wsId));
 
   const groups = useMemo(() => {
     const machines = buildRuntimeMachines(runtimes, {
@@ -133,8 +136,8 @@ export function ChooseRuntimePage({
   // `?runtime=` comes back from step 2's "change runtime" and from the Qoder
   // card on the runtimes page; it preselects once the list can resolve it.
   const seeded = useRef(false);
-  useEffect(() => {
-    if (seeded.current || runtimesLoading) return;
+  useLayoutEffect(() => {
+    if (seeded.current || runtimesLoading || identityLoading) return;
     seeded.current = true;
     if (!runtimeParam) return;
     if (qoderRuntime?.id === runtimeParam) setSelection({ kind: "qoder" });
@@ -142,7 +145,7 @@ export function ChooseRuntimePage({
     else if (options.has(runtimeParam)) {
       setSelection({ kind: "runtime", runtimeId: runtimeParam });
     }
-  }, [runtimeParam, runtimesLoading, options, qoderRuntime, agentsAPIRuntime]);
+  }, [runtimeParam, runtimesLoading, identityLoading, options, qoderRuntime, agentsAPIRuntime]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -275,43 +278,51 @@ export function ChooseRuntimePage({
           ) : null}
 
           <div className="mt-5">
-            <RuntimeChoiceList
-              local={groups.local}
-              localAvailable={hasLocalMachine}
-              localStarting={bootstrapping}
-              remotes={groups.remotes}
-              hiddenRemoteCount={groups.hiddenRemoteCount}
-              cloud={groups.cloud.filter((option) => !agentsAPI || option.runtime.provider !== "agents_api")}
-              qoder={qoder}
-              qoderState={qoderState}
-              qoderSelected={selection?.kind === "qoder"}
-              selectedRuntimeId={selection?.kind === "runtime" ? selection.runtimeId : null}
-              query={query}
-              currentUserId={currentUserId}
-              canManage={canManage}
-              ownerName={ownerName}
-              onSelect={(runtimeId) =>
-                setSelection((current) =>
-                  current?.kind === "runtime" && current.runtimeId === runtimeId
-                    ? null
-                    : { kind: "runtime", runtimeId },
-                )
-              }
-              onSelectQoder={() =>
-                setSelection((current) => (current?.kind === "qoder" ? null : { kind: "qoder" }))
-              }
-              onConnectQoder={() => setConnectProvider("qoder_cloud")}
-              agentsAPI={agentsAPI && agentsAPIState ? {
-                connection: agentsAPI, state: agentsAPIState, selected: selection?.kind === "agents-api",
-                onSelect: () => setSelection((current) => current?.kind === "agents-api" ? null : { kind: "agents-api" }),
-                onConnect: () => setConnectProvider("agents_api"),
-                onManage: () => navigation.push(paths.runtimeDetail(AGENTS_API_RUNTIME_LOCATOR)),
-              } : undefined}
-              onManageQoder={() =>
-                navigation.push(paths.runtimeDetail(QODER_RUNTIME_LOCATOR))
-              }
-              onAddRemote={() => setShowConnectRemote(true)}
-            />
+            {runtimesLoading || draftsLoading || qoderLoading || agentsAPILoading || identityLoading ? (
+              <div aria-busy="true" className="space-y-3">
+                <Skeleton className="h-5 w-24" />
+                <Skeleton className="h-20 w-full rounded-lg" />
+                <Skeleton className="h-20 w-full rounded-lg" />
+              </div>
+            ) : (
+              <RuntimeChoiceList
+                local={groups.local}
+                localAvailable={hasLocalMachine}
+                localStarting={bootstrapping}
+                remotes={groups.remotes}
+                hiddenRemoteCount={groups.hiddenRemoteCount}
+                cloud={groups.cloud.filter((option) => !agentsAPI || option.runtime.provider !== "agents_api")}
+                qoder={qoder}
+                qoderState={qoderState}
+                qoderSelected={selection?.kind === "qoder"}
+                selectedRuntimeId={selection?.kind === "runtime" ? selection.runtimeId : null}
+                query={query}
+                currentUserId={currentUserId}
+                canManage={canManage}
+                ownerName={ownerName}
+                onSelect={(runtimeId) =>
+                  setSelection((current) =>
+                    current?.kind === "runtime" && current.runtimeId === runtimeId
+                      ? null
+                      : { kind: "runtime", runtimeId },
+                  )
+                }
+                onSelectQoder={() =>
+                  setSelection((current) => (current?.kind === "qoder" ? null : { kind: "qoder" }))
+                }
+                onConnectQoder={() => setConnectProvider("qoder_cloud")}
+                agentsAPI={agentsAPI && agentsAPIState ? {
+                  connection: agentsAPI, state: agentsAPIState, selected: selection?.kind === "agents-api",
+                  onSelect: () => setSelection((current) => current?.kind === "agents-api" ? null : { kind: "agents-api" }),
+                  onConnect: () => setConnectProvider("agents_api"),
+                  onManage: () => navigation.push(paths.runtimeDetail(AGENTS_API_RUNTIME_LOCATOR)),
+                } : undefined}
+                onManageQoder={() =>
+                  navigation.push(paths.runtimeDetail(QODER_RUNTIME_LOCATOR))
+                }
+                onAddRemote={() => setShowConnectRemote(true)}
+              />
+            )}
           </div>
         </div>
       </main>

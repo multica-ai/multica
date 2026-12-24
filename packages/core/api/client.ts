@@ -620,7 +620,7 @@ import {
   EMPTY_ISSUE_UNREAD_PAGE,
   SubscribedIssueIdsSchema,
   InvolvedSquadIdsSchema,
-  IssueInboxReadSchema,
+  InboxReadSchema,
   InboxDeleteSchema,
   InboxUnarchiveSchema,
   InboxItemListSchema,
@@ -2473,7 +2473,7 @@ export class ApiClient {
     id: string,
     options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
   ): Promise<Issue> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}`, {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}?include=sub_issue_layout`, {
       signal: options?.signal,
       headers: workspaceHeader(options?.workspace),
     });
@@ -4447,8 +4447,16 @@ export class ApiClient {
     });
   }
 
-  async markInboxRead(id: string): Promise<InboxItem> {
-    return this.fetch(`/api/inbox/${id}/read`, { method: "POST" });
+  /**
+   * Reads a notification and every other unread active one on its issue.
+   * `count` is how many rows the server read, or `null` when the response did
+   * not say; see {@link markIssueInboxRead}.
+   */
+  async markInboxRead(id: string): Promise<{ count: number | null }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/read`, { method: "POST" });
+    return parseWithFallback<{ count: number | null }>(raw, InboxReadSchema, { count: null }, {
+      endpoint: "POST /api/inbox/{id}/read",
+    });
   }
 
   async markInboxUnread(id: string): Promise<InboxItem> {
@@ -4599,7 +4607,7 @@ export class ApiClient {
    */
   async markIssueInboxRead(issueId: string): Promise<{ count: number | null }> {
     const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/read`, { method: "POST" });
-    return parseWithFallback<{ count: number | null }>(raw, IssueInboxReadSchema, { count: null }, {
+    return parseWithFallback<{ count: number | null }>(raw, InboxReadSchema, { count: null }, {
       endpoint: "POST /api/inbox/issues/{id}/read",
     });
   }

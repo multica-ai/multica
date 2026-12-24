@@ -20,6 +20,7 @@ export function DesktopRuntimesPage() {
 
   return (
     <RuntimesPage
+      identityLoading={context.identityLoading}
       localDaemonId={context.localDaemonId}
       localMachineName={context.localMachineName}
       // Desktop owns a local machine for the lifetime of the app, even

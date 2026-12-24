@@ -93,27 +93,27 @@ func baselineChildDone(ctx context.Context, tx pgx.Tx, q *db.Queries, rule db.Is
 	return q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: rule.ID, ConditionState: fingerprint})
 }
 
-// EnsureChildDoneRule returns the parent's rule, creating it when missing.
+// EnsureChildDoneRule returns the parent's rule and whether it had to create it.
 // The new rule's baseline treats sub-issues whose closing is recorded but not
 // yet processed as still open, so that change still wakes the assignee,
 // whichever writer creates the rule first.
-func EnsureChildDoneRule(ctx context.Context, tx pgx.Tx, q *db.Queries, parent db.Issue) (db.IssueWakeup, error) {
-	rule, err := q.GetSystemWakeup(ctx, db.GetSystemWakeupParams{IssueID: parent.ID, SystemRule: systemRuleText(SystemRuleChildDone)})
+func EnsureChildDoneRule(ctx context.Context, tx pgx.Tx, q *db.Queries, parent db.Issue) (rule db.IssueWakeup, created bool, err error) {
+	rule, err = q.GetSystemWakeup(ctx, db.GetSystemWakeupParams{IssueID: parent.ID, SystemRule: systemRuleText(SystemRuleChildDone)})
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return rule, err
+		return rule, false, err
 	}
 	ws, err := q.GetWorkspace(ctx, parent.WorkspaceID)
 	if err != nil {
-		return rule, err
+		return rule, false, err
 	}
 	enabled, _ := SystemWakeupDefault(ws.Settings)
 	children, err := loadSubIssues(ctx, tx, q, parent.ID, parent.WorkspaceID)
 	if err != nil {
-		return rule, err
+		return rule, false, err
 	}
 	closing, err := q.ListUnprocessedClosedChildren(ctx, parent.ID)
 	if err != nil {
-		return rule, err
+		return rule, false, err
 	}
 	asOpen := make(map[pgtype.UUID]bool, len(closing))
 	for _, id := range closing {
@@ -134,9 +134,10 @@ func EnsureChildDoneRule(ctx context.Context, tx pgx.Tx, q *db.Queries, parent d
 		Enabled: enabled, SystemRule: systemRuleText(SystemRuleChildDone),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return q.GetSystemWakeup(ctx, db.GetSystemWakeupParams{IssueID: parent.ID, SystemRule: systemRuleText(SystemRuleChildDone)})
+		rule, err = q.GetSystemWakeup(ctx, db.GetSystemWakeupParams{IssueID: parent.ID, SystemRule: systemRuleText(SystemRuleChildDone)})
+		return rule, false, err
 	}
-	return rule, err
+	return rule, err == nil, err
 }
 
 // ProcessChildEvents handles the sub-issue changes recorded on these parents:
@@ -211,7 +212,8 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 	if !active {
 		return finish()
 	}
-	if _, err = EnsureChildDoneRule(ctx, tx, q, parent); err != nil {
+	_, created, err := EnsureChildDoneRule(ctx, tx, q, parent)
+	if err != nil {
 		return err
 	}
 	rules, err := q.ListChildConditionWakeups(ctx, parent.ID)
@@ -235,6 +237,10 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 	}
 	if err = finish(); err != nil {
 		return err
+	}
+	if created {
+		// The change that needed the rule was announced before it existed.
+		s.publishWakeupChanged(parent.WorkspaceID, parent.ID)
 	}
 	// People's and agents' rules first, so the system rule sees their run and
 	// waits to join it instead of starting a second one for the same fact.
@@ -295,7 +301,7 @@ func (s *IssueWakeupService) ensureRule(ctx context.Context, parent db.Issue) er
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = EnsureChildDoneRule(ctx, tx, s.Tasks.Queries.WithTx(tx), parent); err != nil {
+	if _, _, err = EnsureChildDoneRule(ctx, tx, s.Tasks.Queries.WithTx(tx), parent); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -465,7 +471,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if current.key() != target.key() {
 		// The assignee changed after the read above; the pending receipts
 		// stay for the next pass.
-		return tx.Commit(ctx)
+		return s.commitDispatch(ctx, tx, q, w, nil)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
@@ -478,7 +484,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if err := q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state}); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		return s.commitDispatch(ctx, tx, q, w, nil)
 	}
 	// A closed parent or a rule that is off or paused keeps its state; a
 	// system rule is never disabled by the platform for a closed issue.
@@ -551,10 +557,9 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		return err
 	}
 	commit := func() error {
-		if err := tx.Commit(ctx); err != nil {
+		if err := s.commitDispatch(ctx, tx, q, w, activities); err != nil {
 			return err
 		}
-		s.publishWakeupActivities(activities...)
 		if s.Tasks != nil {
 			pendingInbox.Flush(s.Tasks.Bus)
 		}
@@ -699,7 +704,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	taskExists := err == nil
 	if taskExists && task.Status == "dispatched" {
 		// A claimed prompt is immutable; the new facts wait for the next run.
-		return tx.Commit(ctx)
+		return commit()
 	}
 	instruction := withPermittedInstruction(ctx, q, w, agent)
 	if ws, e := q.GetWorkspace(ctx, issue.WorkspaceID); e == nil {
@@ -865,7 +870,7 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 	if err != nil {
 		return out, err
 	}
-	rule, err := EnsureChildDoneRule(ctx, tx, q, issue)
+	rule, _, err := EnsureChildDoneRule(ctx, tx, q, issue)
 	if err != nil {
 		return out, err
 	}
@@ -924,6 +929,9 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
+	if len(activities) == 0 && wakeupChanged(rule, out) {
+		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
+	}
 	for _, task := range cancelled {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}
@@ -954,6 +962,10 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
+	ws, err := q.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return 0, err
+	}
 	if err = q.MergeWorkspaceSettings(ctx, db.MergeWorkspaceSettingsParams{ID: workspaceID, Patch: raw}); err != nil {
 		return 0, err
 	}
@@ -974,5 +986,12 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 			}
 		}
 	}
-	return int64(len(changed)), tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	wasEnabled, wasInstruction := SystemWakeupDefault(ws.Settings)
+	if len(changed) > 0 || (enabled != nil && *enabled != wasEnabled) || (instruction != nil && strings.TrimSpace(*instruction) != wasInstruction) {
+		s.publishWakeupChanged(workspaceID, pgtype.UUID{})
+	}
+	return int64(len(changed)), nil
 }
