@@ -1656,6 +1656,11 @@ export function useRealtimeSync(
       ["project_resource:created", "project_resource:updated", "project_resource:deleted"] as const
     ).map((type) => ws.on(type, refreshProjectResources));
 
+    // The project itself refreshes with every other project event. Its issues,
+    // inbox items, runs and autopilots went with it, and nothing else tells
+    // this member that they did.
+    const unsubProjectAccessRevoked = ws.on("project:access_revoked", () => invalidateWorkspaceScopedQueries(qc));
+
     const unsubGitHubInstallationCreated = ws.on("github_installation:created", (payload) => {
       useGitHubConnectionStore.getState().complete(payload);
     });
@@ -2731,6 +2736,7 @@ export function useRealtimeSync(
       unsubAny();
       unsubChatWakeupChanged();
       for (const unsub of unsubProjectResourceEvents) unsub();
+      unsubProjectAccessRevoked();
       unsubGitHubInstallationCreated();
       unsubRuntimeRateLimitsUpdated();
       unsubIssueUpdated();

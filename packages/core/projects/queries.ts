@@ -1,5 +1,8 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { useRecentContextStore } from "../chat/recent-context-store";
+import type { ListProjectsResponse } from "../types";
+import { isProjectRefused } from "./retry";
 
 export const projectKeys = {
   all: (wsId: string) => ["projects", wsId] as const,
@@ -31,11 +34,36 @@ export function projectListOptions(wsId: string) {
   });
 }
 
+// Drop everything read from a project that is gone for this viewer, so no
+// surface keeps showing it and a later failed refetch cannot bring it back.
+function dropProjectReads(client: QueryClient, wsId: string, id: string) {
+  const detailKey = projectKeys.detail(wsId, id);
+  for (const query of client.getQueryCache().findAll({ queryKey: detailKey })) {
+    // The detail read is the one being refused: it keeps running and reports
+    // the refusal, which pins and recent visits clean up on.
+    if (query.queryKey.length === detailKey.length) query.setState({ data: undefined, dataUpdatedAt: 0 });
+    else query.reset();
+  }
+  client.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+    old?.projects.some((p) => p.id === id)
+      ? { ...old, projects: old.projects.filter((p) => p.id !== id), total: old.total - 1 }
+      : old,
+  );
+  useRecentContextStore.getState().forgetContext(wsId, { type: "project", id });
+}
+
 export function projectDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: projectKeys.detail(wsId, id),
-    // Bind every attempt to the key's workspace rather than the ambient one.
-    queryFn: () => api.getProject(id, wsId ? { workspaceId: wsId } : undefined),
+    queryFn: async ({ client }) => {
+      try {
+        // Bind every attempt to the key's workspace rather than the ambient one.
+        return await api.getProject(id, wsId ? { workspaceId: wsId } : undefined);
+      } catch (error) {
+        if (isProjectRefused(error)) dropProjectReads(client, wsId, id);
+        throw error;
+      }
+    },
   });
 }
 

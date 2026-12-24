@@ -126,8 +126,9 @@ it("pokes for content events and reconnects, and at once only for this user's ow
   render({ ws: ws.client });
   ws.emit("issue:updated");
   ws.emit("project:members_changed");
+  ws.emit("project:access_revoked");
   ws.reconnect();
-  expect(index.poke.mock.calls).toEqual([[], [], []]);
+  expect(index.poke.mock.calls).toEqual([[], [], [], []]);
 
   index.poke.mockClear();
   ws.emit("member:updated", { member: { user_id: "someone-else" } });

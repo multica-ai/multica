@@ -439,8 +439,17 @@ func (h *Handler) GetProject(w http.ResponseWriter, r *http.Request) {
 	project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
 		ID: idUUID, WorkspaceID: wsUUID,
 	})
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if err != nil {
+		// Clients drop what they hold of a project on a 404, so a failed read
+		// must not look like one.
+		if !writeQueryCancellation(w, r, err) {
+			slog.Warn("load project failed", append(logger.RequestAttrs(r), "project_id", id, "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to load project")
+		}
 		return
 	}
 	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
@@ -1298,6 +1307,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(access.addIDs) > 0 {
 			h.publishProjectMembersChanged(updated, parseUUIDOrInvalid(userID))
+		}
+		if access.visibility == projectaccess.VisibilityPrivate {
+			h.publishProjectHiddenFromWorkspace(r, updated, userID)
 		}
 		project = updated
 	}
