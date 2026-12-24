@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"fmt"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -198,10 +199,10 @@ func TestChunkMessageTableBoundaries(t *testing.T) {
 			[]string{header + "| 1 | " + strings.Repeat("y", 274), header + strings.Repeat("y", 26) + " |\n| 2 | z |"}},
 		{"a table in a code block is cut as text",
 			"```\n" + header + strings.Repeat(row+"\n", 5) + "```",
-			[]string{"```\n" + header + strings.Repeat(row+"\n", 3) + row, row + "\n```"}},
+			[]string{"```\n" + header + strings.Repeat(row+"\n", 3) + row, "```\n" + row + "\n```"}},
 		{"a table in the code block of a quote with CRLF is cut as text",
 			"> ```\r\n>\r\n> | a |\r\n> |---|\r\n" + strings.Repeat("> | 1 |\r\n", 50),
-			[]string{"> ```\r\n>\r\n> | a |\r\n> |---|\r\n" + strings.Repeat("> | 1 |\r\n", 29) + "> | 1 |\r", strings.Repeat("> | 1 |\r\n", 19) + "> | 1 |\r"}},
+			[]string{"> ```\r\n>\r\n> | a |\r\n> |---|\r\n" + strings.Repeat("> | 1 |\r\n", 29) + "> | 1 |\r", "> ```\r\n" + strings.Repeat("> | 1 |\r\n", 19) + "> | 1 |\r"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := chunkMessage(tc.text, 300)
@@ -209,6 +210,100 @@ func TestChunkMessageTableBoundaries(t *testing.T) {
 				t.Errorf("chunks = %q\nwant     %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestChunkMessageReopensACutCodeBlock(t *testing.T) {
+	const units = 300
+	code := strings.Repeat("x := *p * 2 * *q\n", 40)
+	quote := func(text string) string { return "> " + strings.ReplaceAll(text, "\n", "\n> ") }
+	for _, tc := range []struct{ name, text string }{
+		{"after text", "Here:\n```go\n" + code + "```\nDone **ok**"},
+		{"right at the start", "```go\n" + code + "```\nDone **ok**"},
+		{"with a longer fence", "~~~~ go\n" + code + "~~~~\nDone **ok**"},
+		{"in a quote", quote("Here:\n```go\n" + code + "```\nDone **ok**")},
+		{"with CRLF", strings.ReplaceAll("Here:\n```go\n"+code+"```\nDone **ok**", "\n", "\r\n")},
+		{"with lines longer than a message", quote("```go\n" + strings.ReplaceAll(code, "\n", " ") + "\n```\nDone **ok**")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var chunks, sent []string
+			for _, span := range chunkSpans(tc.text, units) {
+				head, piece := tc.text[span.head.start:span.head.end], tc.text[span.start:span.end]
+				chunks = append(chunks, head+piece)
+				sent = append(sent, formatHTML(head+span.row+piece))
+			}
+			if len(chunks) < 3 {
+				t.Fatalf("got %d chunks, want a split code block", len(chunks))
+			}
+			all := 0
+			for i, chunk := range chunks {
+				if n := utf16Units(chunk); n > units+utf16Units("> ~~~~ go\r\n") {
+					t.Errorf("chunk %d has %d units, want at most %d and the opening line", i, n, units)
+				}
+				got := sent[i]
+				assertValidTelegramHTML(t, got)
+				outside := reGoBlock.ReplaceAllString(got, "")
+				if strings.Contains(outside, "*p") || strings.Contains(outside, "<pre>") || strings.Contains(outside, "```") {
+					t.Errorf("chunk %d shows code outside the go code block: %q", i, got)
+				}
+				if tc.name == "in a quote" && strings.Count(got, "<blockquote>") != 1 {
+					t.Errorf("chunk %d is not one quote: %q", i, got)
+				}
+				all += strings.Count(got, "*p")
+			}
+			if last := sent[len(sent)-1]; !strings.Contains(last, "Done <b>ok</b></p>") {
+				t.Errorf("the text after the code block is not read as Markdown: %q", last)
+			}
+			if all != 40 {
+				t.Errorf("%d of 40 lines of code", all)
+			}
+		})
+	}
+}
+
+var reGoBlock = regexp.MustCompile(`(?s)<pre><code class="language-go">.+?</code></pre>`)
+
+func TestChunkMessageCodeBlockBoundaries(t *testing.T) {
+	text := strings.Repeat("x", 290)
+	code := strings.Repeat("y", 60)
+	for _, tc := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"the opening line moves to its code",
+			text + "\n```go\n" + code + "\n```", []string{text, "```go\n" + code + "\n```"}},
+		{"the closing line alone is no part",
+			"```go\n" + text + "\n```\n\n", []string{"```go\n" + text}},
+		{"an opening line over half a message stays when nothing is before it",
+			"```" + strings.Repeat("i", 196) + "\n" + strings.Repeat("y", 200),
+			[]string{"```" + strings.Repeat("i", 196), "```" + strings.Repeat("i", 196) + "\n" + strings.Repeat("y", 200)}},
+		{"the closing line of a finished block is not sent again",
+			"```go\n" + text + "\n```\nDone **ok**", []string{"```go\n" + text, "Done **ok**"}},
+		{"nor is it in a quote",
+			"> ```go\n> " + text[4:] + "\n> ```\nDone **ok**", []string{"> ```go\n> " + text[4:], "Done **ok**"}},
+		{"a table right after it keeps its header",
+			"```go\n" + text + "\n```\n|h|\n|-|\n|" + strings.Repeat("z", 300) + "|",
+			[]string{"```go\n" + text, "|h|\n|-|\n|" + strings.Repeat("z", 287), "|h|\n|-|\n" + strings.Repeat("z", 13) + "|"}},
+		{"a cut right after a code block reopens nothing",
+			"```\n" + strings.Repeat("y", 286) + "\n```\nafter " + code,
+			[]string{"```\n" + strings.Repeat("y", 286) + "\n```", "after " + code}},
+		{"a line cut in two in a quote stays in it",
+			"> ```\n> " + strings.Repeat("y", 300) + "\n> ```",
+			[]string{"> ```\n> " + strings.Repeat("y", 292), "> ```\n" + strings.Repeat("y", 8) + "\n> ```"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := chunkMessage(tc.text, 300)
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Errorf("chunks = %q\nwant     %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChunkMessageSurvivesAnEndlessClosingLine(t *testing.T) {
+	chunks := chunkMessage("```\n"+strings.Repeat("x", 290)+"\n"+strings.Repeat("`", 400)+"\nDone", 300)
+	if last := formatHTML(chunks[len(chunks)-1]); last != "<p>Done</p>" {
+		t.Errorf("last part = %q", last)
 	}
 }
 
@@ -235,8 +330,25 @@ func TestChunkMessageSkipsAnOverlongTableHeader(t *testing.T) {
 	}
 }
 
-// startsWithoutTables is where the parts of text started before tables were
-// split on their own terms. A delivery resumes by part number, also in a
+func TestChunkMessageSkipsAnOverlongOpeningLine(t *testing.T) {
+	for _, tc := range []struct {
+		units   int
+		repeats bool
+	}{{596, true}, {597, false}} {
+		opening := "```" + strings.Repeat("i", tc.units-len("```\n")) + "\n"
+		for i, chunk := range chunkMessage(opening+strings.Repeat(strings.Repeat("x", 99)+"\n", 80), maxMessageUnits) {
+			if n := utf16Units(chunk); n > 4096 {
+				t.Errorf("opening line of %d units: chunk %d has %d", tc.units, i, n)
+			}
+			if got := strings.HasPrefix(chunk, opening); got != (i == 0 || tc.repeats) {
+				t.Errorf("opening line of %d units: chunk %d starts with it = %v", tc.units, i, got)
+			}
+		}
+	}
+}
+
+// startsWithoutTables is where the parts of text started before tables and code
+// blocks were split on their own terms. A delivery resumes by part number, also in a
 // process of another version.
 func startsWithoutTables(text string) []int {
 	var starts []int
@@ -251,14 +363,20 @@ func startsWithoutTables(text string) []int {
 	return starts
 }
 
-func TestTablePartsStartWhereTheyAlwaysDid(t *testing.T) {
+func TestPartsStartWhereTheyAlwaysDid(t *testing.T) {
 	check := func(t *testing.T, text string) {
 		t.Helper()
 		var starts []int
 		for _, span := range chunkSpans(text, maxMessageUnits) {
 			starts = append(starts, span.start)
 		}
-		if want := startsWithoutTables(text); !slices.Equal(starts, want) {
+		want := startsWithoutTables(text)
+		for i, start := range want {
+			if strings.HasPrefix(text[start:], "```\n") {
+				want[i] += len("```\n") // the closing line is left out
+			}
+		}
+		if !slices.Equal(starts, want) {
 			t.Fatalf("parts start at %v, want %v", starts, want)
 		}
 	}
@@ -269,6 +387,18 @@ func TestTablePartsStartWhereTheyAlwaysDid(t *testing.T) {
 		chunks := chunkMessage(header+rows, maxMessageUnits)
 		if a, b := strings.Count(chunks[0], "|a"), strings.Count(chunks[1], "|a"); utf16Units(header) != 99 || a != 34 || b != 35 {
 			t.Errorf("the first parts hold %d and %d rows, want 34 and 35", a, b)
+		}
+	})
+	t.Run("a cut anywhere in a code block", func(t *testing.T) {
+		code := "```go\n" + strings.Repeat("a := *b\n", 5) + "```\n" + strings.Repeat("after\n", 800)
+		for before := 3400; before <= maxMessageUnits; before++ {
+			text := strings.Repeat("x", before-1) + "\n" + code
+			check(t, text)
+			for i, chunk := range chunkMessage(text, maxMessageUnits) {
+				if html := formatHTML(chunk); i > 0 && (strings.Contains(html, "```") || !strings.Contains(html, "<p>after")) {
+					t.Fatalf("text of %d: chunk %d = %.200q", before, i, html)
+				}
+			}
 		}
 	})
 	t.Run("a cut anywhere in the header or the first row", func(t *testing.T) {

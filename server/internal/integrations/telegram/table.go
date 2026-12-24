@@ -176,10 +176,15 @@ type tableSpan struct {
 	columns          int
 }
 
-// tableSpans finds the tables of text the way formatHTML reads them.
-func tableSpans(text string) []tableSpan {
-	if !strings.Contains(text, "|") {
-		return nil
+// codeSpan is where a code block sits in a text: its opening line, its code, its
+// closing line, if it has one, and the end of that.
+type codeSpan struct{ start, code, closing, end int }
+
+// blockSpans finds the tables and code blocks of text the way formatHTML reads
+// them.
+func blockSpans(text string) ([]tableSpan, []codeSpan) {
+	if !strings.ContainsAny(text, "|`~") {
+		return nil, nil
 	}
 	lines := strings.Split(text, "\n")
 	starts := make([]int, len(lines)+1)
@@ -187,7 +192,8 @@ func tableSpans(text string) []tableSpan {
 		starts[i+1] = min(starts[i]+len(line)+1, len(text))
 		lines[i] = strings.TrimSuffix(line, "\r")
 	}
-	var spans []tableSpan
+	var tables []tableSpan
+	var code []codeSpan
 	var scan func(lines []string, starts []int, allowQuote bool)
 	scan = func(lines []string, starts []int, allowQuote bool) {
 		for i := 0; i < len(lines); {
@@ -196,27 +202,34 @@ func tableSpans(text string) []tableSpan {
 			case quoteBlock:
 				scan(b.inner, starts[i:], false)
 			case tableBlock:
-				spans = append(spans, tableSpan{starts[i], starts[i+2], starts[i+b.lines], b.columns})
+				tables = append(tables, tableSpan{starts[i], starts[i+2], starts[i+b.lines], b.columns})
+			case codeBlock:
+				code = append(code, codeSpan{starts[i], starts[i+1], starts[i+1+len(b.inner)], starts[i+b.lines]})
 			}
 			i += b.lines
 		}
 	}
 	scan(lines, starts, true)
-	return spans
+	return tables, code
 }
 
-// tableCut is how a text is cut where a piece of it is full: the piece ends at
+// textCut is how a text is cut where a piece of it is full: the piece ends at
 // end and the next one starts at next.
-type tableCut struct {
+type textCut struct {
 	end, next int
-	// head is the header the next piece needs to be read as a table.
+	// head is what the next piece needs to be read as the block it continues:
+	// the header of a table or the opening line of a code block.
 	head textRange
-	// row starts a row that was cut in two again, in the column it was cut in.
+	// row starts a line that was cut in two again: in its quote, and for a table
+	// in the column it was cut in.
 	row string
+	// skip is how much of the next piece is left out: the closing line of a code
+	// block that ended with this one.
+	skip int
 }
 
-// maxHeadUnits is the longest table header that is repeated. It goes on top of
-// a full piece, whose plain text still has to fit in a sendMessage.
+// maxHeadUnits is the longest head that is repeated. It goes on top of a full
+// piece, whose plain text still has to fit in a sendMessage.
 const maxHeadUnits = maxPlainUnits - maxMessageUnits
 
 // cutTable settles a cut that may be inside a table. offset is where the piece
@@ -227,7 +240,7 @@ const maxHeadUnits = maxPlainUnits - maxMessageUnits
 // before it knew tables. Only the header moves, when it would be left without
 // its rows. A cut inside a row moves to the end of the row before, or in front
 // of the table, and only a row longer than a message is cut in two.
-func cutTable(text string, tables []tableSpan, offset, newline, cut int) tableCut {
+func cutTable(text string, tables []tableSpan, offset, newline, cut int) textCut {
 	for _, t := range tables {
 		if cut <= t.start || cut >= t.end {
 			continue
@@ -239,18 +252,18 @@ func cutTable(text string, tables []tableSpan, offset, newline, cut int) tableCu
 		textBefore := strings.TrimSpace(text[min(offset, t.start):t.start]) != ""
 		switch {
 		case cut == newline && cut <= t.rows && head.end > 0 && textBefore:
-			return tableCut{end: t.start, next: cut, head: head}
+			return textCut{end: t.start, next: cut, head: head}
 		case cut == newline && cut <= t.rows:
-			return tableCut{end: cut, next: cut}
+			return textCut{end: cut, next: cut}
 		case newline > max(t.rows, offset):
-			return tableCut{end: newline, next: newline, head: head}
+			return textCut{end: newline, next: newline, head: head}
 		case textBefore:
-			return tableCut{end: t.start, next: t.start}
+			return textCut{end: t.start, next: t.start}
 		case cut > t.rows:
 			if text[cut-1] == '\\' && text[cut] == '|' && cut-1 > offset {
 				cut-- // an escaped pipe stays whole
 			}
-			c := tableCut{end: cut, next: cut, head: head}
+			c := textCut{end: cut, next: cut, head: head}
 			if head.end > 0 {
 				line := text[strings.LastIndexByte(text[:cut], '\n')+1 : cut]
 				quote := reQuote.FindString(line)
@@ -261,5 +274,31 @@ func cutTable(text string, tables []tableSpan, offset, newline, cut int) tableCu
 			return c
 		}
 	}
-	return tableCut{end: cut, next: cut}
+	return textCut{end: cut, next: cut}
+}
+
+// cutCode settles a cut that may be inside a code block. The parts are cut where
+// they would be without it, as with a table. Only an opening line that would be
+// left without its code moves to the next piece, and a closing line that would
+// be left without it is dropped.
+func cutCode(text string, code []codeSpan, offset int, c textCut) textCut {
+	for _, b := range code {
+		if c.next < b.code || c.next >= b.end {
+			continue
+		}
+		if c.next == b.code && strings.TrimSpace(text[min(offset, b.start):b.start]) != "" {
+			c.end = b.start
+		}
+		switch {
+		case c.next == b.closing && strings.TrimSpace(text[b.end:]) == "":
+			c.next = len(text)
+		case c.next == b.closing:
+			c.skip = b.end - b.closing
+		case utf16Units(text[b.start:b.code]) <= maxHeadUnits:
+			c.head = textRange{b.start, b.code}
+			c.row = reQuote.FindString(text[strings.LastIndexByte(text[:c.next], '\n')+1 : c.next])
+		}
+		return c
+	}
+	return c
 }
