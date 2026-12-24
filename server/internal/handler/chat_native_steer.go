@@ -127,14 +127,14 @@ func (h *Handler) steerQueuedChat(w http.ResponseWriter, r *http.Request, tx pgx
 	var status, content, messageKind string
 	var channelIngested bool
 	var revision int64
-	var messageID pgtype.UUID
-	err := tx.QueryRow(ctx, `SELECT t.status,m.id,m.content,m.message_kind,m.channel_ingested,
+	var messageID, quotedMessageID pgtype.UUID
+	err := tx.QueryRow(ctx, `SELECT t.status,m.id,m.content,m.message_kind,m.channel_ingested,m.quoted_message_id,
 		COALESCE((SELECT revision FROM cloud_agent_connection WHERE workspace_id=$5 AND provider='agents_api' AND enabled),0)
 		FROM agent_task_queue t JOIN chat_message m ON m.task_id=COALESCE(t.chat_input_task_id,t.id)
 		AND m.chat_session_id=t.chat_session_id AND m.role='user'
 		WHERE t.id=$1 AND t.chat_session_id=$2 AND t.agent_id=$3 AND t.runtime_id=$4
 		ORDER BY m.created_at,m.id LIMIT 1
-		FOR UPDATE OF t,m`, taskID, session.ID, agent.ID, agent.RuntimeID, session.WorkspaceID).Scan(&status, &messageID, &content, &messageKind, &channelIngested, &revision)
+		FOR UPDATE OF t,m`, taskID, session.ID, agent.ID, agent.RuntimeID, session.WorkspaceID).Scan(&status, &messageID, &content, &messageKind, &channelIngested, &quotedMessageID, &revision)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, 409, "message is no longer available for steering")
@@ -167,6 +167,11 @@ func (h *Handler) steerQueuedChat(w http.ResponseWriter, r *http.Request, tx pgx
 	}
 	if status != "queued" {
 		writeError(w, 409, "message is no longer queued")
+		return
+	}
+	message := []db.ChatMessage{{ID: messageID, Content: content, QuotedMessageID: quotedMessageID}}
+	if err := prependChatQuotes(ctx, h.Queries.WithTx(tx), session.ID, session.WorkspaceID, message); err != nil {
+		writeError(w, 500, "could not load quoted chat message")
 		return
 	}
 	// Reserve the user's selected input before any network I/O. Closing the
@@ -225,7 +230,7 @@ func (h *Handler) steerQueuedChat(w http.ResponseWriter, r *http.Request, tx pgx
 		return
 	}
 	before = reserved
-	receipt.EventID, err = client.Send(ctx, receipt.SessionID, receipt.ThreadID, receipt.TurnID, receipt.MessageID, receipt.TargetTaskID, content, attachments...)
+	receipt.EventID, err = client.Send(ctx, receipt.SessionID, receipt.ThreadID, receipt.TurnID, receipt.MessageID, receipt.TargetTaskID, message[0].Content, attachments...)
 	switch {
 	case err == nil:
 		// The POST echoes the persisted input. The harness acknowledges it

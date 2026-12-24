@@ -421,6 +421,7 @@ describe("Alt+ArrowUp combined with active composer draft and inline queue edit"
       const inputRef = useRef<ChatInputHandle | null>({
         hasDraft: () => composerDraft.trim().length > 0,
         focus: () => composerRef.current?.focus(),
+        quote: vi.fn(),
         focusAndInsertText: vi.fn(),
         uploadFiles: vi.fn(),
         containsNode: (node) => Boolean(composerRef.current?.contains(node)),

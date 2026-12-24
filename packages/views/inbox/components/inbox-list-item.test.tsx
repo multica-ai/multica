@@ -71,7 +71,9 @@ vi.mock("../../common/actor-avatar", () => ({
   ),
 }));
 vi.mock("./inbox-detail-label", () => ({
-  InboxDetailLabel: () => null,
+  InboxDetailLabel: ({ item }: { item: InboxItem }) => (
+    <span data-testid="inbox-detail-label">{item.type}</span>
+  ),
   useTypeLabels: () => ({
     autopilot_paused: "Autopilot paused",
     autopilot_quota_exceeded: "Autopilot run limit reached",
@@ -122,6 +124,8 @@ function renderRow(props: {
   adapter?: NavigationAdapter;
   onClick?: () => void;
   isSelected?: boolean;
+  kept?: string | null;
+  settled?: boolean;
 }) {
   return render(
     <WorkspaceSlugProvider slug="acme">
@@ -130,6 +134,8 @@ function renderRow(props: {
           item={props.item}
           view={props.view}
           isSelected={props.isSelected ?? false}
+          kept={props.kept}
+          settled={props.settled}
           onClick={props.onClick ?? vi.fn()}
           onAction={vi.fn()}
         />
@@ -451,5 +457,24 @@ describe("InboxListItem status glyph", () => {
     const icon = getByTestId("status-icon");
     expect(icon.getAttribute("data-status")).toBe("human_review");
     expect(icon.getAttribute("data-color")).toBe("");
+  });
+});
+
+describe("InboxListItem kept/settled row state", () => {
+  it("replaces stale detail copy with kept text and hides live actions when settled", () => {
+    const { container, queryByTestId } = renderRow({
+      item: item({ type: "agent_question", read: false }),
+      view: "inbox",
+      isSelected: true,
+      kept: "Archived · Leaves the Inbox when you move on",
+      settled: true,
+    });
+
+    expect(queryByTestId("inbox-detail-label")).toBeNull();
+    expect(container.querySelector('[data-slot="inbox-kept-label"]')?.textContent).toBe(
+      "Archived · Leaves the Inbox when you move on",
+    );
+    expect(unreadDot(container)).toBeNull();
+    expect(container.querySelector("button")).toBeNull();
   });
 });

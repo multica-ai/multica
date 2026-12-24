@@ -14,15 +14,17 @@ afterEach(() => vi.unstubAllGlobals());
 describe("project API response boundaries", () => {
   it.each(["getProjectCheckin", "runProjectCheckin"] as const)("parses %s without inventing a successful result", async (name) => {
     const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true }))
-      .mockResolvedValueOnce(Response.json({ status: "future", brief: 42 }))
+      .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true, instructions: "", default_instructions: "Default" }))
+      .mockResolvedValueOnce(Response.json({ status: "future", brief: 42, instructions: 42, default_instructions: null }))
       .mockResolvedValueOnce(Response.json(null));
     vi.stubGlobal("fetch", fetcher);
     const client = new ApiClient("https://api.example.test");
-    expect(await client[name]("project")).toMatchObject({ status: "running", manual: true, overdue: true });
+    expect(await client[name]("project")).toMatchObject({ status: "running", manual: true, overdue: true, instructions: "", default_instructions: "Default" });
     expect(fetcher.mock.calls[0]?.[0]).toBe("https://api.example.test/api/projects/project/checkin" + (name === "runProjectCheckin" ? "/run" : ""));
     expect(fetcher.mock.calls[0]?.[1]?.method ?? "GET").toBe(name === "runProjectCheckin" ? "POST" : "GET");
-    expect(await client[name]("project")).toMatchObject({ status: "unknown", manual: false });
+    const unknown = await client[name]("project");
+    expect(unknown).toMatchObject({ status: "unknown", manual: false });
+    expect(unknown.instructions ?? unknown.default_instructions).toBeUndefined();
     expect(await client[name]("project")).toMatchObject({ status: "unknown", overdue: false });
   });
 

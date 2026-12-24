@@ -32,6 +32,10 @@ import { projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
+import {
+  invalidateAutopilotSchedules,
+  parseWorkspaceAutomationSettings,
+} from "../autopilots/automation-settings";
 import { runtimeKeys } from "../runtimes/queries";
 import { labelKeys } from "../labels/queries";
 import { propertyKeys } from "../properties/queries";
@@ -90,10 +94,14 @@ import {
   onInboxIssueStatusChanged,
   onInboxIssueDeleted,
   onInboxListsInvalidate,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
+import { isWorkspaceMulticaV1Enabled, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
 import {
   notificationPreferenceOptions,
   notificationPreferenceKeys,
@@ -277,6 +285,7 @@ export function applyChatMessageToCache(
       content: payload.content ?? "",
       task_id: payload.task_id ?? null,
       created_at: payload.created_at ?? new Date().toISOString(),
+      ...(payload.quoted_message ? { quoted_message: payload.quoted_message } : {}),
     });
   }
   invalidateChatMessageQueries(qc, sessionId);
@@ -585,6 +594,13 @@ export function applyWorkspaceUpdatedToCache(
     if (cached && cached.issue_prefix !== next.issue_prefix) {
       qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
     }
+    if (
+      cached &&
+      JSON.stringify(parseWorkspaceAutomationSettings(cached.settings).quietHours) !==
+        JSON.stringify(parseWorkspaceAutomationSettings(next.settings).quietHours)
+    ) {
+      invalidateAutopilotSchedules(qc, next.id);
+    }
     if (cached && list) {
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
@@ -595,6 +611,7 @@ export function applyWorkspaceUpdatedToCache(
     // Do not seed an absent list with one workspace: staleTime is Infinity,
     // so doing so would hide every other membership until a hard refresh.
     qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
+    invalidateAutopilotSchedules(qc, next.id);
   }
   qc.invalidateQueries({ queryKey: workspaceKeys.list() });
 }
@@ -623,6 +640,17 @@ export async function resolveInboxSourceSlug(
     // Workspace list unavailable (e.g. network hiccup): degrade to a
     // link-less notification rather than guessing a slug.
     return null;
+  }
+}
+
+/** Whether the recipient sees the item's workspace in the Multica 1.0 layout. */
+async function showsV1Inbox(qc: QueryClient, item: InboxItem): Promise<boolean> {
+  if (useV1LayoutOverrideStore.getState().classicByUserId[item.recipient_id]) return false;
+  try {
+    const workspaces = await qc.ensureQueryData(workspaceListOptions());
+    return isWorkspaceMulticaV1Enabled(workspaces?.find((w) => w.id === item.workspace_id));
+  } catch {
+    return false;
   }
 }
 
@@ -655,6 +683,10 @@ export async function handleInboxNew(
   // styling is enough — no need to interrupt with a banner. `desktopAPI`
   // is injected by the preload script; its absence (web app) skips silently.
   if (systemNotificationSuppressedByFocus()) return;
+  // "Approved, waiting for CI" is where the work stands, not its result. The
+  // Multica 1.0 Inbox keeps it on the Waiting tab; the banner comes with the
+  // result. The classic Inbox has no such tab, so it still announces it.
+  if (item.details?.request_waiting === "true" && (await showsV1Inbox(qc, item))) return;
   // Resolve the source workspace's slug once: it pins BOTH the mute check
   // and the deep link to the workspace the inbox item BELONGS to, never the
   // currently active one. Reading `getCurrentSlug()` here was the source of
@@ -1989,12 +2021,18 @@ export function useRealtimeSync(
       // Any comment update carries these fields (a pin does too), so while our
       // own request is pending they may not last; its outcome decides instead.
       const questionClosed = comment.question_answered_at || comment.question_dismissed;
+      const wsId = getCurrentWsId();
       if (questionClosed && !hasPendingQuestionRequest(qc, comment.id)) {
         useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
+        const outcome = comment.question_dismissed ? "dismissed" : "answered";
+        if (wsId && onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id, outcome)) {
+          void refreshInboxFromPrimary(qc, wsId);
+        }
+      } else if (comment.question && !questionClosed && wsId) {
+        onInboxQuestionReopened(qc, wsId, comment.issue_id, comment.id);
       }
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
-      const wsId = getCurrentWsId();
       if (wsId) {
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);

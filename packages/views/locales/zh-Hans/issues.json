@@ -162,6 +162,7 @@
   "revision": {
     "conflict": "任务或评论已发生变化。已刷新到最新版本，请比较后重新保存。",
     "compare_title": "标题存在并发修改，请比较两个版本。",
+    "compare_description": "描述存在并发修改，请比较两个版本。",
     "compare_comment": "评论存在并发修改，请比较两个版本。",
     "server_version": "服务端最新版本",
     "local_version": "你的本地版本",
@@ -584,7 +585,6 @@
     "prop_due_date": "截止日期",
     "prop_project": "项目",
     "prop_labels": "标签",
-    "add_property_action": "添加属性",
     "activity_section": "动态",
     "subscribe": "订阅",
     "unsubscribe": "取消订阅",
@@ -641,25 +641,21 @@
     "pull_requests_empty_title": "暂无关联 PR。",
     "guest_readonly_note": "访客可以查看和评论，不能修改任务属性。",
     "open_issue_page": "在任务页打开",
-    "add_row": {
-      "wakeups": "添加唤醒",
-      "pull_requests": "添加 Pull Request",
-      "environments": "添加环境",
-      "relations": "添加关系",
-      "pair": "添加{{first}}或{{second}}",
-      "many": "添加...",
-      "noun": {
-        "wakeups": "唤醒",
-        "pull_requests": "Pull Request",
-        "environments": "环境",
-        "relations": "关系"
-      },
-      "menu": {
-        "wakeups": "唤醒",
-        "pull_requests": "Pull Request",
-        "environments": "环境",
-        "relations": "关系"
-      }
+    "add": {
+      "action": "添加",
+      "linked": "关联内容",
+      "custom": "自定义属性",
+      "wakeups": "唤醒",
+      "pull_requests": "Pull Request",
+      "environments": "环境",
+      "relations": "关系"
+    },
+    "unsaved": {
+      "description": "描述未保存，修改还留在这台设备上",
+      "title": "标题未保存",
+      "offline": "已离线，联网后自动保存",
+      "discard_description": "放弃修改",
+      "discard_title": "恢复原标题"
     },
     "footer": {
       "created": "{{creator}} 创建于 {{date}}",
@@ -829,8 +825,10 @@
       "note_placeholder": "补充未覆盖的要求或备注（可选）...",
       "recommended": "推荐",
       "continues": "回答后 {{name}} 会接着做",
+      "unanswered_hint_other": "还有 {{count}} 题未答，由 {{name}} 判断",
       "previous": "上一题",
       "next": "下一题",
+      "skip": "跳过",
       "submit": "提交回答",
       "submit_failed": "回答没有发出，请重试。",
       "already_answered": "这个问题已经有人回答了。",
@@ -838,6 +836,7 @@
       "not_allowed": "你没有启动 {{name}} 的权限，所以不能回答这个问题。请让有权限的人来回答。",
       "agent_unavailable": "{{name}} 现在无法继续工作，回答没有保存。",
       "answered": "已回答",
+      "not_answered": "未回答",
       "answered_by": "已由 {{name}} 回答",
       "answered_question_of": "回答了 {{name}} 的提问",
       "list_separator": "、",
@@ -845,7 +844,8 @@
       "dock_count_other": "{{count}} 个待回答问题",
       "dock_action": "去查看",
       "dismiss": "忽略问题",
-      "dismiss_hint": "忽略此问题 · 不会启动 {{name}}",
+      "dismiss_all": "全部忽略",
+      "dismiss_hint": "不会启动 {{name}}，之后也不能再回答",
       "dismissed": "已忽略",
       "dismiss_failed": "没能忽略这个问题，请重试。",
       "dismiss_not_allowed": "你没有启动 {{name}} 的权限，所以不能忽略这个问题。请让有权限的人来处理。",
@@ -1017,6 +1017,7 @@
       "save_short": "保存",
       "add_comment": "加入评论",
       "add": "加入回复",
+      "add_answer": "加入回答",
       "note_label": "批注",
       "count_other": "{{count}} 条批注",
       "quote_limit": "每次最多选择 {{count}} 个字符。",
@@ -1065,7 +1066,6 @@
     "is_working": "{{name}} 在工作",
     "is_working_round": "{{label}} · 第 {{round}} 轮",
     "is_queued": "{{name}} 排队中",
-    "is_finished": "{{name}} 已完成",
     "round_badge": "第 {{round}} 轮",
     "running_and_queued": "{{running}} 个运行中 · {{queued}} 个排队",
     "full_log_short": "完整日志",

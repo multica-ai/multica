@@ -240,6 +240,21 @@ func (f *nativeSteerFixture) checkTasks(t *testing.T, wantPosts, wantTargets int
 	}
 }
 
+func TestChatNativeSteerIncludesQuotedMessage(t *testing.T) {
+	f := newNativeSteerFixture(t, false, http.StatusOK, nil)
+	var originalID string
+	dbfx.QueryRow(t, "SELECT id FROM chat_message WHERE task_id=$1", f.active).Scan(&originalID)
+	dbfx.Exec(t, "UPDATE chat_message SET quoted_message_id=$1 WHERE id=$2", originalID, f.message)
+	original, err := testHandler.Queries.GetChatMessage(t.Context(), parseUUID(originalID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wantContent[0]["text"] = renderChatQuote(original, nil, nil) + "\n\n" + f.text
+	f.prioritize(t, f.active, "submitted")
+	f.transcript(t, true, "submitted")
+	f.checkTasks(t, 1, 1)
+}
+
 func TestChatNativeSteerDuplicateAndTranscript(t *testing.T) {
 	posted, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })

@@ -645,11 +645,11 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
 
     it("omits task tree button when issue has neither parent nor sub-issues", async () => {
       renderIssueDetail();
-      await waitFor(() => expect(screen.getByText("Implement authentication")).toBeInTheDocument());
+      await screen.findAllByText("Implement authentication");
       expect(screen.queryByRole("button", { name: "View issue tree" })).not.toBeInTheDocument();
     });
 
-    it("renders task tree buttons on parent sidebar and inline sub-issues headers and opens the tree dialog from both", async () => {
+    it("offers the task tree next to the parent and in the sub-issues header, and opens it from both", async () => {
       mockIssueWithParent();
       mockApiObj.listChildIssues.mockResolvedValue({
         issues: [childIssueFixture],
@@ -660,9 +660,8 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
       expect(buttons).toHaveLength(2);
 
-      const parentSidebar = container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
-      expect(parentSidebar).not.toBeNull();
-      const parentTreeBtn = within(parentSidebar).getByRole("button", { name: "View issue tree" });
+      const parentLine = screen.getByText("Sub-issue of").closest("a")!.parentElement!;
+      const parentTreeBtn = within(parentLine).getByRole("button", { name: "View issue tree" });
 
       const inlineSection = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
       const inlineTreeBtn = within(inlineSection).getByRole("button", { name: "View issue tree" });
@@ -716,14 +715,14 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       expect(mockApiObj.getIssueTree).toHaveBeenCalledWith("issue-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
-    it("shows only the parent sidebar task tree button when issue has a parent and no sub-issues", async () => {
+    it("names the parent once, under the title, with the only task tree button when there are no sub-issues", async () => {
       mockIssueWithParent();
 
       const { container } = renderIssueDetail();
-      await screen.findAllByText("Parent Issue");
+      expect(await screen.findAllByText("Parent Issue")).toHaveLength(1);
       const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
       expect(buttons).toHaveLength(1);
-      expect(container.querySelector('[data-issue-sidebar-section="parent"]')).not.toBeNull();
+      expect(buttons[0]!.parentElement).toContainElement(screen.getByText("Sub-issue of"));
       expect(container.querySelector('[class~="group/sub-issues"]')).toBeNull();
     });
 
@@ -1061,7 +1060,7 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
 
       // Wait for the issue itself, so this asserts on a rendered page rather
       // than on the loading skeleton.
-      await screen.findByText("Implement authentication");
+      await screen.findAllByText("Implement authentication");
 
       expect(screen.queryByText("Subscribe")).toBeNull();
       expect(screen.queryByText("Unsubscribe")).toBeNull();

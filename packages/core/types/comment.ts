@@ -50,10 +50,18 @@ export interface AgentQuestionAnswerItem {
   other?: string;
 }
 
+/** A quoted passage and the member's Markdown note on it, sent with an answer. */
+export interface AgentQuestionAnnotation {
+  quote: string;
+  note: string;
+}
+
 /** Set on a member's answer to an agent question. */
 export interface AgentQuestionAnswer {
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
+  /** The thread's quotes that were submitted with the card (MUL-12053). */
+  annotations?: AgentQuestionAnnotation[];
   /** Optional card-level supplemental note submitted alongside the answers. */
   note?: string;
 }

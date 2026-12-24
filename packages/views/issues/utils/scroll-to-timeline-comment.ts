@@ -152,13 +152,17 @@ export function scrollToTimelineComment({
     container.scrollTop = target;
     return target;
   };
-  const findAnchor = () =>
-    container.querySelector<HTMLElement>(selector ?? `[id="comment-${commentId}"]`);
+  const findComment = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
+  const findAnchor = () => (selector ? container.querySelector<HTMLElement>(selector) : findComment());
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();
     if (!el || el.dataset.virtualThreadMounted === "false") {
-      if (el) alignTarget(el, true);
+      // A long thread keeps offscreen replies as empty placeholders, so a
+      // `selector` target inside one exists only once its comment is near the
+      // viewport (MUL-12051).
+      const comment = el ?? findComment();
+      if (comment) alignTarget(comment, true);
       if (++mountFrames < 60) rafId = requestAnimationFrame(land);
       else finish();
       return;
@@ -173,7 +177,7 @@ export function scrollToTimelineComment({
       const current = findAnchor();
       if (!current || current.dataset.virtualThreadMounted === "false") {
         if (++frames >= 30) { finish(); return; }
-        if (!current) virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
+        if (!current && !findComment()) virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
         queueLanding();
         return;
       }
@@ -196,8 +200,7 @@ export function scrollToTimelineComment({
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(land);
   };
-  const existingAnchor = selector ? findAnchor() : null;
-  if (!existingAnchor || existingAnchor.dataset.virtualThreadMounted === "false") {
+  if (!selector || !(findAnchor() ?? findComment())) {
     virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
   }
   // Reply bodies can resize the thread before Virtuoso calls done.

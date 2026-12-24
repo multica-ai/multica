@@ -1239,6 +1239,15 @@ const ChatQuickActionSchema = z.object({
 // must never downgrade to the branch that stops the active task.
 const ChatSteerStatusSchema = z.enum(["waiting", "submitted", "accepted", "applied", "rejected", "unknown"]).catch("unknown").optional();
 
+// A malformed quote only drops the quote line, never the message carrying it.
+const ChatQuotedMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(["user", "assistant"]).optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  attachment_name: z.string().optional().catch(undefined),
+  unavailable: z.boolean().optional().catch(undefined),
+}).loose().optional().catch(undefined);
+
 export const ChatMessageSchema = z.object({
   steer_status: ChatSteerStatusSchema,
   id: z.string(),
@@ -1259,6 +1268,7 @@ export const ChatMessageSchema = z.object({
   // must not hide the assistant reply that contains it.
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -1394,6 +1404,7 @@ const AgentQuestionAnswerSchema = z.object({
     option_ids: z.array(z.string()).catch([]),
     other: z.string().optional().catch(undefined),
   })),
+  annotations: z.array(z.object({ quote: z.string(), note: z.string() })).optional().catch(undefined),
   note: z.string().optional().catch(undefined),
 }).nullable().optional().catch(undefined);
 
@@ -2121,6 +2132,10 @@ export const ProjectSchema = z.object({
   }).optional().catch(undefined),
   checkin_enabled: z.boolean().optional().catch(false),
   checkin_interval_seconds: z.number().optional().catch(14400),
+  checkin_daily_time: z.object({
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    timezone: z.string().min(1),
+  }).optional().catch(undefined),
   checkin_paused_reason: z.string().nullable().optional().catch(null),
   checkin_last_checked_at: z.string().nullable().optional().catch(null),
   checkin_last_outcome: z.string().nullable().optional().catch(null),
@@ -2145,6 +2160,8 @@ export const ListProjectsResponseSchema = z.object({
 }).loose();
 
 export const ProjectCheckinStatusSchema = z.object({
+  instructions: z.string().optional().catch(undefined),
+  default_instructions: z.string().optional().catch(undefined),
   quiet: z.boolean().optional().catch(undefined),
   quiet_boundary: z.string().optional().catch(undefined),
   status: z.enum(["idle", "running", "silent", "reported", "failed", "timeout", "offline", "cancelled", "unknown"]).catch("unknown"),
@@ -3038,6 +3055,7 @@ const CancelledChatMessageSchema = z.object({
   // Attachments detached from the deleted message so a restored draft can
   // re-bind them on re-send. Absent on servers that predate the field.
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const CancelTaskResponseSchema = AgentTaskSchema.extend({
@@ -3116,6 +3134,7 @@ const ChatDraftRestoreSchema = z.object({
   task_id: z.string().optional(),
   content: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
   created_at: z.string().optional(),
 }).loose();
 
@@ -3140,6 +3159,7 @@ export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
     "project_checkin",
   ]).optional().catch(undefined),
   content: z.string().optional(),
+  quoted_message: ChatQuotedMessageSchema,
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();
 
@@ -3635,8 +3655,8 @@ export const EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE: ListWebhookDeliveriesRespon
 
 // Autopilot list schema. Enums (`status`, `execution_mode`, `trigger_kinds`,
 // `last_run_status`) stay `z.string()` so future server-side values degrade
-// to a generic UI fallback. The three derived fields (trigger_kinds /
-// next_run_at / last_run_status) are list-endpoint-only and absent on older
+// to a generic UI fallback. The derived fields (trigger_kinds / next_run_at /
+// last_run_status / schedules) are list-endpoint-only and absent on older
 // servers — optional by contract, the list renders "—" without them.
 
 const AutopilotListItemSchema = z.object({
@@ -3660,6 +3680,11 @@ const AutopilotListItemSchema = z.object({
   trigger_kinds: z.array(z.string()).optional(),
   next_run_at: z.string().nullable().optional(),
   last_run_status: z.string().nullable().optional(),
+  // Only describes the row, so a malformed value must not cost the list.
+  schedules: z
+    .array(z.object({ cron_expression: z.string(), timezone: z.string().default("UTC") }))
+    .optional()
+    .catch(undefined),
   // Per-caller write capability; absent on older servers (treated as unknown).
   can_write: z.boolean().optional(),
   // Narrower per-caller access-management capability (detail endpoint only).
@@ -3950,6 +3975,16 @@ export const IssueInboxReadSchema = z
 // Deletion returns the number of notifications removed from the selected view.
 export const InboxDeleteSchema = z
   .object({ count: z.number().int().nonnegative() })
+  .loose();
+
+// Restoring a notification (`/api/inbox/{id}/unarchive`): whether the item is
+// still archived and how many notifications of its issue came back. A closed
+// question stays archived; older servers send no count.
+export const InboxUnarchiveSchema = z
+  .object({
+    archived: z.boolean().catch(false),
+    count: z.number().int().nonnegative().nullable().catch(null),
+  })
   .loose();
 
 // The viewer's subscribed issue ids (`/api/issues/subscribed` GET), behind the

@@ -87,7 +87,7 @@ Resolves MUL-123
 
 A bare mention in the body, such as `Related to MUL-123`, doesn't link the PR at all. Commit messages and PR comments don't trigger linking either.
 
-You can also link a PR by hand: in the issue's **Pull requests** block, click **+** and paste the PR URL. While the issue has no PRs, the block is hidden: use the **Add …** row at the bottom of the sidebar instead, such as **Add pull request** or **Add wakeup or pull request**. To take a PR off an issue, open the **⋯** menu on its row and choose **Remove from issue**; Multica won't link it again from its title or branch.
+You can also link a PR by hand: in the issue's **Pull requests** block, click **+** and paste the PR URL. While the issue has no PRs, the block is hidden: choose **Add → Pull request** at the end of **Properties** instead. To take a PR off an issue, open the **⋯** menu on its row and choose **Remove from issue**; Multica won't link it again from its title or branch.
 
 ## View PRs on an issue
 
@@ -101,7 +101,7 @@ Once linked, PRs appear in the **Pull requests** block of issue detail. Each ent
 
 CI status and mergeability come from snapshots Multica pulls from the GitHub API, and the two are independent; merged or closed PRs no longer show either. When GitHub is temporarily unavailable, the card keeps the last snapshot and marks it stale. Multica refreshes snapshots only for PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks: webhooks, CI events, and the periodic refresh skip other PRs, so the installation's GitHub API quota is spent only on PRs that Multica uses.
 
-For repositories without a connected GitHub App (for example external open-source repos, or workspaces that have not installed the App), members can still paste any public GitHub PR URL from the sidebar **Add …** row, and agents using local `gh` on an owner-bound local runtime sync PR state, CI checks, and mergeability automatically. Each member's local daemon periodically polls **only** the open local-`gh` PRs that member themselves linked or synced (never another member's PRs), and connected GitHub App webhooks always take precedence if an App is installed later. Pausing GitHub features in **Settings → Code → GitHub → ⋯ → Pause GitHub features** turns off local PR sync and polling as well.
+For repositories without a connected GitHub App (for example external open-source repos, or workspaces that have not installed the App), members can still paste any public GitHub PR URL from **Add → Pull request** in the sidebar, and agents using local `gh` on an owner-bound local runtime sync PR state, CI checks, and mergeability automatically. Each member's local daemon periodically polls **only** the open local-`gh` PRs that member themselves linked or synced (never another member's PRs), and connected GitHub App webhooks always take precedence if an App is installed later. Pausing GitHub features in **Settings → Code → GitHub → ⋯ → Pause GitHub features** turns off local PR sync and polling as well.
 
 Under the list, one line says what happens next: for example *Moves to Done when #19 merges*, or which PR closed without merging. When a single PR is waiting to merge, its row says it instead: *On merge → Done*. There's no line when the workspace leaves status alone or the issue already has the target status.
 

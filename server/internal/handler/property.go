@@ -961,17 +961,15 @@ type propertyFilterOperator struct {
 
 // propertyOperatorPattern is the compiled operator alternative: the JSON
 // object {"__op__": "<op>", "def": "<definitionId>", "value": "<value>"} that
-// both propertiesFilterPredicate and the static ListOpenIssues unroll
-// recognize. For `contains` the value is stored already ILIKE-escaped so both
-// consumers can concatenate it into the pattern directly.
+// propertiesFilterPredicate recognizes. For `contains` the value is stored
+// already ILIKE-escaped so it can be concatenated into the pattern directly.
 type propertyOperatorPattern struct {
 	Op    string `json:"__op__"`
 	Def   string `json:"def"`
 	Value string `json:"value"`
 	// Prefilter repeats Value for the `contains` needles worth pre-screening
-	// against LOWER(properties::text) (see prefilterableContainsNeedle). It is
-	// absent — never empty — for the rest, so the static unroll can test for
-	// the key.
+	// against LOWER(properties::text) (see prefilterableContainsNeedle), and is
+	// omitted for the rest.
 	Prefilter string `json:"prefilter,omitempty"`
 }
 
@@ -1043,9 +1041,7 @@ func validatePropertyFilterOperator(definitionID string, op propertyFilterOperat
 		}
 		// Canonicalize to plain decimal before storing: ParseFloat accepts forms
 		// Postgres ::numeric rejects ("0x1p4" hex-float, "1_000" underscores on
-		// older PG), and the static open_only unroll casts this exact string
-		// inside SQL — an uncanonicalized value would 500 that path while the
-		// dynamic path (which binds the parsed float) succeeds.
+		// older PG), so an uncanonicalized value would fail the SQL cast.
 		pattern.Value = strconv.FormatFloat(num, 'f', -1, 64)
 	case "before", "after":
 		if _, err := time.Parse("2006-01-02", op.Value); err != nil {
@@ -1069,7 +1065,7 @@ func validatePropertyFilterOperator(definitionID string, op propertyFilterOperat
 //
 // The special value noPropertyValue ("__none__") means "unset": it emits the
 // marker object {"__none__": "<definitionId>"} that parseNoPropertyValuePattern
-// and the static ListOpenIssues unroll both recognize as a key-absence check.
+// recognizes as a key-absence check.
 //
 // Returns (nil, true) when the parameter is empty.
 func parsePropertiesFilterParam(w http.ResponseWriter, raw string) ([][]json.RawMessage, bool) {

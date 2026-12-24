@@ -222,8 +222,6 @@
       "show_fewer_agents": "Mostrar menos",
       "running_tasks_one": "{{count}} ejecución en curso",
       "running_tasks_other": "{{count}} ejecuciones en curso",
-      "waiting_tasks_one": "{{count}} esperando reanudar",
-      "waiting_tasks_other": "{{count}} esperando reanudar",
       "running_and_waiting_tasks": "{{running}} en curso · {{waiting}} esperando",
       "all_agents": "Todos los agentes",
       "my_agents": "Mis agentes",

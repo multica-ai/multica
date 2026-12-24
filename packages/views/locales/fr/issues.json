@@ -165,6 +165,7 @@
   "revision": {
     "conflict": "La tâche ou le commentaire a changé. La dernière version a été rechargée ; comparez-les avant d'enregistrer à nouveau.",
     "compare_title": "Le titre a été modifié en parallèle. Comparez les deux versions.",
+    "compare_description": "La description a été modifiée en parallèle. Comparez les deux versions.",
     "compare_comment": "Le commentaire a été modifié en parallèle. Comparez les deux versions.",
     "server_version": "Dernière version du serveur",
     "local_version": "Votre version locale",
@@ -594,7 +595,6 @@
     "prop_due_date": "Date d'échéance",
     "prop_project": "Projet",
     "prop_labels": "Étiquettes",
-    "add_property_action": "Ajouter une propriété",
     "activity_section": "Activité",
     "subscribe": "S'abonner",
     "unsubscribe": "Se désabonner",
@@ -652,25 +652,21 @@
     "pull_requests_empty_title": "Aucune pull request associée.",
     "guest_readonly_note": "Les invités peuvent consulter et commenter, mais pas modifier les propriétés de la tâche.",
     "open_issue_page": "Ouvrir la page de la tâche",
-    "add_row": {
-      "wakeups": "Ajouter un réveil",
-      "pull_requests": "Ajouter une pull request",
-      "environments": "Ajouter un environnement",
-      "relations": "Ajouter une relation",
-      "pair": "Ajouter {{first}} ou {{second}}",
-      "many": "Ajouter...",
-      "noun": {
-        "wakeups": "un réveil",
-        "pull_requests": "une pull request",
-        "environments": "un environnement",
-        "relations": "une relation"
-      },
-      "menu": {
-        "wakeups": "Réveil",
-        "pull_requests": "Pull request",
-        "environments": "Environnement",
-        "relations": "Relations"
-      }
+    "add": {
+      "action": "Ajouter",
+      "linked": "Contenu associé",
+      "custom": "Propriétés personnalisées",
+      "wakeups": "Réveil",
+      "pull_requests": "Pull request",
+      "environments": "Environnement",
+      "relations": "Relations"
+    },
+    "unsaved": {
+      "description": "Description non enregistrée. Vos modifications sont conservées sur cet appareil.",
+      "title": "Titre non enregistré",
+      "offline": "Vous êtes hors ligne. Les modifications seront enregistrées à la reconnexion.",
+      "discard_description": "Abandonner les modifications",
+      "discard_title": "Rétablir le titre d'origine"
     },
     "footer": {
       "created": "Créée par {{creator}} · {{date}}",
@@ -856,8 +852,11 @@
       "note_placeholder": "Ajoutez des remarques ou contraintes supplémentaires (facultatif)...",
       "recommended": "Recommandé",
       "continues": "{{name}} reprend dès votre réponse",
+      "unanswered_hint_one": "{{count}} sans réponse, {{name}} décidera",
+      "unanswered_hint_other": "{{count}} sans réponse, {{name}} décidera",
       "previous": "Retour",
       "next": "Suivant",
+      "skip": "Passer",
       "submit": "Envoyer la réponse",
       "submit_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
       "already_answered": "Quelqu'un a déjà répondu à cette question.",
@@ -865,6 +864,7 @@
       "not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas répondre à cette question. Demandez à quelqu'un qui le peut.",
       "agent_unavailable": "{{name}} ne peut pas continuer pour le moment ; la réponse n'a pas été enregistrée.",
       "answered": "Répondu",
+      "not_answered": "Sans réponse",
       "answered_by": "Répondu par {{name}}",
       "answered_question_of": "A répondu à la question de {{name}}",
       "list_separator": ", ",
@@ -873,7 +873,8 @@
       "dock_count_other": "{{count}} questions sans réponse",
       "dock_action": "Voir",
       "dismiss": "Ignorer la question",
-      "dismiss_hint": "Ignorer la question · {{name}} ne sera pas lancé",
+      "dismiss_all": "Tout ignorer",
+      "dismiss_hint": "{{name}} ne sera pas lancé et il ne sera plus possible de répondre",
       "dismissed": "Ignorée",
       "dismiss_failed": "La question n'a pas pu être ignorée. Réessayez.",
       "dismiss_not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas ignorer cette question. Demandez à quelqu'un qui le peut.",
@@ -1057,6 +1058,7 @@
       "save_short": "Enregistrer",
       "add_comment": "Ajouter au commentaire",
       "add": "Ajouter à la réponse",
+      "add_answer": "Ajouter à la réponse",
       "note_label": "Commenter",
       "count_one": "{{count}} annotation",
       "count_other": "{{count}} annotations",
@@ -1114,7 +1116,6 @@
     "is_working": "{{name}} travaille",
     "is_working_round": "{{label}} · tour {{round}}",
     "is_queued": "{{name}} est en file d'attente",
-    "is_finished": "{{name}} a terminé",
     "round_badge": "Tour {{round}}",
     "running_and_queued": "{{running}} en cours · {{queued}} en attente",
     "full_log_short": "Journal",
