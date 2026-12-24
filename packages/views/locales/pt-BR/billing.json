@@ -561,6 +561,7 @@
     "trial_note": "Sem cartão. As execuções voltam assim que o teste começa.",
     "subscribe_note": "Ao assinar, a cota deste mês recomeça e as execuções voltam na hora.",
     "admins_notified": "Os administradores do espaço de trabalho foram avisados.",
+    "ask_admin": "Peça mais execuções a um administrador do espaço de trabalho.",
     "check_failed": "Não foi possível carregar as opções de upgrade.",
     "recovered_title": "As automações voltaram a funcionar",
     "recovered_trial": "Seu teste do Business começou e termina em {{date}}. A partir de agora, as execuções agendadas e por webhook iniciam normalmente.",

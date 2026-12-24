@@ -7,13 +7,8 @@ import {
   Webhook, RotateCw, Server, FileQuestion, FileText, Square, Archive,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
-import {
-  autopilotDetailOptions,
-  autopilotQuotaUsageOptions,
-  autopilotRunOptions,
-  autopilotRunsOptions,
-} from "@multica/core/autopilots/queries";
-import { autopilotRunsResumeAt, isRunSkippedByLimit } from "@multica/core/billing";
+import { autopilotDetailOptions, autopilotRunsOptions, autopilotRunOptions } from "@multica/core/autopilots/queries";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import {
   useUpdateAutopilot,
@@ -29,7 +24,7 @@ import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { memberListOptions } from "@multica/core/workspace/queries";
-import { useFormatLimitDate } from "../../billing/autopilot-limit";
+import { useAutopilotRunsStatus, useFormatLimitDate } from "../../billing/autopilot-limit";
 import { useNavigation, AppLink } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -1088,7 +1083,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
 
   const { data, isLoading } = useQuery(autopilotDetailOptions(wsId, autopilotId));
   const { data: runs = [], isLoading: runsLoading } = useQuery(autopilotRunsOptions(wsId, autopilotId));
-  const resumeAt = autopilotRunsResumeAt(useQuery(autopilotQuotaUsageOptions(wsId)).data);
+  const { resumeAt } = useAutopilotRunsStatus(wsId);
   const deleteAutopilot = useDeleteAutopilot();
   const { runNow, isPending: runNowPending } = useRunAutopilotNow();
   const loadedAutopilot = data?.autopilot ?? null;

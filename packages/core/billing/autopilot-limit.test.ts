@@ -67,6 +67,33 @@ describe("autopilotLimitStatus", () => {
   });
 });
 
+describe("a usage that still carries the previous limit", () => {
+  const plan = (limit: number | null, endsAt: string | null = null) =>
+    ({
+      entitlement: {
+        plan: "business",
+        limits: { autopilotRuns: { mode: limit === null ? "unlimited" : "limited", limit } },
+      },
+      trial: endsAt ? { state: "active", endsAt } : null,
+    }) as unknown as WorkspaceSubscriptionSummary;
+
+  it.each([
+    ["the plan now allows more", plan(50), "available"],
+    ["the plan is unlimited", plan(null), "available"],
+    ["a running trial allows more", plan(50, "2999-01-01T00:00:00Z"), "available"],
+    ["the plan agrees", plan(10), "reached"],
+    ["the trial that allowed more has ended", plan(50, "2026-01-01T00:00:00Z"), "reached"],
+    ["the plan is not known", null, "reached"],
+  ])("follows the plan when %s", (_name, summary, expected) => {
+    expect(autopilotLimitStatus(usage(), summary)).toBe(expected);
+    expect(autopilotRunsResumeAt(usage(), summary)).toBe(expected === "reached" ? RESET : null);
+  });
+
+  it("does not overrule a server that says runs are admitted", () => {
+    expect(autopilotLimitStatus(usage({ reached: false }), plan(5))).toBe("available");
+  });
+});
+
 describe("resolveAutopilotLimitOffer", () => {
   it.each([
     [

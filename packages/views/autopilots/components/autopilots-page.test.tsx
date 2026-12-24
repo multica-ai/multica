@@ -193,6 +193,33 @@ describe("AutopilotsPage", () => {
       expect(currentPath).toBe("/ws/settings?tab=billing&from=autopilot_limit&upgrade=pro");
     });
 
+    it("sends a member to an admin without claiming anyone was notified", async () => {
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "free", limits: { autopilotRuns: { mode: "limited", limit: 10 } } },
+        humanMembers: 2,
+        availableActions: { checkout: false, startTrial: false },
+        trial: null,
+      } as never);
+      mount();
+
+      expect(await screen.findByText("Ask a workspace admin for more runs.")).toBeVisible();
+      expect(screen.queryByText(/have been notified/)).toBeNull();
+    });
+
+    it("shows no limit once a trial lifted it, even while the usage lags", async () => {
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "business", limits: { autopilotRuns: { mode: "limited", limit: 50 } } },
+        humanMembers: 1,
+        availableActions: { checkout: true, startTrial: false },
+        trial: { state: "active", endsAt: "2126-10-01T00:00:00Z" },
+      } as never);
+      mount();
+
+      expect(await screen.findByText(/Sep 12/)).toBeVisible();
+      await waitFor(() => expect(screen.queryByText(/autopilot runs for this month/)).toBeNull());
+      expect(screen.queryByText("After Oct 1")).toBeNull();
+    });
+
     it("does not promise a next run that will be skipped", async () => {
       mount();
 

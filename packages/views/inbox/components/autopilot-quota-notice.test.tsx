@@ -137,10 +137,10 @@ function item(details: Record<string, string> = {}): InboxItem {
   };
 }
 
-function renderNotice(notice = item()) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+function renderNotice(notice = item(), client = newClient()) {
   return renderWithI18n(
     <QueryClientProvider client={client}>
       <AutopilotQuotaNotice item={notice} />
@@ -234,7 +234,26 @@ describe("starting the trial", () => {
     expect(apiMock.startWorkspaceTrial).toHaveBeenCalledTimes(1);
 
     await userEvent.click(await button("Run it now"));
-    expect(apiMock.triggerAutopilot).toHaveBeenCalledWith("ap-1");
+    expect(apiMock.triggerAutopilot).toHaveBeenCalledWith("ap-1", "missed-run:inbox-1");
+  });
+
+  it("stays recovered when the notice is opened again before the usage catches up", async () => {
+    const client = newClient();
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(
+      summary({
+        plan: "business",
+        runLimit: 50,
+        checkout: true,
+        trial: { state: "active", endsAt: at(336 * HOUR) },
+      }),
+    );
+    const first = renderNotice(item(), client);
+    expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+    first.unmount();
+    renderNotice(item(), client);
+
+    expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Subscribe to Business" })).toBeNull();
   });
 
   it("stops offering a trial Cloud refused", async () => {
@@ -343,5 +362,51 @@ describe("once runs are admitted again", () => {
     expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
     expect(apiMock.getAutopilot).not.toHaveBeenCalled();
     expect(screen.queryByText("Daily digest")).toBeNull();
+  });
+
+  const started = () => ({ id: "run-1", source: "manual", status: "running", triggered_at: at(0) });
+
+  it("does not offer the run again when its history cannot be read afterwards", async () => {
+    apiMock.triggerAutopilot.mockResolvedValue(started());
+    renderNotice();
+    const run = await button("Run it now");
+    apiMock.listAutopilotRuns.mockRejectedValue(new Error("offline"));
+    await userEvent.click(run);
+
+    expect(await screen.findByText("Has run again since")).toBeVisible();
+    await waitFor(() => expect(apiMock.listAutopilotRuns).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
+    expect(apiMock.triggerAutopilot).toHaveBeenCalledTimes(1);
+  });
+
+  it("leads to the autopilot when the history was never read", async () => {
+    apiMock.listAutopilotRuns.mockRejectedValue(new Error("offline"));
+    renderNotice();
+
+    expect(await screen.findByRole("link", { name: "View autopilot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
+  });
+
+  it("repeats a lost request with the same key, and a refused one with a new key", async () => {
+    const refused = { ...started(), id: "run-9", status: "skipped", issue_id: null, task_id: null };
+    apiMock.triggerAutopilot
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(async () => {
+        apiMock.listAutopilotRuns.mockResolvedValue({ runs: [refused], total: 1 });
+        return refused;
+      })
+      .mockResolvedValue(started());
+    renderNotice();
+
+    for (const calls of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Run it now" })).toBeEnabled());
+      await userEvent.click(screen.getByRole("button", { name: "Run it now" }));
+      await waitFor(() => expect(apiMock.triggerAutopilot).toHaveBeenCalledTimes(calls));
+    }
+    expect(apiMock.triggerAutopilot.mock.calls.map(([, key]) => key)).toEqual([
+      "missed-run:inbox-1",
+      "missed-run:inbox-1",
+      "missed-run:inbox-1:run-9",
+    ]);
   });
 });

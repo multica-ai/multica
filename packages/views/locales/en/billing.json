@@ -561,6 +561,7 @@
     "trial_note": "No card needed. Runs resume as soon as the trial starts.",
     "subscribe_note": "Subscribing restarts this month's allowance, so runs resume right away.",
     "admins_notified": "Workspace admins have been notified.",
+    "ask_admin": "Ask a workspace admin for more runs.",
     "check_failed": "Couldn't load the upgrade options.",
     "recovered_title": "Autopilots are running again",
     "recovered_trial": "Your Business trial has started and ends on {{date}}. Scheduled and webhook runs will start as usual from now on.",

@@ -561,6 +561,7 @@
     "trial_note": "No hace falta tarjeta. Las ejecuciones se reanudan en cuanto empieza la prueba.",
     "subscribe_note": "Al suscribirte, la asignación de este mes vuelve a empezar y las ejecuciones se reanudan de inmediato.",
     "admins_notified": "Se ha avisado a los administradores del espacio de trabajo.",
+    "ask_admin": "Pide más ejecuciones a un administrador del espacio de trabajo.",
     "check_failed": "No se han podido cargar las opciones para mejorar el plan.",
     "recovered_title": "Las automatizaciones vuelven a ejecutarse",
     "recovered_trial": "Tu prueba de Business ha comenzado y termina el {{date}}. A partir de ahora, las ejecuciones programadas y por webhook se iniciarán con normalidad.",

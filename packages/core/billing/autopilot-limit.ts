@@ -13,12 +13,32 @@ export type AutopilotLimitStatus = "reached" | "available" | "unknown";
 
 export function autopilotLimitStatus(
   usage: AutopilotQuotaUsage | null | undefined,
+  summary?: WorkspaceSubscriptionSummary | null,
 ): AutopilotLimitStatus {
   // `off` is also what a malformed answer reads as, so it proves nothing.
   if (!usage || usage.action === "off") return "unknown";
   if (usage.action === "observe") return "available";
   if (usage.reached === null) return "unknown";
-  return usage.reached ? "reached" : "available";
+  if (!usage.reached) return "available";
+  return autopilotUsageLagsPlan(usage, summary) ? "available" : "reached";
+}
+
+/**
+ * Whether the usage still carries the limit from before a trial, upgrade or
+ * purchase: it says the runs are used up while the plan allows more. The usage
+ * catches up within a minute, and runs are admitted in the meantime because
+ * the server re-reads the plan before it refuses one.
+ */
+export function autopilotUsageLagsPlan(
+  usage: AutopilotQuotaUsage | null | undefined,
+  summary: WorkspaceSubscriptionSummary | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (usage?.action !== "enforce" || !usage.reached || usage.total === null || !summary) return false;
+  // A summary read before the trial ended still promises the trial's limit.
+  if (summary.trial?.state === "active" && !(Date.parse(summary.trial.endsAt) > now)) return false;
+  const limit = summary.entitlement.limits.autopilotRuns;
+  return limit.mode === "unlimited" || (limit.limit !== null && usage.total < limit.limit);
 }
 
 export type AutopilotLimitAction =
@@ -77,8 +97,9 @@ export function resolveAutopilotLimitOffer(
  */
 export function autopilotRunsResumeAt(
   usage: AutopilotQuotaUsage | null | undefined,
+  summary?: WorkspaceSubscriptionSummary | null,
 ): string | null {
-  if (autopilotLimitStatus(usage) !== "reached") return null;
+  if (autopilotLimitStatus(usage, summary) !== "reached") return null;
   const resetAt = usage?.reset_at ?? null;
   return resetAt && !Number.isNaN(Date.parse(resetAt)) ? resetAt : null;
 }

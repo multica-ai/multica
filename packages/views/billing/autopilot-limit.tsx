@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots/queries";
 import {
   AUTOPILOT_LIMIT_TRIGGER_SOURCE,
   autopilotLimitStatus,
+  autopilotRunsResumeAt,
+  autopilotUsageLagsPlan,
   billingAvailabilityOptions,
   capturePaywallSeen,
   resolveAutopilotLimitOffer,
@@ -44,6 +46,8 @@ export interface AutopilotLimit {
   /** The usage has not answered yet, so `status` is not known for good. */
   loading: boolean;
   status: AutopilotLimitStatus;
+  /** When a used-up allowance resets; runs due before that are skipped. */
+  resumeAt: string | null;
   usage: AutopilotQuotaUsage | undefined;
   summary: WorkspaceSubscriptionSummary | null | undefined;
   recovery: Recovery;
@@ -53,9 +57,50 @@ export interface AutopilotLimit {
   retry: () => void;
 }
 
+const RECHECK_MS = 15_000;
+
 /**
- * The workspace's autopilot allowance and the way out of a used-up one, shared
- * by the inbox notice and the Autopilots page.
+ * Whether scheduled and webhook runs are admitted, for every surface that says
+ * so: they must agree, whichever is opened first. While the usage and the plan
+ * contradict each other, both are read again until they match.
+ */
+export function useAutopilotRunsStatus(
+  wsId: string,
+  { withPlan = false }: { withPlan?: boolean } = {},
+) {
+  const queryClient = useQueryClient();
+  const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
+  const usageOptions = autopilotQuotaUsageOptions(wsId);
+  const summaryOptions = workspaceSubscriptionSummaryOptions(wsId);
+  const recheck = () =>
+    autopilotUsageLagsPlan(
+      queryClient.getQueryData(usageOptions.queryKey),
+      queryClient.getQueryData(summaryOptions.queryKey),
+    ) && RECHECK_MS;
+  const usageQuery = useQuery({ ...usageOptions, refetchInterval: recheck });
+  const usage = usageQuery.data;
+  const summaryQuery = useQuery({
+    ...summaryOptions,
+    enabled:
+      (withPlan || autopilotLimitStatus(usage) === "reached") && billingEnabled && wsId.length > 0,
+    refetchInterval: recheck,
+  });
+  const summary = billingEnabled ? summaryQuery.data : undefined;
+  return {
+    billingEnabled,
+    usageQuery,
+    usage,
+    summaryQuery,
+    summary,
+    status: autopilotLimitStatus(usage, summary),
+    /** When a used-up allowance resets; runs due before that are skipped. */
+    resumeAt: autopilotRunsResumeAt(usage, summary),
+  };
+}
+
+/**
+ * The allowance and the way out of a used-up one, shared by the inbox notice
+ * and the pages that list autopilots.
  *
  * `assumeReached` is for a surface that exists because a run was refused: it
  * offers a way out even when the usage itself cannot be read.
@@ -64,17 +109,12 @@ export function useAutopilotLimit(
   wsId: string,
   { assumeReached = false }: { assumeReached?: boolean } = {},
 ): AutopilotLimit {
-  const usageQuery = useQuery(autopilotQuotaUsageOptions(wsId));
-  const usage = usageQuery.data;
-  const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
+  const { billingEnabled, usageQuery, usage, summaryQuery, summary, status, resumeAt } =
+    useAutopilotRunsStatus(wsId, { withPlan: assumeReached });
   // Kept with the workspace it is about: a page can switch workspaces in place.
-  const [trialStartedIn, setTrialStartedIn] = useState<string | null>(null);
   const [trialRefusedIn, setTrialRefusedIn] = useState<string | null>(null);
   const [frozenOffer, setFrozenOffer] = useState<AutopilotLimitOffer | null>(null);
-
-  const reportedStatus = autopilotLimitStatus(usage);
-  const blocked =
-    reportedStatus === "reached" || (assumeReached && reportedStatus === "unknown");
+  const blocked = status === "reached" || (assumeReached && status === "unknown");
 
   // A window open since before billing launched still has the switch off:
   // confirm it before saying there is nothing to buy.
@@ -82,23 +122,6 @@ export function useAutopilotLimit(
     ...billingAvailabilityOptions(),
     enabled: blocked && !billingEnabled,
   });
-  const summaryQuery = useQuery({
-    ...workspaceSubscriptionSummaryOptions(wsId),
-    enabled: (blocked || assumeReached) && billingEnabled && wsId.length > 0,
-  });
-  const summary = summaryQuery.data;
-
-  // The trial's limit is in the summary at once, while the usage read may
-  // still carry the previous one for up to a minute. Runs are already admitted
-  // then: the server re-reads the limit before it refuses one.
-  const trialLimit = summary?.entitlement.limits.autopilotRuns.limit ?? null;
-  const trialApplies =
-    trialStartedIn === wsId &&
-    summary?.trial?.state === "active" &&
-    typeof usage?.total === "number" &&
-    trialLimit !== null &&
-    usage.total < trialLimit;
-  const status: AutopilotLimitStatus = trialApplies ? "available" : reportedStatus;
 
   let recovery: Recovery;
   if (frozenOffer) {
@@ -126,7 +149,6 @@ export function useAutopilotLimit(
     setFrozenOffer(recovery.offer);
     try {
       const result = await start();
-      if (result === "started") setTrialStartedIn(wsId);
       if (result === "unavailable") setTrialRefusedIn(wsId);
       if (result !== "failed") await usageQuery.refetch();
     } finally {
@@ -153,6 +175,7 @@ export function useAutopilotLimit(
   return {
     loading: usageQuery.isPending,
     status,
+    resumeAt,
     usage,
     summary,
     recovery,
@@ -213,7 +236,10 @@ export function AutopilotLimitActions({
   if (!recovery.offer) {
     return (
       <p className={cn("text-label text-muted-foreground", !banner && "mt-4")}>
-        {t(($) => $.autopilot_limit.admins_notified)}
+        {/* Only a refused run notifies the admins, and the page can be ahead of one. */}
+        {banner
+          ? t(($) => $.autopilot_limit.ask_admin)
+          : t(($) => $.autopilot_limit.admins_notified)}
       </p>
     );
   }
@@ -305,7 +331,7 @@ export function AutopilotLimitActions({
   );
 }
 
-/** Above the Autopilots list while the allowance is used up. */
+/** Above a list of autopilots while the allowance is used up. */
 export function AutopilotLimitBanner({ wsId, limit }: { wsId: string; limit: AutopilotLimit }) {
   const { t } = useT("billing");
   const locale = useLocale();

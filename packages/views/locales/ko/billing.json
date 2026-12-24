@@ -542,6 +542,7 @@
     "trial_note": "카드가 필요 없습니다. 체험을 시작하면 바로 재개됩니다.",
     "subscribe_note": "구독하면 이번 달 사용량이 다시 시작되어 바로 재개됩니다.",
     "admins_notified": "관리자에게 알렸습니다.",
+    "ask_admin": "실행 횟수를 늘리려면 워크스페이스 관리자에게 요청하세요.",
     "check_failed": "업그레이드 옵션을 불러오지 못했습니다.",
     "recovered_title": "자동화가 다시 실행됩니다",
     "recovered_trial": "Business 체험이 시작되었으며 {{date}}에 종료됩니다. 이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",

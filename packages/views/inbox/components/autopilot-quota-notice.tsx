@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { autopilotDetailOptions, autopilotRunsOptions } from "@multica/core/autopilots/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { InboxItem } from "@multica/core/types";
+import type { AutopilotRun, InboxItem } from "@multica/core/types";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { CircleCheck, Loader2, Play, Zap } from "@multica/ui/icons";
 import { useRunAutopilotNow } from "../../autopilots/components/use-run-autopilot-now";
@@ -82,6 +82,16 @@ export function AutopilotQuotaNotice({ item }: { item: InboxItem }) {
 
 const STARTED_RUN_STATUSES = new Set(["issue_created", "running", "completed"]);
 
+const isSettled = (run: AutopilotRun) => run.status === "skipped" || run.status === "failed";
+
+/** Whether the run got to work, even if it failed later; a refused one did not. */
+function runStarted(run: AutopilotRun): boolean {
+  return (
+    STARTED_RUN_STATUSES.has(run.status) ||
+    (run.status === "failed" && (run.issue_id !== null || run.task_id !== null))
+  );
+}
+
 /**
  * The autopilot whose refused run sent the notice. A schedule can simply run
  * now. A webhook run needs the event that triggered it, which a manual run does
@@ -103,11 +113,16 @@ function MissedAutopilotRun({ item }: { item: InboxItem }) {
   if (!enabled || !autopilot || runs.isPending) return null;
 
   const missedAt = Date.parse(item.created_at);
-  const ranSince = (runs.data ?? []).some(
-    (run) => STARTED_RUN_STATUSES.has(run.status) && Date.parse(run.triggered_at) > missedAt,
-  );
+  const since = (runs.data ?? []).filter((run) => Date.parse(run.triggered_at) > missedAt);
+  const ranSince = since.some(runStarted);
+  // One key per missed run, so a second click, window or lost answer cannot run
+  // it twice. Only an attempt that was refused makes way for another.
+  const refused = since.find((run) => run.source === "manual" && !runStarted(run) && isSettled(run));
+  const requestKey = ["missed-run", item.id, refused?.id].filter(Boolean).join(":");
   const canRunNow =
     !ranSince &&
+    // Without the history, it may have run already: leave it to the autopilot's page.
+    !runs.isError &&
     details.source !== "webhook" &&
     autopilot.status === "active" &&
     autopilot.can_write !== false;
@@ -129,7 +144,7 @@ function MissedAutopilotRun({ item }: { item: InboxItem }) {
           size="sm"
           className="shrink-0"
           disabled={isPending}
-          onClick={() => void runNow(autopilotId)}
+          onClick={() => void runNow(autopilotId, requestKey)}
         >
           {isPending ? (
             <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />

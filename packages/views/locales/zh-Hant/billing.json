@@ -542,6 +542,7 @@
     "trial_note": "試用不需要綁卡，開始後立即恢復。",
     "subscribe_note": "訂閱後本月額度會重新計算，立即恢復。",
     "admins_notified": "已通知管理員。",
+    "ask_admin": "請聯絡工作區管理員。",
     "check_failed": "暫時無法載入升級選項。",
     "recovered_title": "自動化已恢復",
     "recovered_trial": "Business 試用已開始，{{date}}結束。之後的定時和 Webhook 觸發會照常執行。",

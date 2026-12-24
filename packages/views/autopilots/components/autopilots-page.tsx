@@ -18,7 +18,7 @@ import {
   type AutopilotScope,
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
-import { autopilotRunsResumeAt, isRunSkippedByLimit } from "@multica/core/billing";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -250,7 +250,7 @@ function AutopilotList() {
     enabled: !!wsId,
   });
   const limit = useAutopilotLimit(wsId);
-  const resumeAt = limit.status === "reached" ? autopilotRunsResumeAt(limit.usage) : null;
+  const resumeAt = limit.resumeAt;
 
   const { openCreate, dialog: createDialog } = useAutopilotCreate();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
@@ -466,7 +466,7 @@ function AutopilotList() {
       />
 
       {!listError && !isLoading && !showEmpty && (
-        <AutopilotLimitBanner key={wsId} wsId={wsId} limit={limit} />
+        <AutopilotLimitBanner wsId={wsId} limit={limit} />
       )}
 
       {listError ? (
