@@ -359,6 +359,38 @@ func ClassifyDirect(f DirectFacts) Result {
 	}
 }
 
+// ActingRunFacts are the facts about the live run an agent wrote an issue from.
+type ActingRunFacts struct {
+	IssueID pgtype.UUID
+	TaskID  pgtype.UUID
+	// Originator is the human the run acts for; invalid when it has none, or no
+	// longer lends one.
+	Originator pgtype.UUID
+	// Accountable is the run's accountable_user_id, copied down when it has no
+	// originator (MUL-4302 §3.2).
+	Accountable pgtype.UUID
+}
+
+// ClassifyActingRun resolves attribution for a run an agent's issue write
+// starts: a delegation from the run that wrote it. It never names anyone the
+// acting run does not already carry.
+func ClassifyActingRun(f ActingRunFacts) Result {
+	r := Result{
+		Source:              SourceUnattributed,
+		DelegatedFromTaskID: f.TaskID,
+		EvidenceKind:        EvidenceIssueAssignment,
+		EvidenceRefID:       f.IssueID,
+	}
+	if f.Originator.Valid {
+		r.UserID = f.Originator
+		r.Source = SourceDelegation
+	} else if f.Accountable.Valid {
+		r.AccountableUserID = f.Accountable
+		r.Source = SourceDelegation
+	}
+	return finalizeAttribution(r)
+}
+
 // DirectHumanRun builds attribution for a run a member triggered directly through
 // a path that carries no issue and no trigger comment — a chat message or a
 // quick-create request. userID is the member who acted (the chat sender / the

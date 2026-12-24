@@ -3789,7 +3789,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		// squad-leader trigger) then lost the top-of-chain human originator,
 		// so A2A @-mentions from those runs failed the canInvokeAgent gate
 		// against private agents. Stamp the acting task as the issue's origin
-		// so resolveOriginatorForIssueTask can inherit its originator — the
+		// so attributionForIssueTask can inherit its originator — the
 		// same trick CreateComment uses with comment.source_task_id (MUL-4015).
 		//
 		// The task id is taken from the SERVER-trusted X-Task-ID: the auth

@@ -100,7 +100,7 @@ func TestWorkflowSquadHandoffReplayDoesNotDuplicate(t *testing.T) {
 	errs := make(chan error, 8)
 	for range 8 {
 		wg.Go(func() {
-			_, err := testHandler.TaskService.EnqueueTaskForWorkflowSquadLeader(t.Context(), issue, parseUUID(fx.AgentID), parseUUID(fx.SquadID), "", parseUUID(testUserID))
+			_, err := testHandler.TaskService.EnqueueTaskForWorkflowSquadLeader(t.Context(), issue, parseUUID(fx.AgentID), parseUUID(fx.SquadID), "", service.RunActor{UserID: parseUUID(testUserID)})
 			errs <- err
 		})
 	}
@@ -118,7 +118,7 @@ func TestWorkflowSquadHandoffReplayDoesNotDuplicate(t *testing.T) {
 	// A run may advance its binding itself; the original handoff identity
 	// still refers to the source status write, not the mutable run binding.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET workflow_step='todo' WHERE id=$1`, tasks[0].ID)
-	if _, err := testHandler.TaskService.EnqueueTaskForWorkflowSquadLeader(t.Context(), issue, parseUUID(fx.AgentID), parseUUID(fx.SquadID), "", parseUUID(testUserID)); !errors.Is(err, service.ErrDuplicatePendingTask) {
+	if _, err := testHandler.TaskService.EnqueueTaskForWorkflowSquadLeader(t.Context(), issue, parseUUID(fx.AgentID), parseUUID(fx.SquadID), "", service.RunActor{UserID: parseUUID(testUserID)}); !errors.Is(err, service.ErrDuplicatePendingTask) {
 		t.Fatalf("advanced handoff replay = %v, want coalesced", err)
 	}
 
