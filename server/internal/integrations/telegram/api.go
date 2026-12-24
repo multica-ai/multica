@@ -360,8 +360,25 @@ func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, err
 		return Message{}, fmt.Errorf("telegram: build %s request: %w", method, err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	upload := *a
+	upload.client = a.uploadClient(len(p.Data))
 	var m Message
-	return m, a.do(req, method, &m)
+	return m, upload.do(req, method, &m)
+}
+
+// minUploadRate is the slowest upload, in bytes per second, that is still given
+// time to finish. At this rate the largest file fits into attachmentBudget.
+const minUploadRate = 256 << 10
+
+// uploadClient is the client for sending a file of size bytes. A client's
+// timeout includes sending the body, and the one for API calls is too short for
+// a large file on a slow link, so it grows with the file.
+func (a *botAPI) uploadClient(size int) *http.Client {
+	client := *a.client
+	if client.Timeout > 0 {
+		client.Timeout += time.Duration(size) * time.Second / minUploadRate
+	}
+	return &client
 }
 
 // MessageEntity is the Bot API's structured annotation for mentions,

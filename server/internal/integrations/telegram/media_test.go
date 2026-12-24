@@ -758,6 +758,49 @@ func TestSendMediaKeepsTheFilename(t *testing.T) {
 	}
 }
 
+// The API timeout covers sending the body, so a large file on a slow link gets
+// more of it. A message or a small file does not, and a stalled one still ends.
+func TestSendMediaTimeoutGrowsWithTheFile(t *testing.T) {
+	const apiTimeout = 100 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-time.After(3 * apiTimeout):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":8,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+	client := srv.Client()
+	client.Timeout = apiTimeout
+	api := newBotAPI(srv.URL, "123:secret", client)
+	send := func(size int) error {
+		_, err := api.SendMedia(context.Background(), sendMediaParams{
+			ChatID: 42, Field: "document", Filename: "report.pdf", ContentType: "application/pdf", Data: make([]byte, size),
+		})
+		return err
+	}
+
+	if err := send(4 << 20); err != nil {
+		t.Errorf("a large upload was cut off by the API timeout: %v", err)
+	}
+	if send(1) == nil {
+		t.Error("a small upload was allowed to outlast the API timeout")
+	}
+	if _, err := api.SendMessage(context.Background(), sendMessageParams{ChatID: 42, Text: "hi"}); err == nil {
+		t.Error("a message was allowed to outlast the API timeout")
+	}
+}
+
+// One upload must not be given longer than the whole delivery has.
+func TestLargestUploadFitsTheAttachmentBudget(t *testing.T) {
+	got := newBotAPI("", "", nil).uploadClient(maxOutboundFileBytes).Timeout
+	if got <= 0 || got >= attachmentBudget {
+		t.Fatalf("the largest file gets %v, want less than the %v budget", got, attachmentBudget)
+	}
+}
+
 // ---- attachment hop ----
 
 // attachmentOnlyQueries answers the one query the hop runs; everything else on
