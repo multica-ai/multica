@@ -77,7 +77,8 @@ vi.mock("@multica/core/permissions", () => ({
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (v: string | null) => v,
 }));
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("@multica/core/api")>()).ApiError,
   api: { updateSkill: vi.fn(), deleteSkill: vi.fn() },
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
@@ -101,11 +102,22 @@ vi.mock("@multica/ui/components/ui/resizable", () => ({
 }));
 
 // Heavy leaves that carry no behaviour under test.
-vi.mock("../../rich-content", () => ({
-  RichContent: ({ content }: { content: string }) => (
-    <div data-testid="preview">{content}</div>
-  ),
-}));
+vi.mock("../../rich-content", async () => {
+  const { useContext } = await import("react");
+  const { RichLinkContext } = await import("../../rich-content/link-context");
+  return {
+    RichContent: ({ content }: { content: string }) => {
+      const resolve = useContext(RichLinkContext);
+      const anchor = /\]\((#[^)]+)\)/.exec(content)?.[1];
+      return (
+        <div data-testid="preview">
+          {content}
+          {anchor && <button onClick={() => resolve?.(anchor)?.()}>{anchor}</button>}
+        </div>
+      );
+    },
+  };
+});
 vi.mock("../../issues/components/pickers/label-picker", () => ({
   LabelPicker: () => <div data-testid="labels" />,
 }));
@@ -121,7 +133,7 @@ vi.mock("@multica/ui/components/common/actor-avatar", () => ({
 }));
 
 import { SkillDetailPage } from "./skill-detail-page";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 
 const LONG_DESCRIPTION =
   "Animation for product interfaces — when to animate and when not to. " +
@@ -274,6 +286,29 @@ describe("SkillDetailPage body", () => {
     const preview = await screen.findByTestId("skill-content-preview");
     expect(preview.textContent).toContain("# Interface Animations");
     expect(preview.textContent).not.toContain("name: aiforui-animations");
+  });
+
+  it.each([
+    { size: "short", height: 100, toggles: false },
+    { size: "long", height: 900, toggles: true },
+  ])("offers to collapse a $size SKILL.md after a heading link only if it can", async ({ height, toggles }) => {
+    skillRef.current = { ...baseSkill, content: "[Options](#options)" };
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(height);
+    // jsdom lays nothing out: stand in for the clamped frame and the root size.
+    const clientHeight = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(320);
+    document.documentElement.style.fontSize = "16px";
+    try {
+      renderPage();
+      const link = await screen.findByRole("button", { name: "#options" });
+      expect(screen.queryAllByRole("button", { name: "Show more" })).toHaveLength(toggles ? 1 : 0);
+      await userEvent.click(link);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(screen.queryAllByRole("button", { name: "Show less" })).toHaveLength(toggles ? 1 : 0);
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+      document.documentElement.style.fontSize = "";
+    }
   });
 
   it("lists supporting files with their count", async () => {
@@ -753,6 +788,40 @@ describe("SkillDetailPage draft baseline (MUL-5645)", () => {
 
     expect(await screen.findByText(CONFLICT_BANNER)).toBeTruthy();
     expect(field.value).toBe("my unsaved edit");
+  });
+
+  it("keeps the draft without a conflict when only who can view the skill changed", async () => {
+    const { queryClient } = renderPage();
+    const field = await openDescription();
+    fireEvent.change(field, { target: { value: "my unsaved edit" } });
+
+    await remoteUpdate(queryClient, { visibility: "members", visible_to: ["user-2"] });
+
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(field.value).toBe("my unsaved edit");
+    expect(screen.getByText(/^Changed:/)).toBeTruthy();
+  });
+});
+
+describe("SkillDetailPage no access", () => {
+  it("shows the no-access state instead of not-found when the skill is limited to other members", async () => {
+    skillRef.current = {
+      then: (_resolve: unknown, reject: (reason: unknown) => void) =>
+        reject(
+          new ApiError("you do not have access to this skill", 403, "Forbidden", {
+            code: "skill_access_denied",
+          }),
+        ),
+    };
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "You don't have access to this skill" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Skill not found")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to Skills" })).toHaveAttribute(
+      "href",
+      "/acme/skills",
+    );
   });
 });
 

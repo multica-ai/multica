@@ -32,6 +32,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 vi.mock("@multica/core/agents", () => ({
+  agentTaskSnapshotOptions: () => ({ queryKey: ["agent-tasks"] }),
   isAgentRuntimeBound: () => true,
   useAgentPresenceDetail: () => ({ availability: "offline", workload: null }),
 }));
@@ -199,6 +200,34 @@ describe("BoardCardContent assignee picker", () => {
 
     expect(container.querySelector('[data-slot="avatar"]')).toBeNull();
     viewState.viewMode = "board";
+  });
+
+  it("does not add a row when child progress arrives on an otherwise unassigned card", () => {
+    const issue = {
+      ...makeIssue("member"),
+      assignee_type: null,
+      assignee_id: null,
+      start_date: null,
+      due_date: null,
+    };
+    const card = (progress?: { done: number; total: number }) => (
+      <NavigationProvider value={navigation}>
+        <IssueSurfaceActionsProvider actions={actions}>
+          <BoardCardContent issue={issue} editable childProgress={progress} />
+        </IssueSurfaceActionsProvider>
+      </NavigationProvider>
+    );
+    viewState.cardProperties.childProgress = true;
+    try {
+      const { container, rerender } = render(card());
+      const rows = container.querySelector('[data-mc="board-card"]')!.children;
+      const initialCount = rows.length;
+      rerender(card({ done: 1, total: 2 }));
+      expect(screen.getByText("1/2")).toBeInTheDocument();
+      expect(rows.length).toBe(initialCount);
+    } finally {
+      viewState.cardProperties.childProgress = false;
+    }
   });
 
   it("keeps empty priority and assignee fields visually silent", () => {

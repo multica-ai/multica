@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -80,7 +81,7 @@ func newChatHistoryTask(t *testing.T, chatSession bool) string {
 		t.Fatalf("insert chat history task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }
@@ -100,7 +101,7 @@ func newChatHistoryTaskForSession(t *testing.T, sessionID string) string {
 		t.Fatalf("insert chat history task for session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }
@@ -334,9 +335,9 @@ func TestGetChatHistory_NilReaderServesStoredTranscript(t *testing.T) {
 }
 
 // TestGetChatHistory_FailedTurnReadsAsNoticeNotError: a failed turn's stored
-// content is the run's raw error. The transcript an agent reads back replaces it
-// with the run-failure notice, so an error quoting a rejected request is not
-// sent to the next run's model.
+// content is the run's raw error. Every read of the transcript that reaches a
+// model replaces it with the run-failure notice, so an error quoting a rejected
+// request is not sent to the next run's model.
 func TestGetChatHistory_FailedTurnReadsAsNoticeNotError(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("requires test database")
@@ -372,6 +373,27 @@ func TestGetChatHistory_FailedTurnReadsAsNoticeNotError(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "rejected value") {
 		t.Fatalf("transcript carries the raw run error: %s", w.Body.String())
+	}
+
+	// The other ways a run reads this session's stored messages.
+	failedID := resp.Messages[1].ID
+	w = httptest.NewRecorder()
+	testHandler.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+failedID, taskID))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Its error is on the run record") || strings.Contains(w.Body.String(), "rejected value") {
+		t.Fatalf("around = %d %s, want the notice without the run error", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	testHandler.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q=content_rejected", taskID))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), failedID) || strings.Contains(w.Body.String(), "rejected value") {
+		t.Fatalf("search = %d %s, want the failed turn without the run error", w.Code, w.Body.String())
+	}
+	session, err := testHandler.Queries.GetChatSession(context.Background(), parseUUID(sessionID))
+	if err != nil {
+		t.Fatalf("load session: %v", err)
+	}
+	handoff := testHandler.buildProjectLeadHandoffPrefix(context.Background(), session, nil)
+	if !strings.Contains(handoff, want) || strings.Contains(handoff, "rejected value") {
+		t.Fatalf("handoff = %q, want the notice without the run error", handoff)
 	}
 }
 

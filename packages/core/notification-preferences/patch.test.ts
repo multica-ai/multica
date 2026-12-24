@@ -58,6 +58,25 @@ describe("notification preference patches", () => {
     ).toEqual({});
   });
 
+  it("treats a missing squad_handoffs as muted, so opting into intermediate updates is stored", () => {
+    expect(notificationPreferenceValue({}, "squad_handoffs")).toBe("muted");
+    expect(
+      deriveNotificationPreferencePatch({}, { squad_handoffs: "all" }),
+    ).toEqual({ squad_handoffs: "all" });
+    expect(
+      deriveNotificationPreferencePatch({ squad_handoffs: "muted" }, { squad_handoffs: "all" }),
+    ).toEqual({ squad_handoffs: "all" });
+    expect(
+      deriveNotificationPreferencePatch({ squad_handoffs: "all" }, {}),
+    ).toEqual({ squad_handoffs: "muted" });
+    expect(
+      applyNotificationPreferencePatch({}, { squad_handoffs: "all" }),
+    ).toEqual({ squad_handoffs: "all" });
+    expect(
+      applyNotificationPreferencePatch({ squad_handoffs: "all" }, { squad_handoffs: "muted" }),
+    ).toEqual({});
+  });
+
   it("merges optimistic patches without dropping unrelated preferences", () => {
     expect(
       applyNotificationPreferencePatch(

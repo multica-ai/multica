@@ -1,7 +1,6 @@
 /**
  * Notification preferences query — mirrors packages/core/notification-preferences/queries.ts
- * but binds to mobile's api client + key shape (per mobile CLAUDE.md
- * "Mobile-owned updaters" rule: don't import web queries, copy the design).
+ * but binds to mobile's own api client and key shape.
  *
  * The cache key includes wsId so workspace switching auto-invalidates.
  * Backend endpoint is workspace-scoped via X-Workspace-Slug header (set by

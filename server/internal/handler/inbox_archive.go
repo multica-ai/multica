@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -231,7 +232,9 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p.HiddenProjectIds = hidden.Param()
-	rows, err := runInboxRead(r.Context(), h, "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
+	// Archive pages and per-issue lookups refetch on every inbox event, so they
+	// read the replica when one is configured unless `?fresh=1` requests primary.
+	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, inboxReadConsistency(r), "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
 		return q.ListArchivedInboxPage(ctx, p)
 	})
 	if err != nil {
@@ -248,6 +251,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		item.IssueIdentifier = inboxIssueIdentifier(issuePrefix, row.IssueNumber)
 		item.Body = inboxListBody(row.InboxItem.Type, row.InboxItem.IssueID, row.InboxItem.Body)
 		item.IssueStatus, item.IssuePriority = textToPtr(row.IssueStatus), textToPtr(row.IssuePriority)
+		item.IssueTitle = textToPtr(row.IssueTitle)
 		item.IssueProjectID, item.IssueDueDate = uuidToPtr(row.IssueProjectID), dateToPtr(row.IssueDueDate)
 		item.IssueAssigneeType, item.IssueAssigneeID = textToPtr(row.IssueAssigneeType), uuidToPtr(row.IssueAssigneeID)
 		item.IssueLabelIDs = inboxLabelIDs(row.IssueLabelIds)
@@ -259,11 +263,15 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 				writeError(w, http.StatusInternalServerError, "invalid archived notification details")
 				return
 			}
+			var own string
+			_ = json.Unmarshal(details["comment_id"], &own)
+			item.CommentIDBorrowed = own == ""
 			details["comment_id"], _ = json.Marshal(row.CommentID)
 			item.Details, _ = json.Marshal(details)
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	h.resolveAppAutopilotInboxTitles(r.Context(), filters.WorkspaceID, hidden, resp.Items)
 	if resp.HasMore {
 		last := rows[len(rows)-1].InboxItem
 		encoded, _ := json.Marshal(archivedInboxCursor{Time: last.CreatedAt.Time.Format(time.RFC3339Nano), ID: uuidToString(last.ID), Scope: scope})

@@ -35,6 +35,15 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	unboundAgentID := f.Agent(t, "unbound agent", "")
 	archivedAgentID := f.Agent(t, "archived agent", runtimeID, testutil.Cols{"archived_at": testutil.Raw("now()")})
 	squadID := f.Squad(t, "squad with unbound leader", f.Agent(t, "unbound leader", ""))
+	readySquadID := f.Squad(t, "squad with ready leader", agentID)
+	f.Insert(t, "issue_status", testutil.Cols{
+		"workspace_id": workspaceID, "key": "custom_done", "name": "Custom Done",
+		"category": "done", "color": "#22c55e", "position": 99,
+	})
+	f.Insert(t, "issue_status", testutil.Cols{
+		"workspace_id": workspaceID, "key": "custom_closed", "name": "Custom Closed",
+		"category": "closed", "color": "#64748b", "position": 100,
+	})
 	svc := &IssueService{Queries: q, TaskService: NewTaskService(q, pool, nil, events.New())}
 
 	assigned := func(assigneeType, assigneeID, status string) testutil.Cols {
@@ -67,6 +76,18 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 		{name: "edit that triggers nothing", issue: assigned("agent", agentID, "todo"), input: edit},
 		{name: "unassigned issue", issue: testutil.Cols{"status": "todo"}, input: promote},
 		{name: "promotion straight to done", issue: assigned("agent", agentID, "done"), input: promote},
+		{name: "create agent in done", issue: assigned("agent", agentID, "done"), input: create},
+		{name: "assign agent in done", issue: assigned("agent", agentID, "done"), input: assign},
+		{name: "create agent in cancelled", issue: assigned("agent", agentID, "cancelled"), input: create},
+		{name: "assign agent in cancelled", issue: assigned("agent", agentID, "cancelled"), input: assign},
+		{name: "create agent in custom done", issue: assigned("agent", agentID, "custom_done"), input: create},
+		{name: "assign agent in custom done", issue: assigned("agent", agentID, "custom_done"), input: assign},
+		{name: "create agent in custom closed", issue: assigned("agent", agentID, "custom_closed"), input: create},
+		{name: "assign agent in custom closed", issue: assigned("agent", agentID, "custom_closed"), input: assign},
+		{name: "create squad in done", issue: assigned("squad", readySquadID, "done"), input: create},
+		{name: "assign squad in done", issue: assigned("squad", readySquadID, "done"), input: assign},
+		{name: "create squad in custom done", issue: assigned("squad", readySquadID, "custom_done"), input: create},
+		{name: "assign squad in custom closed", issue: assigned("squad", readySquadID, "custom_closed"), input: assign},
 		{name: "edit while in triage", issue: inTriage(assigned("agent", agentID, "todo")), input: edit},
 		{name: "assignment while in triage", issue: inTriage(assigned("agent", agentID, "todo")), input: assign, want: dispatch.ReasonIssueInTriage},
 		{name: "assignment into backlog", issue: assigned("agent", agentID, "backlog"), input: assign, want: dispatch.ReasonDeferred},
@@ -92,7 +113,7 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issueID := f.Issue(t, tc.name, tc.issue)
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			if tc.pendingTask {
 				f.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "queued"})
 			}
@@ -104,6 +125,70 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 			trigger, willRun := svc.WillEnqueueRun(ctx, tc.input(issue), tc.probe)
 			if willRun != tc.wantRun || trigger.DeclineReason != tc.want {
 				t.Fatalf("WillEnqueueRun = run:%v reason:%q, want run:%v reason:%q", willRun, trigger.DeclineReason, tc.wantRun, tc.want)
+			}
+		})
+	}
+}
+
+// TestWillEnqueueRunReusesUnstartedRunOnPromotion is the regression for #12644.
+//
+// A comment-initiated run can be parked in waiting_local_directory: it is
+// claimed and queued behind a busy local directory, but has not started
+// executing. Promoting the issue out of backlog already means "run the
+// assignee", so it must reuse that parked run instead of queueing a second one
+// that would start the moment the first finishes. A run that is already
+// executing is different: the promotion is new work and still queues behind it.
+func TestWillEnqueueRunReusesUnstartedRunOnPromotion(t *testing.T) {
+	ctx := context.Background()
+	pool := newResolveOriginatorPool(t)
+	q := db.New(pool)
+	bootstrap := testutil.New(pool, "", "")
+	suffix := time.Now().UnixNano()
+	userID := bootstrap.User(t, "promote-waiting-owner", fmt.Sprintf("promote-waiting-%d@example.com", suffix))
+	workspaceID := bootstrap.Workspace(t, "promote waiting", fmt.Sprintf("promote-waiting-%d", suffix))
+	f := testutil.New(pool, workspaceID, userID)
+	f.Member(t, workspaceID, userID, "owner")
+	if err := q.SeedIssueStatusEntries(ctx, util.MustParseUUID(workspaceID)); err != nil {
+		t.Fatalf("seed statuses: %v", err)
+	}
+	runtimeID := f.Runtime(t, "online runtime")
+	agentID := f.Agent(t, "ready agent", runtimeID)
+	squadID := f.Squad(t, "squad with ready leader", agentID)
+	svc := &IssueService{Queries: q, TaskService: NewTaskService(q, pool, nil, events.New())}
+
+	for _, tc := range []struct {
+		name         string
+		assigneeType string
+		assigneeID   string
+		taskStatus   string
+		wantRun      bool
+		want         dispatch.ReasonCode
+	}{
+		{name: "agent/waiting_local_directory", assigneeType: "agent", assigneeID: agentID, taskStatus: "waiting_local_directory", wantRun: false, want: dispatch.ReasonCoalesced},
+		{name: "agent/running", assigneeType: "agent", assigneeID: agentID, taskStatus: "running", wantRun: true},
+		{name: "squad/waiting_local_directory", assigneeType: "squad", assigneeID: squadID, taskStatus: "waiting_local_directory", wantRun: false, want: dispatch.ReasonCoalesced},
+		{name: "squad/running", assigneeType: "squad", assigneeID: squadID, taskStatus: "running", wantRun: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueID := f.Issue(t, "promoted while a run holds the issue", testutil.Cols{
+				"assignee_type": tc.assigneeType, "assignee_id": tc.assigneeID, "status": "backlog",
+			})
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+			f.Task(t, agentID, testutil.Cols{
+				"issue_id": issueID, "runtime_id": runtimeID, "status": tc.taskStatus,
+			})
+			issue, err := q.GetIssue(ctx, util.MustParseUUID(issueID))
+			if err != nil {
+				t.Fatalf("load issue: %v", err)
+			}
+			promoted := issue
+			promoted.Status = "todo"
+			trigger, willRun := svc.WillEnqueueRun(ctx,
+				IssueTriggerInput{Issue: promoted, PrevStatus: "backlog", StatusChanged: true},
+				IssueTriggerProbe{})
+			if willRun != tc.wantRun || trigger.DeclineReason != tc.want {
+				t.Fatalf("WillEnqueueRun = run:%v reason:%q, want run:%v reason:%q",
+					willRun, trigger.DeclineReason, tc.wantRun, tc.want)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -76,7 +77,7 @@ func createWorkflowTestProject(t *testing.T, title string) string {
 		ctx := context.Background()
 		testPool.Exec(ctx, `DELETE FROM issue_workflow WHERE id = (SELECT workflow_id FROM project WHERE id = $1)
 			AND NOT EXISTS (SELECT 1 FROM project p WHERE p.workflow_id = issue_workflow.id AND p.id <> $1)`, projectID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectID)
 	})
 	return projectID
@@ -629,6 +630,84 @@ func TestSetWorkflowHandoffValidatesAndClears(t *testing.T) {
 	}
 }
 
+// A client that predates route_by_instructions resends whole steps without
+// it; the step keeps routing by its instructions until a write turns it off
+// or names a next or send-back status (MUL-11131).
+func TestWorkflowWritesKeepRoutingAnOlderClientOmits(t *testing.T) {
+	seedTestCatalog(t)
+	agentID := seededReadyAgentID(t)
+	wf := createTestWorkflow(t, "Routing compat "+workflowTestSuffix(), "in_progress", "in_review")
+	routed := func(resp IssueWorkflowResponse) bool {
+		for _, s := range resp.Steps {
+			if s.StatusKey == "in_review" {
+				return s.RouteByInstructions != nil && *s.RouteByInstructions
+			}
+		}
+		t.Fatalf("in_review missing from %+v", resp.Steps)
+		return false
+	}
+	var saved IssueWorkflowResponse
+	// Decoding into the last response would keep a field the next one omits.
+	fresh := func(v *IssueWorkflowResponse) *IssueWorkflowResponse {
+		*v = IssueWorkflowResponse{}
+		return v
+	}
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+		"route_by_instructions": true,
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("route_by_instructions not saved: %+v", saved.Steps)
+	}
+
+	// An older editor renames the workflow and resends every step as it read them.
+	steps := make([]map[string]any, 0, len(saved.Steps))
+	for _, s := range saved.Steps {
+		steps = append(steps, map[string]any{"status_key": s.StatusKey, "handler": s.Handler, "instructions": s.Instructions})
+	}
+	update := func(body map[string]any) *testutil.Response {
+		return testutil.Call(t, testHandler.UpdateIssueWorkflow, withURLParam(workflowRequest("PUT", "/api/issue-workflows/"+wf.ID, body), "id", wf.ID))
+	}
+	update(map[string]any{"name": "Routing compat renamed " + workflowTestSuffix(), "steps": steps}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("an omitted route_by_instructions turned routing off: %+v", saved.Steps)
+	}
+	// The older handoff form resends the step without the field too.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("an omitted route_by_instructions turned routing off: %+v", saved.Steps)
+	}
+	// Naming a next status asks for set routes.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "next_status_key": "done",
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if routed(saved) {
+		t.Fatalf("a set next status kept routing by instructions: %+v", saved.Steps)
+	}
+	// So does an explicit false.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "route_by_instructions": true,
+	}).Want(http.StatusOK)
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "route_by_instructions": false,
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if routed(saved) {
+		t.Fatalf("an explicit false kept routing by instructions: %+v", saved.Steps)
+	}
+
+	// Removing a step other instructions still reference is refused.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+	}).Want(http.StatusOK)
+	update(map[string]any{"steps": []map[string]any{
+		{"status_key": "todo"},
+		{"status_key": "in_review", "handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}."},
+		{"status_key": "done"}, {"status_key": "cancelled"},
+	}}).Want(http.StatusBadRequest)
+}
+
 // addWorkflowTestMember adds a plain member to the test workspace and returns
 // its user id with a request decorator acting as that member.
 func addWorkflowTestMember(t *testing.T, label string) (string, func(*http.Request) *http.Request) {
@@ -638,7 +717,7 @@ func addWorkflowTestMember(t *testing.T, label string) (string, func(*http.Reque
 	dbfx.Member(t, testWorkspaceID, userID, "member")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID, func(r *http.Request) *http.Request {
 		r.Header.Set("X-User-ID", userID)
@@ -1059,7 +1138,30 @@ func TestWorkflowBriefOmitsMovesAtCustomTerminalStatuses(t *testing.T) {
 			draft := map[string]any{}
 			if tc.instructions != "" {
 				draft = handToAgent(agentID, tc.instructions)
-				setWorkflowHandoff(t, workflow.ID, status.Key, draft).Want(http.StatusOK)
+				// New handoffs on custom terminal statuses are rejected by PUT;
+				// seed the legacy step directly to verify claim/preview briefs
+				// for pre-existing workflows still omit move commands.
+				var rawSteps []byte
+				if err := testPool.QueryRow(context.Background(), `SELECT steps FROM issue_workflow WHERE id = $1`, parseUUID(workflow.ID)).Scan(&rawSteps); err != nil {
+					t.Fatalf("load workflow steps: %v", err)
+				}
+				var steps []map[string]any
+				if err := json.Unmarshal(rawSteps, &steps); err != nil {
+					t.Fatalf("decode workflow steps: %v", err)
+				}
+				for i, st := range steps {
+					if st["status_key"] == status.Key {
+						steps[i]["handler"] = draft["handler"]
+						steps[i]["instructions"] = tc.instructions
+					}
+				}
+				updatedSteps, err := json.Marshal(steps)
+				if err != nil {
+					t.Fatalf("encode workflow steps: %v", err)
+				}
+				if _, err := testPool.Exec(context.Background(), `UPDATE issue_workflow SET steps = $2 WHERE id = $1`, parseUUID(workflow.ID), updatedSteps); err != nil {
+					t.Fatalf("seed legacy terminal handoff: %v", err)
+				}
 			}
 			draft["status_key"] = status.Key
 			projectID := createWorkflowTestProject(t, "Custom terminal status project")
@@ -1226,6 +1328,17 @@ func TestPreviewIssueWorkflowBriefUsesTheDraft(t *testing.T) {
 		}
 	}
 	preview(map[string]any{"status_key": "no_such_column"}).Want(http.StatusBadRequest)
+
+	// With the editor's draft steps, the map is the draft's: a column it
+	// removed is gone, and a reference to it is marked (MUL-11131).
+	preview(map[string]any{
+		"status_key": "in_progress", "handler": map[string]any{"type": "agent", "id": agentID},
+		"instructions": "Then {{status:in_review}}.", "route_by_instructions": true,
+		"steps": []map[string]any{{"status_key": "todo"}, {"status_key": "in_progress"}, {"status_key": "done"}, {"status_key": "cancelled"}},
+	}).Want(http.StatusOK).JSON(&got)
+	if strings.Contains(got.Brief, "- `in_review`") || !strings.Contains(got.Brief, "`in_review` (not in this workflow, unavailable)") {
+		t.Fatalf("draft brief still lists the removed column:\n%s", got.Brief)
+	}
 }
 
 func TestPreviewIssueWorkflowBriefRejectsMemberOutsideWorkspace(t *testing.T) {

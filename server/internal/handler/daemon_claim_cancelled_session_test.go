@@ -627,8 +627,8 @@ func TestCancelTask_ConcurrentWithChatSessionDelete(t *testing.T) {
 		assertRaceSucceeded(t, i, "cancel", <-cancelErr)
 		assertRaceSucceeded(t, i, "chat delete", <-deleteErr)
 
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
-		testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 	}
 }
 
@@ -808,8 +808,8 @@ func TestCancelAndPin_ConcurrentWithTerminalReport(t *testing.T) {
 				assertRaceSucceeded(t, i, "first", <-firstErr)
 				assertRaceSucceeded(t, i, "other", <-otherErr)
 
-				testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-				testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+				testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+				testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 			}
 		})
 	}
@@ -949,7 +949,7 @@ func TestPinTaskSession_LateCancelledPin(t *testing.T) {
 			VALUES ($1, $2, $3, 0, now(), now(), $4)
 			RETURNING id
 		`, agentID, runtimeID, status, session).Scan(&id)
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, id) })
 		return id
 	}
 	readSession := func(taskID string) string {

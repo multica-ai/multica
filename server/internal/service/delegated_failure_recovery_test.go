@@ -472,13 +472,21 @@ func TestFailTaskFinalDelegatedFailureWakesCoordinatorOnce(t *testing.T) {
 	if parentID != f.sourceTrigger {
 		t.Fatalf("recovery comment parent_id = %q, want source trigger %s", parentID, f.sourceTrigger)
 	}
-	// The recovery comment is the coordinator run's trigger, so it carries
-	// neither the error nor a redacted copy of it.
-	if strings.Contains(content, "upstream capacity exhausted") || strings.Contains(content, secret) || strings.Contains(content, "REDACTED") {
-		t.Fatalf("recovery comment carries the run error: %q", content)
+	if strings.Contains(content, secret) || strings.Contains(content, "upstream capacity exhausted") || strings.Contains(content, util.UUIDToString(failedID)) {
+		t.Fatalf("recovery comment leaked internal diagnostic or secret into comment.content: %q", content)
 	}
-	if !strings.Contains(content, util.UUIDToString(failedID)) || !strings.Contains(content, "agent_error.process_failure") {
-		t.Fatalf("recovery comment = %q, want the failed task and its failure reason", content)
+	sourceTask, err := svc.Queries.GetAgentTask(ctx, util.MustParseUUID(f.sourceTask))
+	if err != nil {
+		t.Fatalf("load source task: %v", err)
+	}
+	// The coordinator's prompt names the failure but carries neither the error
+	// nor a redacted copy of it.
+	promptContent := DelegatedFailureRecoveryPromptContent(*failed, sourceTask)
+	if strings.Contains(promptContent, "upstream capacity exhausted") || strings.Contains(promptContent, secret) || strings.Contains(promptContent, "REDACTED") {
+		t.Fatalf("dynamic recovery prompt carries the run error: %q", promptContent)
+	}
+	if !strings.Contains(promptContent, util.UUIDToString(failedID)) || !strings.Contains(promptContent, "agent_error.process_failure") {
+		t.Fatalf("dynamic recovery prompt = %q, want the failed task and its failure reason", promptContent)
 	}
 	var failedIssueComments int
 	var failedIssueContent string
@@ -1364,7 +1372,7 @@ func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
-		f.pool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		f.pool.Exec(context.Background(), dbfx.DeleteSquadByID, squadID)
 	})
 	if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, f.coordinator); err != nil {
 		t.Fatalf("seed squad member: %v", err)
@@ -1386,5 +1394,76 @@ func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
 	}
 	if usageSquad != squadID {
 		t.Fatalf("recovery run squad usage = %q, want %s", usageSquad, squadID)
+	}
+}
+
+// Toggling a parked status to auto-start (parks_agent: true -> false) must not
+// retroactively wake unsettled delegated-failure recovery comments that existed
+// before the toggle, across repeated sweep cycles. New failures recorded after
+// the toggle in the now-active status still dispatch normally.
+func TestUnparkingStatusDoesNotRetroactivelyTriggerDelegatedFailureRecovery(t *testing.T) {
+	ctx := context.Background()
+	f, svc := seedDelegatedFailureFixture(t)
+	fx := dbfx.New(f.pool, f.workspaceID, f.userID)
+	if err := issuestatus.Ensure(ctx, svc.Queries, util.MustParseUUID(f.workspaceID)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an unsettled delegated-failure recovery comment, then park the issue
+	// in backlog (parks_agent = true).
+	preToggleFailedID := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+	preTarget, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, preToggleFailedID)
+	if err != nil || preTarget == nil || !created {
+		t.Fatalf("seed pre-toggle recovery: created=%v err=%v", created, err)
+	}
+	fx.Exec(t, `UPDATE issue SET status = 'backlog' WHERE id = $1`, f.issueID)
+
+	if f.pending(t, svc, preTarget.comment.ID) {
+		t.Fatal("parked backlog recovery must not be selected before toggle")
+	}
+	sweepDelegatedFailureRecoveries(t, svc)
+	if n := f.recoveryTasks(t, preToggleFailedID); n != 0 {
+		t.Fatalf("recovery tasks while parked = %d, want 0", n)
+	}
+
+	// Admin flips backlog from parked -> auto-start without touching the issue.
+	fx.Exec(t, `UPDATE issue_status SET parks_agent = FALSE WHERE workspace_id = $1 AND key = 'backlog'`, f.workspaceID)
+
+	// Across multiple sweep cycles and direct dispatch, the pre-toggle signal
+	// stays excluded.
+	for cycle := 1; cycle <= 2; cycle++ {
+		if f.pending(t, svc, preTarget.comment.ID) {
+			t.Fatalf("cycle %d: pre-toggle recovery selected by sweep after unparking backlog", cycle)
+		}
+		sweepDelegatedFailureRecoveries(t, svc)
+		if n := f.recoveryTasks(t, preToggleFailedID); n != 0 {
+			t.Fatalf("cycle %d: pre-toggle recovery enqueued %d tasks after unparking backlog, want 0", cycle, n)
+		}
+	}
+	loadedIssue, err := svc.Queries.GetIssue(ctx, util.MustParseUUID(f.issueID))
+	if err != nil {
+		t.Fatalf("reload issue: %v", err)
+	}
+	allowed, err := canDispatchDelegatedFailureRecoveryAt(ctx, svc.Queries, loadedIssue, preTarget.comment.CreatedAt.Time)
+	if err != nil || allowed {
+		t.Fatalf("canDispatchDelegatedFailureRecoveryAt(pre-toggle) = (%v, %v), want (false, nil)", allowed, err)
+	}
+
+	// A fresh delegated failure recorded AFTER backlog became auto-start MUST
+	// dispatch on sweep while the pre-toggle failure remains untouched.
+	postToggleFailedID := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+	postTarget, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, postToggleFailedID)
+	if err != nil || postTarget == nil || !created {
+		t.Fatalf("seed post-toggle recovery: created=%v err=%v", created, err)
+	}
+	if !f.pending(t, svc, postTarget.comment.ID) {
+		t.Fatal("post-toggle recovery in auto-start backlog must be selected by sweep")
+	}
+	sweepDelegatedFailureRecoveries(t, svc)
+	if n := f.recoveryTasks(t, postToggleFailedID); n != 1 {
+		t.Fatalf("post-toggle recovery tasks = %d, want 1", n)
+	}
+	if n := f.recoveryTasks(t, preToggleFailedID); n != 0 {
+		t.Fatalf("pre-toggle recovery tasks after post-toggle sweep = %d, want 0", n)
 	}
 }

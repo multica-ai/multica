@@ -2,7 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -82,7 +82,6 @@ const agent: Agent = {
   runtime_id: "runtime-1",
   name: "Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -132,7 +131,7 @@ function renderSkillsTab(
     },
   });
 
-  return render(
+  const view = render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
         <SkillsTab
@@ -143,6 +142,7 @@ function renderSkillsTab(
       </QueryClientProvider>
     </I18nProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("SkillsTab", () => {
@@ -170,6 +170,127 @@ describe("SkillsTab", () => {
     expect(screen.getByText(/Assign a local runtime/i)).toBeInTheDocument();
   });
 
+  it("lists a restricted skill by name without opening it, and keeps it toggleable and removable", async () => {
+    renderSkillsTab({
+      skills: [
+        { id: "skill-1", name: "Review changes", enabled: true },
+        { id: "skill-2", name: "Pricing playbook", enabled: true, restricted: true },
+      ],
+    });
+
+    const row = await screen.findByTestId("restricted-skill-row");
+    expect(row).toHaveTextContent("Pricing playbook");
+    expect(row).toHaveTextContent("This agent still uses it, but you don't have access.");
+    expect(row.closest("button")).toBeNull();
+    expect(screen.getByRole("switch", { name: /Pricing playbook/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pricing playbook/ })).toBeInTheDocument();
+    expect(screen.getByText("Review changes")).toBeInTheDocument();
+  });
+
+  // An agent's skill entries are id and name; the description is the skill's.
+  it("describes an assigned skill from the workspace skills", async () => {
+    mockListSkills.mockResolvedValue([
+      { id: "skill-1", name: "Review changes", description: "Review a patch" },
+      { id: "skill-9", name: "Unassigned", description: "Not on this agent" },
+    ]);
+    renderSkillsTab({
+      skills: [
+        { id: "skill-1", name: "Review changes", enabled: true },
+        { id: "skill-3", name: "Undescribed", enabled: true },
+      ],
+    });
+
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+    expect(screen.getByText("No description")).toBeInTheDocument();
+    expect(screen.queryByText("Not on this agent")).not.toBeInTheDocument();
+  });
+
+  it("does not call a skill undescribed before the workspace skills have loaded", async () => {
+    mockListSkills.mockImplementation(() => new Promise(() => {}));
+    renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    expect(await screen.findByText("Review changes")).toBeInTheDocument();
+    expect(screen.queryByText("No description")).not.toBeInTheDocument();
+  });
+
+  it("closes an open skill once a refetch says the viewer lost access", async () => {
+    const user = userEvent.setup();
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      description: "Review a patch",
+      content: "SECRET BODY",
+      files: [{ id: "file-1", path: "notes.md" }],
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+
+    mockGetSkill.mockRejectedValue(new ApiError("forbidden", 403, "Forbidden"));
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("SECRET BODY")).toBeNull();
+    expect(screen.queryByText("notes.md")).toBeNull();
+  });
+
+  it("opens a skill on the first click after access comes back", async () => {
+    const user = userEvent.setup();
+    const body = {
+      id: "skill-1",
+      name: "Review changes",
+      description: "Review a patch",
+      content: "SECRET BODY",
+      files: [],
+    };
+    mockGetSkill.mockResolvedValue(body);
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+    mockGetSkill.mockRejectedValue(new ApiError("forbidden", 403, "Forbidden"));
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Access restored: the cached 403 must not close the reopened dialog
+    // before its fresh request lands.
+    mockGetSkill.mockResolvedValue(body);
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("keeps an open skill readable when a background refresh fails for another reason", async () => {
+    const user = userEvent.setup();
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      description: "Review a patch",
+      content: "SECRET BODY",
+      files: [],
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+
+    mockGetSkill.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(mockGetSkill).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("SECRET BODY")).toBeInTheDocument();
+  });
+
   it("disables an assigned skill without removing it", async () => {
     const user = userEvent.setup();
     renderSkillsTab({
@@ -177,7 +298,6 @@ describe("SkillsTab", () => {
         {
           id: "skill-1",
           name: "Review changes",
-          description: "Review a patch",
           enabled: true,
         },
       ],

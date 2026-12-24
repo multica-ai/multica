@@ -6,15 +6,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 )
 
 func TestCloudWorkspaceAutopilotAddonCheckoutForwardsOnlyAllowlistedFields(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 	session := []byte(`{"session_id":"cs_test_1","url":"https://checkout.stripe.com/c/pay/cs_test_1"}`)
-	proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusOK, Body: session}}
-	useCloudRuntimeProxy(t, proxy)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: session}}
+	useCloudProxy(t, proxy)
 	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions", map[string]any{
 		"workspace_id":         "00000000-0000-0000-0000-000000000001",
 		"runs":                 999999,
@@ -61,8 +61,8 @@ func TestCloudWorkspaceAutopilotAddonCheckoutValidatesLocally(t *testing.T) {
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
-			proxy := &fakeCloudRuntimeProxy{enabled: true}
-			useCloudRuntimeProxy(t, proxy)
+			proxy := &fakeCloudProxy{enabled: true}
+			useCloudProxy(t, proxy)
 			w := httptest.NewRecorder()
 			testHandler.CreateCloudWorkspaceAutopilotAddonCheckout(w, withCloudSubscriptionWorkspace(
 				newRequest(http.MethodPost, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions", body), "owner"))
@@ -72,8 +72,8 @@ func TestCloudWorkspaceAutopilotAddonCheckoutValidatesLocally(t *testing.T) {
 		})
 	}
 
-	member := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, member)
+	member := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, member)
 	w := httptest.NewRecorder()
 	testHandler.CreateCloudWorkspaceAutopilotAddonCheckout(w, withCloudSubscriptionWorkspace(
 		newRequest(http.MethodPost, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions", map[string]any{
@@ -89,8 +89,8 @@ func TestCloudWorkspaceAutopilotAddonSessionStatusIsForwarded(t *testing.T) {
 	read := func(status string) *httptest.ResponseRecorder {
 		t.Helper()
 		body := []byte(`{"session_id":"cs_test_1","status":"` + status + `","runs":1000}`)
-		proxy := &fakeCloudRuntimeProxy{enabled: true, resp: &cloudruntime.Response{StatusCode: http.StatusOK, Body: body}}
-		useCloudRuntimeProxy(t, proxy)
+		proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: body}}
+		useCloudProxy(t, proxy)
 		req := withURLParam(withCloudSubscriptionWorkspace(
 			newRequest(http.MethodGet, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions/cs_test_1", nil), "owner"),
 			"sessionId", "cs_test_1")
@@ -106,8 +106,8 @@ func TestCloudWorkspaceAutopilotAddonSessionStatusIsForwarded(t *testing.T) {
 	read("open")
 	read("paid")
 
-	invalid := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, invalid)
+	invalid := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, invalid)
 	req := withURLParam(withCloudSubscriptionWorkspace(
 		newRequest(http.MethodGet, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions/x", nil), "owner"),
 		"sessionId", "../../billing/balance")
@@ -117,8 +117,8 @@ func TestCloudWorkspaceAutopilotAddonSessionStatusIsForwarded(t *testing.T) {
 		t.Fatalf("invalid id status=%d called=%v", w.Code, invalid.called)
 	}
 
-	member := &fakeCloudRuntimeProxy{enabled: true}
-	useCloudRuntimeProxy(t, member)
+	member := &fakeCloudProxy{enabled: true}
+	useCloudProxy(t, member)
 	req = withURLParam(withCloudSubscriptionWorkspace(
 		newRequest(http.MethodGet, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions/cs_test_1", nil), "member"),
 		"sessionId", "cs_test_1")

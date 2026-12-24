@@ -59,8 +59,19 @@ JOIN (
 WHERE m.role IN ('owner', 'admin', 'member');
 
 -- name: CreateMember :one
+-- Every way into a workspace ends here. A workspace an account deletion is
+-- about to delete (deletion_pending_at, set under its row lock) takes nobody:
+-- the key-share lock waits for that lock and re-reads the row, so a join
+-- either lands before the deletion counts the members or adds nobody. No row
+-- comes back then.
+WITH target AS (
+    SELECT w.id FROM workspace AS w
+    WHERE w.id = sqlc.arg(workspace_id)
+      AND w.deletion_pending_at IS NULL
+    FOR KEY SHARE
+)
 INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, $3)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role) FROM target
 RETURNING *;
 
 -- name: UpdateMemberRole :one
@@ -84,6 +95,14 @@ FOR UPDATE;
 
 -- name: DeleteMember :exec
 DELETE FROM member WHERE id = $1;
+
+-- name: DeleteLegacyLarkUserBindingsByMember :exec
+-- Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,
+-- multica_user_id) key to member (MUL-11572). Nothing has written the table
+-- since migration 124 moved the data to channel_user_binding, so no write can
+-- race this; it only holds rows from before it.
+DELETE FROM lark_user_binding
+WHERE multica_user_id = @user_id AND workspace_id = @workspace_id;
 
 -- name: ListMembersWithUser :many
 SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at,

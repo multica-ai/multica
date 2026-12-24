@@ -27,8 +27,8 @@ func TestRuntimeBindingLocksWorkspaceBeforeRuntime(t *testing.T) {
 		t.Run(tt.entry, func(t *testing.T) {
 			h := *testHandler
 			fx, runtimeID, handler, req := runtimeBindingVisibilityRequest(t, &h, tt.entry)
-			fx.Cleanup(t, `DELETE FROM agent WHERE workspace_id = $1`, fx.WorkspaceID)
-			fx.Cleanup(t, `DELETE FROM chat_session WHERE workspace_id = $1`, fx.WorkspaceID)
+			fx.Cleanup(t, testutil.DeleteAgentsWhere("workspace_id = $1"), fx.WorkspaceID)
+			fx.Cleanup(t, testutil.DeleteChatSessionsWhere("workspace_id = $1"), fx.WorkspaceID)
 			ctx, cancel := context.WithTimeout(req.Context(), 20*time.Second)
 			defer cancel()
 			req = req.WithContext(ctx)

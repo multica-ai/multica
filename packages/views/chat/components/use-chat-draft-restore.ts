@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { chatDraftRestoresOptions } from "@multica/core/chat/queries";
+import { chatDraftRestoresOptions, chatKeys } from "@multica/core/chat/queries";
 import { useConsumeChatDraftRestore } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
+import { useChatStore, type PendingSendRestore } from "@multica/core/chat";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
-import type { Attachment } from "@multica/core/types";
+import type {
+  Attachment,
+  ChatDraftRestore,
+  ChatDraftRestoresResponse,
+  ChatQuotedMessage,
+} from "@multica/core/types";
 
 /**
  * A draft the composer is asked to adopt. Two sources feed it:
@@ -15,6 +20,7 @@ export interface RestoreDraftRequest {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   /**
    * Draft slot this restore targets. The composer only applies it while the
    * user is viewing that session, so a restore never lands in the wrong chat.
@@ -40,7 +46,11 @@ export interface RestoreDraftRequest {
  * idempotent. Apply before consume: claiming first could lose the only copy if
  * the winning client closes before writing its draft.
  */
-export function useChatDraftRestore(activeSessionId: string | null, enabled = true) {
+export function useChatDraftRestore(
+  activeSessionId: string | null,
+  enabled = true,
+  confirmedEdit?: ChatDraftRestore,
+) {
   const qc = useQueryClient();
   const [restoreDraftRequest, setRestoreDraftRequest] = useState<RestoreDraftRequest | null>(null);
 
@@ -66,20 +76,44 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
   // request for the same row. Released on settle — including on failure, which is
   // what lets the next fetch reconcile a consume whose retries all ran out.
   const reconcilingRef = useRef<Set<string>>(new Set());
+  // Rows already applied in this hook instance (synchronously recorded on
+  // composer hand-off so confirmedEdit lag, racing GET /draft-restores, or
+  // forgetDraftRestoreApplied can never re-offer the same restore into the
+  // composer after the user re-submits).
+  const appliedInSessionRef = useRef<Set<string>>(new Set());
+  // Rows already confirmed consumed (DELETE 204) so reconciliation never
+  // re-fires a DELETE for a stale cached snapshot.
+  const consumedIdsRef = useRef<Set<string>>(new Set());
   const consume = useCallback(
     (sessionId: string, restoreId: string) => {
       reconcilingRef.current.add(restoreId);
       consumeDraftRestore.mutate(
         { sessionId, restoreId },
         {
-          // The row is gone: the ledger entry has nothing left to protect against.
-          onSuccess: () => forgetDraftRestoreApplied(restoreId),
+          // Prune any racing cache snapshot and record confirmation BEFORE
+          // clearing the ledger entry so the row can never be re-offered when
+          // the user re-submits the edited message and empties the composer.
+          onSuccess: () => {
+            consumedIdsRef.current.add(restoreId);
+            if (consumedIdsRef.current.size > 64) {
+              const oldest = consumedIdsRef.current.values().next().value;
+              if (oldest) consumedIdsRef.current.delete(oldest);
+            }
+            qc.setQueryData<ChatDraftRestoresResponse>(
+              chatKeys.draftRestores(sessionId),
+              (old) =>
+                old
+                  ? { ...old, restores: old.restores.filter((r) => r.id !== restoreId) }
+                  : old,
+            );
+            forgetDraftRestoreApplied(restoreId);
+          },
           onSettled: () => reconcilingRef.current.delete(restoreId),
         },
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutation ref stable
-    [forgetDraftRestoreApplied],
+    [forgetDraftRestoreApplied, qc],
   );
 
   // Reconcile rows whose consume never landed. Firing this from the fetched list
@@ -89,6 +123,7 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
     if (!enabled || !activeSessionId || !restores) return;
     for (const r of restores) {
       if (r.chat_session_id !== activeSessionId) continue;
+      if (consumedIdsRef.current.has(r.id)) continue;
       if (!appliedRestoreIds.includes(r.id)) continue;
       if (reconcilingRef.current.has(r.id)) continue;
       consume(activeSessionId, r.id);
@@ -131,13 +166,20 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
         id: queued.id,
         content: queued.content,
         attachments: queued.attachments,
+        quotedMessage: queued.quotedMessage,
         sessionId: activeSessionId,
       });
       return;
     }
-    const restore = restores?.find(
-      (r) => r.chat_session_id === activeSessionId && !appliedRestoreIds.includes(r.id),
-    );
+    // A queued edit response already contains its durable server row. Use
+    // it even if the follow-up refetch is delayed, with the same ownership,
+    // dedup and consume rules as rows fetched after reopening the composer.
+    const eligible = (row: ChatDraftRestore) =>
+      row.chat_session_id === activeSessionId &&
+      !appliedRestoreIds.includes(row.id) &&
+      !appliedInSessionRef.current.has(row.id) &&
+      !consumedIdsRef.current.has(row.id);
+    const restore = confirmedEdit && eligible(confirmedEdit) ? confirmedEdit : restores?.find(eligible);
     if (!restore) return;
     // If this client missed the chat:cancel_finalized event, the deleted bubble
     // may still sit in the message caches — drop it before restoring.
@@ -146,11 +188,13 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
       id: restore.id,
       content: restore.content ?? "",
       attachments: restore.attachments,
+      quotedMessage: restore.quoted_message,
       sessionId: activeSessionId,
       serverRestoreId: restore.id,
     });
   }, [
     restores,
+    confirmedEdit,
     activeSessionId,
     restoreDraftRequest,
     appliedRestoreIds,
@@ -167,7 +211,7 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
    * looking at. The effect above hands it to the composer when they are.
    */
   const enqueueLocalRestore = useCallback(
-    (restore: { id: string; content: string; attachments?: Attachment[]; sessionId: string }) => {
+    (restore: PendingSendRestore) => {
       enqueuePendingSendRestore(restore);
     },
     [enqueuePendingSendRestore],
@@ -183,6 +227,11 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
     if (!restoreDraftRequest) return;
     const { id, serverRestoreId, sessionId } = restoreDraftRequest;
     if (serverRestoreId && sessionId) {
+      appliedInSessionRef.current.add(serverRestoreId);
+      if (appliedInSessionRef.current.size > 64) {
+        const oldest = appliedInSessionRef.current.values().next().value;
+        if (oldest) appliedInSessionRef.current.delete(oldest);
+      }
       markDraftRestoreApplied(serverRestoreId);
       consume(sessionId, serverRestoreId);
     } else if (sessionId) {

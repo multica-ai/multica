@@ -16,6 +16,7 @@ import {
 } from "@multica/ui/icons";
 import type { QoderConnection } from "@multica/core/runtimes/qoder";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { Badge as UIBadge } from "@multica/ui/components/ui/badge";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
@@ -57,7 +58,7 @@ const COMING_SOON = [
 const ROW = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
 const INTERACTIVE =
   "transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-const SELECTED = "bg-brand/5 shadow-[inset_2px_0_0_var(--brand)] hover:bg-brand/5";
+const SELECTED = "bg-brand/5 hover:bg-brand/5";
 /** Lines child rows up under their machine's tile, past the chevron. */
 const CHILD_INDENT = "pl-11";
 
@@ -128,17 +129,9 @@ function Badge({
   children: ReactNode;
 }) {
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-xs px-1.5 py-0.5 text-micro font-medium",
-        tone === "muted" && "bg-muted text-muted-foreground",
-        tone === "success" && "bg-success/10 text-success",
-        tone === "warning" && "bg-warning/10 text-warning",
-        tone === "destructive" && "bg-destructive/10 text-destructive",
-      )}
-    >
+    <UIBadge variant={tone === "muted" ? "neutral" : tone} size="sm">
       {children}
-    </span>
+    </UIBadge>
   );
 }
 
@@ -302,11 +295,11 @@ function MachineBlock({
         </span>
       </button>
       {open && harnesses.length === 0 ? (
-        <div className={cn(ROW, CHILD_INDENT, "gap-2.5 py-3")}>
+        <div className={cn(ROW, CHILD_INDENT, "gap-2 py-3")}>
           {starting ? (
             <Loader2
               aria-hidden="true"
-              className="size-4 shrink-0 animate-spin text-muted-foreground"
+              className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground"
             />
           ) : (
             <SquareTerminal
@@ -344,7 +337,7 @@ function MachineBlock({
                       ROW,
                       CHILD_INDENT,
                       SELECTED,
-                      "items-start gap-2 pb-2.5 text-caption text-muted-foreground",
+                      "items-start gap-2 pb-3 text-caption text-muted-foreground",
                     )}
                   >
                     <TriangleAlert
@@ -424,7 +417,7 @@ function QoderRow({
       }
     >
       {state === "starting" ? (
-        <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+        <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
       ) : null}
       {t(($) => $.creation_studio.runtime_step.qoder_status[state])}
     </Badge>

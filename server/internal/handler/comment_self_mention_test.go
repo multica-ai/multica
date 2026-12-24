@@ -49,7 +49,7 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 					"trigger_comment_id": parentID,
 				})
 			}
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, targetIssue, taskID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1 AND id <> $2`), targetIssue, taskID)
 			dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1 AND source_task_id = $2`, targetIssue, taskID)
 			token := "mat_self_mention_" + taskID
 			dbfx.Insert(t, "task_token", testutil.Cols{
@@ -64,7 +64,7 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 				// must determine whose run authored the comment.
 				req.Header.Set("X-Agent-ID", "forged-agent")
 				req.Header.Set("X-Task-ID", "forged-task")
-				protected := middleware.Auth(testHandler.Queries, nil, nil, nil)(
+				protected := middleware.Auth(testHandler.Queries, nil,nil)(
 					middleware.RequireWorkspaceMember(testHandler.Queries)(handle),
 				)
 				return testutil.Call(t, protected.ServeHTTP, req)

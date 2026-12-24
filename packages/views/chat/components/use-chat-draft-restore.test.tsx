@@ -67,6 +67,7 @@ vi.mock("@multica/core/logger", () => ({
 }));
 
 import type { Attachment } from "@multica/core/types";
+import { chatKeys } from "@multica/core/chat/queries";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
 
 // Every assertion here drives a real react-query fetch and mutation, so each
@@ -121,6 +122,28 @@ describe("useChatDraftRestore ownership (#5219)", () => {
     expect(h.listChatDraftRestores).not.toHaveBeenCalled();
     expect(result.current.restoreDraftRequest).toBeNull();
     expect(h.consumeChatDraftRestore).not.toHaveBeenCalled();
+  });
+
+  it("uses a confirmed queue edit before the refetch and consumes only after the visible composer applies it", async () => {
+    h.listChatDraftRestores.mockResolvedValue({ restores: [] });
+    const { result, rerender } = renderHook(
+      ({ session, visible }) => useChatDraftRestore(session, visible, RESTORE),
+      { wrapper, initialProps: { session: "sB", visible: true } },
+    );
+    expect(result.current.restoreDraftRequest).toBeNull();
+    rerender({ session: "sA", visible: false });
+    expect(result.current.restoreDraftRequest).toBeNull();
+    rerender({ session: "sA", visible: true });
+    expect(result.current.restoreDraftRequest).toMatchObject({
+      sessionId: "sA", content: RESTORE.content, serverRestoreId: RESTORE.id,
+    });
+    expect(h.consumeChatDraftRestore).not.toHaveBeenCalled();
+    act(() => {
+      h.store.appliedDraftRestoreIds = [RESTORE.id];
+      result.current.handleRestoreDraftApplied();
+    });
+    await waitFor(() => expect(h.consumeChatDraftRestore).toHaveBeenCalledTimes(1));
+    expect(result.current.restoreDraftRequest).toBeNull();
   });
 
   // Two clients on the same session, one visible and one hidden: only the
@@ -284,5 +307,60 @@ describe("useChatDraftRestore reconciliation (#5219)", () => {
     await waitFor(() => expect(h.consumeChatDraftRestore).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(h.store.forgetDraftRestoreApplied).toHaveBeenCalledWith("msg-1"));
     expect(result.current.restoreDraftRequest).toBeNull();
+  });
+
+  it("never re-offers an edited queued message when a racing GET /draft-restores lands before DELETE settles", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const localWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    let resolveConsume!: () => void;
+    h.consumeChatDraftRestore.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveConsume = resolve; }),
+    );
+    const confirmedEdit = {
+      id: "msg-edit-1",
+      chat_session_id: "sA",
+      content: "Edited queued follow-up",
+    };
+
+    // Start with empty fetched restores while confirmedEdit is offered immediately.
+    h.listChatDraftRestores.mockResolvedValue({ restores: [] });
+    const { result, rerender } = renderHook(
+      ({ edit }: { edit: typeof confirmedEdit | undefined }) => useChatDraftRestore("sA", true, edit),
+      { wrapper: localWrapper, initialProps: { edit: confirmedEdit as typeof confirmedEdit | undefined } },
+    );
+
+    await waitFor(() =>
+      expect(result.current.restoreDraftRequest?.serverRestoreId).toBe("msg-edit-1"),
+    );
+
+    // Composer applies the restore and kicks off DELETE while a racing GET lands
+    // with the pre-delete snapshot in the cache.
+    act(() => result.current.handleRestoreDraftApplied());
+    rerender({ edit: undefined });
+    expect(result.current.restoreDraftRequest).toBeNull();
+    await waitFor(() => expect(h.consumeChatDraftRestore).toHaveBeenCalledTimes(1));
+
+    // Simulate a racing GET /draft-restores overwriting the cache with msg-edit-1
+    // right before DELETE 204 returns and calls forgetDraftRestoreApplied.
+    act(() => {
+      qc.setQueryData(chatKeys.draftRestores("sA"), { restores: [confirmedEdit] });
+    });
+
+    await act(async () => {
+      resolveConsume();
+    });
+
+    await waitFor(() =>
+      expect(h.store.forgetDraftRestoreApplied).toHaveBeenCalledWith("msg-edit-1"),
+    );
+    // Must stay null — never re-offered to refill the input box after re-submitting!
+    expect(result.current.restoreDraftRequest).toBeNull();
+    expect(h.consumeChatDraftRestore).toHaveBeenCalledTimes(1);
+    const cached = qc.getQueryData<{ restores: { id: string }[] }>(chatKeys.draftRestores("sA"));
+    expect(cached?.restores).toEqual([]);
   });
 });

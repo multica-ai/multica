@@ -6,9 +6,7 @@ import { EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion } from "@tiptap/suggestion";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { docKeys } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import { createMentionSuggestion } from "./mention-suggestion";
 import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import enDocs from "../../locales/en/docs.json";
@@ -59,7 +57,6 @@ let qc: QueryClient;
 let editor: Editor | undefined;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.listDocTree.mockResolvedValue(tree);
     apiMock.searchIssues.mockResolvedValue({ issues: [] });
@@ -71,7 +68,7 @@ function mount(children: React.ReactNode) {
   return render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>{children}</I18nProvider></QueryClientProvider>);
 }
 
-it("first @ shows recent docs after the request resolves, without another keystroke", async () => {
+it("first @ loads the doc tree and shows matching docs after the request resolves, without another keystroke", async () => {
   let resolve!: (value: typeof tree) => void;
   apiMock.listDocTree.mockReturnValue(new Promise((r) => { resolve = r; }));
   const suggestion = createMentionSuggestion(qc);
@@ -83,15 +80,18 @@ it("first @ shows recent docs after the request resolves, without another keystr
   mount(<EditorContent editor={editor} />);
   await act(async () => {
     editor!.commands.focus("end");
-    const { from, to } = editor!.state.selection;
-    const handled = editor!.view.someProp("handleTextInput", (fn) =>
-      fn(editor!.view, from, to, "@", () => editor!.state.tr.insertText("@", from, to)),
-    );
-    if (!handled) editor!.view.dispatch(editor!.state.tr.insertText("@", from, to));
+    for (const ch of "@run") {
+      const { from, to } = editor!.state.selection;
+      const handled = editor!.view.someProp("handleTextInput", (fn) =>
+        fn(editor!.view, from, to, ch, () => editor!.state.tr.insertText(ch, from, to)),
+      );
+      if (!handled) editor!.view.dispatch(editor!.state.tr.insertText(ch, from, to));
+    }
   });
-  await screen.findByRole("button", { name: "All members" });
   expect(apiMock.listDocTree).toHaveBeenCalledOnce();
   await act(async () => { resolve(tree); });
   await waitFor(() => expect(qc.getQueryData(docKeys.tree("review-ws"))).toEqual(tree));
-  expect(await screen.findByRole("button", { name: "Release runbook" })).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: /Release runbook/ }),
+  ).toBeInTheDocument();
 });

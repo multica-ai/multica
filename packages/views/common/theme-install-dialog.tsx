@@ -90,7 +90,7 @@ function ConfirmContent({ theme, previous, onConfirm }: { theme: Theme; previous
         </AlertDialogTitle>
         <AlertDialogDescription>{t(($) => $.appearance.import.warning)}</AlertDialogDescription>
       </AlertDialogHeader>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md bg-muted px-3 py-2.5 text-caption">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md bg-muted p-3 text-caption">
         {theme.author ? (
           <>
             <dt className="text-muted-foreground">{t(($) => $.appearance.import.author)}</dt>
@@ -135,7 +135,7 @@ function ErrorsContent({ errors }: { errors: readonly string[] }) {
         <AlertDialogTitle>{t(($) => $.appearance.import.error_title)}</AlertDialogTitle>
         <AlertDialogDescription>{t(($) => $.appearance.import.error_description)}</AlertDialogDescription>
       </AlertDialogHeader>
-      <ul className="max-h-60 list-disc space-y-1 overflow-y-auto rounded-md bg-muted py-2.5 pr-3 pl-7 font-mono text-caption">
+      <ul className="max-h-60 list-disc space-y-1 overflow-y-auto rounded-md bg-muted py-2 pr-3 pl-7 font-mono text-caption">
         {errors.map((error, i) => (
           <li key={i}>{error}</li>
         ))}

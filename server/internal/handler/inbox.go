@@ -3,18 +3,28 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+// InboxItemResponse.Title is a snapshot written when the notification was
+// raised. For issue-backed rows, IssueTitle carries the issue's CURRENT title
+// so a rename shows up without waiting for the next notification; clients
+// prefer it when present.
 type InboxItemResponse struct {
 	ID            string  `json:"id"`
 	WorkspaceID   string  `json:"workspace_id"`
@@ -35,6 +45,7 @@ type InboxItemResponse struct {
 	CreatedAt       string  `json:"created_at"`
 	IssueStatus     *string `json:"issue_status"`
 	IssuePriority   *string `json:"issue_priority"`
+	IssueTitle      *string `json:"issue_title"`
 	// Issue fields the inbox filters match on. List rows always carry them
 	// (an empty label list included), which is how a client tells a server
 	// that supports those filters from an older one.
@@ -46,6 +57,9 @@ type InboxItemResponse struct {
 	ActorType         *string         `json:"actor_type"`
 	ActorID           *string         `json:"actor_id"`
 	Details           json.RawMessage `json:"details"`
+	// Set on an archived row that points at no comment of its own: its
+	// details.comment_id is the newest one another row on the issue has.
+	CommentIDBorrowed bool `json:"comment_id_borrowed,omitempty"`
 	// When the issue comes back from a snooze (MUL-9333). In the list it is
 	// always past: the issue came back on its own at that time.
 	SnoozedUntil *string `json:"snoozed_until,omitempty"`
@@ -160,6 +174,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		CreatedAt:         timestampToString(r.CreatedAt),
 		IssueStatus:       textToPtr(r.IssueStatus),
 		IssuePriority:     textToPtr(r.IssuePriority),
+		IssueTitle:        textToPtr(r.IssueTitle),
 		IssueProjectID:    uuidToPtr(r.IssueProjectID),
 		IssueAssigneeType: textToPtr(r.IssueAssigneeType),
 		IssueAssigneeID:   uuidToPtr(r.IssueAssigneeID),
@@ -199,6 +214,8 @@ func (h *Handler) enrichInboxResponse(ctx context.Context, resp InboxItemRespons
 		resp.IssueStatus = &s
 		p := issue.Priority
 		resp.IssuePriority = &p
+		title := issue.Title
+		resp.IssueTitle = &title
 		resp.IssueProjectID = uuidToPtr(issue.ProjectID)
 		resp.IssueAssigneeType = textToPtr(issue.AssigneeType)
 		resp.IssueAssigneeID = uuidToPtr(issue.AssigneeID)
@@ -212,6 +229,91 @@ func (h *Handler) enrichInboxResponse(ctx context.Context, resp InboxItemRespons
 		}
 	}
 	return resp
+}
+
+func (h *Handler) enrichInboxItemForRequest(r *http.Request, item db.InboxItem) InboxItemResponse {
+	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	if resp.IssueID == nil && strings.HasPrefix(resp.Type, "app_") {
+		if hidden, err := h.hiddenProjects(r, uuidToString(item.WorkspaceID)); err == nil {
+			slice := []InboxItemResponse{resp}
+			h.resolveAppAutopilotInboxTitles(r.Context(), item.WorkspaceID, hidden, slice)
+			resp = slice[0]
+		}
+	}
+	return resp
+}
+
+// resolveAppAutopilotInboxTitles projects visible autopilot titles onto
+// issue-less, chat-less app notifications at read time. The database row keeps
+// only the agent name so revoking a viewer's private-project membership hides
+// the autopilot title immediately across active, archived, and single-item
+// inbox responses without removing the admin's ability to handle the request.
+func (h *Handler) resolveAppAutopilotInboxTitles(ctx context.Context, wsUUID pgtype.UUID, hidden projectaccess.Hidden, items []InboxItemResponse) {
+	if len(items) == 0 {
+		return
+	}
+	var taskIDs []pgtype.UUID
+	seen := map[[16]byte]struct{}{}
+	targets := make(map[int][16]byte)
+	for i := range items {
+		it := &items[i]
+		if it.IssueID != nil || !strings.HasPrefix(it.Type, "app_") || len(it.Details) == 0 {
+			continue
+		}
+		var d struct {
+			TaskID        *string `json:"task_id"`
+			ChatSessionID *string `json:"chat_session_id"`
+		}
+		if err := json.Unmarshal(it.Details, &d); err != nil {
+			continue
+		}
+		if d.ChatSessionID != nil && *d.ChatSessionID != "" {
+			continue
+		}
+		if d.TaskID == nil || *d.TaskID == "" {
+			continue
+		}
+		tid, err := util.ParseUUID(*d.TaskID)
+		if err != nil || !tid.Valid {
+			continue
+		}
+		targets[i] = tid.Bytes
+		if _, dup := seen[tid.Bytes]; !dup {
+			seen[tid.Bytes] = struct{}{}
+			taskIDs = append(taskIDs, tid)
+		}
+	}
+	if len(taskIDs) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListAutopilotInboxTitlesByTaskIDs(ctx, db.ListAutopilotInboxTitlesByTaskIDsParams{
+		WorkspaceID: wsUUID,
+		TaskIds:     taskIDs,
+	})
+	if err != nil {
+		// Fail closed: keep the stored agent name when title lookup fails.
+		return
+	}
+	titles := make(map[[16]byte]string, len(rows))
+	for _, row := range rows {
+		if !hidden.CanSeeProject(row.ProjectID) {
+			continue
+		}
+		title := strings.TrimSpace(row.AutopilotTitle)
+		if row.TriggerSummary.Valid {
+			if s := strings.TrimSpace(row.TriggerSummary.String); s != "" {
+				title = s
+			}
+		}
+		if title != "" {
+			titles[row.TaskID.Bytes] = title
+		}
+	}
+	for idx, tid := range targets {
+		if title, ok := titles[tid]; ok {
+			items[idx].Title = title
+		}
+	}
 }
 
 func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +340,10 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	// The active list is the inbox's heaviest read, so it runs on the read
+	// replica when one is configured. Callers that just committed a change
+	// pass `?fresh=1` to read from the primary instead of racing replica lag.
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:      wsUUID,
 			RecipientType:    "member",
@@ -262,6 +367,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
 	}
+	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -343,6 +449,7 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		resp[i] = archivedInboxRowToResponse(item, issuePrefix)
 	}
+	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -365,14 +472,18 @@ func (h *Handler) MarkInboxRead(w http.ResponseWriter, r *http.Request) {
 	count := row.SiblingsRead + changedCount(!prev.Read)
 
 	logAgentInboxWrite(r, "read", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	// Repeating a read changes no row, so it must not make every open client
+	// refetch its inbox. The other inbox writes follow the same rule.
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
-	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
 }
 
@@ -411,14 +522,16 @@ func (h *Handler) MarkInboxUnread(w http.ResponseWriter, r *http.Request) {
 
 	count := changedCount(prev.Read)
 	logAgentInboxWrite(r, "unread", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
-	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
 }
 
@@ -478,15 +591,17 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logAgentInboxWrite(r, "archive", "item_id", uuidToString(item.ID), "issue_id", uuidToPtr(item.IssueID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"issue_id":     uuidToPtr(item.IssueID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"issue_id":     uuidToPtr(item.IssueID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
-	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
 }
 
@@ -504,34 +619,47 @@ func (h *Handler) UnarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var count int64
 	item, err := h.Queries.UnarchiveInboxItem(r.Context(), prev.ID)
-	if err != nil {
+	switch {
+	case err == nil:
+		count = changedCount(prev.Archived)
+	case errors.Is(err, pgx.ErrNoRows):
+		// Target is a closed agent_question: keep it archived, while still
+		// restoring any eligible siblings on the same issue below.
+		item = prev
+	default:
 		writeError(w, http.StatusInternalServerError, "failed to unarchive")
 		return
 	}
 
-	count := changedCount(prev.Archived)
-	// Restore all sibling inbox items for the same issue (issue-level restore).
+	// Restore all eligible sibling inbox items for the same issue (issue-level restore).
 	if item.IssueID.Valid {
-		siblings, _ := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
+		siblings, err := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,
 			RecipientID:   item.RecipientID,
 			IssueID:       item.IssueID,
 		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to unarchive")
+			return
+		}
 		count += siblings
 	}
 
 	logAgentInboxWrite(r, "unarchive", "item_id", uuidToString(item.ID), "issue_id", uuidToPtr(item.IssueID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxUnarchived, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"issue_id":     uuidToPtr(item.IssueID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxUnarchived, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"issue_id":     uuidToPtr(item.IssueID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
-	resp := h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID)
+	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
 }
 
@@ -605,8 +733,17 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		boundWorkspace = wsUUID
 	}
 
-	value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
-		return runInboxRead(ctx, h, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
+	consistency := inboxReadConsistency(r)
+	summaryKey := userID
+	if consistency == dbreader.StrongConsistency {
+		// Keep primary reads on their own coalescing key so `?fresh=1` never
+		// joins an in-flight replica read started before the write committed.
+		summaryKey = userID + ":primary"
+	}
+	value, err := h.inboxReadGuard().Summary(r.Context(), summaryKey, func(ctx context.Context) (any, error) {
+		// Reads the replica like the inbox list it counts unless `?fresh=1`
+		// requests strong consistency on the primary.
+		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, consistency, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
 			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
 		})
 	})
@@ -661,10 +798,12 @@ func (h *Handler) MarkAllInboxRead(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: mark all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "mark_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -754,10 +893,12 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -787,10 +928,12 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -826,10 +969,12 @@ func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) 
 
 	slog.Info("inbox: archive completed", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_completed", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }

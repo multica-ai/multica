@@ -21,7 +21,9 @@
     "file_too_large_title": "File too large",
     "file_too_large_message": "Files must be smaller than 100 MB.",
     "working": "Agent is working...",
-    "message": "Message..."
+    "message": "Message...",
+    "steer": "Add to current run",
+    "after_run": "Start after this run"
   },
   "empty": {
     "greeting": "Hi, I'm {{name}}",
@@ -36,7 +38,6 @@
   },
   "picker": {
     "title": "Choose an agent",
-    "placeholder": "Search agents...",
     "empty": "No agents available.",
     "needs_runtime": "Needs runtime"
   },
@@ -123,12 +124,14 @@
     "environment_prepare_failed": "Couldn't prepare the execution environment",
     "runtime_access_denied": "This agent's private runtime isn't accessible, so it couldn't reply. Make the runtime public, or bind the agent to an accessible runtime.",
     "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",
+    "project_access_revoked": "Project access was lost. The person who started this run or the agent's owner can no longer see the project.",
     "invalid_task_identity": "Run identity mismatch",
     "agent_error_provider_auth_or_access": "Provider auth failed",
     "agent_error_provider_quota_limit": "Provider quota exhausted",
     "agent_error_provider_capacity_or_rate_limit": "Rate limited by provider",
     "agent_error_provider_server_error": "Provider server error",
     "agent_error_provider_network": "Network error reaching provider",
+    "agent_error_provider_content_filter": "Blocked by provider content filter",
     "agent_error_process_failure": "Agent process crashed",
     "agent_error_empty_or_unparseable_output": "Agent returned no usable output",
     "agent_error_agent_timeout": "Agent timed out",

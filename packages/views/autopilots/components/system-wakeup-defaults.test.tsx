@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { Toaster, toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useUpdateIssueSystemWakeup } from "@multica/core/issues";
@@ -40,6 +41,7 @@ function mount(onShowCustomized = vi.fn(), extra?: ReactNode) {
 }
 
 beforeEach(() => {
+  toast.dismiss();
   role = "admin";
   list.mockReset().mockResolvedValue([
     { rule: "child_done", enabled: true, instruction: "", builtin_instruction: "Advance the next stage.", customized: 2 },
@@ -72,6 +74,25 @@ it("keeps the dialog and the draft open when saving fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the default.");
   expect(screen.getByRole("textbox", { name: "Default instruction" })).toHaveValue("Draft");
+});
+
+it("shows a default toggle failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  update.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  renderWithI18n(<Toaster />);
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}>
+      <SystemWakeupDefaults onShowCustomized={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("switch", { name: "On by default" }));
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the default.")).toBeVisible();
 });
 
 it("lists the issues that use their own setting", async () => {

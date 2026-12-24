@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
-import type { Agent } from "@multica/core/types";
+import type { Agent, AgentDetail } from "@multica/core/types";
 import {
   cacheAgentResponse,
   workspaceKeys,
@@ -141,7 +141,7 @@ describe("Agent creation errors", () => {
   });
 });
 
-const CREATED_AGENT: Agent = {
+const CREATED_AGENT: AgentDetail = {
   id: "agent-new",
   workspace_id: "ws-1",
   runtime_id: "runtime-1",

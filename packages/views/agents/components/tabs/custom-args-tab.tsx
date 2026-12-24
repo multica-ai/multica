@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import type { Agent, RuntimeDevice } from "@multica/core/types";
-import { createSafeId } from "@multica/core/utils";
+import { createSafeId, isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -129,13 +129,13 @@ export function CustomArgsTab({
 
   const renderEditor = (index?: number) => (
     <form
-      className="rounded-lg border border-input bg-background p-2.5 shadow-xs"
+      className="rounded-lg border border-input bg-background p-3 shadow-surface"
       onSubmit={(event) => {
         event.preventDefault();
         commitEditor();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") closeEditor();
+        if (event.key === "Escape" && !isImeComposing(event)) closeEditor();
       }}
     >
       <Input
@@ -212,7 +212,7 @@ export function CustomArgsTab({
                   {editor?.kind === "edit" && editor.entryId === entry.id ? (
                     renderEditor(index + 1)
                   ) : (
-                    <div className="group flex min-w-0 items-center gap-3 rounded-lg bg-muted/45 px-3 py-2.5 transition-colors hover:bg-muted/70">
+                    <div className="group flex min-w-0 items-center gap-3 rounded-lg bg-muted/45 p-3 transition-colors hover:bg-muted/70">
                       <span className="w-5 shrink-0 text-center text-micro font-medium tabular-nums text-muted-foreground">
                         {index + 1}
                       </span>

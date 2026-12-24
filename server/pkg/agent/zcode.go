@@ -219,6 +219,7 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	// baseline as a second guard.
 	var streamingCurrentTurn atomic.Bool
 	var terminalObserved atomic.Bool
+	var contextCompacted atomic.Bool
 
 	// The turn input is built before the client so the user-echo
 	// discriminator (plan §1.3.1 rule 2) can match it: the backend sends
@@ -309,6 +310,9 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			if json.Unmarshal(ev.Payload, &p) != nil {
 				return
 			}
+			if p.Type == "compact_boundary" || len(p.CompactBoundary) > 0 {
+				contextCompacted.Store(true)
+			}
 			if !roleFilter.deliver(p) {
 				b.cfg.Logger.Debug("zcode message.upserted excluded by role discrimination")
 				return
@@ -359,8 +363,7 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		defer func() {
 			stdin.Close()
 			stopProcess()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -636,13 +639,14 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 
 		resCh <- Result{
-			Status:         finalStatus,
-			Output:         finalOutput,
-			Error:          finalError,
-			DurationMs:     duration.Milliseconds(),
-			SessionID:      sessionID,
-			ResumeRejected: resumeRejected,
-			Usage:          usageMap,
+			Status:           finalStatus,
+			Output:           finalOutput,
+			Error:            finalError,
+			DurationMs:       duration.Milliseconds(),
+			SessionID:        sessionID,
+			ResumeRejected:   resumeRejected,
+			ContextCompacted: contextCompacted.Load(),
+			Usage:            usageMap,
 		}
 	}()
 
@@ -666,7 +670,7 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 	case out := <-terminalCh:
 		return out, false
 	case <-c.processDone:
-		return zcodeTurnOutcome{}, false
+		return zcodeTerminalAtEOF(terminalCh), false
 	case <-runCtx.Done():
 		if !errors.Is(runCtx.Err(), context.Canceled) {
 			return zcodeTurnOutcome{}, false
@@ -682,9 +686,22 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 		select {
 		case out := <-terminalCh:
 			return out, true
+		case <-c.processDone:
+			return zcodeTerminalAtEOF(terminalCh), true
 		case <-graceTimer.C:
 			return zcodeTurnOutcome{}, true
 		}
+	}
+}
+
+// The stdout reader queues terminal events before signalling EOF. Once the
+// stream has closed, a buffered event is the only possible remaining result.
+func zcodeTerminalAtEOF(terminalCh <-chan zcodeTurnOutcome) zcodeTurnOutcome {
+	select {
+	case out := <-terminalCh:
+		return out
+	default:
+		return zcodeTurnOutcome{}
 	}
 }
 

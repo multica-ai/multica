@@ -255,6 +255,9 @@ func TestViewCreateRejectsBadInputBeforeWriting(t *testing.T) {
 		"group by text property":    {"name": {"x"}, "grouping": {"property:Notes"}},
 		"running and idle":          {"name": {"x"}, "agent-running": {"true"}, "agent-idle": {"true"}},
 		"bad negate":                {"name": {"x"}, "negate": {"title"}},
+		"created and updated":       {"name": {"x"}, "created": {"today"}, "updated": {"today"}},
+		"bad date preset":           {"name": {"x"}, "created": {"this_month"}},
+		"bad date range":            {"name": {"x"}, "updated": {"2026-02-30..2026-03-01"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := newViewWriteServer(t)
@@ -265,6 +268,37 @@ func TestViewCreateRejectsBadInputBeforeWriting(t *testing.T) {
 				t.Fatalf("wrote despite the error: %+v", posts)
 			}
 		})
+	}
+}
+
+func TestViewDateFlagsWriteOneDateCondition(t *testing.T) {
+	for _, tc := range []struct {
+		flag, value string
+		want        any
+	}{
+		{"created", "last_7_days", map[string]any{"field": "created_at", "preset": "last_7_days"}},
+		{"updated", "2026-03-01", map[string]any{"field": "updated_at", "from": "2026-03-01", "to": "2026-03-01"}},
+		{"created", "2026-03-09..2026-03-01", map[string]any{"field": "created_at", "from": "2026-03-01", "to": "2026-03-09"}},
+	} {
+		srv := newViewWriteServer(t)
+		cmd := newViewWriteTestCmd(t, "create", map[string][]string{"name": {"Dated"}, tc.flag: {tc.value}})
+		if _, err := captureStdout(t, func() error { return runViewCreate(cmd, nil) }); err != nil {
+			t.Fatalf("--%s %s: %v", tc.flag, tc.value, err)
+		}
+		query, _ := srv.recorded(http.MethodPost)[0].body["query"].(map[string]any)
+		if !reflect.DeepEqual(query["dateFilter"], tc.want) {
+			t.Fatalf("--%s %s: dateFilter = %v, want %v", tc.flag, tc.value, query["dateFilter"], tc.want)
+		}
+	}
+
+	srv := newViewWriteServer(t)
+	cmd := newViewWriteTestCmd(t, "update", map[string][]string{"updated": {""}})
+	if _, err := captureStdout(t, func() error { return runViewUpdate(cmd, []string{"bugs"}) }); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	query, _ := srv.recorded(http.MethodPatch)[0].body["query"].(map[string]any)
+	if value, ok := query["dateFilter"]; !ok || value != nil {
+		t.Fatalf("--updated \"\" should clear the condition; query = %v", query)
 	}
 }
 
@@ -529,5 +563,47 @@ func TestViewDeleteSendsTheResolvedID(t *testing.T) {
 	}
 	if !strings.Contains(out, `"deleted": true`) {
 		t.Fatalf("output = %s", out)
+	}
+}
+
+func TestViewCreateListGroupingAndManualSortGuard(t *testing.T) {
+	srv := newViewWriteServer(t)
+	cmd := newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Flat list"},
+		"view-mode":     {"list"},
+		"list-grouping": {"none"},
+		"sort":          {"updated_at"},
+	})
+	if _, err := captureStdout(t, func() error { return runViewCreate(cmd, nil) }); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	body := srv.recorded(http.MethodPost)[0].body
+	wantDisplay := map[string]any{
+		"viewMode":      "list",
+		"listGrouping":  "none",
+		"sortBy":        "updated_at",
+		"sortDirection": "desc",
+	}
+	if !reflect.DeepEqual(body["display"], wantDisplay) {
+		t.Fatalf("display = %v, want %v", body["display"], wantDisplay)
+	}
+
+	err := runViewCreate(newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Invalid list grouping"},
+		"view-mode":     {"list"},
+		"list-grouping": {"assignee"},
+	}), nil)
+	if err == nil || !strings.Contains(err.Error(), "list-grouping") {
+		t.Fatalf("invalid list-grouping err = %v", err)
+	}
+
+	err = runViewCreate(newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Bad manual sort"},
+		"view-mode":     {"list"},
+		"list-grouping": {"none"},
+		"sort":          {"position"},
+	}), nil)
+	if err == nil || !strings.Contains(err.Error(), "--sort position") {
+		t.Fatalf("manual sort err = %v", err)
 	}
 }

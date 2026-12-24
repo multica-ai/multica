@@ -90,7 +90,6 @@ const baseAgent: Agent = {
   runtime_id: "runtime-1",
   name: "Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},

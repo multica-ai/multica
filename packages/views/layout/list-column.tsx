@@ -8,13 +8,21 @@ import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/mot
 import { cn } from "@multica/ui/lib/utils";
 import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle, type PanelWidth } from "./panel-resize-handle";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS } from "./rail-styles";
+import {
+  CHAT_LIST_WIDTH_CLASS,
+  DOCS_TREE_WIDTH_CLASS,
+  LIST_COLUMN_WIDTH_CLASS,
+  NAV_PEEK_CLASS,
+  PANEL_SURFACE_CLASS,
+} from "./rail-styles";
 
 const PEEK_EXIT_DURATION = 0.11;
 
 const WIDTH_CLASS: Record<PanelWidth, string> = {
   nav: "w-(--sidebar-width)",
   list: LIST_COLUMN_WIDTH_CLASS,
+  docs: DOCS_TREE_WIDTH_CLASS,
+  chat: CHAT_LIST_WIDTH_CLASS,
 };
 
 /**
@@ -28,12 +36,19 @@ const WIDTH_CLASS: Record<PanelWidth, string> = {
 export function ListColumn({
   collapsed = false,
   width = "nav",
+  onToggle: onToggleProp,
   className,
   innerClassName,
   children,
 }: {
   collapsed?: boolean;
   width?: PanelWidth;
+  /**
+   * Click action on the resize divider. Omit for the shell's default
+   * `toggleNav`; pass `null` to keep drag-resizing without collapsing a
+   * parent sidebar on click.
+   */
+  onToggle?: (() => void) | null;
   className?: string;
   innerClassName?: string;
   children: React.ReactNode;
@@ -42,7 +57,10 @@ export function ListColumn({
   const sidebar = useSidebarSafe();
   const shell = useAppShell();
   const reduceMotion = useReducedMotion();
-  const onToggle = shell?.toggleNav ?? sidebar?.toggleSidebar;
+  const onToggle =
+    onToggleProp === undefined
+      ? (shell?.toggleNav ?? sidebar?.toggleSidebar)
+      : (onToggleProp ?? undefined);
   // Hovering this space's rail item while collapsed floats the column itself
   // over the page. Only the inner box moves, so the column keeps its width
   // (no collapse motion) and the list keeps its state.
@@ -60,32 +78,37 @@ export function ListColumn({
   }
 
   const floating = peeking || peekExiting;
-  // Outside a peek the inner box rests visible: a collapsing column is
-  // clipped by its own shrinking width, not faded.
+  // The fixed-width list slides inside the card. A hover preview uses the
+  // same surface and must stay hidden when its exit hands back to the list.
   const animateStyle =
     peeking && !reduceMotion
       ? { opacity: [0, 1], x: [-8, 0] }
       : peekExiting
         ? { opacity: 0, x: -8 }
-        : { opacity: 1, x: 0 };
+        : collapsed && !peeking
+          ? { opacity: 0, x: "-100%" }
+          : { opacity: 1, x: "0%" };
   const transition = peeking && !reduceMotion
     ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
     : peekExiting
       ? { duration: PEEK_EXIT_DURATION, ease: UI_EASE_IN }
-      : { duration: 0 };
+      : reduceMotion
+        ? { duration: 0 }
+        : { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT };
 
   return (
     <>
       <aside
         ref={ref}
         data-slot="list-column"
+        data-mc="sidebar"
         data-state={collapsed ? "collapsed" : "expanded"}
         inert={collapsed && !peeking}
         className={cn(
-          "relative flex h-full shrink-0 justify-end",
-          NAV_COLUMN_MOTION_CLASS,
-          collapsed ? "w-0" : WIDTH_CLASS[width],
-          !floating && "overflow-hidden",
+          "relative flex h-full shrink-0",
+          !floating && PANEL_SURFACE_CLASS,
+          collapsed ? "w-0" : cn(WIDTH_CLASS[width], "overflow-hidden"),
+          collapsed && !floating && "z-10",
           className,
         )}
       >
@@ -101,7 +124,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("border-r", innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("border-r bg-inherit", innerClassName),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}
@@ -109,7 +132,7 @@ export function ListColumn({
           {children}
         </motion.div>
       </aside>
-      {!collapsed && sidebar && !sidebar.isCompact && onToggle && (
+      {!collapsed && sidebar && !sidebar.isCompact && (onToggle || onToggleProp === null) && (
         <div className="relative w-0 shrink-0">
           <PanelResizeHandle panelRef={ref} onToggle={onToggle} width={width} />
         </div>

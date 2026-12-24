@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -75,6 +76,35 @@ describe("sidebar auto-collapse between md and lg", () => {
 
   afterEach(() => {
     window.matchMedia = realMatchMedia;
+  });
+
+  it.each([
+    [390, "expanded", true],
+    [960, "collapsed", false],
+    [1280, "expanded", false],
+  ] as const)("uses the viewport and saved widths on the first commit at %i", (size, initial, compact) => {
+    setWidth(size);
+    const saved = { sidebar_width: "212", list_column_width: "420", docs_tree_width: "335", chat_list_width: "400" };
+    for (const [key, value] of Object.entries(saved)) localStorage.setItem(key, value);
+    const commits: unknown[] = [];
+    function FirstPaint() {
+      const { state, isCompact } = useSidebar();
+      const ref = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => {
+        const wrapper = ref.current!.closest<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+        const widths = Object.keys(saved).map((key) => wrapper.style.getPropertyValue(`--${key.replaceAll("_", "-")}`));
+        commits.push([state, isCompact, ...widths]);
+      });
+      return <div ref={ref} />;
+    }
+    try {
+      renderWithI18n(<SidebarProvider><FirstPaint /><Probe /></SidebarProvider>);
+      expect(commits[0]).toEqual([initial, compact, "212px", "420px", "335px", "400px"]);
+      setWidth(1440);
+      expect(state()).toBe("expanded");
+    } finally {
+      for (const key of Object.keys(saved)) localStorage.removeItem(key);
+    }
   });
 
   it("leaves the nav alone at desktop widths", () => {
