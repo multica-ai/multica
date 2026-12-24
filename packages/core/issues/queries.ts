@@ -640,15 +640,18 @@ export function childIssueProgressOptions(wsId: string) {
   });
 }
 
-/** Both sides of an issue's duplicate relation: its original and its duplicates. */
+/**
+ * Both sides of an issue's duplicate relation: its original and its duplicates.
+ *
+ * Remounts reuse the cache. Realtime events refresh it when a mark moves
+ * (onIssueDuplicateMarkChanged) or a listed issue is renamed, changes status or
+ * is deleted (relation-refresh.ts); reconnects and workspace switches
+ * invalidate it with every other issue query.
+ */
 export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.duplicates(wsId, id),
     queryFn: () => api.listIssueDuplicates(id),
-    // A mark written while this workspace is not the active realtime
-    // subscription would otherwise leave the Infinity-stale snapshot wrong
-    // when the issue is opened again.
-    refetchOnMount: "always",
   });
 }
 

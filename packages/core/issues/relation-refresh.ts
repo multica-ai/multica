@@ -14,9 +14,10 @@ import { issueKeys } from "./queries";
 /**
  * Blocker and stage relations are computed by the server from other issues:
  * `blocked_by`, `blocked_count` and `blocking` carry the status and title of
- * the issues at the other end of each edge, and a staged sub-issue waits on
- * its siblings in earlier stages. A write to one issue therefore changes how a
- * few other issues read. The written issue itself is patched from its event
+ * the issues at the other end of each edge, `duplicate_of` those of the
+ * original, and a staged sub-issue waits on its siblings in earlier stages. A
+ * write to one issue therefore changes how a few other issues read. The
+ * written issue itself is patched from its event
  * (`ws-updaters.ts`); these helpers refetch only the loaded snapshots whose
  * relations moved, through the coalesced window, so a hidden page waits until
  * it is shown. Invalidating every issue query of the workspace instead made
@@ -28,8 +29,8 @@ interface RelationChange {
   issueIds?: readonly (string | null | undefined)[];
   /** Issues whose `blocking` list changed. Only the detail read carries it. */
   blockingIds?: readonly (string | null | undefined)[];
-  /** Issues whose status or title changed or that are gone: snapshots that list
-   *  them under `blocked_by` or `blocking` are out of date. */
+  /** Issues whose status or title changed or that are gone: snapshots that name
+   *  them under `blocked_by`, `blocking` or `duplicate_of` are out of date. */
   citedIds?: readonly (string | null | undefined)[];
   /** Parents whose staged sub-issues gained, lost or reordered a stage. */
   stageParentIds?: readonly (string | null | undefined)[];
@@ -76,7 +77,8 @@ function refreshIssueRelations(qc: QueryClient, wsId: string, change: RelationCh
     own.has(issue.id) ||
     (issue.stage != null && !!issue.parent_issue_id && stageParents.has(issue.parent_issue_id)) ||
     cites(issue.blocked_by) ||
-    cites(issue.blocking);
+    cites(issue.blocking) ||
+    (!!issue.duplicate_of && cited.has(issue.duplicate_of.id));
   const stale = new Set<string>();
   for (const [key, issues] of issueSnapshotQueries(qc, wsId)) {
     if (issues.some(isStale)) stale.add(hashKey(key));
@@ -88,7 +90,7 @@ function refreshIssueRelations(qc: QueryClient, wsId: string, change: RelationCh
     filters.push({ queryKey: issueKeys.all(wsId), predicate: (query) => stale.has(query.queryHash) });
   }
   if (cited.size > 0) {
-    // The duplicate banner shows the original's status.
+    // The sidebar lists an issue's duplicates with their titles and statuses.
     filters.push({
       queryKey: issueKeys.duplicatesAll(wsId),
       predicate: (query) => {
