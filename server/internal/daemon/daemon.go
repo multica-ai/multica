@@ -12514,20 +12514,22 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					continue
 				}
+				// Only real model or tool progress resets the idle watchdog.
+				// Status and log frames are transport liveness, not evidence
+				// the backend is producing: a runtime emitting "running"
+				// heartbeats while the model service is silent would otherwise
+				// keep a stalled run alive forever. Stamp before processing so
+				// a slow downstream call (mu.Lock contention, batch resize)
+				// can't be misattributed to backend silence.
 				if isTaskOutputReceived(msg) {
+					lastActivityAt.Store(int64(awakeclock.Now()))
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)
 					outputObserver.markOutput()
 				}
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
 				}
-				// Stamp activity as soon as a message lands. The idle
-				// watchdog reads this to decide whether the backend has
-				// gone silent — stamping before processing makes sure a
-				// slow downstream call (mu.Lock contention, batch resize)
-				// can't be misattributed to backend silence.
 				observedAt := time.Now().UTC()
-				lastActivityAt.Store(int64(awakeclock.Now()))
 				switch msg.Type {
 				case agent.MessageStatus:
 					// Persist the session/work_dir as soon as the backend
