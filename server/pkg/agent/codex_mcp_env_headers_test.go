@@ -44,7 +44,7 @@ func TestEnsureCodexMcpConfigResolvesEnvHeaderReferences(t *testing.T) {
 
 	got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{
 		"Authorization":"Bearer ${MCP_TOKEN}",
-		"X-Multica-Agent-Id":"${MULTICA_AGENT_ID:-}",
+		"X-Multica-Agent-Id":"${MULTICA_AGENT_ID}",
 		"X-Static":"plain",
 		"X-Mixed":"id-${FOO}"}}}}`)
 
@@ -57,7 +57,7 @@ func TestEnsureCodexMcpConfigResolvesEnvHeaderReferences(t *testing.T) {
 		},
 		[]string{
 			`Bearer ${MCP_TOKEN}`,
-			`"${MULTICA_AGENT_ID:-}"`,
+			`"${MULTICA_AGENT_ID}"`,
 		})
 }
 
@@ -117,17 +117,20 @@ func TestEnsureCodexMcpConfigExplicitBearerDropsAuthorizationReference(t *testin
 	}
 }
 
-// Codex cannot express a default, so dropping it would silently lose the
-// header when the variable is unset. Those references stay literal.
+// Codex cannot express a default, even an empty one: an unset variable drops
+// the header, or for a bearer token stops the server from starting. Those
+// references stay literal.
 func TestEnsureCodexMcpConfigLeavesDefaultedReferencesLiteral(t *testing.T) {
 	t.Parallel()
 
-	got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"url":"https://mcp.example.test/x",
-		"headers":{"Authorization":"Bearer ${TOKEN:-anonymous}","X-Region":"${REGION:-eu}"}}}}`)
+	for _, fallback := range []string{"fallback", ""} {
+		got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"url":"https://mcp.example.test/x",
+			"headers":{"Authorization":"Bearer ${TOKEN:-`+fallback+`}","X-Region":"${REGION:-`+fallback+`}"}}}}`)
 
-	assertCodexMcpRender(t, got,
-		[]string{`http_headers = { Authorization = "Bearer ${TOKEN:-anonymous}", X-Region = "${REGION:-eu}" }`},
-		[]string{`bearer_token_env_var`, `env_http_headers`})
+		assertCodexMcpRender(t, got,
+			[]string{`http_headers = { Authorization = "Bearer ${TOKEN:-` + fallback + `}", X-Region = "${REGION:-` + fallback + `}" }`},
+			[]string{`bearer_token_env_var`, `env_http_headers`})
+	}
 }
 
 // Servers merged in from the user's own Codex config carry http_headers (with

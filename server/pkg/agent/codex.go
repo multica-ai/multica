@@ -811,9 +811,8 @@ func normalizeCodexMcpServerConfig(server map[string]any) map[string]any {
 }
 
 // codexEnvRefRe matches a header value that is exactly one environment
-// reference: `${NAME}`, or `${NAME:-}`, whose empty default means the same as
-// leaving the header out.
-var codexEnvRefRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-)?\}$`)
+// reference without a default.
+var codexEnvRefRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
 
 // translateCodexEnvHeaders moves `${NAME}` header references into the keys
 // Codex resolves from its environment. The canonical config is written for
@@ -824,7 +823,8 @@ var codexEnvRefRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-)?\}$`
 //   - `Authorization: Bearer ${NAME}` becomes `bearer_token_env_var = "NAME"`.
 //   - A value that is exactly `${NAME}` becomes an `env_http_headers` entry.
 //   - Anything else stays static: text mixed with a reference, and references
-//     with a default (`${NAME:-default}`), which Codex cannot express.
+//     with a default (`${NAME:-default}`, `${NAME:-}`), which Codex cannot
+//     express.
 //
 // Keys the server config already sets explicitly win: a reference for the same
 // header, compared case-insensitively as Codex does, is dropped.
