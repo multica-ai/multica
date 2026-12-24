@@ -47,6 +47,7 @@ import { CommentTriggerChips } from "./comment-trigger-chips";
 import { AppCallChips } from "./app-call-chips";
 import { useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
+import { quoteMarkdown } from "../utils/chat-draft";
 import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
@@ -218,6 +219,8 @@ interface CommentCardProps {
   onPinToggle?: (commentId: string, pinned: boolean) => void;
   /** Copy a deep link (`#comment-…`) to a single comment in this thread. */
   onCopyLink?: (commentId: string) => void;
+  /** Start a new chat about a comment in this thread; absent when the viewer cannot chat. */
+  onStartChat?: (comment: TimelineEntry) => void;
   /** Scroll to and flash a comment in this thread. */
   onJumpToComment?: (commentId: string) => void;
   /**
@@ -730,6 +733,7 @@ function useCommentMenuGroups({
   onReply,
   onAddReaction,
   onCopyLink,
+  onStartChat,
   onCreateSubIssue,
   onDelete,
 }: {
@@ -743,6 +747,7 @@ function useCommentMenuGroups({
   onReply?: () => void;
   onAddReaction: () => void;
   onCopyLink?: (commentId: string) => void;
+  onStartChat?: (comment: TimelineEntry) => void;
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   onDelete: () => void;
 }): RowActionItem[][] {
@@ -777,6 +782,9 @@ function useCommentMenuGroups({
     });
   }
   const share: RowActionItem[] = [];
+  if (onStartChat && entry.comment_type !== "system") {
+    share.push({ key: "chat", icon: <MessageSquare className="h-3.5 w-3.5" />, label: t(($) => $.comment.chat_action), onSelect: () => onStartChat(entry) });
+  }
   share.push({
     key: "copy",
     icon: <Copy className="h-3.5 w-3.5" />,
@@ -820,10 +828,6 @@ function useCommentScope(
         }]
       : undefined,
   });
-}
-
-function quoteMarkdown(text: string) {
-  return text.trim().split("\n").map((line) => `> ${line}`).join("\n");
 }
 
 /** Runs an action a menu item picked once the menu has closed, so the menu
@@ -948,6 +952,7 @@ function CommentRow({
   onUpdateIssue,
   onPinToggle,
   onCopyLink,
+  onStartChat,
   onFocusReply,
   onRetryPendingComment,
   onEditPendingComment,
@@ -979,6 +984,7 @@ function CommentRow({
   ) => void;
   onPinToggle?: (commentId: string, pinned: boolean) => void;
   onCopyLink?: (commentId: string) => void;
+  onStartChat?: (comment: TimelineEntry) => void;
   /** Moves the caret into the thread's reply box. */
   onFocusReply?: () => void;
   onRetryPendingComment?: (clientId: string) => void;
@@ -1037,6 +1043,7 @@ function CommentRow({
     onReply: onFocusReply && afterClose.schedule(onFocusReply),
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
+    onStartChat,
     onCreateSubIssue,
     onDelete: () => setConfirmDelete(true),
   });
@@ -1476,6 +1483,7 @@ function CommentCardImpl({
   onUpdateIssue,
   onPinToggle,
   onCopyLink,
+  onStartChat,
   onJumpToComment,
   onCollapseResolved,
   expandedResolvedIds,
@@ -1612,6 +1620,7 @@ function CommentCardImpl({
     onReply: currentUserId ? afterClose.schedule(focusReply) : undefined,
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
+    onStartChat,
     onCreateSubIssue,
     onDelete: () => setConfirmDelete(true),
   });
@@ -1664,7 +1673,7 @@ function CommentCardImpl({
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
-        onToggleReaction, onCreateSubIssue, onResolveToggle, onUpdateIssue, onPinToggle, onCopyLink, highlightedCommentId, enteringRunIds,
+        onToggleReaction, onCreateSubIssue, onResolveToggle, onUpdateIssue, onPinToggle, onCopyLink, onStartChat, highlightedCommentId, enteringRunIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor, isCardBottom);
 
@@ -1701,6 +1710,7 @@ function CommentCardImpl({
             onUpdateIssue={onUpdateIssue}
             onPinToggle={onPinToggle}
             onCopyLink={onCopyLink}
+            onStartChat={onStartChat}
             onFocusReply={currentUserId ? focusReply : undefined}
             onRetryPendingComment={onRetryPendingComment}
             onEditPendingComment={onEditPendingComment}

@@ -85,10 +85,12 @@ function renderThread(
     resolvable = true,
     canCreateSubIssue = true,
     onPinToggle,
+    onStartChat,
   }: {
     resolvable?: boolean;
     canCreateSubIssue?: boolean;
     onPinToggle?: (commentId: string, pinned: boolean) => void;
+    onStartChat?: (comment: TimelineEntry) => void;
   } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -107,6 +109,7 @@ function renderThread(
         onCreateSubIssue={canCreateSubIssue ? vi.fn() : undefined}
         onResolveToggle={resolvable ? vi.fn() : undefined}
         onPinToggle={onPinToggle}
+        onStartChat={onStartChat}
       />
     </QueryClientProvider>,
   );
@@ -322,5 +325,30 @@ describe("CommentCard — pinning", () => {
     renderThread(comment("root", null), []);
     expect(await openMenuLayout(0)).not.toContain("Pin to top");
     expect(screen.queryByText("Pinned")).toBeNull();
+  });
+});
+
+describe("CommentCard — chat about a comment", () => {
+  it("leads the share group and hands over the row it was opened on", async () => {
+    const onStartChat = vi.fn();
+    const reply = comment("reply", "root", agentAuthor);
+    renderThread(comment("root", null), [reply], { onStartChat });
+
+    // Menus render in order: root first, then the reply.
+    const layout = await openMenuLayout(1);
+    expect(layout.slice(layout.indexOf("Chat about this comment"), layout.indexOf("Copy link") + 1)).toEqual([
+      "Chat about this comment",
+      "Copy",
+      "Copy link",
+    ]);
+    fireEvent.click(screen.getByText("Chat about this comment"));
+
+    expect(onStartChat).toHaveBeenCalledWith(reply);
+  });
+
+  it("is absent on a system comment", async () => {
+    renderThread(comment("root", null), [{ ...comment("system", "root"), comment_type: "system" }], { onStartChat: vi.fn() });
+
+    expect(await openMenuLayout(1)).not.toContain("Chat about this comment");
   });
 });

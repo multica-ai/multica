@@ -334,6 +334,12 @@ vi.mock("../projects/components/project-picker", () => ({
   ProjectPicker: () => <span data-testid="project-picker">Project</span>,
 }));
 
+// The chat store is registered at app boot, not here; the "Chat about this
+// issue/comment" entries have their own suites.
+vi.mock("../chat/use-start-chat-with-draft", () => ({
+  useStartChatWithDraft: () => null,
+}));
+
 // Mock api
 export interface IssueDetailMockApi {
   getBaseUrl: () => string;
