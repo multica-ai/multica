@@ -410,15 +410,16 @@ app's output) and `report.md`. `--scenarios` picks a subset (`core-issue`,
 
 CPU and memory come from `ps` (`lib/process-tree.ts`): cumulative CPU time
 and RSS of the Electron main process and its descendants, read from outside
-the app. Processes without an Electron `--type` under it (the local daemon
-Desktop starts, and its agents) are reported as `other` and left out of the
+the app. Processes without an Electron `--type` under it (with `--attach`, the
+local daemon Desktop starts, and its agents) are reported as `other` and left out of the
 app total. Memory is RSS, not macOS's "memory footprint" in Activity Monitor;
 compare it run to run, not with that number.
 
 The app runs unpackaged from `apps/desktop/out` with a production renderer
 bundle; packaging, signing and auto-update are not part of it. It gets its own
-userData directory (`Multica Canary Perf <env>`) and starts signed out; the
-specs sign in as the dataset's user. Keep its window visible: Chromium
+userData directory (`Multica Canary Perf <env>`) and a temporary HOME with
+daemon auto-start off, so no daemon outlives the run. It starts signed out;
+the specs sign in as the dataset's user. Keep its window visible: Chromium
 throttles a hidden window, so `desktop-idle` fails rather than report one.
 
 `--attach` measures the development Desktop of `make up C=desktop
