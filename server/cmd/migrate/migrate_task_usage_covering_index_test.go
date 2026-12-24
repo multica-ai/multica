@@ -143,6 +143,7 @@ func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ANALYZE task_usage"); err != nil {
 		t.Fatal(err)
 	}
+	waitAllVisible(t, ctx, pool, "task_usage")
 
 	for i, q := range queries {
 		if got := queryRowsAsText(t, ctx, pool, q.bound); !slices.Equal(got, before[i]) {
@@ -194,4 +195,46 @@ func queryRowsAsText(t *testing.T, ctx context.Context, pool *pgxpool.Pool, quer
 		t.Fatalf("read rows: %v", err)
 	}
 	return out
+}
+
+// waitAllVisible repeats VACUUM until every page of table is all-visible, which
+// an index-only scan with no heap fetches needs. VACUUM cannot mark the rows
+// visible while another session in the database holds an older snapshot, as a
+// background job on a shared test server can, so the fixture's own VACUUM may
+// leave them unmarked for a moment.
+func waitAllVisible(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := pool.Exec(ctx, "VACUUM "+table); err != nil {
+			t.Fatal(err)
+		}
+		var pages, visible int64
+		if err := pool.QueryRow(ctx,
+			`SELECT relpages, relallvisible FROM pg_class WHERE oid = $1::regclass`, table,
+		).Scan(&pages, &visible); err != nil {
+			t.Fatal(err)
+		}
+		if visible >= pages {
+			return
+		}
+		if time.Now().After(deadline) {
+			rows, err := pool.Query(ctx, `SELECT pid, coalesce(application_name, ''), coalesce(state, ''),
+				coalesce(backend_xmin::text, ''), left(coalesce(query, ''), 120)
+				FROM pg_stat_activity WHERE backend_xmin IS NOT NULL AND pid <> pg_backend_pid()`)
+			var holders []string
+			if err == nil {
+				for rows.Next() {
+					var pid int64
+					var app, state, xmin, query string
+					if rows.Scan(&pid, &app, &state, &xmin, &query) == nil {
+						holders = append(holders, fmt.Sprintf("pid=%d app=%q state=%q xmin=%s query=%q", pid, app, state, xmin, query))
+					}
+				}
+				rows.Close()
+			}
+			t.Fatalf("%s: %d of %d pages all-visible after VACUUM; snapshot holders: %v", table, visible, pages, holders)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
