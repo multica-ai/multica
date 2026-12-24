@@ -2,9 +2,13 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -46,65 +50,31 @@ import (
 // agent/system principals, but member/team targets fail closed without a
 // matching human.
 func (h *Handler) canInvokeAgent(ctx context.Context, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
-	effectiveUser := actorID
-	if actorType != "member" {
-		// agent / system: never trust the immediate principal, only the
-		// resolved human originator at the top of the chain.
-		effectiveUser = originatorUserID
+	allowed := h.invokeAgentDecision(ctx, agent, actorType, actorID, originatorUserID, workspaceID)
+	if !allowed && actorType != "member" && originatorUserID == "" {
+		// MUL-6490: the wire reason stays the deliberately generic
+		// invocation_not_allowed (dispatch/reason.go — it must not reveal whether a
+		// target exists), which leaves the one denial a workspace CAN fix looking
+		// identical to a plain permission error. Name the root cause here, where
+		// only operators read it: the chain reached this gate with no human at its
+		// top, so member-scoped allow-lists could not match anyone. Without this
+		// line the reported failure mode (a broken originator chain N hops back)
+		// was only diagnosable by querying agent_task_queue directly.
+		slog.WarnContext(ctx, "agent invoke denied: delegation chain carries no human originator",
+			"agent_id", uuidToString(agent.ID),
+			"agent_permission_mode", agent.PermissionMode,
+			"actor_type", actorType,
+			"actor_id", actorID,
+			"workspace_id", workspaceID,
+		)
 	}
+	return allowed
+}
 
-	// The agent owner may always invoke their own agent.
-	if effectiveUser != "" && uuidToString(agent.OwnerID) == effectiveUser {
-		return true
-	}
-
-	if agent.PermissionMode != "public_to" {
-		// private (or any unknown mode) is deny-by-default: no admin bypass,
-		// no A2A bypass. Only the owner branch above passes.
-		return false
-	}
-
-	targets, err := h.Queries.ListAgentInvocationTargets(ctx, agent.ID)
-	if err != nil {
-		return false
-	}
-
-	// Agents and system triggers are workspace-internal principals: a
-	// workspace target admits them even when no human originator resolved.
-	// This is a DELIBERATE, product-approved exception (MUL-3963): webhook /
-	// system / workspace-wide automation must be able to trigger a
-	// `public_to workspace` agent even though there is no human at the top of
-	// the chain. It is scoped tightly — it ONLY relaxes the *workspace* target.
-	// member/team targets still require a resolved human originator to match,
-	// so an unattributed agent/system trigger FAILS CLOSED against a
-	// member-/team-scoped private-ish allow-list and can never smuggle itself
-	// onto someone's specific-people grant.
-	workspaceBroad := actorType == "agent" || actorType == "system"
-	isWorkspaceMember := false
-	if effectiveUser != "" {
-		if _, err := h.getWorkspaceMember(ctx, effectiveUser, workspaceID); err == nil {
-			isWorkspaceMember = true
-		}
-	}
-
-	for _, t := range targets {
-		switch t.TargetType {
-		case "workspace":
-			if isWorkspaceMember || workspaceBroad {
-				return true
-			}
-		case "member":
-			// Requires a resolved human. agent/system triggers with no
-			// originator (effectiveUser == "") never match here — fail closed.
-			if effectiveUser != "" && uuidToString(t.TargetID) == effectiveUser {
-				return true
-			}
-		case "team":
-			// Reserved: team membership does not exist yet in V1, so team
-			// targets never admit anyone (also fail-closed for system/agent).
-		}
-	}
-	return false
+// invokeAgentDecision is canInvokeAgent's pure verdict, split out so the gate has
+// exactly one place to observe a denial from.
+func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
+	return agentinvoke.Allowed(ctx, h.Queries, agent, actorType, actorID, originatorUserID, workspaceID)
 }
 
 // canAccessPrivateAgent gates the VIEW surfaces (list/detail navigation, chat
@@ -183,6 +153,17 @@ func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget
 // (set by the CLI on every request), matching
 // TaskService.resolveOriginatorFromTriggerComment. Returns "" when no human
 // can be attributed — canInvokeAgent then fails closed for member/team targets.
+//
+// A TERMINAL task lends nothing (MUL-6951, Elon review). A run represents its
+// human only while it is live: once the task is completed / failed / cancelled,
+// the work that human authorized is over. Task-token revocation at the terminal
+// transition is the primary guard, but it is best-effort and explicitly non-fatal
+// on failure (TaskService, MUL-2600) with a 24h token expiry behind it, so a
+// revocation that fails would otherwise leave a window in which a finished run
+// keeps spending a member's invoke rights. This check closes that window at the
+// authorization boundary rather than the auth boundary, so a terminal task can
+// still complete ordinary API work (posting its final comment) without being able
+// to start new work as its human.
 func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorID string) string {
 	if actorType == "member" {
 		return actorID
@@ -191,6 +172,9 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 		if taskIDHeader := r.Header.Get("X-Task-ID"); taskIDHeader != "" {
 			if taskUUID, err := util.ParseUUID(taskIDHeader); err == nil {
 				if task, err := h.Queries.GetAgentTask(r.Context(), taskUUID); err == nil {
+					if isTerminalTaskStatus(task.Status) {
+						return ""
+					}
 					return uuidToString(task.OriginatorUserID)
 				}
 			}
@@ -199,115 +183,80 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 	return ""
 }
 
-// autopilotDelegationAuthority resolves the effective invoking human for the A2A
-// invoke gate (canInvokeAgent) when a trigger comment is authored by an
-// UNATTRIBUTED autopilot dispatch delegating mid-chain on the very issue that
-// autopilot created (MUL-4857).
+// requestRepresentsUser reports whether a request may reach data private to
+// userID. Human credentials (JWT, mul_ PAT) carry no X-Actor-Source and always
+// do. A task token carries its runtime owner's user id whoever triggered the
+// run, so it qualifies only for a live task that this same user started, with
+// an agent they own, on a runtime they still own.
 //
-// A schedule/webhook autopilot run carries no top-of-chain human originator by
-// design (MUL-4302). Without one, canInvokeAgent fails closed for the DEFAULT
-// private agent (and member-scoped public_to agents), so a mid-run @mention
-// delegation silently enqueues nothing — even though the SAME autopilot's first
-// dispatch was admitted via the autopilot creator (autopilotAdmitInvoke ->
-// canCreatorInvokeAgent). This restores exactly that first-dispatch authority for
-// the mid-run delegation path: the gate still runs, now keyed on the autopilot
-// creator, so NO unrestricted agent-to-agent bypass is reopened.
-//
-// SECURITY (confused-deputy defense, review MUL-4857): the creator's authority is
-// granted ONLY when the SPEAKING run is verified to be doing work on THIS very
-// autopilot-created issue. Binding to issue provenance + an empty originator alone
-// is NOT enough — an agent running a task on some OTHER issue can legitimately
-// comment here (comment.go CreateComment only stamps source_task_id when the
-// authoring task's issue matches), so it could otherwise borrow a stranger
-// autopilot creator's invoke rights just by mentioning on that autopilot's issue.
-// `task` MUST therefore come from a server-trusted source — the X-Task-ID header
-// on create/preview, or the stored comment.source_task_id on reconcile/edit —
-// never a client-supplied field, and authority is granted only when ALL hold:
-//   - the comment author is an agent and IS the task's agent;
-//   - the issue is autopilot-origin (origin_type=autopilot, origin_id set);
-//   - the speaking task is running on THIS issue (task.issue_id == issue.id).
-//
-// That last check is the load-bearing one: every unattributed agent task whose
-// issue_id is this autopilot issue is part of the work this autopilot set in
-// motion (the dispatched leader task, or a descendant it @mentioned into being),
-// while a foreign run's task carries a different issue_id and is rejected. Note we
-// do NOT key on autopilot_run_id: in create_issue mode (the reported scenario) the
-// leader task is enqueued through the ordinary issue-assignment path and carries
-// no autopilot_run_id — the run links back via its own issue_id, not the task's.
-//
-// Any mismatch, missing lineage, or lookup error returns "" and the gate stays
-// fail-closed. Only a MEMBER-created autopilot yields a user id; an agent-created
-// autopilot has no human to key the gate on, and the existing agent-actor
-// workspace-target exception in canInvokeAgent already covers the one case
-// (public_to workspace) it should. The returned id is used for AUTHORIZATION only
-// — the enqueued task's originator/attribution is computed separately and stays
-// unattributed.
-func (h *Handler) autopilotDelegationAuthority(ctx context.Context, issue db.Issue, authorType, authorID string, task db.AgentTaskQueue) string {
-	if authorType != "agent" {
-		return ""
+// A missing task or runtime is a plain (false, nil); any other lookup error is
+// returned so the caller can tell an outage from a denial.
+func (h *Handler) requestRepresentsUser(r *http.Request, userID string, workspaceID pgtype.UUID) (bool, error) {
+	switch r.Header.Get("X-Actor-Source") {
+	case "":
+		return true, nil
+	case "task_token":
+	default:
+		return false, nil
 	}
-	if !issue.OriginType.Valid || issue.OriginType.String != "autopilot" || !issue.OriginID.Valid {
-		return ""
+	notFound := func(err error) (bool, error) {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
 	}
-	// The speaking run must be authored by THIS agent and doing work on THIS
-	// autopilot issue — not a foreign run that merely commented here.
-	if !task.AgentID.Valid || uuidToString(task.AgentID) != authorID {
-		return ""
+	taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID"))
+	if err != nil {
+		return false, nil
 	}
-	if !task.IssueID.Valid || uuidToString(task.IssueID) != uuidToString(issue.ID) {
-		return ""
+	task, err := h.Queries.GetAgentTask(r.Context(), taskID)
+	if err != nil {
+		return notFound(err)
 	}
-	ap, err := h.Queries.GetAutopilotInWorkspace(ctx, db.GetAutopilotInWorkspaceParams{
-		ID:          issue.OriginID,
-		WorkspaceID: issue.WorkspaceID,
+	if isTerminalTaskStatus(task.Status) ||
+		!task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID ||
+		uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") {
+		return false, nil
+	}
+	if run, ok := h.taskRun(r); !ok || !run.ActsAs(task.OriginatorUserID) {
+		return false, nil
+	}
+	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
+		ID: task.RuntimeID, WorkspaceID: workspaceID,
 	})
-	if err != nil || ap.CreatedByType != "member" || !ap.CreatedByID.Valid {
-		return ""
+	if err != nil {
+		return notFound(err)
 	}
-	return uuidToString(ap.CreatedByID)
+	return runtime.OwnerID.Valid && uuidToString(runtime.OwnerID) == userID, nil
 }
 
-// autopilotDelegationAuthorityFromRequest resolves the MUL-4857 delegation
-// authority for a comment being created or previewed over HTTP. The speaking task
-// is taken from the server-trusted X-Task-ID header (the CLI stamps it on every
-// agent request); autopilotDelegationAuthority then verifies its lineage. Returns
-// "" for member actors or when no valid task is named, keeping the gate closed.
-func (h *Handler) autopilotDelegationAuthorityFromRequest(r *http.Request, issue db.Issue, actorType, actorID string) string {
-	if actorType != "agent" {
-		return ""
+// isTerminalTaskStatus reports whether a task has finished, in any of the three
+// ways it can. Mirrors the agent_task_queue status CHECK constraint; a status the
+// constraint does not know is treated as NOT terminal so an added in-flight state
+// keeps working (an added terminal state would need adding here, which the invoke
+// gate's fail-closed default makes visible rather than silent).
+func isTerminalTaskStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled":
+		return true
 	}
+	return false
+}
+
+// commentSourceTaskID returns the agent's currently-executing task (from the
+// server-trusted X-Task-ID header), else an invalid UUID. This is the exact
+// lineage CreateComment stamps onto source_task_id, so an edit re-stamps what a
+// fresh authoring of the same content would have stamped and the two resolvers
+// can never disagree (MUL-6490).
+//
+// The task is NOT required to be running on the edited comment's issue: the
+// stamp records "which run wrote this", and a run may legitimately write on
+// another issue. That is safe for the invoke gate because the gate keys on the
+// task's own originator (MUL-6951) — a human who already holds those rights —
+// rather than on a same-issue binding standing in for one.
+func (h *Handler) commentSourceTaskID(r *http.Request) pgtype.UUID {
 	task, ok := h.taskFromRequestHeader(r)
 	if !ok {
-		return ""
-	}
-	return h.autopilotDelegationAuthority(r.Context(), issue, actorType, actorID, task)
-}
-
-// autopilotDelegationAuthorityFromComment resolves the MUL-4857 delegation
-// authority when reconciling an already-persisted comment (retrigger after
-// cancel). The speaking task is taken from the stored comment.source_task_id — the
-// same server-trusted lineage CreateComment stamped for the authoring run — and
-// its lineage is verified by autopilotDelegationAuthority.
-func (h *Handler) autopilotDelegationAuthorityFromComment(ctx context.Context, issue db.Issue, comment db.Comment) string {
-	if comment.AuthorType != "agent" || !comment.SourceTaskID.Valid {
-		return ""
-	}
-	task, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
-	if err != nil {
-		return ""
-	}
-	return h.autopilotDelegationAuthority(ctx, issue, comment.AuthorType, uuidToString(comment.AuthorID), task)
-}
-
-// commentSourceTaskIDForIssue returns the agent's currently-executing task (from
-// the X-Task-ID header) when it is running on the given issue, else an invalid
-// UUID. This is the exact issue-scoped lineage CreateComment stamps onto
-// source_task_id; a cross-issue (or missing) task yields invalid so the persisted
-// lineage — and every authority/originator resolution that reads it — fails closed
-// (MUL-4857).
-func (h *Handler) commentSourceTaskIDForIssue(r *http.Request, issue db.Issue) pgtype.UUID {
-	task, ok := h.taskFromRequestHeader(r)
-	if !ok || !task.IssueID.Valid || uuidToString(task.IssueID) != uuidToString(issue.ID) {
 		return pgtype.UUID{}
 	}
 	return task.ID

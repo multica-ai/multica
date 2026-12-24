@@ -5,6 +5,33 @@ import (
 	"strings"
 )
 
+// ClaudeModelRefusalMarker identifies a structured Claude refusal even when the
+// CLI appends other diagnostics to the message.
+const ClaudeModelRefusalMarker = "claude ended the turn with stop_reason=refusal"
+
+// InvalidRequestReason identifies request rejections relevant to session reuse.
+// A 400 invalid_request_error usually points to a malformed transcript. A
+// gateway can also use that envelope for a content filter on just this turn.
+// Specific evidence of broken history still wins over a nested filter code.
+// Keep the failed-row guards in the issue, chat and doc resume queries in sync.
+func InvalidRequestReason(raw string) Reason {
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, ClaudeModelRefusalMarker) || UnresumableHistory(raw) {
+		return ReasonAPIInvalidRequest
+	}
+	if strings.Contains(lower, "image dimensions exceed max allowed size") &&
+		strings.Contains(lower, "image.source.base64.data") {
+		return ReasonAPIInvalidRequest
+	}
+	if strings.Contains(lower, "400") && strings.Contains(lower, "invalid_request_error") {
+		if isProviderContentFilter(lower) {
+			return ReasonAgentProviderContentFilter
+		}
+		return ReasonAPIInvalidRequest
+	}
+	return ""
+}
+
 // UnresumableHistory reports whether an agent error means the conversation
 // history itself can no longer be sent to the provider: a message already
 // baked into the transcript carries empty content, so every resume of that
@@ -39,8 +66,25 @@ func UnresumableHistory(errText string) bool {
 	if errText == "" {
 		return false
 	}
+	if invalidHistoryRe.MatchString(errText) {
+		return true
+	}
 	return emptyContentRe.MatchString(errText) && historyMessageLocatorRe.MatchString(errText)
 }
+
+// invalidHistoryRe matches a runtime stating outright that the conversation
+// history it loaded is invalid. Kiro writes a transcript ending in a cancelled
+// ToolResults with no assistant reply when a provider failure interrupts a
+// tool call, then panics on every later prompt with
+//
+//	first agent loop request should never fail: AgentLoopResponse(Custom("invalid conversation history received"))
+//
+// (MUL-8188). Unlike the empty-message shape this needs no second signal: the
+// phrase itself names the transcript as the defect.
+//
+// Keep in sync with the GetLastTaskSession / GetLastChatTaskSession resume
+// queries (pkg/db/queries), which apply the same text guard server-side.
+var invalidHistoryRe = regexp.MustCompile(`(?i)invalid conversation history`)
 
 // AuthMethodUnresolved reports whether an agent error is the provider
 // SDK refusing to resolve its own credentials — no api_key, no auth_token, and

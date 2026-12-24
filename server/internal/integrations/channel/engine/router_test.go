@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -10,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -37,39 +41,6 @@ func (f *fakeIdentity) ResolveSender(_ context.Context, _ ResolvedInstallation, 
 	return f.id, f.err
 }
 
-type fakeValidatedInbound struct {
-	mu     sync.Mutex
-	inst   ResolvedInstallation
-	insts  []ResolvedInstallation
-	err    error
-	errs   []error
-	callsN int
-}
-
-func (f *fakeValidatedInbound) ResolveValidatedInbound(_ context.Context, inst ResolvedInstallation, _ ResolvedIdentity, _ channel.InboundMessage) (ResolvedInstallation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.callsN++
-	call := f.callsN - 1
-	resolveErr := f.err
-	if call < len(f.errs) {
-		resolveErr = f.errs[call]
-	}
-	if len(f.insts) >= f.callsN {
-		return f.insts[call], resolveErr
-	}
-	if f.inst.ID.Valid || f.inst.AgentID.Valid {
-		inst = f.inst
-	}
-	return inst, resolveErr
-}
-
-func (f *fakeValidatedInbound) calls() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.callsN
-}
-
 type fakeDedup struct {
 	mu         sync.Mutex
 	token      pgtype.UUID
@@ -90,12 +61,9 @@ func (f *fakeDedup) Claim(_ context.Context, _ pgtype.UUID, _ string) (pgtype.UU
 	}
 	return f.token, nil
 }
-func (f *fakeDedup) Mark(ctx context.Context, _ pgtype.UUID, _ string, _ pgtype.UUID) error {
+func (f *fakeDedup) Mark(_ context.Context, _ pgtype.UUID, _ string, _ pgtype.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.respectCtx && ctx.Err() != nil {
-		return ctx.Err()
-	}
 	f.markCalls++
 	return nil
 }
@@ -121,17 +89,9 @@ type fakeBinder struct {
 	mu           sync.Mutex
 	ensureID     pgtype.UUID
 	ensureErr    error
-	ensureErrs   []error
-	ensureCalls  int
-	ensureParams []EnsureSessionParams
-	ensureHook   func(int)
 	appendResult AppendResult
 	parseIssue   bool
 	appendErr    error
-	appendErrs   []error
-	appendCalls  int
-	appended     []AppendParams
-	appendHook   func(int)
 	appendDelay  time.Duration
 	bindErr      error
 	lastEnsure   EnsureSessionParams
@@ -139,26 +99,44 @@ type fakeBinder struct {
 	lastBind     BindMediaParams
 	pendingFresh int
 	pendingErr   error
+	ensureHook   func()
+	ensureCalls  int
+	startCalls   int
+	lastStart    StartSessionParams
+	startErr     error
+	startErrs    []error
 }
 
 func (f *fakeBinder) EnsureSession(_ context.Context, p EnsureSessionParams) (pgtype.UUID, error) {
-	f.mu.Lock()
-	f.lastEnsure = p
 	f.ensureCalls++
-	f.ensureParams = append(f.ensureParams, p)
-	err := f.ensureErr
-	if len(f.ensureErrs) > 0 {
-		err = f.ensureErrs[0]
-		f.ensureErrs = f.ensureErrs[1:]
+	f.lastEnsure = p
+	if f.ensureHook != nil {
+		f.ensureHook()
 	}
-	call, hook := f.ensureCalls, f.ensureHook
-	f.mu.Unlock()
-	if hook != nil {
-		hook(call)
-	}
-	return f.ensureID, err
+	return f.ensureID, f.ensureErr
 }
-func (f *fakeBinder) MarkPendingFresh(_ context.Context, _ pgtype.UUID) error {
+func (f *fakeBinder) StartSession(ctx context.Context, p StartSessionParams) (StartSessionResult, error) {
+	f.mu.Lock()
+	f.startCalls++
+	f.lastStart = p
+	f.lastAppend = AppendParams{
+		InstallationID: p.Installation.ID, SessionID: f.ensureID,
+		Sender: p.Sender, Message: p.Message, ClaimToken: p.ClaimToken,
+		MediaPendingSeconds: p.MediaPendingSeconds,
+	}
+	res, err := f.appendResult, f.startErr
+	if len(f.startErrs) >= f.startCalls {
+		err = f.startErrs[f.startCalls-1]
+	}
+	f.mu.Unlock()
+	if err == nil && p.BeforeCommit != nil {
+		err = p.BeforeCommit(ctx, nil, db.ChatSession{ID: f.ensureID})
+	}
+	return StartSessionResult{
+		SessionID: f.ensureID, BindingID: uid(80), RouteRevision: 2, Append: res,
+	}, err
+}
+func (f *fakeBinder) MarkPendingFresh(_ context.Context, _ pgtype.UUID, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pendingFresh++
@@ -168,12 +146,7 @@ func (f *fakeBinder) AppendMessage(_ context.Context, p AppendParams) (AppendRes
 	f.mu.Lock()
 	delay := f.appendDelay
 	f.lastAppend = p
-	f.appendCalls++
 	res, err := f.appendResult, f.appendErr
-	if len(f.appendErrs) > 0 {
-		err = f.appendErrs[0]
-		f.appendErrs = f.appendErrs[1:]
-	}
 	if f.parseIssue {
 		commandSource := p.Message.CommandText
 		if commandSource == "" {
@@ -181,45 +154,17 @@ func (f *fakeBinder) AppendMessage(_ context.Context, p AppendParams) (AppendRes
 		}
 		res.IssueCommand, _ = ParseIssueCommand(commandSource)
 	}
-	if err == nil {
-		f.appended = append(f.appended, p)
-	}
-	call, hook := f.appendCalls, f.appendHook
 	f.mu.Unlock()
-	if hook != nil {
-		hook(call)
-	}
 	if delay > 0 {
 		time.Sleep(delay)
 	}
 	return res, err
 }
-
-func (f *fakeBinder) appends() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.appendCalls
-}
-func (f *fakeBinder) ensures() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.ensureCalls
-}
-func (f *fakeBinder) ensureAttempts() []EnsureSessionParams {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]EnsureSessionParams(nil), f.ensureParams...)
-}
-func (f *fakeBinder) successfulAppends() []AppendParams {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]AppendParams(nil), f.appended...)
-}
-func (f *fakeBinder) BindMedia(_ context.Context, p BindMediaParams) error {
+func (f *fakeBinder) BindMedia(_ context.Context, p BindMediaParams) (BindMediaResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastBind = p
-	return f.bindErr
+	return BindMediaResult{}, f.bindErr
 }
 func (f *fakeBinder) boundMedia() BindMediaParams {
 	f.mu.Lock()
@@ -274,20 +219,27 @@ func (f *fakeReplier) calls() []Result {
 }
 
 type fakeTyping struct {
-	mu      sync.Mutex
-	count   int
-	settled int
+	settledScope TypingSettlement
+	sequence     []string
+	messageID    pgtype.UUID
+	mu           sync.Mutex
+	count        int
+	settled      int
 }
 
-func (f *fakeTyping) OnIngested(_ context.Context, _ ResolvedInstallation, _ channel.InboundMessage, _ pgtype.UUID) {
+func (f *fakeTyping) OnIngested(_ context.Context, _ ResolvedInstallation, _ channel.InboundMessage, _ pgtype.UUID, chatMessageID pgtype.UUID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count++
+	f.messageID = chatMessageID
+	f.sequence = append(f.sequence, "ingested")
 }
-func (f *fakeTyping) OnSettled(_ context.Context, _ pgtype.UUID) {
+func (f *fakeTyping) OnSettled(_ context.Context, _ pgtype.UUID, scope TypingSettlement) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settled++
+	f.settledScope = scope
+	f.sequence = append(f.sequence, "settled")
 }
 func (f *fakeTyping) calls() int        { f.mu.Lock(); defer f.mu.Unlock(); return f.count }
 func (f *fakeTyping) settledCalls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.settled }
@@ -307,12 +259,6 @@ func (f *fakeMedia) HasMedia(_ channel.InboundMessage) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.noMedia
-}
-
-func (f *fakeMedia) resolvedMessageID() pgtype.UUID {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.lastMessageID
 }
 
 func (f *fakeMedia) ResolveMedia(ctx context.Context, _ ResolvedInstallation, _ ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
@@ -379,14 +325,25 @@ func (f *fakeIssues) PublishAttachmentsChanged(context.Context, db.Issue, pgtype
 }
 
 type fakeTasks struct {
+	denyInvoke          bool
+	invokeErr           error
 	mu                  sync.Mutex
 	called              bool
 	callCount           int
 	promotions          int
 	issueTaskPromotions []pgtype.UUID
 	forceFresh          bool
+	forceFreshArgs      []bool
 	initiator           pgtype.UUID
+	initiators          []pgtype.UUID
+	contextRevisions    []int64
+	bindingIDs          []pgtype.UUID
+	routeRevisions      []int64
 	err                 error
+	prepared            bool
+	prepareErr          error
+	runtimeOffline      bool
+	runtimeErr          error
 }
 
 func (f *fakeTasks) PromoteChannelChatTasksIfMediaReady(_ context.Context, _ pgtype.UUID) error {
@@ -403,18 +360,62 @@ func (f *fakeTasks) PromoteDeferredChannelIssueTask(_ context.Context, taskID pg
 	return nil
 }
 
-func (f *fakeTasks) EnqueueChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool) (db.AgentTaskQueue, error) {
+// MemberMayInvokeAgent answers the invoke gate. Defaults to allowing, which is
+// what every test written before the gate existed assumes; a test that drives
+// the refusal sets denyInvoke or invokeErr.
+func (f *fakeTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UUID) (bool, error) {
+	if f.invokeErr != nil {
+		return false, f.invokeErr
+	}
+	return !f.denyInvoke, nil
+}
+
+func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called = true
 	f.callCount++
 	f.forceFresh = forceFresh
+	f.forceFreshArgs = append(f.forceFreshArgs, forceFresh)
 	f.initiator = initiator
-	return db.AgentTaskQueue{}, f.err
+	f.initiators = append(f.initiators, initiator)
+	f.contextRevisions = append(f.contextRevisions, contextRevision)
+	f.bindingIDs = append(f.bindingIDs, bindingID)
+	f.routeRevisions = append(f.routeRevisions, routeRevision)
+	return db.AgentTaskQueue{ID: uid(81)}, f.err
+}
+func (f *fakeTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID) (service.PreparedChatTaskEnqueue, error) {
+	f.mu.Lock()
+	f.prepared = true
+	err := f.prepareErr
+	f.mu.Unlock()
+	return service.PreparedChatTaskEnqueue{}, err
+}
+func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pgx.Tx, session db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, _ service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error) {
+	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
+}
+func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
+	return f.runtimeOffline, f.runtimeErr
+}
+func (f *fakeTasks) wasPrepared() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.prepared
 }
 func (f *fakeTasks) wasCalled() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.called }
 func (f *fakeTasks) freshArg() bool  { f.mu.Lock(); defer f.mu.Unlock(); return f.forceFresh }
 func (f *fakeTasks) calls() int      { f.mu.Lock(); defer f.mu.Unlock(); return f.callCount }
+func (f *fakeTasks) revisions() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.contextRevisions...)
+}
+func (f *fakeTasks) freshArgs() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]bool(nil), f.forceFreshArgs...)
+}
 func (f *fakeTasks) promotionCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -425,11 +426,45 @@ func (f *fakeTasks) initiatorArg() pgtype.UUID {
 	defer f.mu.Unlock()
 	return f.initiator
 }
+func (f *fakeTasks) initiatorArgs() []pgtype.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]pgtype.UUID(nil), f.initiators...)
+}
+
+func (f *fakeTasks) routeArgs() ([]pgtype.UUID, []int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]pgtype.UUID(nil), f.bindingIDs...), append([]int64(nil), f.routeRevisions...)
+}
 
 type fakeReader struct {
 	session db.ChatSession
 	ws      db.Workspace
 	sessErr error
+}
+
+type fakeChannelChatLifecycle struct {
+	mu                   sync.Mutex
+	started              []ChannelChatStartedEvent
+	generatedSourceTexts []string
+	initializedTitles    []string
+}
+
+func (f *fakeChannelChatLifecycle) ChannelChatStarted(event ChannelChatStartedEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, event)
+}
+func (f *fakeChannelChatLifecycle) ChannelChatTitleInitialized(_ pgtype.UUID, _ pgtype.UUID, _ pgtype.UUID, title string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.initializedTitles = append(f.initializedTitles, title)
+}
+func (f *fakeChannelChatLifecycle) GenerateChannelChatTitle(_ pgtype.UUID, _ pgtype.UUID, _ pgtype.UUID, _ string, source string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.generatedSourceTexts = append(f.generatedSourceTexts, source)
 }
 
 func (f *fakeReader) GetChatSession(_ context.Context, _ pgtype.UUID) (db.ChatSession, error) {
@@ -470,7 +505,6 @@ type harness struct {
 	router    *Router
 	inst      *fakeInstaller
 	ident     *fakeIdentity
-	validated *fakeValidatedInbound
 	dedup     *fakeDedup
 	binder    *fakeBinder
 	audit     *fakeAuditor
@@ -480,40 +514,37 @@ type harness struct {
 	issues    *fakeIssues
 	tasks     *fakeTasks
 	reader    *fakeReader
+	lifecycle *fakeChannelChatLifecycle
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{
-		inst:      &fakeInstaller{inst: activeResolved(t)},
-		ident:     &fakeIdentity{id: ResolvedIdentity{UserID: uuidFromString(t, "44444444-4444-4444-4444-444444444444")}},
-		validated: &fakeValidatedInbound{},
-		dedup:     &fakeDedup{token: uuidFromString(t, "55555555-5555-5555-5555-555555555555")},
+		inst:  &fakeInstaller{inst: activeResolved(t)},
+		ident: &fakeIdentity{id: ResolvedIdentity{UserID: uuidFromString(t, "44444444-4444-4444-4444-444444444444")}},
+		dedup: &fakeDedup{token: uuidFromString(t, "55555555-5555-5555-5555-555555555555")},
 		binder: &fakeBinder{
 			ensureID: uuidFromString(t, "66666666-6666-6666-6666-666666666666"),
 			appendResult: AppendResult{
-				MessageID:   uuidFromString(t, "99999999-9999-4999-8999-999999999999"),
-				DedupMarked: true,
+				MessageID:     uuidFromString(t, "99999999-9999-4999-8999-999999999999"),
+				BindingID:     uid(80),
+				RouteRevision: 2,
+				DedupMarked:   true,
 			},
 		},
-		audit:   &fakeAuditor{},
-		replier: &fakeReplier{},
-		typing:  &fakeTyping{},
-		media:   &fakeMedia{},
-		issues:  &fakeIssues{},
-		tasks:   &fakeTasks{},
-		reader:  &fakeReader{ws: db.Workspace{IssuePrefix: "MUL"}},
+		audit:     &fakeAuditor{},
+		replier:   &fakeReplier{},
+		typing:    &fakeTyping{},
+		media:     &fakeMedia{},
+		issues:    &fakeIssues{},
+		tasks:     &fakeTasks{},
+		reader:    &fakeReader{ws: db.Workspace{IssuePrefix: "MUL", Slug: "demo-web"}},
+		lifecycle: &fakeChannelChatLifecycle{},
 	}
-	h.router = NewRouter(h.issues, h.tasks, h.reader, RouterConfig{Logger: discardLogger()})
-	h.register(h.validated)
-	return h
-}
-
-func (h *harness) register(validated ValidatedInboundResolver) {
+	h.router = NewRouter(h.issues, h.tasks, h.reader, RouterConfig{Logger: discardLogger(), Lifecycle: h.lifecycle})
 	h.router.Register(channel.TypeFeishu, ResolverSet{
 		Installation: h.inst,
 		Identity:     h.ident,
-		Validated:    validated,
 		Dedup:        h.dedup,
 		Session:      h.binder,
 		Audit:        h.audit,
@@ -522,6 +553,48 @@ func (h *harness) register(validated ValidatedInboundResolver) {
 		Media:        h.media,
 		OriginType:   "lark_chat",
 	})
+	return h
+}
+
+func TestRouterLogsResolvedChannelRoute(t *testing.T) {
+	h := newHarness(t)
+	var logs bytes.Buffer
+	h.router.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	message := p2pMessage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := h.router.Handle(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if !h.router.Drain(ctx) {
+		t.Fatal("router drain timed out")
+	}
+
+	decoder := json.NewDecoder(&logs)
+	for decoder.More() {
+		var entry map[string]any
+		if err := decoder.Decode(&entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] != "channel router: dispatch outcome" {
+			continue
+		}
+		for field, want := range map[string]any{
+			"event_id":        message.EventID,
+			"installation_id": util.UUIDToString(h.inst.inst.ID),
+			"chat_session_id": util.UUIDToString(h.binder.ensureID),
+			"route_revision":  float64(h.binder.appendResult.RouteRevision),
+		} {
+			if entry[field] != want {
+				t.Errorf("%s = %v, want %v", field, entry[field], want)
+			}
+		}
+		if _, logged := entry["text"]; logged {
+			t.Fatal("dispatch log includes message text")
+		}
+		return
+	}
+	t.Fatal("missing dispatch outcome log")
 }
 
 func TestRouter_NoResolverSet_ReturnsError(t *testing.T) {
@@ -592,8 +665,61 @@ func TestRouter_GroupNotAddressed_Drops(t *testing.T) {
 	if h.media.calls() != 0 {
 		t.Fatal("unaddressed group message must not resolve media")
 	}
-	if h.validated.calls() != 0 {
-		t.Fatal("unaddressed group message must not run validated discovery")
+}
+
+// A refused sender is refused BEFORE anything is stored. That ordering is the
+// whole point: the web chat applies this verdict before it opens a session, and
+// a channel that applied it later would still have written the member's message
+// into somebody else's agent's context.
+func TestRouter_SenderWhoMayNotInvoke_IsRefusedBeforeAnythingIsStored(t *testing.T) {
+	h := newHarness(t)
+	h.tasks.denyInvoke = true
+
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonInvokeDenied {
+		t.Fatalf("audit = %q, want invocation_not_allowed", r)
+	}
+	if h.dedup.marks() != 1 {
+		t.Fatalf("a refusal is final for this message, so it marks: got %d", h.dedup.marks())
+	}
+	if h.media.calls() != 0 {
+		t.Fatal("a refused turn must not resolve media — that is work done for a run that will not happen")
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 {
+		t.Fatalf("ensured %d sessions for a refused sender; the refusal has to land before the Chat exists", ensures)
+	}
+	if !waitFor(time.Second, func() bool {
+		for _, r := range h.replier.calls() {
+			if r.Outcome == OutcomeInvokeDenied {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatal("the sender was never told; silence reads as a broken bot")
+	}
+}
+
+// A lookup that did not answer is not a denial. It releases, so the platform's
+// redelivery is still this message's chance — marking here would turn one
+// database blip into permanent silence for a member who may run the agent.
+func TestRouter_InvokeCheckError_Releases(t *testing.T) {
+	h := newHarness(t)
+	h.tasks.invokeErr = errors.New("database is down")
+
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err == nil {
+		t.Fatal("a failed permission lookup must surface as an error")
+	}
+	if h.dedup.marks() != 0 {
+		t.Fatalf("marked %d times; an unanswered lookup must not consume the claim", h.dedup.marks())
+	}
+	if h.dedup.releases() != 1 {
+		t.Fatalf("releases = %d, want 1", h.dedup.releases())
 	}
 }
 
@@ -611,9 +737,6 @@ func TestRouter_UnboundSender_NeedsBinding(t *testing.T) {
 	}
 	if h.media.calls() != 0 {
 		t.Fatal("unbound sender must not resolve media")
-	}
-	if h.validated.calls() != 0 {
-		t.Fatal("unbound sender must not run validated discovery")
 	}
 	if !waitFor(time.Second, func() bool {
 		for _, r := range h.replier.calls() {
@@ -639,255 +762,134 @@ func TestRouter_NonMember_Drops(t *testing.T) {
 	if h.media.calls() != 0 {
 		t.Fatal("non-member sender must not resolve media")
 	}
-	if h.validated.calls() != 0 {
-		t.Fatal("non-member sender must not run validated discovery")
-	}
 }
 
-func TestRouter_ArchivedValidatedRouteRepliesWithoutCreatingSession(t *testing.T) {
-	h := newHarness(t)
-	h.validated.err = ErrTargetAgentArchived
-	msg := p2pMessage(t)
-	msg.Source.ChatType = channel.ChatTypeGroup
-	msg.AddressedToBot = true
-
-	if err := h.router.Handle(context.Background(), msg); err != nil {
-		t.Fatalf("archived route must be a product outcome, got %v", err)
-	}
-	if h.validated.calls() != 1 {
-		t.Fatalf("validated discovery calls = %d, want 1", h.validated.calls())
-	}
-	if h.binder.lastEnsure.Installation.ID.Valid {
-		t.Fatal("archived route must not create or reuse a chat session")
-	}
-	if h.dedup.marks() != 1 {
-		t.Fatalf("archived route must finalize dedup, got %d marks", h.dedup.marks())
-	}
-	if !waitFor(time.Second, func() bool {
-		for _, result := range h.replier.calls() {
-			if result.Outcome == OutcomeAgentArchived {
-				return true
-			}
+func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	const (
+		allowedID  = "44444444-4444-4444-4444-444444444444"
+		outsiderID = "77777777-7777-7777-7777-777777777777"
+	)
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(_ context.Context, userID string) (string, error) {
+		switch userID {
+		case allowedID:
+			return "member@allowed.example", nil
+		case outsiderID:
+			return "outsider@other.example", nil
 		}
-		return false
-	}) {
-		t.Fatal("archived route did not emit the standard archived-agent reply")
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	auth.SetAccessAllowlist(a)
 
-func TestRouter_RouteFenceConflictRefreshesAndRetriesSameClaim(t *testing.T) {
-	h := newHarness(t)
-	oldRoute := activeResolved(t)
-	oldRoute.RouteRevision = 1
-	newRoute := oldRoute
-	newRoute.AgentID = uuidFromString(t, "77777777-7777-4777-8777-777777777777")
-	newRoute.RouteRevision = 2
-	h.inst.inst = oldRoute
-	h.validated.insts = []ResolvedInstallation{oldRoute, newRoute}
-	h.binder.appendErrs = []error{ErrRouteChanged, nil}
-
-	msg := p2pMessage(t)
-	msg.Source.ChatType = channel.ChatTypeGroup
-	msg.AddressedToBot = true
-	if err := h.router.Handle(context.Background(), msg); err != nil {
-		t.Fatalf("route fence retry: %v", err)
-	}
-	if h.validated.calls() != 2 {
-		t.Fatalf("validated route resolutions = %d, want initial + refresh", h.validated.calls())
-	}
-	if h.binder.appends() != 2 {
-		t.Fatalf("append attempts = %d, want conflict + retry", h.binder.appends())
-	}
-	if h.binder.lastAppend.AgentID != newRoute.AgentID || h.binder.lastAppend.RouteRevision != 2 {
-		t.Fatalf("retry append route = agent %v revision %d, want agent %v revision 2", h.binder.lastAppend.AgentID, h.binder.lastAppend.RouteRevision, newRoute.AgentID)
-	}
-	appended := h.binder.successfulAppends()
-	if len(appended) != 1 || appended[0].AgentID != newRoute.AgentID || appended[0].ClaimToken != h.dedup.token {
-		t.Fatalf("durable appends = %+v, want one append on the new route with the original claim", appended)
-	}
-	if h.dedup.marks() != 0 || h.dedup.releases() != 0 {
-		t.Fatalf("successful in-tx retry finalization = marks %d releases %d, want 0/0", h.dedup.marks(), h.dedup.releases())
-	}
-}
-
-func TestRouter_EnsureSessionConflictRefreshesAndRetriesSameClaim(t *testing.T) {
-	h := newHarness(t)
-	oldRoute := activeResolved(t)
-	oldRoute.RouteRevision = 1
-	newRoute := oldRoute
-	newRoute.AgentID = uuidFromString(t, "77777777-7777-4777-8777-777777777777")
-	newRoute.RouteRevision = 2
-	h.inst.inst = oldRoute
-	h.validated.insts = []ResolvedInstallation{oldRoute, newRoute}
-	h.binder.ensureErrs = []error{ErrRouteChanged, nil}
-
-	msg := p2pMessage(t)
-	msg.Source.ChatType = channel.ChatTypeGroup
-	msg.AddressedToBot = true
-	if err := h.router.Handle(context.Background(), msg); err != nil {
-		t.Fatalf("ensure-session route retry: %v", err)
-	}
-
-	ensures := h.binder.ensureAttempts()
-	if len(ensures) != 2 || ensures[0].Installation.AgentID != oldRoute.AgentID || ensures[1].Installation.AgentID != newRoute.AgentID {
-		t.Fatalf("ensure attempts = %+v, want old route then new route", ensures)
-	}
-	appended := h.binder.successfulAppends()
-	if len(appended) != 1 || appended[0].AgentID != newRoute.AgentID || appended[0].ClaimToken != h.dedup.token {
-		t.Fatalf("durable appends = %+v, want one append on the new route with the original claim", appended)
-	}
-	if h.dedup.marks() != 0 || h.dedup.releases() != 0 {
-		t.Fatalf("successful in-tx retry finalization = marks %d releases %d, want 0/0", h.dedup.marks(), h.dedup.releases())
-	}
-}
-
-func TestRouter_RouteConflictRefreshTerminalPaths(t *testing.T) {
-	refreshInfraErr := errors.New("route refresh database unavailable")
 	for _, tc := range []struct {
-		name        string
-		phase       string
-		refreshErr  error
-		wantError   bool
-		wantMarks   int
-		wantRelease int
+		name string
+		text string
 	}{
-		{name: "ensure conflict archived target", phase: "ensure", refreshErr: ErrTargetAgentArchived, wantMarks: 1},
-		{name: "ensure conflict refresh infrastructure error", phase: "ensure", refreshErr: refreshInfraErr, wantError: true, wantRelease: 1},
-		{name: "append conflict archived target", phase: "append", refreshErr: ErrTargetAgentArchived, wantMarks: 1},
-		{name: "append conflict refresh infrastructure error", phase: "append", refreshErr: refreshInfraErr, wantError: true, wantRelease: 1},
+		{name: "chat_message", text: "run my agent"},
+		{name: "issue_command", text: "/issue Fix login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.dedup.respectCtx = true
-			oldRoute := activeResolved(t)
-			oldRoute.RouteRevision = 1
-			refreshedRoute := oldRoute
-			refreshedRoute.AgentID = uuidFromString(t, "77777777-7777-4777-8777-777777777777")
-			refreshedRoute.RouteRevision = 2
-			h.inst.inst = oldRoute
-			h.validated.insts = []ResolvedInstallation{oldRoute, refreshedRoute}
-			h.validated.errs = []error{nil, tc.refreshErr}
-			if tc.phase == "ensure" {
-				h.binder.ensureErr = ErrRouteChanged
-			} else {
-				h.binder.appendErr = ErrRouteChanged
-			}
-
+			h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, outsiderID)}
+			h.binder.parseIssue = true
 			msg := p2pMessage(t)
-			msg.Source.ChatType = channel.ChatTypeGroup
-			msg.AddressedToBot = true
-			err := h.router.Handle(context.Background(), msg)
-			if (err != nil) != tc.wantError {
-				t.Fatalf("Handle error = %v, wantError %v", err, tc.wantError)
+			msg.Text = tc.text
+			msg.CommandText = tc.text
+
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("access refusal must be a product drop, got err: %v", err)
 			}
-			if tc.wantError && !errors.Is(err, tc.refreshErr) {
-				t.Fatalf("Handle error = %v, want wrapped refresh error %v", err, tc.refreshErr)
+			if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+				t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
 			}
-			if h.validated.calls() != 2 {
-				t.Fatalf("validated route resolutions = %d, want initial + refresh", h.validated.calls())
+			if h.dedup.marks() != 1 || h.dedup.releases() != 0 {
+				t.Fatalf("marks=%d releases=%d, want 1/0", h.dedup.marks(), h.dedup.releases())
 			}
-			if got := len(h.binder.successfulAppends()); got != 0 {
-				t.Fatalf("old route received %d successful appends, want 0", got)
+			h.binder.mu.Lock()
+			ensures, starts := h.binder.ensureCalls, h.binder.startCalls
+			h.binder.mu.Unlock()
+			if ensures != 0 || starts != 0 {
+				t.Fatalf("unlisted sender must not create or ensure a chat session (ensures=%d starts=%d)", ensures, starts)
 			}
-			if h.dedup.marks() != tc.wantMarks || h.dedup.releases() != tc.wantRelease {
-				t.Fatalf("claim finalization = marks %d releases %d, want %d/%d", h.dedup.marks(), h.dedup.releases(), tc.wantMarks, tc.wantRelease)
+			if h.issues.called {
+				t.Fatal("unlisted sender must not create an issue")
 			}
-			if errors.Is(tc.refreshErr, ErrTargetAgentArchived) && !waitFor(time.Second, func() bool {
-				for _, result := range h.replier.calls() {
-					if result.Outcome == OutcomeAgentArchived {
-						return true
-					}
-				}
-				return false
-			}) {
-				t.Fatal("archived refresh did not emit the archived-agent outcome")
+			h.tasks.mu.Lock()
+			taskCalled := h.tasks.called || h.tasks.callCount > 0 || h.tasks.prepared
+			h.tasks.mu.Unlock()
+			if taskCalled {
+				t.Fatal("unlisted sender must not enqueue an agent task")
+			}
+			if h.media.calls() != 0 {
+				t.Fatal("unlisted sender must not resolve media")
 			}
 		})
 	}
+
+	// Listed sender continues normally.
+	h := newHarness(t)
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, allowedID)}
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("listed sender failed: %v", err)
+	}
+	if _, dropped := h.audit.last(); dropped {
+		t.Fatal("listed sender must not be dropped")
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 1 {
+		t.Fatalf("listed sender should proceed to session ensure, got %d", ensures)
+	}
 }
 
-func TestRouter_RouteConflictWithoutValidatedResolverReleasesClaim(t *testing.T) {
+func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
 	h := newHarness(t)
-	h.register(nil)
-	h.binder.ensureErr = ErrRouteChanged
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
 
-	err := h.router.Handle(context.Background(), p2pMessage(t))
-	if !errors.Is(err, ErrRouteChanged) {
-		t.Fatalf("missing validated resolver error = %v, want route changed", err)
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
+	}
+	if h.dedup.marks() != 1 {
+		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
+		t.Fatal("disabled sender must not create session, issue, or resolve media")
+	}
+}
+
+func TestRouter_AccessCheckLookupError_Releases(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(context.Context, string) (string, error) {
+		return "", errors.New("database is down")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+
+	h := newHarness(t)
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err == nil {
+		t.Fatal("failed access allowlist lookup must surface as an error")
 	}
 	if h.dedup.marks() != 0 || h.dedup.releases() != 1 {
-		t.Fatalf("claim finalization = marks %d releases %d, want 0/1", h.dedup.marks(), h.dedup.releases())
+		t.Fatalf("marks=%d releases=%d, want 0/1", h.dedup.marks(), h.dedup.releases())
 	}
-	if got := len(h.binder.successfulAppends()); got != 0 {
-		t.Fatalf("old route received %d successful appends, want 0", got)
-	}
-}
-
-func TestRouter_SessionAppendLockFailureReleasesClaimWithoutAppending(t *testing.T) {
-	h := newHarness(t)
-	oldRoute := activeResolved(t)
-	oldRoute.RouteRevision = 1
-	h.inst.inst = oldRoute
-	h.validated.inst = oldRoute
-	h.binder.appendErr = errors.New("append route lock unavailable")
-
-	msg := p2pMessage(t)
-	msg.Source.ChatType = channel.ChatTypeGroup
-	msg.AddressedToBot = true
-	if err := h.router.Handle(context.Background(), msg); err == nil {
-		t.Fatal("append-lock infrastructure error must surface")
-	}
-	if h.dedup.marks() != 0 || h.dedup.releases() != 1 {
-		t.Fatalf("claim finalization = marks %d releases %d, want 0/1", h.dedup.marks(), h.dedup.releases())
-	}
-	if got := len(h.binder.successfulAppends()); got != 0 {
-		t.Fatalf("failed append lock recorded %d successful appends, want 0", got)
-	}
-}
-
-func TestRouter_RepeatedRouteConflictsTerminateOnContextCancellation(t *testing.T) {
-	for _, phase := range []string{"ensure", "append"} {
-		t.Run(phase, func(t *testing.T) {
-			h := newHarness(t)
-			h.dedup.respectCtx = true
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if phase == "ensure" {
-				h.binder.ensureErr = ErrRouteChanged
-				h.binder.ensureHook = func(call int) {
-					if call == 3 {
-						cancel()
-					}
-				}
-			} else {
-				h.binder.appendErr = ErrRouteChanged
-				h.binder.appendHook = func(call int) {
-					if call == 3 {
-						cancel()
-					}
-				}
-			}
-
-			err := h.router.Handle(ctx, p2pMessage(t))
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("repeated %s conflicts error = %v, want context cancellation", phase, err)
-			}
-			if h.dedup.marks() != 0 || h.dedup.releases() != 1 {
-				t.Fatalf("claim finalization = marks %d releases %d, want 0/1", h.dedup.marks(), h.dedup.releases())
-			}
-			if err := h.dedup.releaseError(); err != nil {
-				t.Fatalf("dedup Release inherited cancelled request context: %v", err)
-			}
-			if got := len(h.binder.successfulAppends()); got != 0 {
-				t.Fatalf("old route received %d successful appends, want 0", got)
-			}
-			if phase == "ensure" && h.binder.ensures() != 3 {
-				t.Fatalf("ensure conflicts = %d, want 3 before cancellation", h.binder.ensures())
-			}
-			if phase == "append" && h.binder.appends() != 3 {
-				t.Fatalf("append conflicts = %d, want 3 before cancellation", h.binder.appends())
-			}
-		})
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called {
+		t.Fatal("failed access lookup must not create session or issue")
 	}
 }
 
@@ -900,6 +902,25 @@ func TestRouter_EnsureSessionError_Releases(t *testing.T) {
 	}
 	if h.dedup.releases() != 1 {
 		t.Fatalf("ensure-session error must Release the claim (1), got %d", h.dedup.releases())
+	}
+}
+
+func TestRouter_CancelledRequestStillReleasesClaim(t *testing.T) {
+	h := newHarness(t)
+	h.dedup.respectCtx = true
+	ctx, cancel := context.WithCancel(context.Background())
+	h.binder.ensureHook = cancel
+	h.binder.ensureErr = errors.New("session lookup cancelled")
+
+	err := h.router.Handle(ctx, p2pMessage(t))
+	if err == nil {
+		t.Fatal("ensure-session error must surface to the caller")
+	}
+	if h.dedup.releases() != 1 {
+		t.Fatalf("cancelled request must still release its claim, got %d releases", h.dedup.releases())
+	}
+	if err := h.dedup.releaseError(); err != nil {
+		t.Fatalf("dedup Release inherited the cancelled request context: %v", err)
 	}
 }
 
@@ -940,6 +961,12 @@ func TestRouter_Ingested_InTxMark_FinalizeNone(t *testing.T) {
 	}
 	if !waitFor(time.Second, func() bool { return h.typing.calls() == 1 }) {
 		t.Fatalf("ingest must show the typing indicator")
+	}
+	h.typing.mu.Lock()
+	messageID := h.typing.messageID
+	h.typing.mu.Unlock()
+	if messageID != h.binder.appendResult.MessageID {
+		t.Fatalf("typing lost persisted input identity: %v", messageID)
 	}
 	// Media resolution runs on its own goroutine (r.mediaWg), and the binding
 	// happens only after it returns, so both of these are downstream of work
@@ -1153,6 +1180,133 @@ func TestRouter_MediaQueuePreservesSessionOrderWithoutCancellingRunBoundary(t *t
 	}
 }
 
+func TestRouter_ContextGenerationsUseIndependentBatchWindows(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	msg := p2pMessage(t)
+	sessionID := h.binder.ensureID
+	initiator := h.ident.id.UserID
+
+	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 1, pgtype.UUID{})
+	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 2, pgtype.UUID{})
+	if got := h.router.batcher.pendingCount(); got != 2 {
+		t.Fatalf("pending generation windows = %d, want 2", got)
+	}
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return h.tasks.calls() == 2 }) {
+		t.Fatalf("generation flushes = %d, want 2", h.tasks.calls())
+	}
+	revisions := h.tasks.revisions()
+	if len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 {
+		t.Fatalf("enqueued context revisions = %v, want [1 2]", revisions)
+	}
+}
+
+func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.tasks.runtimeOffline = true
+	h.binder.appendResult.ContextRevision = 2
+	alice := uuidFromString(t, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	bob := h.ident.id.UserID
+	h.binder.appendResult.PendingContexts = []PendingContext{
+		{Revision: 1, InitiatorUserID: alice},
+		{Revision: 2, InitiatorUserID: bob},
+	}
+	msg := p2pMessage(t)
+	msg.ForceFresh = true
+
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := h.router.batcher.pendingCount(); got != 2 {
+		t.Fatalf("rearmed generation windows = %d, want 2", got)
+	}
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return h.tasks.calls() == 2 }) {
+		t.Fatalf("generation recovery flushes = %d, want 2", h.tasks.calls())
+	}
+	if got := h.tasks.revisions(); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("recovered context revisions = %v, want [1 2]", got)
+	}
+	if got := h.tasks.freshArgs(); len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("recovered force-fresh flags = %v, want [false true]", got)
+	}
+	if got := h.tasks.initiatorArgs(); len(got) != 2 || got[0] != alice || got[1] != bob {
+		t.Fatalf("recovered initiators = %v, want [%v %v]", got, alice, bob)
+	}
+	// Both runs wait for the offline runtime, but only this message's own run
+	// may answer it.
+	notices := func() (n int) {
+		for _, r := range h.replier.calls() {
+			if r.Outcome == OutcomeAgentWaiting {
+				n++
+			}
+		}
+		return n
+	}
+	if got := notices(); got != 1 {
+		t.Fatalf("waiting notices = %d, want 1", got)
+	}
+}
+
+func TestRouter_RecoveryWithoutInitiatorFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.binder.appendResult.ContextRevision = 2
+	h.binder.appendResult.PendingContexts = []PendingContext{
+		{Revision: 1},
+		{Revision: 2, InitiatorUserID: h.ident.id.UserID},
+	}
+
+	msg := p2pMessage(t)
+	msg.ForceFresh = true
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := h.router.batcher.pendingCount(); got != 1 {
+		t.Fatalf("scheduled generation windows = %d, want 1", got)
+	}
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return h.tasks.calls() == 1 }) {
+		t.Fatalf("generation flushes = %d, want 1", h.tasks.calls())
+	}
+	if got := h.tasks.revisions(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("enqueued context revisions = %v, want [2]", got)
+	}
+}
+
+func TestRouter_RecoveryDoesNotDelayLiveOlderGeneration(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	msg := p2pMessage(t)
+	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg,
+		h.binder.ensureID, h.ident.id.UserID, pgtype.UUID{}, 1, false, 1, pgtype.UUID{},
+	)
+
+	h.binder.appendResult.ContextRevision = 2
+	h.binder.appendResult.PendingContexts = []PendingContext{
+		{Revision: 1, InitiatorUserID: h.ident.id.UserID},
+		{Revision: 2, InitiatorUserID: h.ident.id.UserID},
+	}
+	msg.ForceFresh = true
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := timers.createdCount(); got != 2 {
+		t.Fatalf("timers created = %d, want 2; recovery reset the live revision-1 window", got)
+	}
+
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return h.tasks.calls() == 2 }) {
+		t.Fatalf("generation flushes = %d, want 2", h.tasks.calls())
+	}
+}
+
 func TestRouter_ClaimLost_Drops(t *testing.T) {
 	h := newHarness(t)
 	h.binder.appendErr = ErrClaimLost
@@ -1188,7 +1342,7 @@ func TestRouter_IssueCommand_Creates(t *testing.T) {
 	}
 	if !waitFor(time.Second, func() bool {
 		for _, r := range h.replier.calls() {
-			if r.IssueIdentifier == "MUL-42" && r.IssueTitle == "Fix login" {
+			if r.IssueIdentifier == "MUL-42" && r.IssueWorkspaceSlug == "demo-web" && r.IssueTitle == "Fix login" {
 				return true
 			}
 		}
@@ -1256,7 +1410,7 @@ func TestRouter_IssueCommand_ActiveDuplicateIsTerminalProductOutcome(t *testing.
 	}
 	if !waitFor(time.Second, func() bool {
 		for _, result := range h.replier.calls() {
-			if result.IssueDuplicate && result.IssueID == duplicate.ID && result.IssueIdentifier == "MUL-44" && result.IssueTitle == duplicate.Title {
+			if result.IssueDuplicate && result.IssueID == duplicate.ID && result.IssueIdentifier == "MUL-44" && result.IssueWorkspaceSlug == "demo-web" && result.IssueTitle == duplicate.Title {
 				return true
 			}
 		}
@@ -1423,6 +1577,28 @@ func TestRouter_BareIssueReturnsUsageWithoutCreatingOrResolvingMedia(t *testing.
 	}
 	if h.media.calls() != 0 {
 		t.Fatalf("bare issue unexpectedly resolved media, calls=%d", h.media.calls())
+	}
+	if !waitFor(time.Second, func() bool {
+		calls := h.replier.calls()
+		return len(calls) == 1 && calls[0].Outcome == OutcomeIssueUsage && calls[0].IssueUsageHadMedia
+	}) {
+		t.Fatalf("issue usage result was not delivered: %+v", h.replier.calls())
+	}
+}
+
+func TestRouter_NULOnlyIssueTitleReturnsUsage(t *testing.T) {
+	h := newHarness(t)
+	h.binder.parseIssue = true
+	msg := p2pMessage(t)
+	msg.Text = "/issue \x00 \x00 "
+	msg.CommandText = msg.Text
+	msg.Type = channel.MsgTypeImage
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("NUL-only title must return usage, got error: %v", err)
+	}
+	if h.issues.called || h.tasks.calls() != 0 || h.media.calls() != 0 {
+		t.Fatalf("NUL-only title created issue=%v, chat tasks=%d, media resolutions=%d",
+			h.issues.called, h.tasks.calls(), h.media.calls())
 	}
 	if !waitFor(time.Second, func() bool {
 		calls := h.replier.calls()
@@ -1623,10 +1799,71 @@ func TestRouter_FlushOffline_RepliesAgentOffline(t *testing.T) {
 	}) {
 		t.Fatalf("agent-no-runtime must emit an AgentOffline reply")
 	}
-	// The reaction was added on ingest but no task will run, so the bus-driven
-	// clear never fires — the flush must clear the typing indicator itself.
+	// Inline failed enqueue precedes the detached ingestion hook. Its persisted
+	// settlement boundary must suppress that later Add without a task event.
 	if !waitFor(time.Second, func() bool { return h.typing.settledCalls() == 1 }) {
 		t.Fatalf("offline flush must clear the typing indicator, got %d OnSettled calls", h.typing.settledCalls())
+	}
+	if !waitFor(time.Second, func() bool { return h.typing.calls() == 1 }) {
+		t.Fatal("detached ingestion hook did not run")
+	}
+	h.typing.mu.Lock()
+	defer h.typing.mu.Unlock()
+	if h.typing.settledScope.ThroughMessageID != h.binder.appendResult.MessageID || h.typing.settledScope.WorkspaceID != h.inst.inst.WorkspaceID || h.typing.settledScope.InstallationID != h.inst.inst.ID {
+		t.Fatalf("failed flush lost its durable input boundary: %+v", h.typing.settledScope)
+	}
+	if len(h.typing.sequence) != 2 || h.typing.sequence[0] != "settled" || h.typing.sequence[1] != "ingested" {
+		t.Fatalf("unexpected inline flush/async Add ordering: %+v", h.typing.sequence)
+	}
+
+}
+
+// A run queued for an offline runtime answers nothing until the runtime is
+// back, so the sender has to hear that, whichever path queued it.
+func TestRouter_QueuedRunForOfflineRuntimeSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		text       string
+		offline    bool
+		lookupErr  error
+		wantNotice int
+	}{
+		{name: "message, runtime offline", text: "hello", offline: true, wantNotice: 1},
+		{name: "message, runtime online", text: "hello"},
+		{name: "message, lookup fails", text: "hello", offline: true, lookupErr: errors.New("db down")},
+		{name: "new chat, runtime offline", text: "/new plan the launch", offline: true, wantNotice: 1},
+		{name: "new chat, runtime online", text: "/new plan the launch"},
+		{name: "new chat, lookup fails", text: "/new plan the launch", offline: true, lookupErr: errors.New("db down")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.runtimeOffline, h.tasks.runtimeErr = tt.offline, tt.lookupErr
+			msg := p2pMessage(t)
+			msg.Text = tt.text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.tasks.calls() == 1 }) {
+				t.Fatalf("task enqueue calls = %d, want 1", h.tasks.calls())
+			}
+			h.router.replyWg.Wait()
+			notices := func() (n int) {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == OutcomeAgentWaiting {
+						n++
+					}
+				}
+				return n
+			}
+			waitFor(100*time.Millisecond, func() bool { return notices() > tt.wantNotice })
+			if got := notices(); got != tt.wantNotice {
+				t.Fatalf("waiting notices = %d, want %d; replies = %+v", got, tt.wantNotice, h.replier.calls())
+			}
+			if h.typing.settledCalls() != 0 {
+				t.Fatal("the run is still queued, its typing indicator must stay")
+			}
+		})
 	}
 }
 
@@ -1690,6 +1927,29 @@ func TestRouter_FlushSuccess_DoesNotClearTyping(t *testing.T) {
 	if h.typing.settledCalls() != 0 {
 		t.Fatalf("successful flush must not clear the typing indicator, got %d OnSettled calls", h.typing.settledCalls())
 	}
+	bindingIDs, routeRevisions := h.tasks.routeArgs()
+	if len(bindingIDs) != 1 || bindingIDs[0] != uid(80) || len(routeRevisions) != 1 || routeRevisions[0] != 2 {
+		t.Fatalf("flush route proof = %+v/%v, want binding 80 revision 2", bindingIDs, routeRevisions)
+	}
+}
+
+func TestRouter_ImplicitFirstTurnPublishesSessionCreated(t *testing.T) {
+	h := newHarness(t)
+	h.binder.appendResult.BecameVisible = true
+	h.binder.appendResult.InitialTitle = "hello"
+
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	h.lifecycle.mu.Lock()
+	defer h.lifecycle.mu.Unlock()
+	if len(h.lifecycle.started) != 1 {
+		t.Fatalf("created events = %d, want 1", len(h.lifecycle.started))
+	}
+	event := h.lifecycle.started[0]
+	if event.SessionID != h.binder.ensureID || event.RouteRevision != h.binder.appendResult.RouteRevision || event.Title != "hello" {
+		t.Fatalf("created event = %+v", event)
+	}
 }
 
 func TestRouter_ForceFresh_Propagates(t *testing.T) {
@@ -1704,11 +1964,11 @@ func TestRouter_ForceFresh_Propagates(t *testing.T) {
 	}
 }
 
-func TestRouter_NewCommand_ForcesFreshAndStripsDirective(t *testing.T) {
+func TestRouter_ClearCommand_ForcesFreshAndStripsDirective(t *testing.T) {
 	h := newHarness(t)
 	msg := p2pMessage(t)
 	msg.Source.ChannelType = channel.Type("test-channel")
-	msg.Text = "/new answer with the current model"
+	msg.Text = "/clear answer with the current model"
 	h.router.Register(msg.Source.ChannelType, ResolverSet{
 		Installation: h.inst,
 		Identity:     h.ident,
@@ -1722,17 +1982,220 @@ func TestRouter_NewCommand_ForcesFreshAndStripsDirective(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !h.tasks.freshArg() {
-		t.Fatal("/new must enqueue a fresh provider session")
+		t.Fatal("/clear must enqueue a fresh provider session")
 	}
 	if got := h.binder.lastAppend.Message.Text; got != "answer with the current model" {
 		t.Fatalf("appended text=%q, want command stripped", got)
 	}
-	if got := h.binder.lastAppend.Message.CommandText; got != "/new answer with the current model" {
+	if got := h.binder.lastAppend.Message.CommandText; got != "/clear answer with the current model" {
 		t.Fatalf("command text=%q, want original user text", got)
 	}
 }
 
-func TestRouter_NewCommandDoesNotReparseStrippedBodyAsIssue(t *testing.T) {
+func TestRouter_BareNewStartsExplicitSessionWithoutEmptyTurn(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	msg := p2pMessage(t)
+	msg.Text = "/new"
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.startCalls != 1 || h.binder.lastStart.PersistMessage {
+		t.Fatalf("start calls=%d persist=%v", h.binder.startCalls, h.binder.lastStart.PersistMessage)
+	}
+	if h.tasks.wasCalled() || h.typing.calls() != 0 {
+		t.Fatal("bare /new must not enqueue a task or start typing")
+	}
+	if len(h.lifecycle.started) != 1 || h.lifecycle.started[0].SessionID != h.binder.ensureID {
+		t.Fatalf("chat-start lifecycle events=%+v", h.lifecycle.started)
+	}
+}
+
+func TestRouter_NewBodyIsFirstOrdinaryTurnAndEnqueuedAtomically(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	msg := p2pMessage(t)
+	msg.Text = "/new /issue investigate deploy"
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage {
+		t.Fatalf("start calls=%d persist=%v", h.binder.startCalls, h.binder.lastStart.PersistMessage)
+	}
+	if got := h.binder.lastStart.Message.Text; got != "/issue investigate deploy" {
+		t.Fatalf("first turn=%q", got)
+	}
+	if h.issues.called {
+		t.Fatal("/new body must not be reparsed as an /issue command")
+	}
+	if !h.tasks.wasPrepared() || !h.tasks.wasCalled() || h.tasks.calls() != 1 {
+		t.Fatalf("prepared=%v calls=%d", h.tasks.wasPrepared(), h.tasks.calls())
+	}
+	if h.binder.lastStart.BeforeCommit == nil {
+		t.Fatal("/new task enqueue was not attached to the route-creation transaction")
+	}
+}
+
+func TestRouter_PreNormalizedMediaNewStartsSessionWithoutPersistingDirective(t *testing.T) {
+	h := newHarness(t)
+	msg := p2pMessage(t)
+	msg.Type = channel.MsgTypeImage
+	msg.Text = "[Image]\n点评一下"
+	msg.CommandText = "/new\n点评一下"
+
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage {
+		t.Fatalf("start calls=%d persist=%v", h.binder.startCalls, h.binder.lastStart.PersistMessage)
+	}
+	if got := h.binder.lastStart.Message.Text; got != "[Image]\n点评一下" {
+		t.Fatalf("first turn=%q, want normalized rich-media body", got)
+	}
+	if got := h.binder.lastStart.Message.CommandText; got != "点评一下" {
+		t.Fatalf("command source=%q, want consumed /new body", got)
+	}
+}
+
+func TestRouter_PreNormalizedMediaBeforeBareNewStartsSession(t *testing.T) {
+	h := newHarness(t)
+	msg := p2pMessage(t)
+	msg.Type = channel.MsgTypeImage
+	msg.Text = "[Image]"
+	msg.CommandText = "/new"
+
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage {
+		t.Fatalf("start calls=%d persist=%v, want media turn in a new Chat", h.binder.startCalls, h.binder.lastStart.PersistMessage)
+	}
+	if got := h.binder.lastStart.Message.Text; got != "[Image]" {
+		t.Fatalf("first turn=%q, want image without the consumed directive", got)
+	}
+	if got := h.binder.lastStart.Message.CommandText; got != "" {
+		t.Fatalf("command source=%q, want consumed bare /new", got)
+	}
+}
+
+func TestRouter_GroupChatKeepsInstallerAsCreatorAndSenderAsInitiator(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	msg := p2pMessage(t)
+	msg.Source.ChatType = channel.ChatTypeGroup
+	msg.AddressedToBot = true
+	msg.Text = "/new start a group topic"
+
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.lastStart.Creator != h.inst.inst.InstallerUserID {
+		t.Fatalf("group Chat creator=%v, want installer %v", h.binder.lastStart.Creator, h.inst.inst.InstallerUserID)
+	}
+	if h.binder.lastStart.Sender != h.ident.id.UserID {
+		t.Fatalf("group Chat initiator=%v, want sender %v", h.binder.lastStart.Sender, h.ident.id.UserID)
+	}
+}
+
+func TestRouter_ChatTaskPreparationFailureDoesNotStartSession(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	h.tasks.prepareErr = errors.New("database unavailable")
+	msg := p2pMessage(t)
+	msg.Text = "/new prepare outside transaction"
+	err := h.router.Handle(context.Background(), msg)
+	if !errors.Is(err, h.tasks.prepareErr) {
+		t.Fatalf("Handle error=%v, want the preparation failure", err)
+	}
+	if !h.tasks.wasPrepared() || h.tasks.wasCalled() {
+		t.Fatalf("prepared=%v enqueue=%v", h.tasks.wasPrepared(), h.tasks.wasCalled())
+	}
+	if h.binder.startCalls != 0 {
+		t.Fatalf("StartSession calls=%d, want 0", h.binder.startCalls)
+	}
+}
+
+// An agent that cannot run is a state the sender is told about. Returned as an
+// error, it makes the adapter redeliver the same message over and over, and on
+// Telegram nothing behind that message is handled.
+func TestRouter_ChatStartWithUnavailableAgentKeepsTheMessageAndSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want Outcome
+	}{
+		{service.ErrChatTaskAgentNoRuntime, OutcomeAgentOffline},
+		{service.ErrChatTaskAgentArchived, OutcomeAgentArchived},
+	} {
+		t.Run(string(tt.want), func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.prepareErr, h.tasks.err = tt.err, tt.err
+			msg := p2pMessage(t)
+			msg.Text = "/new plan the launch"
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage || h.binder.lastStart.Message.Text != "plan the launch" {
+				t.Fatalf("StartSession calls=%d params=%+v, want the message kept in one new Chat", h.binder.startCalls, h.binder.lastStart)
+			}
+			if !waitFor(time.Second, func() bool {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == tt.want {
+						return true
+					}
+				}
+				return false
+			}) {
+				t.Fatalf("replies = %+v, want %s", h.replier.calls(), tt.want)
+			}
+		})
+	}
+}
+
+func TestRouter_ChatStartRetriesOneRouteConflictWithoutDuplicateTask(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	h.binder.startErrs = []error{ErrRouteChanged, nil}
+	msg := p2pMessage(t)
+	msg.Text = "/new retry this turn"
+
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if h.binder.startCalls != 2 {
+		t.Fatalf("StartSession calls = %d, want one retry", h.binder.startCalls)
+	}
+	if h.tasks.calls() != 1 {
+		t.Fatalf("task enqueue calls = %d, want only the committed attempt", h.tasks.calls())
+	}
+	if len(h.lifecycle.started) != 1 {
+		t.Fatalf("chat-start lifecycle events = %d, want one", len(h.lifecycle.started))
+	}
+}
+
+func TestRouter_ChatStartCapsPersistentRouteConflictsAndReleasesClaim(t *testing.T) {
+	h := newHarness(t)
+	h.media.noMedia = true
+	h.binder.startErr = ErrRouteChanged
+	msg := p2pMessage(t)
+	msg.Text = "/new cannot stabilize"
+
+	err := h.router.Handle(context.Background(), msg)
+	if !errors.Is(err, ErrRouteChanged) {
+		t.Fatalf("Handle error = %v, want route conflict", err)
+	}
+	if h.binder.startCalls != maxRouteChangeRetries {
+		t.Fatalf("StartSession calls = %d, want cap %d", h.binder.startCalls, maxRouteChangeRetries)
+	}
+	if h.tasks.calls() != 0 || len(h.lifecycle.started) != 0 {
+		t.Fatalf("failed route wrote side effects: tasks=%d lifecycle=%d", h.tasks.calls(), len(h.lifecycle.started))
+	}
+	if h.dedup.releases() != 1 || h.dedup.marks() != 0 {
+		t.Fatalf("dedup finalize = releases:%d marks:%d, want 1/0", h.dedup.releases(), h.dedup.marks())
+	}
+}
+
+func TestRouter_ClearCommandDoesNotReparseStrippedBodyAsIssue(t *testing.T) {
 	tests := []struct {
 		name        string
 		channelType channel.Type
@@ -1743,27 +2206,27 @@ func TestRouter_NewCommandDoesNotReparseStrippedBodyAsIssue(t *testing.T) {
 		{
 			name:        "Slack same line",
 			channelType: channel.Type("slack"),
-			text:        "/new /issue investigate deploy",
-			commandText: "/new /issue investigate deploy",
+			text:        "/clear /issue investigate deploy",
+			commandText: "/clear /issue investigate deploy",
 		},
 		{
 			name:        "Slack next line",
 			channelType: channel.Type("slack"),
-			text:        "/new\n/issue investigate deploy",
-			commandText: "/new\n/issue investigate deploy",
+			text:        "/clear\n/issue investigate deploy",
+			commandText: "/clear\n/issue investigate deploy",
 		},
 		{
 			name:        "Feishu same line",
 			channelType: channel.TypeFeishu,
 			text:        "/issue investigate deploy",
-			commandText: "/new /issue investigate deploy",
+			commandText: "/clear /issue investigate deploy",
 			forceFresh:  true,
 		},
 		{
 			name:        "Feishu next line",
 			channelType: channel.TypeFeishu,
 			text:        "/issue investigate deploy",
-			commandText: "/new\n/issue investigate deploy",
+			commandText: "/clear\n/issue investigate deploy",
 			forceFresh:  true,
 		},
 	}
@@ -1792,10 +2255,10 @@ func TestRouter_NewCommandDoesNotReparseStrippedBodyAsIssue(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if h.issues.called {
-				t.Fatal("/new must not be re-parsed as /issue after its directive is stripped")
+				t.Fatal("/clear must not be re-parsed as /issue after its directive is stripped")
 			}
 			if !h.binder.lastAppend.Message.ForceFresh {
-				t.Fatal("/new must still request a fresh provider session")
+				t.Fatal("/clear must still request a fresh provider session")
 			}
 		})
 	}
@@ -1805,8 +2268,8 @@ func TestRouter_AdapterFreshBodyIsNotParsedAgain(t *testing.T) {
 	h := newHarness(t)
 	msg := p2pMessage(t)
 	msg.ForceFresh = true
-	msg.Text = "<recent_context>\n/new from history\n</recent_context>\n\ncurrent prompt"
-	msg.CommandText = "/new current prompt"
+	msg.Text = "<recent_context>\n/clear from history\n</recent_context>\n\ncurrent prompt"
+	msg.CommandText = "/clear current prompt"
 
 	if err := h.router.Handle(context.Background(), msg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1821,7 +2284,7 @@ func TestRouter_BareFreshPersistsIntentAndRepliesWithoutEmptyTurn(t *testing.T) 
 	h.media.noMedia = true
 
 	reset := p2pMessage(t)
-	reset.Text = "/new"
+	reset.Text = "/clear"
 	if err := h.router.Handle(context.Background(), reset); err != nil {
 		t.Fatalf("bare fresh Handle: %v", err)
 	}
@@ -1854,7 +2317,7 @@ func TestRouter_AdapterBareFreshUsesOriginalCommandText(t *testing.T) {
 
 	reset := p2pMessage(t)
 	reset.Text = "<recent_context>old topic</recent_context>"
-	reset.CommandText = "/new"
+	reset.CommandText = "/clear"
 	reset.ForceFresh = true
 	if err := h.router.Handle(context.Background(), reset); err != nil {
 		t.Fatalf("bare fresh Handle: %v", err)
@@ -1876,7 +2339,7 @@ func TestRouter_BareFreshPersistenceFailureDoesNotAcknowledge(t *testing.T) {
 	h.binder.pendingErr = errors.New("database unavailable")
 
 	reset := p2pMessage(t)
-	reset.Text = "/new"
+	reset.Text = "/clear"
 	if err := h.router.Handle(context.Background(), reset); err == nil {
 		t.Fatal("bare fresh must fail when its durable intent cannot be stored")
 	}
@@ -2100,5 +2563,46 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
+	}
+}
+
+func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		resolve func(context.Context, channel.InboundMessage) channel.InboundMessage
+		body    string
+		want    bool
+	}{
+		{
+			name: "changed text without refs",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				msg.Text += " (not attached)"
+				return msg
+			},
+			body: "hello (not attached)",
+			want: true,
+		},
+		{
+			name: "unchanged text",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				return msg
+			},
+			body: "hello",
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.resolve = tc.resolve
+			if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.binder.boundMedia().Body == tc.body }) {
+				t.Fatalf("bound body = %q, want %q", h.binder.boundMedia().Body, tc.body)
+			}
+			if got := h.binder.boundMedia().PersistBody; got != tc.want {
+				t.Fatalf("PersistBody = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

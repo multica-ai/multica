@@ -158,6 +158,30 @@ func (f *fakeStore) leaseHolder(id pgtype.UUID) (string, bool) {
 	return owner, ok
 }
 
+type contextCapturingContendedLeaseStore struct {
+	acquireCtx chan context.Context
+}
+
+func (s *contextCapturingContendedLeaseStore) ListHeldWSLeases(_ context.Context, _ []pgtype.UUID) (map[string]struct{}, error) {
+	return map[string]struct{}{}, nil
+}
+
+func (s *contextCapturingContendedLeaseStore) TryAcquireWSLease(ctx context.Context, _ AcquireLeaseParams) error {
+	select {
+	case s.acquireCtx <- ctx:
+	default:
+	}
+	return ErrLeaseNotAcquired
+}
+
+func (s *contextCapturingContendedLeaseStore) RenewWSLease(_ context.Context, _ AcquireLeaseParams) error {
+	return errors.New("unexpected lease renewal")
+}
+
+func (s *contextCapturingContendedLeaseStore) ReleaseWSLease(_ context.Context, _ ReleaseLeaseParams) error {
+	return nil
+}
+
 // fakeChannel is a channel.Channel whose Connect behaves per a script
 // (default: block until ctx is cancelled). It records connect/disconnect
 // counts and captures the injected handler.
@@ -387,6 +411,44 @@ func TestSupervisorInjectsHandler(t *testing.T) {
 
 	cancel()
 	sup.Wait()
+}
+
+func TestSupervisorCancelsChildContextAfterContendedAcquire(t *testing.T) {
+	q := newFakeStore()
+	instID := uuidFromString(t, "21212121-2121-2121-2121-212121212121")
+	inst := activeInst(instID, "fp1")
+	leases := &contextCapturingContendedLeaseStore{acquireCtx: make(chan context.Context, 1)}
+
+	fc := &fakeChannel{typ: channel.TypeFeishu}
+	var builds int32
+	sup := NewSupervisor(q, leases, fakeRegistry(fc, &builds, nil), nil, fastConfig())
+	parentCtx, parentCancel := context.WithCancel(context.Background())
+	defer func() {
+		parentCancel()
+		sup.wg.Wait()
+	}()
+
+	// Start one supervisor directly so the test observes exactly one lease
+	// attempt; Run would continue sweeping and could start another attempt.
+	sup.startSupervisor(parentCtx, inst)
+	var acquireCtx context.Context
+	select {
+	case acquireCtx = <-leases.acquireCtx:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("supervisor did not attempt to acquire the lease")
+	}
+
+	select {
+	case <-acquireCtx.Done():
+		if !errors.Is(acquireCtx.Err(), context.Canceled) {
+			t.Fatalf("acquire context error = %v, want context.Canceled", acquireCtx.Err())
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("supervisor returned after lease contention without cancelling its child context")
+	}
+	if got := atomic.LoadInt32(&builds); got != 0 {
+		t.Fatalf("contended lease should not build a channel, builds=%d", got)
+	}
 }
 
 func TestSupervisorSkipsWhenAnotherReplicaHoldsLease(t *testing.T) {
@@ -632,27 +694,62 @@ func TestSupervisorDoesNotRestartOnUnchangedRow(t *testing.T) {
 	}
 }
 
-func TestSupervisorBacksOffOnBuildError(t *testing.T) {
+// A build failure is permanent for the row's current config (an
+// undecryptable credential fails identically on every attempt), so the
+// supervisor must not loop on it: it builds once, gives the lease back, and
+// waits for the row to change. Re-installing (new config, new fingerprint)
+// builds again.
+func TestSupervisorParksOnBuildErrorUntilReinstall(t *testing.T) {
 	q := newFakeStore()
 	instID := uuidFromString(t, "77777777-7777-7777-7777-777777777777")
-	q.installations = []Installation{activeInst(instID, "fp1")}
+	broken := activeInst(instID, "fp-broken")
+	broken.Config = []byte(`{"sealed":"unreadable"}`)
+	q.installations = []Installation{broken}
 
 	fc := &fakeChannel{typ: channel.TypeFeishu}
 	var builds int32
-	reg := fakeRegistry(fc, &builds, errors.New("boom"))
+	reg := channel.NewRegistry()
+	reg.Register(channel.TypeFeishu, func(cfg channel.Config) (channel.Channel, error) {
+		atomic.AddInt32(&builds, 1)
+		if bytes.Contains(cfg.Raw, []byte("unreadable")) {
+			return nil, errors.New("decrypt app token: cipher: message authentication failed")
+		}
+		return fc, nil
+	})
 
 	sup := NewSupervisor(q, q, reg, nil, fastConfig())
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	defer func() {
+		cancel()
+		sup.Wait()
+	}()
 	go sup.Run(ctx)
 
-	// It keeps retrying (building) under backoff, and releases the lease
-	// between attempts so it never wedges holding the lease.
-	if !waitFor(400*time.Millisecond, func() bool { return atomic.LoadInt32(&builds) >= 2 }) {
-		t.Fatalf("expected repeated build attempts under backoff; builds=%d", atomic.LoadInt32(&builds))
+	if !waitFor(300*time.Millisecond, func() bool { return atomic.LoadInt32(&builds) == 1 }) {
+		t.Fatalf("channel build never attempted")
+	}
+	// The lease is released so another replica can take the row over.
+	if !waitFor(300*time.Millisecond, func() bool {
+		_, held := q.leaseHolder(instID)
+		return !held
+	}) {
+		t.Fatalf("lease still held after a failed build")
+	}
+	// Many sweeps and backoff windows later, the same row is not rebuilt.
+	time.Sleep(200 * time.Millisecond)
+	if got := atomic.LoadInt32(&builds); got != 1 {
+		t.Fatalf("expected one build attempt for an unchanged broken row, got %d", got)
 	}
 	if fc.Connects() != 0 {
 		t.Fatalf("channel should never connect when build fails; connects=%d", fc.Connects())
+	}
+
+	// Re-install: the config (and so the fingerprint) changes.
+	q.mu.Lock()
+	q.installations[0] = activeInst(instID, "fp-reinstalled")
+	q.mu.Unlock()
+	if !waitFor(500*time.Millisecond, func() bool { return fc.Connects() >= 1 }) {
+		t.Fatalf("re-installed row never connected; builds=%d", atomic.LoadInt32(&builds))
 	}
 }
 
@@ -1009,5 +1106,41 @@ func TestSupervisorExitLogOmitsLeaseTokenField(t *testing.T) {
 		if !strings.Contains(out, field) {
 			t.Errorf("supervisor logs lost diagnostic field %s; got %q", field, out)
 		}
+	}
+}
+
+// Notify is how a freshly installed bot gets its connection now instead of on
+// the next scheduled sweep. The poll interval here is an hour, so only the wake
+// can explain a connect.
+func TestSupervisorNotifySweepsBeforeTheNextTick(t *testing.T) {
+	q := newFakeStore()
+	fc := &fakeChannel{typ: channel.TypeFeishu}
+	var builds int32
+	reg := fakeRegistry(fc, &builds, nil)
+
+	cfg := fastConfig()
+	cfg.PollInterval = time.Hour
+	cfg.LeaseRenewInterval = 2 * time.Hour
+	cfg.LeaseTTL = 3 * time.Hour
+	sup := NewSupervisor(q, q, reg, nil, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		sup.Wait()
+	}()
+	go sup.Run(ctx)
+
+	// Let the start-up sweep run against an empty store, then install a bot.
+	time.Sleep(50 * time.Millisecond)
+	q.mu.Lock()
+	q.installations = []Installation{activeInst(uuidFromString(t, "22222222-2222-2222-2222-222222222222"), "fp1")}
+	q.mu.Unlock()
+	if fc.Connects() != 0 {
+		t.Fatalf("connected before any sweep could see the installation")
+	}
+
+	sup.Notify()
+	if !waitFor(time.Second, func() bool { return fc.Connects() >= 1 }) {
+		t.Fatal("the new installation did not connect after Notify; it waits for the hourly tick")
 	}
 }

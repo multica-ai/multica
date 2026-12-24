@@ -24,6 +24,7 @@ vi.mock("../issues/hooks", () => ({
 }));
 
 vi.mock("../issues/components/issue-chip", () => ({
+  useChipIssue: () => undefined,
   IssueChip: ({
     issueId,
     children,
@@ -118,6 +119,7 @@ function adapter(): NavigationAdapter {
     back: vi.fn(),
     pathname: "/",
     searchParams: new URLSearchParams(),
+    hash: "",
     getShareableUrl: (path) => `${APP_ORIGIN}${path}`,
   };
 }

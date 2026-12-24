@@ -9,34 +9,35 @@ import {
   afterEach,
   vi,
 } from "vitest";
-import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enAuth from "../../locales/en/auth.json";
 import enSettings from "../../locales/en/settings.json";
 
+const navigationState = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({
+    pathname: "/acme/settings",
+    searchParams: new URLSearchParams(navigationState.search),
+    replace: navigationState.replace,
+  }),
+}));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
-const mockSetTheme = vi.hoisted(() => vi.fn());
 const mockSetUser = vi.hoisted(() => vi.fn());
 const userRef = vi.hoisted(() => ({
   current: null as { id: string; timezone?: string | null } | null,
 }));
 
-vi.mock("@multica/ui/components/common/theme-provider", () => ({
-  useTheme: () => ({ theme: "light", setTheme: mockSetTheme }),
-}));
-
 vi.mock("@multica/core/i18n/react", async () => {
-  const actual =
-    await vi.importActual<typeof import("@multica/core/i18n/react")>(
-      "@multica/core/i18n/react",
-    );
+  const actual = await vi.importActual<
+    typeof import("@multica/core/i18n/react")
+  >("@multica/core/i18n/react");
   return {
     ...actual,
     useLocaleAdapter: () => ({
@@ -46,6 +47,26 @@ vi.mock("@multica/core/i18n/react", async () => {
     }),
   };
 });
+
+// The chat store is registered by the app shell; a callable stand-in with the
+// Zustand shape is enough for the one toggle this page owns.
+const chatState = vi.hoisted(() => ({
+  floatingChatEnabled: true,
+  setFloatingChatEnabled: vi.fn(),
+}));
+vi.mock("@multica/core/chat", () => ({
+  useChatStore: Object.assign(
+    (selector: (state: typeof chatState) => unknown) => selector(chatState),
+    { getState: () => chatState },
+  ),
+}));
+
+// Reads the workspace's agents; covered by its own test.
+vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
+
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+}));
 
 vi.mock("@multica/core/api", () => ({
   api: { updateMe: mockUpdateMe },
@@ -73,8 +94,7 @@ vi.mock("@multica/core/auth", async () => {
     setUser: mockSetUser,
   });
   const useAuthStore = Object.assign(
-    (sel?: (s: AuthState) => unknown) =>
-      sel ? sel(state()) : state(),
+    (sel?: (s: AuthState) => unknown) => (sel ? sel(state()) : state()),
     { getState: state },
   );
   return { ...actual, useAuthStore };
@@ -82,6 +102,11 @@ vi.mock("@multica/core/auth", async () => {
 
 import { PreferencesTab } from "./preferences-tab";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
+import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
+import {
+  DEFAULT_ISSUE_CREATE_FIELDS,
+  useIssueCreateSettingsStore,
+} from "@multica/core/issues/stores/issue-create-settings-store";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
@@ -95,132 +120,123 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
 describe("PreferencesTab — Language switcher", () => {
+  const originalLang = document.documentElement.lang;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
+    expect(navErrors).toEqual([]);
+    document.documentElement.lang = originalLang;
   });
 
   async function pickLanguage(
     user: ReturnType<typeof userEvent.setup>,
     name: string,
   ) {
-    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    const trigger = screen.getByRole("combobox", { name: "Language" });
+    await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
+    expect(document.querySelector(".language-scene")).toBeNull();
   }
 
   it("does nothing when clicking the current locale", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, "English");
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
-  it("shows a confirmation toast when the theme is saved locally", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it.each([
+    { name: "한국어", locale: "ko" },
+    { name: "日本語", locale: "ja" },
+  ])("when not logged in: applies $locale locally without a reload or PATCH", async ({ name, locale }) => {
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await user.click(screen.getByRole("combobox", { name: "Theme" }));
-    await user.click(await screen.findByRole("option", { name: "Dark" }));
+    await pickLanguage(user, name);
 
-    expect(mockSetTheme).toHaveBeenCalledWith("dark");
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it("when not logged in: persists + reloads, no PATCH", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<PreferencesTab />, { wrapper: I18nWrapper });
-
-    await pickLanguage(user, "한국어");
-
-    expect(mockPersist).toHaveBeenCalledWith("ko");
+    expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
-    expect(mockReload).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(900));
-    expect(mockReload).toHaveBeenCalledTimes(1);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
 
-  it("when not logged in: selecting Japanese persists ja + reloads, no PATCH", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<PreferencesTab />, { wrapper: I18nWrapper });
-
-    await pickLanguage(user, "日本語");
-
-    expect(mockPersist).toHaveBeenCalledWith("ja");
-    expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
-    expect(mockReload).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(900));
-    expect(mockReload).toHaveBeenCalledTimes(1);
-    expect(mockToastWarning).not.toHaveBeenCalled();
-  });
-
-  it("when logged in + PATCH success: confirms the save before reloading", async () => {
+  it.each([
+    { name: "简体中文", locale: "zh-Hans" },
+    { name: "繁體中文", locale: "zh-Hant" },
+    { name: "Français", locale: "fr" },
+    { name: "Español", locale: "es" },
+  ])("when logged in: applies and syncs $locale without a reload", async ({ name, locale }) => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockResolvedValueOnce({});
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickLanguage(user, "中文");
+    await pickLanguage(user, name);
 
-    expect(mockPersist).toHaveBeenCalledWith("zh-Hans");
-    expect(mockUpdateMe).toHaveBeenCalledWith({ language: "zh-Hans" });
+    expect(mockPersist).toHaveBeenCalledWith(locale);
+    expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
-    expect(mockReload).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(900));
-    expect(mockReload).toHaveBeenCalledTimes(1);
+    expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
   });
 
-  it("when logged in + PATCH fails: shows toast and delays reload by 2.5s", async () => {
+  it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockRejectedValueOnce(new Error("network"));
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickLanguage(user, "中文");
+    await pickLanguage(user, "简体中文");
 
-    // Local persist still happened so the reload below sees the new locale.
     expect(mockPersist).toHaveBeenCalledWith("zh-Hans");
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: "zh-Hans" });
-    // Toast surfaced the sync failure.
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
-    // Reload deferred so the toast is visible.
-    expect(mockReload).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    expect(mockReload).toHaveBeenCalledTimes(1);
+    expect(mockSetUser).not.toHaveBeenCalled();
+    expect(document.documentElement.lang).toBe("zh-CN");
   });
 });
 
-describe("PreferencesTab — Timezone section", () => {
-  // Shrink the picker to the curated COMMON_TIMEZONES fallback. With the
-  // real Intl.supportedValuesOf the popup renders ~600 options, and
-  // userEvent traversal of that list blew past the per-test timeout on
-  // slow CI runners (MUL-4427). Everything these tests pick — Asia/Tokyo
-  // and the "(browser)" sentinel — exists in the fallback list too.
+describe("PreferencesTab — Time zone", () => {
+  // Shrink the picker to the curated COMMON_TIMEZONES fallback so the list
+  // stays small enough for fast userEvent traversal (MUL-4427). Everything
+  // these tests pick — Asia/Tokyo and the "(browser)" entry — exists in the
+  // fallback list too.
   const intlWithValues = Intl as typeof Intl & {
     supportedValuesOf?: (key: "timeZone") => string[];
   };
   const realSupportedValuesOf = intlWithValues.supportedValuesOf;
+  // On a machine set to Asia/Tokyo the "(browser)" entry matches too.
+  const TOKYO_ZONE = /^Asia\/Tokyo(?! \(browser\))/;
   beforeAll(() => {
     intlWithValues.supportedValuesOf = () => [];
   });
@@ -233,49 +249,46 @@ describe("PreferencesTab — Timezone section", () => {
     userRef.current = null;
   });
 
-  // Base UI Select portals its popup onto document.body; unmount each
-  // render fully between tests so a prior test's trigger/popup can't
-  // shadow the next one's.
   afterEach(() => {
     cleanup();
   });
 
-  // Opens the Select popup and clicks the option whose accessible name
-  // matches. Re-queries the trigger each call so it operates on the
-  // current render, never a stale node.
   async function pickTimezone(
     user: ReturnType<typeof userEvent.setup>,
+    search: string,
     name: RegExp | string,
   ) {
-    await user.click(screen.getByRole("combobox", { name: "Viewing Timezone" }));
+    await user.click(screen.getByRole("button", { name: "Time zone" }));
+    await user.type(
+      await screen.findByPlaceholderText("Search time zones..."),
+      search,
+    );
     await user.click(await screen.findByRole("option", { name }));
   }
 
-  it("renders the stored timezone in the trigger", () => {
+  it("renders the stored time zone in the trigger", () => {
     userRef.current = { id: "user-1", timezone: "Asia/Shanghai" };
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     expect(
-      screen.getByRole("combobox", { name: "Viewing Timezone" }).textContent,
+      screen.getByRole("button", { name: "Time zone" }).textContent,
     ).toContain("Asia/Shanghai");
   });
 
-  // handleChange PATCHes then updates the store asynchronously, so the
-  // post-pick assertions must waitFor it to settle.
-  it("saving a new timezone PATCHes /api/me and updates the auth store", async () => {
+  it("searches the list and saves the chosen zone to the account", async () => {
     userRef.current = { id: "user-1", timezone: "Asia/Shanghai" };
     const updatedUser = { id: "user-1", timezone: "Asia/Tokyo" };
     mockUpdateMe.mockResolvedValueOnce(updatedUser);
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "Asia/Tokyo");
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
       expect(mockSetUser).toHaveBeenCalledWith(updatedUser);
-      expect(mockToastSuccess).toHaveBeenCalledTimes(1);
     });
+    expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
   it("surfaces a toast when the PATCH fails", async () => {
@@ -284,7 +297,7 @@ describe("PreferencesTab — Timezone section", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "Asia/Tokyo");
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
@@ -300,9 +313,9 @@ describe("PreferencesTab — Timezone section", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    // The "(browser)" sentinel option resets the preference to NULL; the
-    // wire payload is an empty string the backend translates to NULL.
-    await pickTimezone(user, /browser/i);
+    // The "(browser)" entry resets the preference to NULL; the wire payload
+    // is an empty string the backend translates to NULL.
+    await pickTimezone(user, "browser", /browser/i);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "" });
@@ -313,28 +326,132 @@ describe("PreferencesTab — Timezone section", () => {
   });
 });
 
-describe("PreferencesTab — Sticky comment bar", () => {
+describe("PreferencesTab — Comments & chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    useCommentComposerStore.setState({ sticky: true });
+    useCommentComposerStore.setState({
+      runningAgentReply: "steer",
+      sticky: true,
+      autoFoldLongComments: false,
+    });
+    chatState.floatingChatEnabled = true;
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("renders on by default and toggles the preference off with a saved toast", async () => {
+  it("defaults to adding the reply to the current run and saves starting after it", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    const toggle = screen.getByRole("switch", { name: "Sticky comment bar" });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+    const group = screen.getByRole("group", { name: "When replying to a running agent" });
+    const steer = within(group).getByRole("button", { name: "Add to current run" });
+    const afterRun = within(group).getByRole("button", { name: "Start after this run" });
+    expect(steer).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(toggle);
+    await user.click(afterRun);
 
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+    expect(afterRun).toHaveAttribute("aria-pressed", "true");
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("toggles the sticky comment bar, auto-fold long comments, and floating chat silently", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const sticky = screen.getByRole("switch", { name: "Pin comment bar to bottom" });
+    expect(sticky).toHaveAttribute("aria-checked", "true");
+    await user.click(sticky);
     expect(useCommentComposerStore.getState().sticky).toBe(false);
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
+
+    const autoFold = screen.getByRole("switch", { name: "Auto-fold long comments" });
+    expect(autoFold).toHaveAttribute("aria-checked", "false");
+    await user.click(autoFold);
+    expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(true);
+
+    await user.click(screen.getByRole("switch", { name: enSettings.chat.floating_label }));
+    expect(chatState.setFloatingChatEnabled).toHaveBeenCalledWith(false);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("PreferencesTab — Create-issue fields", () => {
+  function resetStore() {
+    useIssueCreateSettingsStore.setState({
+      issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS,
+    });
+  }
+  beforeEach(resetStore);
+  afterEach(() => {
+    cleanup();
+    resetStore();
+  });
+
+  it("shows one toggle row per unified toolbar field", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.getByRole("switch", { name: "Status" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Due date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Start date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("switch", { name: "Assignee" })).not.toBeInTheDocument();
+  });
+
+  it("persists toolbar field visibility toggles and resets to defaults", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const resetBtn = screen.getByRole("button", { name: "Reset defaults" });
+    expect(resetBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("switch", { name: "Labels" }));
+    await user.click(screen.getByRole("switch", { name: "Due date" }));
+
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual([
+      "status",
+      "priority",
+      "project",
+      "due_date",
+    ]);
+    expect(resetBtn).toBeEnabled();
+
+    await user.click(resetBtn);
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual(
+      DEFAULT_ISSUE_CREATE_FIELDS,
+    );
+    expect(resetBtn).toBeDisabled();
+  });
+});
+
+describe("PreferencesTab — Sections & issue opening", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.getByRole("region", { name: "Language & time" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chat & agents" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Comments & discussion" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Issues" })).toBeInTheDocument();
+    expect(screen.queryByText("Account · synced")).toBeNull();
+    expect(screen.queryByText("This device only")).toBeNull();
+  });
+
+  it("switches what clicking a card or row opens, and says what Shift does", async () => {
+    useIssueOpeningStore.setState({ openMode: "page" });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = screen.getByRole("group", { name: "Clicking a card or row opens" });
+    const fullPage = within(group).getByRole("button", { name: "Full page" });
+    const preview = within(group).getByRole("button", { name: "Side preview" });
+    expect(fullPage).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Shift+Click opens the other one.")).toBeInTheDocument();
+
+    await user.click(preview);
+    expect(useIssueOpeningStore.getState().openMode).toBe("peek");
+    expect(preview).toHaveAttribute("aria-pressed", "true");
   });
 });

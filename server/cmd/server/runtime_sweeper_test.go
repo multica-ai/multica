@@ -9,8 +9,36 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+func TestPeriodicSweepStopsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	called := make(chan struct{}, 1)
+	stopped := make(chan struct{})
+	go func() {
+		runPeriodicSweep(ctx, 10*time.Millisecond, func() {
+			select {
+			case called <- struct{}{}:
+			default:
+			}
+		})
+		close(stopped)
+	}()
+
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("periodic sweep did not run")
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("periodic sweep did not stop with its context")
+	}
+}
 
 // setupSweeperTestFixture creates an issue and a task in the given status with
 // timestamps old enough to trigger the sweeper. Returns (issueID, agentID, taskID).
@@ -75,33 +103,21 @@ func setupSweeperTestFixture(t *testing.T, taskStatus string) (string, string, s
 func cleanupSweeperFixture(t *testing.T, issueID, agentID string) {
 	t.Helper()
 	ctx := context.Background()
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-	testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+	testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	testPool.Exec(ctx, `UPDATE agent SET status = 'idle' WHERE id = $1`, agentID)
 }
 
-// ageOutAgentRuntime marks the agent's runtime as stale — old last_seen_at —
-// so the runtime-liveness gate on the running-task sweep predicate
-// (agent_runtime.last_seen_at within staleThresholdSeconds) does NOT protect
-// the test task from being killed by the wall clock. Register a cleanup that
-// restores last_seen_at so subsequent tests re-using this runtime see it as
-// fresh. Callers pass a `staleAgo` well beyond staleThresholdSeconds so tests
-// are insensitive to that constant's precise value.
+// ageOutAgentRuntime makes the agent's runtime look gone for staleAgo: offline,
+// last seen that long ago. Runtime liveness is agent_runtime.status, and
+// last_seen_at only ages offline rows (MUL-10946), so an online row never
+// stops protecting its tasks however old its last_seen_at is. Callers pass a
+// `staleAgo` well beyond the threshold under test so they are insensitive to
+// its precise value. The cleanup restores an online, fresh runtime for
+// subsequent tests re-using it.
 func ageOutAgentRuntime(t *testing.T, agentID string, staleAgo time.Duration) {
 	t.Helper()
-	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `
-		UPDATE agent_runtime SET last_seen_at = now() - make_interval(secs => $1)
-		WHERE id = (SELECT runtime_id FROM agent WHERE id = $2)
-	`, staleAgo.Seconds(), agentID); err != nil {
-		t.Fatalf("failed to age out agent runtime: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `
-			UPDATE agent_runtime SET last_seen_at = now()
-			WHERE id = (SELECT runtime_id FROM agent WHERE id = $1)
-		`, agentID)
-	})
+	setAgentRuntimeOffline(t, agentID, staleAgo)
 }
 
 func setAgentRuntimeOffline(t *testing.T, agentID string, lastSeenAgo time.Duration) {
@@ -270,7 +286,6 @@ func TestSweepStaleTasksBroadcastsWithWorkspaceID(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0, // 1 second — our task is 3 hours old
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -364,7 +379,6 @@ func TestSweepStaleTasksReconcileAgentStatus(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -429,7 +443,6 @@ func TestSweepDispatchedStaleTask(t *testing.T) {
 		RunningTimeoutSecs:  9000.0,
 		// RuntimeStaleSecs only affects the running branch — irrelevant for
 		// this dispatched-timeout test, but wired for API consistency.
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -498,7 +511,6 @@ func TestSweepDispatchedTaskWaitsThroughReconnectGrace(t *testing.T) {
 	failedTasks, err := db.New(testPool).FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       1.0,
 		RunningTimeoutSecs:        9000.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -540,7 +552,6 @@ func TestSweepRunningTaskSkippedWhenRuntimeFresh(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -576,7 +587,6 @@ func TestSweepRunningTaskWaitsThroughReconnectGrace(t *testing.T) {
 	failedTasks, err := db.New(testPool).FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -597,6 +607,46 @@ func TestSweepRunningTaskWaitsThroughReconnectGrace(t *testing.T) {
 	}
 }
 
+// TestSweepRunningTaskOnOnlineRuntimeIgnoresLastSeenAge pins MUL-10946: an
+// online runtime protects its running task however old its last_seen_at is.
+// Steady heartbeats are not required to rewrite last_seen_at, so only an
+// offline row's last_seen_at starts the reconnect grace.
+func TestSweepRunningTaskOnOnlineRuntimeIgnoresLastSeenAge(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+
+	issueID, agentID, taskID := setupSweeperTestFixture(t, "running")
+	t.Cleanup(func() { cleanupSweeperFixture(t, issueID, agentID) })
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `
+		UPDATE agent_runtime SET status = 'online', last_seen_at = now() - make_interval(secs => $1)
+		WHERE id = (SELECT runtime_id FROM agent WHERE id = $2)
+	`, (defaultRuntimeReconnectGrace + time.Hour).Seconds(), agentID); err != nil {
+		t.Fatalf("age online runtime last_seen_at: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `
+			UPDATE agent_runtime SET last_seen_at = now()
+			WHERE id = (SELECT runtime_id FROM agent WHERE id = $1)
+		`, agentID)
+	})
+
+	failedTasks, err := db.New(testPool).FailStaleTasks(ctx, db.FailStaleTasksParams{
+		DispatchTimeoutSecs:       300.0,
+		RunningTimeoutSecs:        1.0,
+		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
+	})
+	if err != nil {
+		t.Fatalf("FailStaleTasks failed: %v", err)
+	}
+	for _, task := range failedTasks {
+		if task.ID.Bytes == parseUUIDBytes(taskID) {
+			t.Fatal("running task on an online runtime was failed because of an old last_seen_at")
+		}
+	}
+}
+
 // TestSweepRunningTaskKilledBeyondReconnectGrace is the companion coverage: a
 // running task is killed once both its own deadline and the runtime reconnect
 // grace have elapsed.
@@ -613,7 +663,6 @@ func TestSweepRunningTaskKilledBeyondReconnectGrace(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(context.Background(), db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -733,7 +782,6 @@ func TestRuntimeReconnectRetryHasBoundedTerminalPath(t *testing.T) {
 	queries := db.New(testPool)
 	params := db.FailExpiredRuntimeReconnectRetriesParams{
 		ReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
-		RuntimeStaleSecs:   staleThresholdSeconds,
 		MaxPerTick:         reconnectRetryExpireBatchSize,
 	}
 
@@ -841,8 +889,8 @@ func TestSweepResetsInProgressIssueToTodo(t *testing.T) {
 		t.Fatalf("failed to create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	// Create a stale running task for the issue (3 hours old — beyond any timeout).
@@ -866,7 +914,6 @@ func TestSweepResetsInProgressIssueToTodo(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(ctx, db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -932,8 +979,8 @@ func TestSweepDoesNotResetIssueAlreadyInReview(t *testing.T) {
 		t.Fatalf("failed to create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	var taskID string
@@ -955,7 +1002,6 @@ func TestSweepDoesNotResetIssueAlreadyInReview(t *testing.T) {
 	failedTasks, err := queries.FailStaleTasks(ctx, db.FailStaleTasksParams{
 		DispatchTimeoutSecs:       300.0,
 		RunningTimeoutSecs:        1.0,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -975,10 +1021,16 @@ func TestSweepDoesNotResetIssueAlreadyInReview(t *testing.T) {
 	}
 }
 
-// TestExpireStaleQueuedTasks verifies the MUL-1899 queued-TTL sweeper:
-// tasks that have been sitting in 'queued' beyond the TTL are transitioned
-// to 'failed' with failure_reason='queued_expired', while fresh queued tasks
-// are left alone and the per-tick batch limit is respected.
+// TestExpireStaleQueuedTasks pins the queued sweep to runtime liveness rather
+// than queue age (MUL-6558). The same ancient queued task must survive while
+// its runtime is heartbeating — a busy runtime is not a dead one — and only
+// become expirable once that runtime has been silent past the reconnect grace.
+// A third phase covers the other direction: liveness alone is not enough
+// either, because enqueue binds a task to its agent's runtime without checking
+// that the runtime is up. A task assigned to an already-dead runtime must still
+// get its own full grace to wait, or assigning an issue to a laptop that is
+// closed overnight fails inside one sweep tick.
+// A runtime_offline retry stays exempt throughout; FailExpiredRuntimeReconnectRetries owns its exit.
 func TestExpireStaleQueuedTasks(t *testing.T) {
 	if testPool == nil {
 		t.Skip("no database connection")
@@ -1020,8 +1072,8 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	freshIssueID := mkIssue("Queued TTL test (fresh)")
 	recoveryIssueID := mkIssue("Queued TTL test (runtime recovery)")
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id IN ($1, $2, $3)`, oldIssueID, freshIssueID, recoveryIssueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id IN ($1, $2, $3)`, oldIssueID, freshIssueID, recoveryIssueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id IN ($1, $2, $3)`), oldIssueID, freshIssueID, recoveryIssueID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`id IN ($1, $2, $3)`), oldIssueID, freshIssueID, recoveryIssueID)
 	})
 
 	var oldTaskID, freshTaskID string
@@ -1056,21 +1108,80 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	}
 
 	queries := db.New(testPool)
-	failed, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
-		TtlSecs:    3600.0, // 1h TTL — old task is 5h, fresh task is 0s
-		MaxPerTick: 100,
-	})
-	if err != nil {
-		t.Fatalf("ExpireStaleQueuedTasks failed: %v", err)
-	}
-	if len(failed) != 1 {
-		t.Fatalf("expected exactly 1 expired task, got %d", len(failed))
-	}
-	if failed[0].ID.Bytes != parseUUIDBytes(oldTaskID) {
-		t.Fatalf("expired the wrong task: got %x", failed[0].ID.Bytes)
+	const graceSecs = 3600.0
+
+	// Assertions are scoped to this test's own rows: the sweep is now keyed on
+	// the runtime rather than on each row's age, so it legitimately also picks
+	// up queued rows other tests left on the same shared fixture runtime.
+	expiredIDs := func(rows []db.AgentTaskQueue) map[[16]byte]bool {
+		out := map[[16]byte]bool{}
+		for _, row := range rows {
+			out[row.ID.Bytes] = true
+		}
+		return out
 	}
 
-	// DB assertions: old → failed/queued_expired, fresh → still queued.
+	// Phase 1 — the regression guard. The runtime is heartbeating (the
+	// integration fixture inserts last_seen_at=now()), so none of these rows may
+	// expire, including the 5h-old one. Under the old wall clock it died here.
+	survivors, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+		ReconnectGraceSecs: graceSecs,
+		MaxPerTick:         100,
+	})
+	if err != nil {
+		t.Fatalf("ExpireStaleQueuedTasks (live runtime) failed: %v", err)
+	}
+	live := expiredIDs(survivors)
+	if live[parseUUIDBytes(oldTaskID)] {
+		t.Fatal("live runtime: the 5h-old queued task was expired — queue age must not expire work behind a heartbeating runtime (MUL-6558)")
+	}
+	if live[parseUUIDBytes(freshTaskID)] {
+		t.Fatal("live runtime: the fresh queued task was expired")
+	}
+
+	// Phase 1b — status, not heartbeat age, is the liveness input (MUL-10946):
+	// an online runtime whose last_seen_at is long past the grace still owns its
+	// queue, because last_seen_at is not a heartbeat clock for online rows.
+	if _, err := testPool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() - interval '5 hours' WHERE id = $1 AND status = 'online'`, runtimeID); err != nil {
+		t.Fatalf("age online runtime last_seen_at: %v", err)
+	}
+	survivors, err = queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+		ReconnectGraceSecs: graceSecs,
+		MaxPerTick:         100,
+	})
+	if err != nil {
+		t.Fatalf("ExpireStaleQueuedTasks (online runtime, old last_seen_at) failed: %v", err)
+	}
+	if expiredIDs(survivors)[parseUUIDBytes(oldTaskID)] {
+		t.Fatal("online runtime with an old last_seen_at: the 5h-old queued task was expired")
+	}
+
+	// Phase 2 — the runtime goes silent past the grace. Now the queued work it
+	// owned is unreachable and must be retired, except the runtime_offline retry.
+	ageOutAgentRuntime(t, agentID, 5*time.Hour)
+	failed, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+		ReconnectGraceSecs: graceSecs,
+		MaxPerTick:         100,
+	})
+	if err != nil {
+		t.Fatalf("ExpireStaleQueuedTasks (dead runtime) failed: %v", err)
+	}
+	expired := expiredIDs(failed)
+	if !expired[parseUUIDBytes(oldTaskID)] {
+		t.Fatal("dead runtime: the 5h-old queued task should expire once its runtime is gone")
+	}
+	// The fresh row is the same case as phase 3 seen from the other side: its
+	// runtime is dead, but it has not waited a grace of its own yet, so both
+	// conditions are required and it survives this sweep.
+	if expired[parseUUIDBytes(freshTaskID)] {
+		t.Fatal("dead runtime: a task queued moments ago must still get its own full grace before failing")
+	}
+	if expired[parseUUIDBytes(recoveryTaskID)] {
+		t.Fatal("runtime_offline retry must stay exempt from the queued sweep")
+	}
+
+	// DB assertions: the aged row failed as queued_expired; the fresh row is
+	// still queued because only one of the two conditions holds for it.
 	var oldStatus, oldReason, oldErr string
 	if err := testPool.QueryRow(ctx, `
 		SELECT status, COALESCE(failure_reason, ''), COALESCE(error, '')
@@ -1084,8 +1195,8 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	if oldReason != "queued_expired" {
 		t.Fatalf("old task: expected failure_reason=queued_expired, got %q", oldReason)
 	}
-	if !strings.Contains(oldErr, "expired in queue") {
-		t.Fatalf("old task: expected error to mention expiry, got %q", oldErr)
+	if !strings.Contains(oldErr, "runtime unavailable") {
+		t.Fatalf("old task: expected error to name the runtime as the cause, got %q", oldErr)
 	}
 
 	var freshStatus string
@@ -1095,7 +1206,7 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 		t.Fatalf("failed to read fresh task: %v", err)
 	}
 	if freshStatus != "queued" {
-		t.Fatalf("fresh task: expected status=queued, got %q", freshStatus)
+		t.Fatalf("fresh task: expected status=queued (it has not waited a full grace yet), got %q", freshStatus)
 	}
 
 	var recoveryStatus string
@@ -1105,10 +1216,57 @@ func TestExpireStaleQueuedTasks(t *testing.T) {
 	if recoveryStatus != "queued" {
 		t.Fatalf("runtime recovery retry: expected status=queued, got %q", recoveryStatus)
 	}
+
+	// Phase 3 — a task enqueued AFTER the runtime went dark. The runtime has
+	// been silent for hours, so the liveness clause is already satisfied the
+	// moment this row is created; only the row's own age keeps it alive. It
+	// must survive until it has waited a full grace of its own, otherwise
+	// assigning an issue to a machine that is merely asleep fails in ~30s.
+	lateIssueID := mkIssue("Queued TTL test (enqueued after runtime died)")
+	t.Cleanup(func() {
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), lateIssueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, lateIssueID)
+	})
+	var lateTaskID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, created_at)
+		VALUES ($1, $2, $3, 'queued', 0, now())
+		RETURNING id
+	`, agentID, runtimeID, lateIssueID).Scan(&lateTaskID); err != nil {
+		t.Fatalf("failed to insert late queued task: %v", err)
+	}
+
+	lateSweep, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+		ReconnectGraceSecs: graceSecs,
+		MaxPerTick:         100,
+	})
+	if err != nil {
+		t.Fatalf("ExpireStaleQueuedTasks (late enqueue) failed: %v", err)
+	}
+	if expiredIDs(lateSweep)[parseUUIDBytes(lateTaskID)] {
+		t.Fatal("a task enqueued against an already-offline runtime was failed immediately; it must get a full reconnect grace of its own to wait")
+	}
+
+	// Once it HAS waited a full grace, it expires like any other.
+	if _, err := testPool.Exec(ctx, `
+		UPDATE agent_task_queue SET created_at = now() - make_interval(secs => $1) WHERE id = $2
+	`, graceSecs+60, lateTaskID); err != nil {
+		t.Fatalf("failed to age the late task: %v", err)
+	}
+	agedSweep, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+		ReconnectGraceSecs: graceSecs,
+		MaxPerTick:         100,
+	})
+	if err != nil {
+		t.Fatalf("ExpireStaleQueuedTasks (aged late enqueue) failed: %v", err)
+	}
+	if !expiredIDs(agedSweep)[parseUUIDBytes(lateTaskID)] {
+		t.Fatal("a task that waited a full grace against a dead runtime should expire")
+	}
 }
 
 // TestExpireStaleQueuedTasksRespectsBatchLimit verifies the per-tick cap so
-// that a large historical backlog cannot monopolise a single sweep.
+// that a large backlog behind a departed runtime cannot monopolise a sweep.
 func TestExpireStaleQueuedTasksRespectsBatchLimit(t *testing.T) {
 	if testPool == nil {
 		t.Skip("no database connection")
@@ -1132,8 +1290,8 @@ func TestExpireStaleQueuedTasksRespectsBatchLimit(t *testing.T) {
 	var issueIDs []string
 	t.Cleanup(func() {
 		for _, id := range issueIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, id)
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+			testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), id)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 		}
 	})
 	for i := 0; i < 5; i++ {
@@ -1159,10 +1317,14 @@ func TestExpireStaleQueuedTasksRespectsBatchLimit(t *testing.T) {
 		}
 	}
 
+	// Nothing is expirable while the runtime heartbeats, so the batch cap can
+	// only be observed once that runtime has been silent past the grace.
+	ageOutAgentRuntime(t, agentID, 5*time.Hour)
+
 	queries := db.New(testPool)
 	failed, err := queries.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
-		TtlSecs:    3600.0,
-		MaxPerTick: 2, // cap below the backlog
+		ReconnectGraceSecs: 3600.0,
+		MaxPerTick:         2, // cap below the backlog
 	})
 	if err != nil {
 		t.Fatalf("ExpireStaleQueuedTasks failed: %v", err)

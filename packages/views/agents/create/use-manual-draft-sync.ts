@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  applyDraftRuntimeChange,
   fromStoredAgentDraft,
   manualDraftOwner,
   setManualDraftEntry,
@@ -39,8 +40,11 @@ export function useManualDraftSync(options: {
   /** False until a duplicate has finished seeding; saving before then would
    *  persist the empty form the seed is about to replace. */
   ready: boolean;
+  /** The runtime chosen in step 1. It outranks the stored draft's, whose
+   *  per-runtime fields are dropped when the two differ. */
+  runtimeId?: string | null;
 }): void {
-  const { duplicateId, draft, setDraft, ready } = options;
+  const { duplicateId, draft, setDraft, ready, runtimeId } = options;
   const owner = manualDraftOwner(duplicateId);
 
   const setStored = useManualAgentDraftStore((state) => state.setDraft);
@@ -48,14 +52,26 @@ export function useManualDraftSync(options: {
 
   useEffect(() => {
     if (restored || !ready) return;
-    // Read at apply time rather than subscribing: this runs once, and a
-    // subscription would re-fire it on every keystroke's own write.
-    const persisted = useManualAgentDraftStore.getState().draft.byOwner[owner];
-    if (persisted) {
-      setDraft(fromStoredAgentDraft(persisted.draft, persisted.runtimeId));
-    }
-    setRestored(true);
-  }, [owner, ready, restored, setDraft]);
+    // On a cold load setCurrentWorkspace queues rehydration during render.
+    // A passive effect can still run first and save the empty form over it.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const persisted = useManualAgentDraftStore.getState().draft.byOwner[owner];
+      if (persisted) {
+        const stored = fromStoredAgentDraft(persisted.draft, persisted.runtimeId);
+        setDraft(
+          runtimeId && runtimeId !== stored.runtimeId
+            ? applyDraftRuntimeChange(stored, runtimeId)
+            : stored,
+        );
+      }
+      setRestored(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [owner, ready, restored, runtimeId, setDraft]);
 
   useEffect(() => {
     if (!restored) return;

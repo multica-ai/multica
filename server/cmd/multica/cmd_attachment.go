@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,15 +93,7 @@ func runAttachmentUpload(cmd *cobra.Command, args []string) error {
 	}
 
 	filename := filepath.Base(path)
-	// Escape markdown label metacharacters in the filename so a name like
-	// `report[v2].pdf` does not truncate the snippet's label. Files render as a
-	// block-level attachment card via `!file[...]( )`; images render inline via
-	// `![...]( )`.
-	label := escapeMarkdownLabel(filename)
-	markdown := fmt.Sprintf("!file[%s](%s)", label, att.MarkdownURL)
-	if strings.HasPrefix(att.ContentType, "image/") {
-		markdown = fmt.Sprintf("![%s](%s)", label, att.MarkdownURL)
-	}
+	markdown := attachmentMarkdown(filename, att.ContentType, att.MarkdownURL)
 	fmt.Fprintln(os.Stderr, "Uploaded:", filename)
 
 	return cli.PrintJSON(os.Stdout, map[string]any{
@@ -109,6 +102,20 @@ func runAttachmentUpload(cmd *cobra.Command, args []string) error {
 		"markdown_url": att.MarkdownURL,
 		"markdown":     markdown,
 	})
+}
+
+// attachmentMarkdown renders the markdown snippet that makes an uploaded file
+// visible in a body: images inline via `![...]( )`, every other file as a
+// block-level attachment card via `!file[...]( )`. The label is escaped so a
+// name like `report[v2].pdf` stays one label instead of truncating the
+// snippet. Shared by `attachment upload` (prints it for the agent to paste)
+// and `issue create --attachment` (appends it to the description).
+func attachmentMarkdown(filename, contentType, markdownURL string) string {
+	label := escapeMarkdownLabel(filename)
+	if strings.HasPrefix(contentType, "image/") {
+		return fmt.Sprintf("![%s](%s)", label, markdownURL)
+	}
+	return fmt.Sprintf("!file[%s](%s)", label, markdownURL)
 }
 
 // escapeMarkdownLabel escapes the metacharacters a markdown link/image label
@@ -136,25 +143,39 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	// Fetch attachment metadata (includes signed download_url).
-	var att map[string]any
+	var att struct {
+		ID          string      `json:"id"`
+		Filename    string      `json:"filename"`
+		DownloadURL string      `json:"download_url"`
+		Size        json.Number `json:"size_bytes"`
+	}
 	if err := client.GetJSON(ctx, "/api/attachments/"+args[0], &att); err != nil {
 		return fmt.Errorf("get attachment: %w", err)
 	}
 
-	downloadURL := strVal(att, "download_url")
-	if downloadURL == "" {
+	if att.DownloadURL == "" {
 		return fmt.Errorf("attachment has no download URL")
 	}
 
-	filename := filepath.Base(strVal(att, "filename"))
+	filename := filepath.Base(att.Filename)
 	if filename == "" || filename == "." {
 		filename = args[0]
 	}
 
 	// Download the file content.
-	data, err := client.DownloadFile(ctx, downloadURL)
+	data, err := client.DownloadFile(ctx, att.DownloadURL)
 	if err != nil {
 		return fmt.Errorf("download file: %w", err)
+	}
+
+	if att.Size != "" {
+		expected, err := att.Size.Int64()
+		if err != nil {
+			return fmt.Errorf("invalid attachment size: %w", err)
+		}
+		if int64(len(data)) != expected {
+			return fmt.Errorf("download file: expected %d bytes, received %d", expected, len(data))
+		}
 	}
 
 	// Write to the output directory, creating it if needed so `-o` works
@@ -181,9 +202,9 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 
 	// Also print as JSON for --output json compatibility.
 	return cli.PrintJSON(os.Stdout, map[string]any{
-		"id":       strVal(att, "id"),
+		"id":       att.ID,
 		"filename": filename,
 		"path":     abs,
-		"size":     strVal(att, "size_bytes"),
+		"size":     att.Size.String(),
 	})
 }

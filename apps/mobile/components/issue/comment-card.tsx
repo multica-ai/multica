@@ -5,7 +5,7 @@
  * recursive indentation. This matches the user's design call: "放在一个 card
  * 内部就行了 / no need for the Replying to label".
  *
- * Mobile flat-list rule (apps/mobile/CLAUDE.md): same comments as web,
+ * Mobile flat-list layout: same comments as web,
  * different layout — web shows recursive tree, mobile shows one bubble per
  * thread. Counts agree (no comment is dropped or duplicated).
  *
@@ -22,7 +22,7 @@
  * when expanded the resolved indicator stays at the top of the body so the
  * user keeps the "this thread is resolved" signal even while reading.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -33,6 +33,22 @@ import Animated, {
 } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import type { Reaction, TimelineEntry } from "@multica/core/types";
+import {
+  commentLandingTarget,
+  isDeletedComment,
+} from "@multica/core/issues/comment-deletion";
+import {
+  partitionThreadHandoffRows,
+  resolveHandoffDisplayUnits,
+  type HandoffActor,
+  type HandoffFoldSummary,
+  type HandoffTaskRef,
+  type SquadHandoffMeta,
+} from "@multica/core/issues/agent-handoff-fold";
+import {
+  selectMobileExpandedHandoffs,
+  useMobileHandoffExpandStore,
+} from "@/data/stores/handoff-expand-store";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { useActorLookup } from "@/data/use-actor-name";
@@ -52,6 +68,8 @@ import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { continuousCorners } from "@/lib/radius";
+import { useT } from "@/lib/i18n";
 import { ReactionBar } from "./reaction-bar";
 import { useCommentLongPress } from "./comment-context-menu";
 import { useCommentSelectStore } from "@/data/comment-select-store";
@@ -73,6 +91,10 @@ interface Props {
    *  flash that reply's wrapper (bg only). Mirrors web's distinction at
    *  packages/views/issues/components/comment-card.tsx:498-682. */
   highlightedCommentId?: string | null;
+  /** Indexed `squad_handoff` activity metadata keyed by comment ID (MUL-11552). */
+  handoffsByComment?: ReadonlyMap<string, SquadHandoffMeta>;
+  /** Issue tasks for real routing fallback and active/failed run protection. */
+  tasks?: readonly HandoffTaskRef[];
 }
 
 export function CommentCard({
@@ -81,6 +103,8 @@ export function CommentCard({
   issueId,
   issueIdentifier,
   highlightedCommentId,
+  handoffsByComment,
+  tasks,
 }: Props) {
   // Resolved threads default to a single-line bar; tap expands in place for
   // the current session. Unmount (scroll out of viewport) resets — same
@@ -115,15 +139,73 @@ export function CommentCard({
   // Inbox deep-link target inside a resolved thread expands automatically —
   // otherwise tapping a notification would just reveal a bar with no content
   // and force the user to tap again.
-  useEffect(() => {
-    if (!resolved || !highlightedCommentId) return;
-    if (
-      highlightedCommentId === entry.id ||
-      replies.some((r) => r.id === highlightedCommentId)
-    ) {
-      setExpanded(true);
+  const highlightsThread = !!highlightedCommentId && (
+    highlightedCommentId === entry.id ||
+    replies.some((r) => r.id === highlightedCommentId)
+  );
+  const autoExpandTarget = resolved && highlightsThread ? highlightedCommentId : null;
+  const [previousExpandTarget, setPreviousExpandTarget] = useState<typeof autoExpandTarget>(null);
+  if (previousExpandTarget !== autoExpandTarget) {
+    setPreviousExpandTarget(autoExpandTarget);
+    if (autoExpandTarget) setExpanded(true);
+  }
+
+  const visibleReplies = useMemo(
+    () => replies.filter((reply) => !isDeletedComment(reply)),
+    [replies],
+  );
+  const autoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.autoFoldAgentHandoffs);
+  const expandedHandoffs = useMobileHandoffExpandStore(selectMobileExpandedHandoffs(issueId));
+  const setHandoffsExpanded = useMobileHandoffExpandStore((s) => s.setExpanded);
+  const taskById = useMemo(() => {
+    const map = new Map<string, HandoffTaskRef>();
+    if (tasks) {
+      for (const task of tasks) map.set(task.id, task);
     }
-  }, [resolved, highlightedCommentId, entry.id, replies]);
+    return map;
+  }, [tasks]);
+  const partitionedUnits = useMemo(
+    () =>
+      partitionThreadHandoffRows(
+        visibleReplies,
+        (reply) => ({
+          entry: reply,
+          task: reply.source_task_id ? taskById.get(reply.source_task_id) : undefined,
+        }),
+        { enabled: autoFoldAgentHandoffs, handoffsByComment, tasks },
+      ),
+    [visibleReplies, taskById, autoFoldAgentHandoffs, handoffsByComment, tasks],
+  );
+  const handoffUnits = useMemo(
+    () => resolveHandoffDisplayUnits(partitionedUnits, expandedHandoffs, handoffsByComment),
+    [partitionedUnits, expandedHandoffs, handoffsByComment],
+  );
+
+  // Auto-expand any folded handoff group containing an inbox deep-link target
+  // once per highlight value so manual collapse isn't overridden mid-flash.
+  const lastExpandedHighlightRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!highlightedCommentId) {
+      lastExpandedHighlightRef.current = null;
+      return;
+    }
+    if (lastExpandedHighlightRef.current === highlightedCommentId) return;
+    for (const unit of partitionedUnits) {
+      if (unit.kind === "handoff-fold" && unit.commentIds.includes(highlightedCommentId)) {
+        lastExpandedHighlightRef.current = highlightedCommentId;
+        setHandoffsExpanded(issueId, unit.commentIds, true);
+        break;
+      }
+    }
+  }, [highlightedCommentId, partitionedUnits, issueId, setHandoffsExpanded]);
+  // A deleted reply renders nothing, so a notification pointing at one has no
+  // row to flash. Flash the comment just above where it was instead — the
+  // expansion above still keys off the original id, which is in this thread
+  // either way. Web does the same in its deep-link effect
+  // (packages/views/issues/components/issue-detail.tsx).
+  const highlightId = highlightedCommentId
+    ? commentLandingTarget(highlightedCommentId, entry.id, replies)
+    : highlightedCommentId;
 
   if (resolved && !expanded) {
     return (
@@ -137,7 +219,7 @@ export function CommentCard({
 
   return (
     <View className="px-4">
-      <View className="rounded-2xl">
+      <View className="rounded-xl" style={continuousCorners}>
         {/* Bubble uses `surface-1` (L 98%) — extremely subtle elevation
          *  above the page, visible mostly through the rounded edge rather
          *  than the fill (iOS settings cell feel; see Refactoring UI #4
@@ -153,11 +235,12 @@ export function CommentCard({
          *  body — mirrors web's muted resolved card visual. */}
         <View
           className={cn(
-            "bg-surface-1 rounded-2xl px-4 py-3 gap-3 border-2 border-transparent transition-colors",
+            "bg-surface-1 rounded-xl px-4 py-3 gap-3 border-2 border-transparent transition-colors",
             resolved && "opacity-70",
             isHighlighted && "border-primary/30",
             isSelectingHere && "bg-primary/5 border-primary/30",
           )}
+          style={continuousCorners}
         >
           {resolved ? (
             <ResolvedIndicator
@@ -171,22 +254,286 @@ export function CommentCard({
             issueIdentifier={issueIdentifier}
             onPressChange={handlePressChange}
           />
-          {replies.map((reply) => (
-            <View key={reply.id} className="border-t border-border/60 pt-3">
-              <CommentBody
-                entry={reply}
-                issueId={issueId}
-                issueIdentifier={issueIdentifier}
-                onPressChange={handlePressChange}
-              />
-              <ReplyHighlightOverlay
-                active={highlightedCommentId === reply.id}
+          {/* A deleted reply renders nothing: its row is kept only so its own
+           *  replies keep a direct parent (#8296), and this list is flat, so
+           *  they already render in its place. Mirrors the reply list in
+           *  packages/views/issues/components/comment-card.tsx. A deleted ROOT
+           *  still renders its placeholder — it heads the thread. */}
+          {handoffUnits.map((unit) => {
+            if (unit.kind === "row") {
+              const reply = unit.row;
+              return (
+                <View key={reply.id} className="border-t border-border/60 pt-3">
+                  <CommentBody
+                    entry={reply}
+                    issueId={issueId}
+                    issueIdentifier={issueIdentifier}
+                    onPressChange={handlePressChange}
+                  />
+                  <ReplyHighlightOverlay active={highlightId === reply.id} />
+                </View>
+              );
+            }
+
+            if (unit.kind === "handoff-folded") {
+              return (
+                <MobileHandoffFoldBar
+                  key={unit.id}
+                  summary={unit.summary}
+                  onExpand={() => setHandoffsExpanded(issueId, unit.commentIds, true)}
+                />
+              );
+            }
+
+            return (
+              <View key={unit.id} className="gap-3">
+                <MobileHandoffCollapseBar
+                  summary={unit.summary}
+                  onCollapse={() => setHandoffsExpanded(issueId, unit.commentIds, false)}
+                />
+                {unit.rows.map((reply) => (
+                  <View key={reply.id} className="border-t border-border/60 pt-3">
+                    <CommentBody
+                      entry={reply}
+                      issueId={issueId}
+                      issueIdentifier={issueIdentifier}
+                      onPressChange={handlePressChange}
+                    />
+                    <ReplyHighlightOverlay active={highlightId === reply.id} />
+                  </View>
+                ))}
+              </View>
+            );
+          })}
+        </View>
+        <RootHighlightOverlay active={highlightId === entry.id} />
+      </View>
+    </View>
+  );
+}
+
+function asLookupType(type: string): "member" | "agent" | "squad" | null {
+  if (type === "member" || type === "agent" || type === "squad") return type;
+  return null;
+}
+
+function useMobileHandoffSummary(summary: HandoffFoldSummary): string {
+  const { t } = useT("issues");
+  const { getName } = useActorLookup();
+  const actorLabel = (actor: HandoffActor) =>
+    actor.name || getName(asLookupType(actor.type), actor.id);
+
+  if (summary.count === 1 && summary.actors[0]) {
+    const from = actorLabel(summary.actors[0]);
+    const to = summary.singleTarget
+      ? getName(asLookupType(summary.singleTarget.type), summary.singleTarget.id)
+      : null;
+    if (summary.singleKind === "dispatch" && to) {
+      return t("handoff_fold.single_dispatch", { from, to });
+    }
+    if (summary.singleKind === "leader" && to) {
+      return t("handoff_fold.single_leader", { from, to });
+    }
+    if (to) {
+      return t("handoff_fold.single_to", { from, to });
+    }
+    return t("handoff_fold.single_generic", { from });
+  }
+
+  if (summary.actors.length === 2 && summary.maxRound >= 2) {
+    return t("handoff_fold.group_rounds", {
+      count: summary.count,
+      first: actorLabel(summary.actors[0]!),
+      second: actorLabel(summary.actors[1]!),
+      rounds: summary.maxRound,
+    });
+  }
+
+  if (summary.actors.length === 2) {
+    return t("handoff_fold.group_pair", {
+      count: summary.count,
+      first: actorLabel(summary.actors[0]!),
+      second: actorLabel(summary.actors[1]!),
+    });
+  }
+
+  return t("handoff_fold.group_generic", { count: summary.count });
+}
+
+function formatMobileHandoffTimeSpan(summary: HandoffFoldSummary): string {
+  const from = summary.firstAt ? timeAgo(summary.firstAt) : "";
+  const to = summary.lastAt ? timeAgo(summary.lastAt) : "";
+  if (!from && !to) return "";
+  return from === to ? to : `${from} – ${to}`;
+}
+
+function MobileHandoffFoldBar({
+  summary,
+  onExpand,
+}: {
+  summary: HandoffFoldSummary;
+  onExpand: () => void;
+}) {
+  const headline = useMobileHandoffSummary(summary);
+  const timeSpan = formatMobileHandoffTimeSpan(summary);
+  const { colorScheme } = useColorScheme();
+  const mutedFg = THEME[colorScheme].mutedForeground;
+
+  return (
+    <View className="border-t border-border/60 pt-2.5">
+      <Pressable
+        onPress={onExpand}
+        accessibilityRole="button"
+        accessibilityLabel={headline}
+        className="flex-row items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 active:opacity-75"
+      >
+        <Ionicons name="chevron-expand-outline" size={14} color={mutedFg} />
+        <View className="flex-row items-center">
+          {summary.actors.slice(0, 3).map((actor, idx) => (
+            <View key={`${actor.type}:${actor.id}`} style={idx > 0 ? { marginLeft: -4 } : undefined}>
+              <ActorAvatar
+                type={actor.type as "member" | "agent" | "system" | "squad"}
+                id={actor.id}
+                name={actor.name}
+                avatarUrl={actor.avatarUrl}
+                size={16}
               />
             </View>
           ))}
         </View>
-        <RootHighlightOverlay active={highlightedCommentId === entry.id} />
-      </View>
+        <Text
+          numberOfLines={1}
+          className="flex-1 text-xs text-muted-foreground"
+        >
+          {headline}
+        </Text>
+        {timeSpan ? (
+          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+            {timeSpan}
+          </Text>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+function MobileHandoffCollapseBar({
+  summary,
+  onCollapse,
+}: {
+  summary: HandoffFoldSummary;
+  onCollapse: () => void;
+}) {
+  const { t } = useT("issues");
+  const headline = useMobileHandoffSummary(summary);
+  const timeSpan = formatMobileHandoffTimeSpan(summary);
+  const { colorScheme } = useColorScheme();
+  const mutedFg = THEME[colorScheme].mutedForeground;
+
+  return (
+    <View className="border-t border-border/60 pt-2">
+      <Pressable
+        onPress={onCollapse}
+        accessibilityRole="button"
+        accessibilityLabel={t("handoff_fold.collapse_bar", { summary: headline })}
+        className="flex-row items-center gap-2 rounded-md bg-surface-2/70 px-3 py-1.5 active:opacity-75"
+      >
+        <Ionicons name="chevron-collapse-outline" size={14} color={mutedFg} />
+        <Text
+          numberOfLines={1}
+          className="flex-1 text-xs text-muted-foreground"
+        >
+          {t("handoff_fold.collapse_bar", { summary: headline })}
+        </Text>
+        {timeSpan ? (
+          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+            {timeSpan}
+          </Text>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+export function MobileTopLevelHandoffFoldBar({
+  summary,
+  onExpand,
+}: {
+  summary: HandoffFoldSummary;
+  onExpand: () => void;
+}) {
+  const headline = useMobileHandoffSummary(summary);
+  const timeSpan = formatMobileHandoffTimeSpan(summary);
+  const { colorScheme } = useColorScheme();
+  const mutedFg = THEME[colorScheme].mutedForeground;
+
+  return (
+    <View className="px-4">
+      <Pressable
+        onPress={onExpand}
+        accessibilityRole="button"
+        accessibilityLabel={headline}
+        className="flex-row items-center gap-2 rounded-xl bg-surface-1 px-4 py-2.5 active:opacity-75"
+        style={continuousCorners}
+      >
+        <Ionicons name="chevron-expand-outline" size={14} color={mutedFg} />
+        <View className="flex-row items-center">
+          {summary.actors.slice(0, 3).map((actor, idx) => (
+            <View key={`${actor.type}:${actor.id}`} style={idx > 0 ? { marginLeft: -4 } : undefined}>
+              <ActorAvatar
+                type={actor.type as "member" | "agent" | "system" | "squad"}
+                id={actor.id}
+                name={actor.name}
+                avatarUrl={actor.avatarUrl}
+                size={16}
+              />
+            </View>
+          ))}
+        </View>
+        <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
+          {headline}
+        </Text>
+        {timeSpan ? (
+          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+            {timeSpan}
+          </Text>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+export function MobileTopLevelHandoffCollapseBar({
+  summary,
+  onCollapse,
+}: {
+  summary: HandoffFoldSummary;
+  onCollapse: () => void;
+}) {
+  const { t } = useT("issues");
+  const headline = useMobileHandoffSummary(summary);
+  const timeSpan = formatMobileHandoffTimeSpan(summary);
+  const { colorScheme } = useColorScheme();
+  const mutedFg = THEME[colorScheme].mutedForeground;
+
+  return (
+    <View className="px-4">
+      <Pressable
+        onPress={onCollapse}
+        accessibilityRole="button"
+        accessibilityLabel={t("handoff_fold.collapse_bar", { summary: headline })}
+        className="flex-row items-center gap-2 rounded-lg bg-surface-2/70 px-3 py-2 active:opacity-75"
+      >
+        <Ionicons name="chevron-collapse-outline" size={14} color={mutedFg} />
+        <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
+          {t("handoff_fold.collapse_bar", { summary: headline })}
+        </Text>
+        {timeSpan ? (
+          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+            {timeSpan}
+          </Text>
+        ) : null}
+      </Pressable>
     </View>
   );
 }
@@ -211,6 +558,7 @@ function ResolvedThreadBar({
   onExpand: () => void;
 }) {
   const { getName } = useActorLookup();
+  const { t } = useT("issues");
   const { colorScheme } = useColorScheme();
   const mutedFg = THEME[colorScheme].mutedForeground;
 
@@ -220,16 +568,20 @@ function ResolvedThreadBar({
   const authorsLabel = useMemo(() => {
     const MAX_NAMED = 2;
     const seen = new Set<string>();
-    const ordered: { type: string | null; id: string | null }[] = [];
+    const ordered: { type: string | null; id: string | null; name?: string }[] =
+      [];
     for (const e of [entry, ...replies]) {
+      // A deleted comment names no author (mirrors web's useAuthorsLabel).
+      if (isDeletedComment(e)) continue;
       const key = `${e.actor_type}:${e.actor_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ordered.push({ type: e.actor_type, id: e.actor_id });
+      ordered.push({ type: e.actor_type, id: e.actor_id, name: e.actor_name });
     }
     const named = ordered
       .slice(0, MAX_NAMED)
       .map((a) =>
+        a.name ||
         getName(a.type as "member" | "agent" | null | undefined, a.id),
       )
       .join(", ");
@@ -237,23 +589,31 @@ function ResolvedThreadBar({
     return remaining > 0 ? `${named} +${remaining}` : named;
   }, [entry, replies, getName]);
 
-  const total = 1 + replies.length;
+  // Deleted replies render nothing when the thread expands, so the folded
+  // count must not promise them either.
+  const total = 1 + replies.filter((reply) => !isDeletedComment(reply)).length;
 
   return (
     <View className="px-4">
       <Pressable
         onPress={onExpand}
-        className="flex-row items-center gap-2.5 px-4 py-3 rounded-2xl bg-surface-1 active:opacity-70"
+        className="flex-row items-center gap-2.5 px-4 py-3 rounded-xl bg-surface-1 active:opacity-70"
+        style={continuousCorners}
         accessibilityRole="button"
-        accessibilityLabel={`Resolved thread by ${authorsLabel}, ${total} ${total === 1 ? "message" : "messages"}. Tap to expand.`}
+        accessibilityLabel={t("resolved.a11y_folded", {
+          authors: authorsLabel,
+          count: total,
+        })}
       >
         <Ionicons name="checkmark-circle" size={18} color={mutedFg} />
         <Text
           className="flex-1 text-sm text-muted-foreground"
           numberOfLines={1}
         >
-          Resolved · {total} {total === 1 ? "message" : "messages"} by{" "}
-          {authorsLabel}
+          {t("resolved.summary", {
+            count: total,
+            authors: authorsLabel,
+          })}
         </Text>
         <Ionicons name="chevron-down" size={14} color={mutedFg} />
       </Pressable>
@@ -279,6 +639,7 @@ function ResolvedIndicator({
   onCollapse: () => void;
 }) {
   const { getName } = useActorLookup();
+  const { t } = useT("issues");
   const { colorScheme } = useColorScheme();
   const mutedFg = THEME[colorScheme].mutedForeground;
   const resolverName = getName(
@@ -291,24 +652,23 @@ function ResolvedIndicator({
       onPress={onCollapse}
       className="flex-row items-center gap-2 active:opacity-60"
       accessibilityRole="button"
-      accessibilityLabel="Collapse resolved thread"
+      accessibilityLabel={t("resolved.collapse_a11y")}
     >
       <Ionicons name="checkmark-circle" size={14} color={mutedFg} />
       <Text className="text-xs text-muted-foreground flex-1" numberOfLines={1}>
-        Resolved by{" "}
-        <Text className="text-xs text-foreground font-medium">
-          {resolverName}
-        </Text>
+        {t("resolved.resolved_by", { name: resolverName })}
         {entry.resolved_at ? ` · ${timeAgo(entry.resolved_at)}` : ""}
       </Text>
-      <Text className="text-xs text-muted-foreground">Collapse</Text>
+      <Text className="text-xs text-muted-foreground">
+        {t("resolved.collapse")}
+      </Text>
     </Pressable>
   );
 }
 
 /**
  * Animated highlight overlay for a root comment bubble. Sits absolute-
- * positioned over the parent <View className="rounded-2xl">, no pointer
+ * positioned over the parent <View className="rounded-xl">, no pointer
  * capture (long-press still works through it). Border + background wash
  * — equivalent to web's `ring-2 ring-brand/50 bg-brand/5`.
  *
@@ -338,8 +698,8 @@ function RootHighlightOverlay({ active }: { active: boolean }) {
   return (
     <Animated.View
       pointerEvents="none"
-      className="absolute inset-0 rounded-2xl border-2 border-brand/50 bg-brand/5"
-      style={style}
+      className="absolute inset-0 rounded-xl border-2 border-brand/50 bg-brand/5"
+      style={[continuousCorners, style]}
     />
   );
 }
@@ -400,6 +760,7 @@ function CommentBody({
   // normal server-backed comment OR an in-flight optimistic. Only set when
   // the matching `useCreateComment` mutation errored and the entry was
   // intentionally left in the cache to surface inline retry.
+  const { t } = useT("issues");
   const failed = useFailedCommentsStore((s) => s.failed[entry.id]);
   // Same query as IssueDescription — TanStack dedupes so this fires once
   // per issue regardless of how many comments need to resolve attachments.
@@ -407,10 +768,12 @@ function CommentBody({
     issueAttachmentsOptions(wsId, issueId),
   );
 
-  const name = getName(
-    entry.actor_type as "member" | "agent" | null | undefined,
-    entry.actor_id,
-  );
+  const name =
+    entry.actor_name ||
+    getName(
+      entry.actor_type as "member" | "agent" | null | undefined,
+      entry.actor_id,
+    );
   const edited =
     entry.updated_at &&
     entry.created_at &&
@@ -418,7 +781,10 @@ function CommentBody({
 
   // Reactions live on TimelineEntry.reactions (mirrored from Comment).
   // Pass through to the bar; toggle finds existing match by emoji + actor.
-  const reactions: Reaction[] = (entry.reactions ?? []) as Reaction[];
+  const reactions = useMemo(
+    () => (entry.reactions ?? []) as Reaction[],
+    [entry.reactions],
+  );
 
   const onToggleReaction = useCallback(
     (emoji: string) => {
@@ -477,12 +843,26 @@ function CommentBody({
     onPressChange?.(entry.id, longPress.isPressed);
   }, [longPress.isPressed, entry.id, isSelecting, onPressChange]);
 
+  if (isDeletedComment(entry)) {
+    // Only a deleted thread ROOT reaches this — the card filters deleted
+    // replies out. The root keeps a placeholder because its replies hang off
+    // it and the thread would otherwise have no head. Mirrors the root
+    // placeholder in packages/views/issues/components/comment-card.tsx.
+    return (
+      <Text className="text-sm italic text-muted-foreground">
+        {t("comments.deleted")}
+      </Text>
+    );
+  }
+
   const body = (
     <View className="gap-2">
       <View className="flex-row items-center gap-2">
         <ActorAvatar
           type={entry.actor_type as "member" | "agent"}
           id={entry.actor_id}
+          name={entry.actor_name}
+          avatarUrl={entry.actor_avatar_url}
           size={24}
           showPresence
         />
@@ -545,6 +925,7 @@ function FailedActions({
   onDiscard: () => void;
 }) {
   const { colorScheme } = useColorScheme();
+  const { t } = useT("issues");
   const destructive = THEME[colorScheme].destructive;
   return (
     <View className="flex-row items-center gap-2 mt-0.5">
@@ -553,24 +934,26 @@ function FailedActions({
         className="flex-1 text-xs text-destructive"
         numberOfLines={1}
       >
-        {error || "Couldn't send"}
+        {error || t("failed.send")}
       </Text>
       <Pressable
         onPress={onRetry}
         hitSlop={6}
         accessibilityRole="button"
-        accessibilityLabel="Retry sending comment"
+        accessibilityLabel={t("failed.retry_a11y")}
       >
-        <Text className="text-xs text-primary font-medium">Retry</Text>
+        <Text className="text-xs text-primary font-medium">
+          {t("failed.retry")}
+        </Text>
       </Pressable>
       <Pressable
         onPress={onDiscard}
         hitSlop={6}
         accessibilityRole="button"
-        accessibilityLabel="Discard failed comment"
+        accessibilityLabel={t("failed.discard_a11y")}
       >
         <Text className="text-xs text-muted-foreground font-medium">
-          Discard
+          {t("failed.discard")}
         </Text>
       </Pressable>
     </View>

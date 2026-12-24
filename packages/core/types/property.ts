@@ -7,7 +7,8 @@
  * Values are typed per definition: select stores an option id, multi_select
  * an array of option ids (config order), date a "YYYY-MM-DD" string, checkbox
  * a boolean, number a number, text/url strings, actor a "member:<user_id>"
- * reference string, multi_actor an array of them (insertion order).
+ * reference string, multi_actor an array of them (insertion order), and
+ * multi_text/multi_url arrays of free-form strings (insertion order).
  */
 export type IssuePropertyType =
   | "text"
@@ -18,7 +19,9 @@ export type IssuePropertyType =
   | "checkbox"
   | "url"
   | "actor"
-  | "multi_actor";
+  | "multi_actor"
+  | "multi_text"
+  | "multi_url";
 
 export const ISSUE_PROPERTY_TYPES: IssuePropertyType[] = [
   "text",
@@ -30,6 +33,8 @@ export const ISSUE_PROPERTY_TYPES: IssuePropertyType[] = [
   "url",
   "actor",
   "multi_actor",
+  "multi_text",
+  "multi_url",
 ];
 
 export function isKnownPropertyType(type: string): type is IssuePropertyType {
@@ -52,6 +57,15 @@ export const ISSUE_PROPERTY_ACTOR_KINDS: IssuePropertyActorKind[] = ["member"];
 /** Upper bound on a single multi_actor value; mirrors the server cap. */
 export const MAX_ISSUE_PROPERTY_ACTOR_VALUES = 20;
 
+/** Upper bound on a single multi_select value; mirrors the server cap. */
+export const MAX_ISSUE_PROPERTY_SELECT_VALUES = 50;
+
+/** Upper bound on a select / multi_select definition; mirrors the server cap. */
+export const MAX_ISSUE_PROPERTY_SELECT_OPTIONS = 200;
+
+/** Per-property filter budget, including No value; mirrors the server cap. */
+export const MAX_ISSUE_PROPERTY_FILTER_VALUES = 50;
+
 export interface IssuePropertyActorRef {
   kind: IssuePropertyActorKind;
   /** Members are referenced by `user_id`, matching the issue assignee pair. */
@@ -60,6 +74,40 @@ export interface IssuePropertyActorRef {
 
 export function isActorPropertyType(type: string): boolean {
   return type === "actor" || type === "multi_actor";
+}
+
+/**
+ * Types the issue filter menu exposes for value + "No value" filtering.
+ * Kept as an explicit enumeration (rather than delegating to
+ * isKnownPropertyType) so a future property type must opt into filtering —
+ * it should never become filterable by default.
+ */
+export function isFilterablePropertyType(type: string): boolean {
+  return (
+    type === "select" ||
+    type === "multi_select" ||
+    type === "checkbox" ||
+    isScalarPropertyType(type) ||
+    isActorPropertyType(type) ||
+    isListPropertyType(type)
+  );
+}
+
+/** Single-valued scalar properties: text / number / date / url. */
+export type ScalarIssuePropertyType = Extract<IssuePropertyType, "text" | "number" | "date" | "url">;
+
+export function isScalarPropertyType(type: string): type is ScalarIssuePropertyType {
+  return type === "text" || type === "url" || type === "number" || type === "date";
+}
+
+/**
+ * Free-form list properties: multi_text / multi_url. Values are string arrays
+ * in insertion order; filtering matches any single element exactly.
+ */
+export type ListIssuePropertyType = Extract<IssuePropertyType, "multi_text" | "multi_url">;
+
+export function isListPropertyType(type: string): type is ListIssuePropertyType {
+  return type === "multi_text" || type === "multi_url";
 }
 
 export function formatActorRef(kind: IssuePropertyActorKind, id: string): string {
@@ -156,6 +204,98 @@ export interface IssueProperty {
 export type IssuePropertyValue = string | number | boolean | string[];
 export type IssuePropertyValues = Record<string, IssuePropertyValue>;
 
+/**
+ * Structured operators for scalar property filters (#7692). A plain string
+ * member still means exact equality — every pre-operator saved view, URL, and
+ * API call keeps its meaning. Operators ride alongside as objects:
+ *
+ * - `contains` — case-insensitive substring match (text / url)
+ * - `gt` / `gte` / `lt` / `lte` — numeric comparison (number)
+ * - `before` / `after` — lexicographic date comparison (date, "YYYY-MM-DD")
+ *
+ * Within one definition all members still OR, so an operator member composes
+ * with observed values and "No value" like any other alternative.
+ */
+export type PropertyFilterOp =
+  | "contains"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "before"
+  | "after";
+
+export const PROPERTY_FILTER_OPS: readonly PropertyFilterOp[] = [
+  "contains",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "before",
+  "after",
+];
+
+/** Mathematical symbols shared by the scalar filter picker and active chips. */
+export const PROPERTY_FILTER_OP_SYMBOLS: Partial<Record<PropertyFilterOp, string>> = {
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+};
+
+export function isKnownPropertyFilterOp(op: string): op is PropertyFilterOp {
+  return (PROPERTY_FILTER_OPS as readonly string[]).includes(op);
+}
+
+export interface PropertyOperatorFilter {
+  op: PropertyFilterOp;
+  /** Raw user input; the server interprets it per op. */
+  value: string;
+}
+
+/** One OR-alternative of a property filter: equality (bare string), the
+ *  "No value" sentinel, or a structured operator. */
+export type PropertyFilterValue = string | PropertyOperatorFilter;
+
+/**
+ * Canonical membership key for one filter member, so equality strings and
+ * operator objects can live in `Set<string>`-shaped lookups (saved-view
+ * baselines, chip deltas) without stringifying objects ad hoc.
+ */
+export function propertyFilterValueKey(value: PropertyFilterValue): string {
+  return typeof value === "string" ? value : `${value.op}\u0000${value.value}`;
+}
+
+export function isPropertyOperatorFilter(value: unknown): value is PropertyOperatorFilter {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as PropertyOperatorFilter).op === "string" &&
+    typeof (value as PropertyOperatorFilter).value === "string"
+  );
+}
+
+/**
+ * Ops the filter menu offers per scalar property type, in display order.
+ * "is" (equality) is not in the list — it is the default and commits a bare
+ * string, so every pre-operator flow stays untouched. Non-scalar entries are
+ * intentionally empty: keeping the record exhaustive forces each future
+ * property type to make an explicit operator decision.
+ */
+export const PROPERTY_FILTER_OPS_BY_TYPE: Record<IssuePropertyType, readonly PropertyFilterOp[]> = {
+  text: ["contains"],
+  number: ["gt", "gte", "lt", "lte"],
+  select: [],
+  multi_select: [],
+  date: ["before", "after"],
+  checkbox: [],
+  url: ["contains"],
+  actor: [],
+  multi_actor: [],
+  multi_text: [],
+  multi_url: [],
+};
+
 export interface CreatePropertyRequest {
   name: string;
   type: IssuePropertyType;
@@ -181,4 +321,5 @@ export interface ListPropertiesResponse {
 /** Response of PUT/DELETE /api/issues/{id}/properties/{propertyId}: the full post-mutation bag. */
 export interface IssuePropertiesResponse {
   properties: IssuePropertyValues;
+  issue_revision?: number;
 }

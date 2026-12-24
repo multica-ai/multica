@@ -4,8 +4,13 @@ description: Diagnose common problems with connections, execution, realtime upda
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 
 First work out which layer the problem lives in: the Multica service, the daemon, the runtime, or the AI coding tool. These commands are usually enough to surface the first meaningful error:
+
+<Tabs items={["Any install", "Self-hosted service"]}>
+<Tab value="Any install">
 
 ```bash
 multica version
@@ -14,16 +19,23 @@ multica daemon status --output json
 multica daemon logs --lines 100
 ```
 
-Self-hosted instances can also check the service directly:
+</Tab>
+<Tab value="Self-hosted service">
 
 ```bash
 curl -i https://api.example.com/health
 curl -i https://api.example.com/readyz
 ```
 
+</Tab>
+</Tabs>
+
 `/health` only says the API process is responding; `/readyz` also checks the database and migrations. Include the error, relevant logs, CLI version, and operating system when reporting a problem; remove tokens, email addresses, and other sensitive details before submitting.
 
-## Daemon fails to connect
+## Connection and sign-in
+
+<Accordions>
+<Accordion title="Daemon fails to connect" id="daemon-fails-to-connect" value="daemon-fails-to-connect">
 
 Run these first:
 
@@ -32,6 +44,8 @@ multica auth status
 multica daemon status --output json
 multica daemon logs --lines 100
 ```
+
+If the CLI cannot verify the token, check the reported error before signing in again.
 
 Common causes include:
 
@@ -54,20 +68,78 @@ Self-hosted deployments should also request the API's `/health` from the **execu
 multica config show
 ```
 
-## Issue does not start executing
+On macOS, if daemon logs say `connect: no route to host` while `curl -fsS <server-url>/health` succeeds from a terminal on the same Mac, collect both results from the same time window. Include how the daemon was launched (Desktop, login service, or terminal) and the macOS and daemon versions. The shell result only confirms connectivity for that shell process.
 
-Open the issue's **execution log** and check the task's current status and what it is waiting for.
+</Accordion>
+<Accordion title={<><code>multica setup self-host</code> reports the server is not reachable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-### `queued` status
+`multica setup self-host` gives `GET <server-url>/health` two seconds, including redirects. The final response must be HTTP 200 with a JSON body of at most 4 KiB containing `"status":"ok"`. A sign-in page from a gateway can return 200 and still fail this check.
 
-`queued` means the task is still waiting for a runtime to claim it. Check in order:
+Check the response from the computer running the CLI. If you get HTML or a 404, check that your proxy routes `/health` to the backend on port 8080, as in the [self-host quickstart](/self-host-quickstart#remote-access).
+
+```bash
+curl -iL --max-time 2 https://api.example.com/health
+```
+
+</Accordion>
+<Accordion title={<><code>multica login</code> fails with a TLS handshake timeout</>} id="multica-login-fails-with-a-tls-handshake-timeout" value="multica-login-fails-with-a-tls-handshake-timeout">
+
+`multica login` opens the browser and the web sign-in completes, but the CLI still fails with "Sign-in did not complete" or "TLS handshake timed out". `multica --debug login` shows `net/http: TLS handshake timeout` on `POST /api/tokens`, while `curl.exe -I https://api.multica.ai` or a browser on the same machine connects fine.
+
+The TCP connection opens, but the TLS handshake never completes. Go clients, including the Multica CLI and daemon, send a post-quantum key share in the TLS ClientHello by default, which makes it about 1.5 KB and splits it across two packets. Some security software, VPNs, routers, and firewalls drop such handshakes; curl sends a much smaller ClientHello and gets through.
+
+Confirm the cause by retrying with the post-quantum key share disabled:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+GODEBUG=tlsmlkem=0 multica --debug login
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+$env:GODEBUG = 'tlsmlkem=0'
+multica --debug login
+```
+
+</Tab>
+</Tabs>
+
+If that succeeds, run `multica config set disable_tls_mlkem true`, then restart the daemon or the desktop app. Every CLI command and the daemon, including a daemon started at login, then leave the post-quantum key share out, and the runs the daemon starts inherit `GODEBUG=tlsmlkem=0`. The setting belongs to one profile: for a named profile add `--profile <name>`, and for Desktop's built-in daemon add `--profile desktop-<host>`, matching its folder under `~/.multica/profiles/`. Every TLS connection those processes make, not only the ones to the Multica server, then uses classical key exchange only. A `GODEBUG` that already sets `tlsmlkem` takes precedence. Raising `MULTICA_HTTP_TIMEOUT` does not help: it does not govern the handshake. The permanent fix is on the network side: update or reconfigure the device or software that drops split TLS handshakes.
+
+</Accordion>
+<Accordion title={<>CLI fails with <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+`multica` commands, including the ones agents run, fail with `tls: failed to verify certificate: x509: certificate signed by unknown authority`, while curl, git, or a browser on the same computer connect fine. A proxy between the computer and the Multica API, such as a corporate proxy or the local proxy some AI coding tools put in front of their commands, re-signs HTTPS traffic with its own certificate authority (CA), and the Multica CLI does not trust that CA.
+
+On Windows and macOS, the CLI and daemon also trust the CA file named in `SSL_CERT_FILE`, so tools that publish their proxy CA there, such as Antigravity CLI, work without extra setup. Otherwise, set `MULTICA_CA_BUNDLE` permanently to the path of the CA's PEM file for the user that runs the CLI and the daemon (on Windows, run `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` and open a new terminal), then restart the daemon or the desktop app.
+
+The file is trusted in addition to the system certificate store, and certificate verification stays on. The daemon passes `MULTICA_CA_BUNDLE` into runs, so the CLI that agents call trusts the same CA. If the file is missing or contains no PEM certificate, the CLI prints a warning and uses only the system store.
+
+</Accordion>
+</Accordions>
+
+## Runs and AI coding tools
+
+<Accordions>
+<Accordion title="Issue does not start executing" id="issue-does-not-start-executing" value="issue-does-not-start-executing">
+
+Open the issue's **execution log** and check the run's current status and what it is waiting for.
+
+<Tabs items={["queued", "waiting_local_directory"]}>
+<Tab value="queued">
+
+`queued` means the run is still waiting for a runtime to claim it. Check in order:
 
 1. Is the runtime the agent is bound to online?
 2. Did the runtime detect the AI coding tool the agent is configured with?
 3. Does the agent still have concurrency headroom?
 4. Does the daemon still have global execution capacity?
 
-An agent runs at most 6 tasks concurrently by default; a single daemon runs at most 20. At the limit, new tasks stay in the queue until a running one finishes. Tasks also keep queueing while the runtime is offline; they only fail after going unclaimed for more than 2 hours.
+An agent executes at most 6 runs concurrently by default; a single daemon executes at most 20. At the limit, new runs stay in the queue until an active one finishes. Runs also keep queueing while the runtime is offline; they only fail once that runtime has stopped heartbeating for longer than the reconnect grace and the run has itself waited that long, so a long queue behind a busy runtime is never expired for waiting, and assigning work to a machine that is already offline still leaves a full grace to bring it back.
 
 ```bash
 multica daemon status --output json
@@ -77,15 +149,20 @@ multica issue runs <issue-id>
 
 If the runtime list is missing an expected tool, first confirm the tool runs and is signed in under the same system account and `PATH`, then run `multica daemon restart`.
 
-### `waiting_local_directory` status
+</Tab>
+<Tab value="waiting_local_directory">
 
-This means another in-flight task is using the same local directory. Multica waits for the directory lock to be released so two agents never modify the same files at once.
+Before startup, this run is waiting for its local directory or a free daemon execution slot. The `held by task ...` hint identifies the holder seen when the directory wait began; it does not track current ownership.
 
-This wait only exists in the directory's `in_place` ("Direct") mode. If the directory is a git repository, switching the resource to `worktree` ("Parallel") removes the queue altogether: each task gets its own worktree and hands its work back as a branch, so nothing waits on anything. See [Project resources](/project-resources#how-tasks-share-the-directory).
+Direct (`in_place`) runs serialize writes to the same directory. Parallel (`worktree`) runs use separate checkouts, but preparing a source snapshot can still wait when that source path is shared with Direct runs. See [Project resources](/project-resources#how-runs-share-the-directory).
 
-Otherwise you just wait for the earlier task to finish. If it is stuck, stop it from its execution log, or pick a different local directory for the current agent. This directory mutex lives in the daemon's memory — no lock file is written to disk. If you suspect stale lock state, `multica daemon restart` releases it; there is nothing to delete manually.
+Check whether the indicated holder is still running before stopping it. If it is genuinely stuck, stop it from its execution log or choose a different local directory. If the directory is free but the daemon is executing other work, wait for capacity. The directory mutex lives in daemon memory; there is no lock file to delete. Use `multica daemon restart` for a confirmed stale in-memory lock.
 
-## AI coding tool fails to start
+</Tab>
+</Tabs>
+
+</Accordion>
+<Accordion title="AI coding tool fails to start" id="ai-coding-tool-fails-to-start" value="ai-coding-tool-fails-to-start">
 
 An online daemon does not mean the tool itself works. Open the run's detailed record and focus on:
 
@@ -95,11 +172,67 @@ An online daemon does not mean the tool itself works. Open the run's detailed re
 - Whether the local working directory exists and is writable.
 - Whether the agent's custom arguments or environment variables are valid.
 
-Run the same tool directly in a terminal on the executing computer first. If the tool cannot start on its own, fix its sign-in or configuration, then retry the task from the execution log.
+Run the same tool directly in a terminal on the executing computer first. If the tool cannot start on its own, fix its sign-in or configuration, then retry the run from the execution log.
 
-## Realtime updates stop working
+</Accordion>
+<Accordion title="AI coding tool times out behind a macOS proxy" id="ai-coding-tool-times-out-behind-a-macos-proxy" value="ai-coding-tool-times-out-behind-a-macos-proxy">
 
-If tasks still execute but comments and status changes no longer appear live, the WebSocket is usually not connected.
+If an AI coding tool such as Grok works in a terminal but times out in Multica Desktop, check whether the terminal exports proxy variables. On macOS, the local daemon and the tools it starts inherit environment variables from their launcher. Starting Desktop from the Dock does not load your shell exports or turn macOS Network proxy settings into environment variables.
+
+For a single agent, add the proxy variables its tool needs under [Environment variables](/agents-create#environment-variables-and-credentials), for example `HTTPS_PROXY=http://127.0.0.1:7897` for a local HTTP proxy. Use your actual proxy address. If you host Multica locally, add the local hosts that should connect directly to `NO_PROXY`, for example `localhost,127.0.0.1,::1`. Start a new run to apply the changes.
+
+These settings apply only to that agent's tool process, not to the daemon. If the daemon needs the proxy to reach the Multica server, or to fetch up-to-date model lists (it fetches them with its own environment), configure the daemon's launch environment separately. For a daemon that starts at login, see [Start at login](/daemon-runtimes#autostart).
+
+</Accordion>
+<Accordion title="Runs hang on macOS after a CLI upgrade" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
+
+After the Homebrew `multica` CLI is upgraded, by `brew upgrade`, `multica update`, **Update** on the Runtimes page, or the daemon's auto-update, a run that reads `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive, or another protected folder can stop making progress: the agent's process uses no CPU, and the run neither finishes nor fails.
+
+This happens when macOS attributes privacy permissions (TCC) to the daemon itself, as it does for a daemon started by launchd (for example a LaunchAgent): the pending dialog names `multica`, and every tool an agent starts uses the daemon's grants. The Homebrew CLI binary is not signed with a stable identity, so macOS ties those grants to that exact build at its resolved path, such as `/opt/homebrew/Cellar/multica/<version>/bin/multica`. After an upgrade, macOS treats the new binary as a different app and asks again. The file access blocks until someone answers the prompt, and the daemon cannot tell that a prompt is pending.
+
+To restore access:
+
+1. On that Mac, answer the pending "would like to access" dialog with **Allow**. The stuck run continues.
+2. For a Mac that runs unattended, grant Full Disk Access to the new binary. Print its path with `realpath "$(command -v multica)"`, then under **System Settings → Privacy & Security → Full Disk Access** remove the stale `multica` entry and add that path (press ⌘⇧G in the file picker to paste it).
+3. Restart the daemon the same way you started it: `multica daemon restart`, or `launchctl kickstart -k gui/$(id -u)/<label>` for a LaunchAgent.
+
+Repeat this after every CLI upgrade. Auto-update is on by default only for daemons connected to Multica Cloud; start the daemon with `--no-auto-update` so upgrades happen only when you run them. The CLI bundled with [Multica Desktop](/desktop-app) is signed with a Developer ID, so its grants survive upgrades.
+
+</Accordion>
+<Accordion title="Hermes cannot find a login for a named profile" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+If an agent uses a named Hermes profile, its runs can fail with `No Codex credentials stored` even though `hermes -p <name>` works in your terminal. If the agent sets its own model, the error can be `model_resolution_failed` instead.
+
+When you run Hermes directly, a named profile can use logins stored in the default profile. Multica gives each run its own Hermes home, which uses the named profile's own logins but not those stored only in the default profile. Other providers you signed in to only in the default profile are affected too, not just Codex. API keys in the named profile's own `.env` still work.
+
+Sign in to the named profile once, then start a new run:
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Replace `<name>` and `openai-codex` with your profile and provider. Keep `-p <name>`: the command in the Hermes message leaves it out, so running that one as is does not sign in to the named profile.
+
+</Accordion>
+<Accordion title="Hermes runs reinstall dependencies after you use the Hermes CLI" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
+
+If you alternate between the Hermes CLI (or the Hermes desktop app) and Multica Hermes runs, each switch can add 30–60 seconds to startup while Hermes rebuilds its shared Python dependency environment. Each rebuild also leaves a new environment generation on disk until Hermes cleans it up.
+
+This happens when your own Hermes home sets `memory.provider` to a plugin that has Python dependencies. Each Multica run uses its own Hermes home, shares your installed dependencies, and turns the external memory provider off so memory is not shared across runs. Hermes works out which dependencies it needs from the active home's plugins, so your home and the run's home disagree, and each one treats the other's install as out of date. The underlying behavior is tracked upstream in [NousResearch/hermes-agent#137726](https://github.com/NousResearch/hermes-agent/issues/137726).
+
+To confirm, look in the [daemon log](#log-locations) for `hermes is reinstalling its dependency environment before this task starts`. A follow-up `hermes dependency reinstall finished` entry reports, in `startup_delay_ms`, how long Hermes took from launch until it was ready, including the reinstall.
+
+Until Hermes fixes this upstream, you can avoid the rebuilds by setting `memory.provider: ""` in your own Hermes `config.yaml`, which turns that memory plugin off for the CLI as well. Otherwise, expect the one-time delay after each switch.
+
+</Accordion>
+</Accordions>
+
+## Web app and self-hosted service
+
+<Accordions>
+<Accordion title="Realtime updates stop working" id="realtime-updates-stop-working" value="realtime-updates-stop-working">
+
+If runs still execute but comments and status changes no longer appear live, the WebSocket is usually not connected.
 
 Check the `/ws` connection under **Network → WS** in the browser's developer tools. For self-hosted deployments, focus on:
 
@@ -108,15 +241,20 @@ Check the `/ws` connection under **Network → WS** in the browser's developer t
 - Whether the reverse proxy forwards the WebSocket Upgrade request.
 - Whether the browser sign-in has expired.
 
+A plain `curl` against `/ws` returning HTTP 400 is expected: the endpoint requires workspace-scoped query parameters and rejects a bare handshake before any WebSocket upgrade happens. A 400/401 recorded in the backend logs therefore proves only that ordinary HTTP routing reaches the backend — it does not prove the proxy preserves the WebSocket `Upgrade` headers. To verify the actual connection, open the browser DevTools → Network → WS tab (or use a WebSocket-aware client) and look for a `101` handshake.
+
+Self-host note: daemons dial `/api/daemon/ws` for their long connection (not `/ws`) — route it to the backend the same way. If the WebSocket handshake fails there, the daemon silently falls back to polling; repeated `status=400` lines on that path in the backend log are the symptom.
+
 Containers read `.env` only at creation time; recreate them after changes:
 
 ```bash
 docker compose -f docker-compose.selfhost.yml up -d
 ```
 
-For a complete reverse-proxy example, see the [self-host quickstart](/self-host-quickstart#3-choose-how-to-access).
+For a complete reverse-proxy example, see the [self-host quickstart](/self-host-quickstart#remote-access).
 
-## Verification code and invitation emails not delivered
+</Accordion>
+<Accordion title="Verification code and invitation emails not delivered" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 Check the backend startup log first. It states whether the server is using `SMTP relay`, `Resend API`, or `DEV mode`:
 
@@ -135,7 +273,8 @@ When `SMTP_HOST` and Resend are both configured, Multica prefers SMTP. For confi
 Do not rely on codes in the log in production, and do not enable the fixed local test code.
 </Callout>
 
-## Attachment uploads or downloads fail
+</Accordion>
+<Accordion title="Attachment uploads or downloads fail" id="attachment-uploads-or-downloads-fail" value="attachment-uploads-or-downloads-fail">
 
 Check the backend log and the response status code first. Common causes:
 
@@ -146,30 +285,42 @@ Check the backend log and the response status code first. Common causes:
 
 With Docker Compose, the default `backend_uploads` volume stores local attachments. Recreating containers does not delete it, but `docker compose down -v` deletes the data volume. For S3 configuration, see [Environment variables](/environment-variables#attachment-storage).
 
-## Usage shows zero
+</Accordion>
+<Accordion title="Usage shows zero" id="usage-shows-zero" value="usage-shows-zero">
 
-The Usage page reads hourly rollups, not each task's raw usage. Check the raw data and the rollup table first:
+The dashboard reads hourly usage totals. Check whether raw and aggregated data exist, then check the scheduler and the queue.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-If `task_usage` has rows, the rollup table is empty, and the scheduler records show failures, first confirm all migrations have been applied; if migration 103 rejected the upgrade, see the next section. You can also run one rollup by hand to separate SQL problems from scheduling problems:
+Each scheduled run recomputes up to six distinct hours per transaction. A `SUCCESS` can leave older hours queued. If `pending_before_watermark` is true, compare the next few runs. The watermark tracks how far the scheduler has read, and `drain_batches` counts extra batches after the first.
+
+If runs fail, check the recorded errors and confirm that migrations finished. See [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). To test the SQL directly, this optional call **writes** one batch at most.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-If the numbers look right after a manual run, the rollup function works and the problem is the backend's built-in scheduling; manual SQL only fills in one rollup and does not restore scheduling. Hourly rollups are executed by the backend's built-in scheduler — you do not need to configure pg_cron yourself.
+A zero result can also mean another writer holds the lock. A single call cannot diagnose the scheduler or clear a large backlog. The backend schedules this work every five minutes without `pg_cron`.
 
-## Migration 103 blocks an upgrade
+</Accordion>
+<Accordion title="Migration 103 blocks an upgrade" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">
 
 A normal upgrade needs no action for 103: `migrate up` automatically backfills historical usage data before applying it — an empty database passes straight through, and instances with history are backfilled month by month before continuing.
 
@@ -182,16 +333,32 @@ DATABASE_URL='postgres://...' go run ./cmd/backfill_task_usage_hourly
 
 Useful flags: `--dry-run` previews without writing; `--sleep-between-slices` adds a pause between slices to reduce read pressure on a busy instance. The command works in monthly slices and is idempotent — rerun it directly after an interruption. It holds an advisory lock and is mutually exclusive with the server's scheduled rollup, so it cannot produce duplicate or inconsistent rollup data. When it finishes, restart the backend and confirm `migrations` is `ok` on `/readyz`.
 
-## Port already in use
+</Accordion>
+<Accordion title="Port already in use" id="port-already-in-use" value="port-already-in-use">
 
 Common local ports are `8080` for the API, `3000` for the web app, and the daemon health-check port. Find the process holding the port first:
 
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
 ```bash
-lsof -nP -iTCP:8080 -sTCP:LISTEN   # macOS / Linux
-netstat -ano | findstr :8080       # Windows
+lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
+</Tab>
+<Tab value="Windows">
+
+```bash
+netstat -ano | findstr :8080
+```
+
+</Tab>
+</Tabs>
+
 If it is another Multica checkout, run `make stop` in that directory first. Otherwise stop the offending program normally, or change the current service's port. Public ports 80/443 are listened on by a reverse proxy such as Caddy or Nginx.
+
+</Accordion>
+</Accordions>
 
 ## Log locations
 
@@ -219,5 +386,5 @@ If you still cannot pin it down, search existing issues or file a new one on [Gi
 ## Next steps
 
 - [Daemon and runtimes](/daemon-runtimes) — how runtimes register and report online status.
-- [Tasks](/tasks) — status, timeout, and failure reference.
+- [Runs](/tasks) — status, timeout, and failure reference.
 - [Environment variables](/environment-variables) — the full self-hosting configuration reference.

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -60,7 +61,7 @@ func TestEnqueueChatTaskSealsMessageStrandedByPredecessorReply(t *testing.T) {
 
 	// Turn 1 completes inside that window: its reply row is NEWER than the
 	// waiting message, but it answers turn 1's batch, not this message.
-	if _, err := svc.CompleteTask(ctx, first.ID, []byte(`{"output":"通了。"}`), "", "", "", false, ""); err != nil {
+	if _, err := svc.CompleteTask(ctx, first.ID, []byte(`{"output":"通了。"}`), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
 
@@ -230,8 +231,9 @@ func seedChannelChatSession(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, id)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteChatSessionByID, id)
 	})
+	seedChannelTaskBinding(t, pool, id)
 	return id
 }
 

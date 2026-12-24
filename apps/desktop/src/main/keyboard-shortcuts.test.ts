@@ -16,10 +16,16 @@ function makeWc(initialLevel = 0) {
 function key(
   k: string,
   mods: Partial<Pick<ShortcutInput, "control" | "meta" | "alt" | "shift">> = {},
+  code = /^[0-9]$/.test(k)
+    ? `Digit${k}`
+    : /^[a-z]$/i.test(k)
+      ? `Key${k.toUpperCase()}`
+      : "",
 ): ShortcutInput {
   return {
     type: "keyDown",
     key: k,
+    code,
     control: false,
     meta: false,
     alt: false,
@@ -146,11 +152,158 @@ describe("handleAppShortcut — reset zoom", () => {
   });
 });
 
+describe("handleAppShortcut — direct tab selection (Cmd/Ctrl+1..9)", () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9] as const)(
+    "maps Cmd+%i on macOS",
+    (shortcutKey) => {
+      const wc = makeWc();
+      expect(
+        handleAppShortcut(
+          key(String(shortcutKey), { meta: true }),
+          wc,
+          "darwin",
+        ),
+      ).toEqual({ action: "select-tab", key: shortcutKey });
+      expect(wc.setZoomLevel).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["linux", "win32"] as const)(
+    "maps Ctrl+1..9 on %s",
+    (platform) => {
+      const wc = makeWc();
+      for (let shortcutKey = 1; shortcutKey <= 9; shortcutKey += 1) {
+        expect(
+          handleAppShortcut(
+            key(String(shortcutKey), { control: true }),
+            wc,
+            platform,
+          ),
+        ).toEqual({ action: "select-tab", key: shortcutKey });
+      }
+    },
+  );
+
+  it("does not capture a missing primary modifier or the wrong platform modifier", () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("1"), wc, "darwin")).toBe(false);
+    expect(
+      handleAppShortcut(key("1", { control: true }), wc, "darwin"),
+    ).toBe(false);
+    expect(
+      handleAppShortcut(key("1", { meta: true }), wc, "win32"),
+    ).toBe(false);
+  });
+
+  it("accepts layout-required Shift while rejecting secondary modifiers", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        key("1", { meta: true, shift: true }, "Digit1"),
+        wc,
+        "darwin",
+      ),
+    ).toEqual({ action: "select-tab", key: 1 });
+    expect(
+      handleAppShortcut(key("1", { meta: true, alt: true }), wc, "darwin"),
+    ).toBe(false);
+    expect(
+      handleAppShortcut(
+        key("1", { meta: true, control: true }),
+        wc,
+        "darwin",
+      ),
+    ).toBe(false);
+  });
+
+  it("does not consume logical punctuation from a physical number-row key", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        key("&", { control: true }, "Digit1"),
+        wc,
+        "win32",
+      ),
+    ).toBe(false);
+    expect(
+      handleAppShortcut(
+        key("ç", { control: true }, "Digit9"),
+        wc,
+        "win32",
+      ),
+    ).toBe(false);
+    expect(wc.setZoomLevel).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9] as const)(
+    "maps Numpad%i when its logical key is numeric",
+    (shortcutKey) => {
+      const wc = makeWc();
+      expect(
+        handleAppShortcut(
+          key(
+            String(shortcutKey),
+            { control: true },
+            `Numpad${shortcutKey}`,
+          ),
+          wc,
+          "linux",
+        ),
+      ).toEqual({ action: "select-tab", key: shortcutKey });
+    },
+  );
+
+  it("does not consume a nonnumeric numpad key", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        key("End", { control: true }, "Numpad1"),
+        wc,
+        "win32",
+      ),
+    ).toBe(false);
+  });
+
+  it("uses a logical digit even when the physical key was remapped", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        key("1", { meta: true }, "KeyA"),
+        wc,
+        "darwin",
+      ),
+    ).toEqual({ action: "select-tab", key: 1 });
+  });
+
+  it("swallows auto-repeat without issuing another selection", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        { ...key("9", { meta: true }), isAutoRepeat: true },
+        wc,
+        "darwin",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps Cmd/Ctrl+0 assigned to zoom reset", () => {
+    const wc = makeWc(2);
+    expect(handleAppShortcut(key("0", { meta: true }), wc, "darwin")).toBe(
+      true,
+    );
+    expect(wc.currentLevel()).toBe(0);
+  });
+});
+
 describe("handleAppShortcut — unrelated keys pass through", () => {
   it("does not capture plain letters", () => {
     const wc = makeWc();
     expect(handleAppShortcut(key("a", { meta: true }), wc, "darwin")).toBe(false);
     expect(handleAppShortcut(key("k", { meta: true }), wc, "darwin")).toBe(false);
+    // Doc comment shortcut (Cmd/Ctrl+Shift+M) must pass through to the renderer.
+    expect(handleAppShortcut(key("m", { meta: true, shift: true }), wc, "darwin")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "win32")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "linux")).toBe(false);
   });
 
   it("rejects extra secondary modifiers for owned shortcuts", () => {
@@ -209,6 +362,34 @@ describe("handleAppShortcut — open settings (Cmd/Ctrl+,)", () => {
   });
 });
 
+describe("handleAppShortcut — new window (Cmd/Ctrl+Shift+N)", () => {
+  it('returns "new-window" on Cmd+Shift+N (macOS) and Ctrl+Shift+N elsewhere', () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(key("N", { meta: true, shift: true }), wc, "darwin"),
+    ).toBe("new-window");
+    expect(
+      handleAppShortcut(key("N", { control: true, shift: true }), wc, "win32"),
+    ).toBe("new-window");
+  });
+
+  it("leaves the bare Cmd/Ctrl+N chord to the renderer", () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("n", { meta: true }), wc, "darwin")).toBe(false);
+  });
+
+  it("swallows auto-repeat without opening a window per repeat", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut(
+        { ...key("N", { meta: true, shift: true }), isAutoRepeat: true },
+        wc,
+        "darwin",
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("handleAppShortcut — close tab (Cmd/Ctrl+W)", () => {
   it('returns "close-tab" on Cmd+W (macOS)', () => {
     const wc = makeWc();
@@ -246,6 +427,42 @@ describe("handleAppShortcut — close tab (Cmd/Ctrl+W)", () => {
     expect(
       handleAppShortcut(
         { ...key("w", { meta: true }), isAutoRepeat: true },
+        wc,
+        "darwin",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("handleAppShortcut — new tab & reopen closed tab", () => {
+  it('returns "new-tab" on Cmd+T (macOS) and Ctrl+T (Windows/Linux)', () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("t", { meta: true }), wc, "darwin")).toBe("new-tab");
+    expect(handleAppShortcut(key("t", { control: true }), wc, "win32")).toBe("new-tab");
+    expect(handleAppShortcut(key("t", { control: true }), wc, "linux")).toBe("new-tab");
+  });
+
+  it('returns "reopen-closed-tab" on Cmd+Shift+T (macOS) and Ctrl+Shift+T (Windows/Linux)', () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("T", { meta: true, shift: true }), wc, "darwin")).toBe(
+      "reopen-closed-tab",
+    );
+    expect(handleAppShortcut(key("T", { control: true, shift: true }), wc, "win32")).toBe(
+      "reopen-closed-tab",
+    );
+    expect(handleAppShortcut(key("T", { control: true, shift: true }), wc, "linux")).toBe(
+      "reopen-closed-tab",
+    );
+  });
+
+  it("swallows auto-repeat on Cmd/Ctrl+T and Cmd/Ctrl+Shift+T", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut({ ...key("t", { meta: true }), isAutoRepeat: true }, wc, "darwin"),
+    ).toBe(true);
+    expect(
+      handleAppShortcut(
+        { ...key("T", { meta: true, shift: true }), isAutoRepeat: true },
         wc,
         "darwin",
       ),

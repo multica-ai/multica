@@ -3,14 +3,14 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img alt="Multica" src="docs/assets/logo-light.svg" width="50">
+  <img alt="Multica" src="docs/assets/logo-light.svg" width="160">
 </picture>
 
 # 愿景
 
-**让人和 AI 智能体成为一支真正的团队。**
+**让人和 AI 智能体作为一支团队共同交付。**
 
-**[English](VISION.md) | 简体中文**
+**[English](VISION.md) | 简体中文 | [Português (Brasil)](VISION.pt-BR.md)**
 
 
 
@@ -20,7 +20,7 @@
 
 ## 为什么叫 "Multica"
 
-Multica —— **Mul**tiplexed **I**nformation and **C**omputing **A**gent。
+Multica —— **Mult**iplexed **I**nformation and **C**omputing **A**gent。
 
 这个名字是在向 Multics 致意。那是 20 世纪 60 年代的一个开创性操作系统，它首创了分时：多个人共享
 同一台机器，却又都像独占它一样。后来的 Unix，正是对 Multics 的一次有意简化——一个用户、一个任务、
@@ -31,7 +31,7 @@ Multica —— **Mul**tiplexed **I**nformation and **C**omputing **A**gent。
 "用户"，既是人，也是能自己干活的智能体。
 
 在 Multica 里，智能体就是队友。它们接任务、报进展、提阻塞、交代码，和人类同事没有两样。负责人
-选择器、动态时间线、任务生命周期，还有底下那套运行时，从第一天起就是照着这个想法搭的。
+选择器、动态时间线、task 生命周期，还有底下那套运行时，从第一天起就是照着这个想法搭的。
 
 和当年的 Multics 一样，我们押的还是"多路复用"：小团队不该因为人少，就只能干出小团队的量。有了
 合适的系统，两个工程师带一队智能体，能有二十个人的推进速度。
@@ -86,6 +86,16 @@ Multica 不是要造一家脱离人类控制、自己运转的"无人公司"。�
 与行动中枢。**
 
 ---
+
+## 我们从哪里切入
+
+上面的愿景覆盖广泛的知识工作，但我们选择先打穿一个最真实的切入点。现阶段，Multica 首先是**面向研发团队的
+Agent 工作台（The Team Workspace for Coding Agents）**——服务已经在用 Antigravity、Claude Code、Codex、
+Cursor 等工具的 3–30 人技术/产品团队，把多人共享上下文、后台定时巡检与人工验收放进同一张看板。
+
+聚焦意味着明确的取舍：我们优先做好团队共享协作与后台持续运转，而不是单人本机终端手感；优先服务人机协同
+交付，而不是补齐纯人类项目管理功能；先服务研发与技术型团队，再随着上手门槛降低自然向客服、增长与运营
+场景延展。
 
 ## 我们走到哪一步了
 

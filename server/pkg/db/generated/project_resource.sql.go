@@ -25,9 +25,13 @@ func (q *Queries) CountProjectResources(ctx context.Context, projectID pgtype.UU
 const createProjectResource = `-- name: CreateProjectResource :one
 INSERT INTO project_resource (
     project_id, workspace_id, resource_type, resource_ref, label, position, created_by
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
-) RETURNING id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by
+)
+SELECT $1, $2, $3, $4, $5, $6, $7
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+  AND EXISTS (
+    SELECT 1 FROM project WHERE project.id = $1 AND project.workspace_id = $2 FOR KEY SHARE
+  )
+RETURNING id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by
 `
 
 type CreateProjectResourceParams struct {
@@ -40,6 +44,10 @@ type CreateProjectResourceParams struct {
 	CreatedBy    pgtype.UUID `json:"created_by"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+// has no foreign key to lean on either (MUL-11572): the statement also takes
+// the FOR KEY SHARE lock on the project that the key used to take, after the
+// workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 func (q *Queries) CreateProjectResource(ctx context.Context, arg CreateProjectResourceParams) (ProjectResource, error) {
 	row := q.db.QueryRow(ctx, createProjectResource,
 		arg.ProjectID,
@@ -72,28 +80,6 @@ DELETE FROM project_resource WHERE id = $1
 func (q *Queries) DeleteProjectResource(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteProjectResource, id)
 	return err
-}
-
-const getProjectResource = `-- name: GetProjectResource :one
-SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
-WHERE id = $1
-`
-
-func (q *Queries) GetProjectResource(ctx context.Context, id pgtype.UUID) (ProjectResource, error) {
-	row := q.db.QueryRow(ctx, getProjectResource, id)
-	var i ProjectResource
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.WorkspaceID,
-		&i.ResourceType,
-		&i.ResourceRef,
-		&i.Label,
-		&i.Position,
-		&i.CreatedAt,
-		&i.CreatedBy,
-	)
-	return i, err
 }
 
 const getProjectResourceCounts = `-- name: GetProjectResourceCounts :many
@@ -155,6 +141,37 @@ func (q *Queries) GetProjectResourceInWorkspace(ctx context.Context, arg GetProj
 	return i, err
 }
 
+const getProjectResourceInWorkspaceForUpdate = `-- name: GetProjectResourceInWorkspaceForUpdate :one
+SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE
+`
+
+type GetProjectResourceInWorkspaceForUpdateParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Same row as GetProjectResourceInWorkspace, but takes a row lock held until
+// the caller's transaction ends, serializing the read-decide-write flow in
+// UpdateProjectResource against competing partial updates (#9238).
+func (q *Queries) GetProjectResourceInWorkspaceForUpdate(ctx context.Context, arg GetProjectResourceInWorkspaceForUpdateParams) (ProjectResource, error) {
+	row := q.db.QueryRow(ctx, getProjectResourceInWorkspaceForUpdate, arg.ID, arg.WorkspaceID)
+	var i ProjectResource
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.WorkspaceID,
+		&i.ResourceType,
+		&i.ResourceRef,
+		&i.Label,
+		&i.Position,
+		&i.CreatedAt,
+		&i.CreatedBy,
+	)
+	return i, err
+}
+
 const listProjectResources = `-- name: ListProjectResources :many
 SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
 WHERE project_id = $1
@@ -191,14 +208,22 @@ func (q *Queries) ListProjectResources(ctx context.Context, projectID pgtype.UUI
 	return items, nil
 }
 
-const listProjectResourcesForProjects = `-- name: ListProjectResourcesForProjects :many
+const listProjectResourcesInWorkspace = `-- name: ListProjectResourcesInWorkspace :many
 SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
-WHERE project_id = ANY($1::uuid[])
-ORDER BY project_id, position ASC, created_at ASC
+WHERE project_id = $1 AND workspace_id = $2
+ORDER BY position ASC, created_at ASC
 `
 
-func (q *Queries) ListProjectResourcesForProjects(ctx context.Context, projectIds []pgtype.UUID) ([]ProjectResource, error) {
-	rows, err := q.db.Query(ctx, listProjectResourcesForProjects, projectIds)
+type ListProjectResourcesInWorkspaceParams struct {
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Workspace-scoped read for the daemon claim path. project_resource carries its
+// own workspace_id, so a corrupt project reference cannot pull another tenant's
+// repository URLs or local paths into a claim response.
+func (q *Queries) ListProjectResourcesInWorkspace(ctx context.Context, arg ListProjectResourcesInWorkspaceParams) ([]ProjectResource, error) {
+	rows, err := q.db.Query(ctx, listProjectResourcesInWorkspace, arg.ProjectID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}

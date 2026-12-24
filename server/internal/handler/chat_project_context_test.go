@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func createChatProjectTestProject(t *testing.T, workspaceID, title, description string) string {
@@ -32,14 +34,16 @@ func createChatSessionWithProjectForTest(t *testing.T, agentID, projectID string
 
 	var sessionID string
 	if err := testPool.QueryRow(context.Background(), `
-		INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, status, project_id)
-		VALUES ($1, $2, $3, 'Project context chat', 'active', $4)
+		INSERT INTO chat_session (
+			workspace_id, agent_id, creator_id, title, status, project_id, explicitly_created_at
+		)
+		VALUES ($1, $2, $3, 'Project context chat', 'active', $4, now())
 		RETURNING id
 	`, testWorkspaceID, agentID, testUserID, projectID).Scan(&sessionID); err != nil {
 		t.Fatalf("create chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 	return sessionID
 }
@@ -69,7 +73,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("decode response: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, response.ID)
+			testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, response.ID)
 		})
 		if response.ProjectID == nil || *response.ProjectID != projectID {
 			t.Fatalf("project_id = %v, want %s", response.ProjectID, projectID)
@@ -130,7 +134,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("create foreign workspace: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+			testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 		})
 		foreignProjectID := createChatProjectTestProject(t, foreignWorkspaceID, "Foreign project", "")
 
@@ -160,7 +164,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("decode response: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, response.ID)
+			testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, response.ID)
 		})
 		if response.ProjectID != nil {
 			t.Fatalf("project_id = %v, want null", response.ProjectID)
@@ -214,7 +218,7 @@ func TestUpdateChatSession_UpdatesProjectContext(t *testing.T) {
 		t.Fatalf("create foreign workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
 	foreignProjectID := createChatProjectTestProject(t, foreignWorkspaceID, "Foreign replacement", "")
 	foreignW := updateProject(foreignProjectID)
@@ -321,16 +325,14 @@ func TestClaimTaskByRuntime_ChatProjectContext(t *testing.T) {
 		t.Fatalf("create chat task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 
 	w := httptest.NewRecorder()
-	req := newDaemonTokenRequest(
+	req := newOwnerDaemonRequest(
 		http.MethodPost,
 		"/api/daemon/runtimes/"+runtimeID+"/claim",
 		nil,
-		testWorkspaceID,
-		"chat-project-context-test",
 	)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	testHandler.ClaimTaskByRuntime(w, req)

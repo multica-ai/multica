@@ -7,7 +7,46 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/metrics"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+type emptyRows struct{}
+
+func (*emptyRows) Close()                                       {}
+func (*emptyRows) Err() error                                   { return nil }
+func (*emptyRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("") }
+func (*emptyRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (*emptyRows) Next() bool                                   { return false }
+func (*emptyRows) Scan(...any) error                            { return nil }
+func (*emptyRows) Values() ([]any, error)                       { return nil, nil }
+func (*emptyRows) RawValues() [][]byte                          { return nil }
+func (*emptyRows) Conn() *pgx.Conn                              { return nil }
+func (*emptyRows) TypeMap() *pgtype.Map                         { return nil }
+
+type queryCountingDB struct {
+	queries int
+}
+
+func (*queryCountingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag(""), nil
+}
+
+func (d *queryCountingDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	d.queries++
+	return &emptyRows{}, nil
+}
+
+func (*queryCountingDB) QueryRow(context.Context, string, ...any) pgx.Row { return nil }
+
+func (*queryCountingDB) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("queryCountingDB does not begin transactions")
+}
 
 func enabledClient(t *testing.T) *Client {
 	t.Helper()
@@ -16,6 +55,43 @@ func enabledClient(t *testing.T) *Client {
 		t.Fatal(err)
 	}
 	return &Client{appID: "1", privateKey: key, tokens: map[int64]cachedToken{}, now: time.Now}
+}
+
+func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
+	primaryDB := &queryCountingDB{}
+	replicaDB := &queryCountingDB{}
+	primaryQueries := db.New(primaryDB)
+	m := NewManager(nil, primaryQueries, nil, nil)
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
+
+	rows, err := m.listGitHubPRRowsByAddress(context.Background(), db.ListGitHubPRRowsByAddressParams{
+		InstallationID: 1,
+		RepoOwner:      "owner",
+		RepoName:       "repo",
+		PrNumber:       2,
+	})
+	if err != nil {
+		t.Fatalf("list rows: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("rows = %#v, want empty result", rows)
+	}
+	if primaryDB.queries != 0 || replicaDB.queries != 1 {
+		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
+	}
+}
+
+func TestChecksWatchSweepUsesConfiguredReplica(t *testing.T) {
+	primaryDB := &queryCountingDB{}
+	replicaDB := &queryCountingDB{}
+	primaryQueries := db.New(primaryDB)
+	m := NewManager(nil, primaryQueries, nil, nil)
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
+
+	m.sweepChecksWatched(context.Background())
+	if primaryDB.queries != 0 || replicaDB.queries != 1 {
+		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
+	}
 }
 
 // TestManagerDisabledNoOps is the clean-degradation guarantee (acceptance
@@ -27,11 +103,33 @@ func TestManagerDisabledNoOps(t *testing.T) {
 	}
 	m.Enqueue(1, "o", "r", 2)
 	m.MaybeEnqueueOnView(1, "o", "r", 2, time.Time{}, false)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 2)
 	if len(m.queue) != 0 {
 		t.Fatalf("disabled manager enqueued %d items, want 0", len(m.queue))
 	}
 	// Start must be a safe no-op (no workers, no panic).
 	m.Start(context.Background())
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+type failingQueryRowDB struct{ queryCountingDB }
+
+func (*failingQueryRowDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return errRow{err: errors.New("database unavailable")}
+}
+
+// TestEnqueueIfConsumedDropsOnGateError: a failed gate lookup drops the
+// refresh instead of enqueueing it, so a database hiccup cannot release every
+// unconsumed PR onto the GitHub API. The sweeps re-arm consumed PRs later.
+func TestEnqueueIfConsumedDropsOnGateError(t *testing.T) {
+	m := NewManager(enabledClient(t), db.New(&failingQueryRowDB{}), nil, nil)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 7)
+	if len(m.queue) != 0 {
+		t.Fatalf("gate error enqueued %d items, want 0", len(m.queue))
+	}
 }
 
 // TestEnqueueCoalesces proves the dedup / single-in-flight key (acceptance
@@ -60,14 +158,13 @@ func TestMaybeEnqueueOnViewRespectsTTL(t *testing.T) {
 	now := time.Unix(10000, 0)
 	m.now = func() time.Time { return now }
 
-	m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) // fresh (<60s)
-	if len(m.queue) != 0 {
+	if m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) || len(m.queue) != 0 { // fresh (<60s)
 		t.Fatal("fresh snapshot should not refresh on view")
 	}
-	m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
-	m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)            // never fetched
-	if len(m.queue) != 2 {
-		t.Fatalf("stale/missing snapshots enqueued %d, want 2", len(m.queue))
+	stale := m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
+	missing := m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)          // never fetched
+	if !stale || !missing || len(m.queue) != 2 {
+		t.Fatalf("stale/missing snapshots enqueued %d (reported %v, %v), want 2", len(m.queue), stale, missing)
 	}
 }
 
@@ -210,5 +307,18 @@ func TestScheduleChaseBounded(t *testing.T) {
 	m.scheduleChase(addr)
 	if _, ok := m.attempts[addr]; ok {
 		t.Fatal("chase past the cap must stop and clear attempts")
+	}
+}
+
+// TestRefreshResultsAreRecorded keeps the results reported here in step with
+// the label values the metrics package accepts; an unknown one is dropped.
+func TestRefreshResultsAreRecorded(t *testing.T) {
+	m := metrics.NewBusinessMetrics()
+	results := []string{RefreshChanged, RefreshUnchanged, RefreshHeadMismatch, RefreshFailed}
+	for _, r := range results {
+		m.RecordGitHubPRSnapshotRefresh(r)
+	}
+	if got := metrics.SumAllCounters(m); got != float64(len(results)) {
+		t.Fatalf("recorded %v refresh results, want %d", got, len(results))
 	}
 }

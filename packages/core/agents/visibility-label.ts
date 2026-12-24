@@ -1,31 +1,14 @@
 import type { AgentVisibility } from "../types";
 
 /**
- * Display labels for agent visibility. The DB stores `private` as the value
- * but the UI surface name is "Personal" — better matches what the field
- * actually means now that workspace admins can also assign private agents.
+ * Tooltip suitable for read-only badges on hover / list rows. Worded for an
+ * EXISTING agent, where `visibility` is the lossy two-state projection of the
+ * permission model: `private` covers both a truly owner-only agent and one
+ * shared with specific people, so the copy names the owner's grants rather
+ * than promising either extreme. It must not claim workspace admins can
+ * assign — admins keep management + view access, not invocation.
  */
-export const VISIBILITY_LABEL: Record<AgentVisibility, string> = {
-  workspace: "Workspace",
-  private: "Personal",
-};
-
-/**
- * Honest descriptions for assignability. The previous "Only you can assign"
- * text was a lie — workspace owners and admins can assign private agents too
- * (server `issue.go:1471-1490`).
- */
-export const VISIBILITY_DESCRIPTION: Record<AgentVisibility, string> = {
-  workspace: "All members can assign",
-  private: "Only you and workspace admins can assign",
-};
-
-/** Tooltip suitable for read-only badges on hover/list rows. */
 export const VISIBILITY_TOOLTIP: Record<AgentVisibility, string> = {
   workspace: "Workspace — all members can assign",
-  private: "Personal — only you and workspace admins can assign",
+  private: "Personal — only the owner and people they allow can assign",
 };
-
-export function visibilityLabel(v: AgentVisibility): string {
-  return VISIBILITY_LABEL[v];
-}

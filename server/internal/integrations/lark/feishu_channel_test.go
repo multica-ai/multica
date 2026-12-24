@@ -173,9 +173,12 @@ func buildFeishuChannel(t *testing.T, deps FeishuChannelDeps, cfg channel.Config
 }
 
 func TestFeishuFactory_DecodesConfigCredentials(t *testing.T) {
-	cfg := channel.Config{Type: channel.TypeFeishu, Raw: feishuConfigJSON(t, "cli_app", "lark")}
+	cfg := channel.Config{ID: uuidFromString(t, "a1000000-0000-4000-8000-000000000001"), Type: channel.TypeFeishu, Raw: feishuConfigJSON(t, "cli_app", "lark")}
 	fc := buildFeishuChannel(t, FeishuChannelDeps{Connector: NewNoopConnector(nil)}, cfg)
 
+	if fc.inst.ID != cfg.ID {
+		t.Fatal("factory lost installation identity for receipt verification")
+	}
 	if fc.inst.AppID != "cli_app" {
 		t.Fatalf("app_id = %q, want cli_app", fc.inst.AppID)
 	}
@@ -197,22 +200,6 @@ func TestFeishuFactory_MissingConnectorFails(t *testing.T) {
 	_, err := newFeishuFactory(FeishuChannelDeps{})(channel.Config{Type: channel.TypeFeishu, Raw: feishuConfigJSON(t, "cli", "feishu")})
 	if err == nil {
 		t.Fatal("expected an error when the factory has no connector")
-	}
-}
-
-func TestFeishuChannel_Capabilities(t *testing.T) {
-	fc := &feishuChannel{}
-	caps := fc.Capabilities()
-	for _, want := range []channel.Capability{
-		channel.CapText, channel.CapRichCard, channel.CapThreadReply,
-		channel.CapQuoteReply, channel.CapAttachment, channel.CapTypingIndicator, channel.CapMessageEdit,
-	} {
-		if !caps.Has(want) {
-			t.Fatalf("Capabilities missing %s", want)
-		}
-	}
-	if caps.Has(channel.CapVoice) {
-		t.Fatalf("Feishu adapter does not declare voice")
 	}
 }
 
@@ -868,30 +855,5 @@ func TestChannelMsgType(t *testing.T) {
 		if got := channelMsgType(in); got != want {
 			t.Fatalf("channelMsgType(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestDispatchResultFromEngine(t *testing.T) {
-	res := dispatchResultFromEngine(engine.Result{
-		Outcome:            engine.OutcomeNeedsBinding,
-		Sender:             "ou_user",
-		IssueIdentifier:    "MUL-7",
-		IssueDuplicate:     true,
-		IssueUsageHadMedia: true,
-	})
-	if res.Outcome != OutcomeNeedsBinding {
-		t.Fatalf("outcome not mapped: %q", res.Outcome)
-	}
-	if res.SenderOpenID != "ou_user" {
-		t.Fatalf("sender not mapped: %q", res.SenderOpenID)
-	}
-	if res.IssueIdentifier != "MUL-7" {
-		t.Fatalf("issue identifier not mapped: %q", res.IssueIdentifier)
-	}
-	if !res.IssueDuplicate {
-		t.Fatal("issue duplicate flag not mapped")
-	}
-	if !res.IssueUsageHadMedia {
-		t.Fatal("issue usage media flag not mapped")
 	}
 }

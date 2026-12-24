@@ -3,14 +3,14 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img alt="Multica" src="docs/assets/logo-light.svg" width="50">
+  <img alt="Multica" src="docs/assets/logo-light.svg" width="160">
 </picture>
 
 # Vision
 
-**Make humans and AI agents work as one team.**
+**Where humans and AI agents ship as one team.**
 
-**English | [简体中文](VISION.zh.md)**
+**English | [简体中文](VISION.zh.md) | [Português (Brasil)](VISION.pt-BR.md)**
 
 </div>
 
@@ -18,7 +18,7 @@
 
 ## Why "Multica"
 
-Multica — **Mul**tiplexed **I**nformation and **C**omputing **A**gent.
+Multica — **Mult**iplexed **I**nformation and **C**omputing **A**gent.
 
 The name is a nod to Multics, the pioneering operating system of the 1960s that introduced
 time-sharing — letting multiple users share a single machine as if each had it to themselves.
@@ -90,6 +90,18 @@ team's shared understanding and turns it into coordinated action.
 of record and action for human-agent work.**
 
 ---
+
+## Where we start today
+
+That long-term vision spans every kind of knowledge work, but we are earning it one wedge at a time.
+Today, Multica is built first as **the team workspace for coding agents** — for 3–30 person
+engineering and product teams already running Antigravity, Claude Code, Codex, Cursor, and other
+CLIs who want shared context, background recurring work, and human review in one place.
+
+Focusing here means clear boundaries: we prioritize shared team workflows over single-player
+terminal ergonomics, real agent execution over traditional human-only project management, and
+technical teams before zero-setup non-technical workflows. As this foundation gets simpler and
+faster, the same workspace naturally extends to support, growth, and operations.
 
 ## Where we are on that path
 

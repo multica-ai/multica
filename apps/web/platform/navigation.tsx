@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useSyncExternalStore } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import {
   NavigationProvider,
   type NavigationAdapter,
@@ -44,6 +45,22 @@ function useInternalLinkHandler(router: ReturnType<typeof useRouter>) {
   }, [router]);
 }
 
+/**
+ * The fragment is client-only state Next.js never surfaces: `usePathname()`
+ * drops it, and a `router.replace("/x#y")` mutates `window.location` without
+ * a render of its own. Reading it through an external store re-reads the URL
+ * on every render and re-renders on the events that change it behind React's
+ * back, so `adapter.hash` is never a stale copy.
+ */
+function subscribeToHash(onStoreChange: () => void): () => void {
+  window.addEventListener("hashchange", onStoreChange);
+  window.addEventListener("popstate", onStoreChange);
+  return () => {
+    window.removeEventListener("hashchange", onStoreChange);
+    window.removeEventListener("popstate", onStoreChange);
+  };
+}
+
 function NavigationProviderInner({
   children,
 }: {
@@ -52,6 +69,11 @@ function NavigationProviderInner({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const hash = useSyncExternalStore(
+    subscribeToHash,
+    () => window.location.hash,
+    () => "",
+  );
   useInternalLinkHandler(router);
 
   const adapter: NavigationAdapter = {
@@ -62,13 +84,21 @@ function NavigationProviderInner({
     canGoBack: canGoBackInApp,
     pathname,
     searchParams: new URLSearchParams(searchParams.toString()),
+    hash,
     getShareableUrl: (path: string) =>
       typeof window === "undefined" ? path : window.location.origin + path,
+    openInDesktop: (path: string) => {
+      const url = window.location.origin + path;
+      window.location.href = `multica://open/issue?url=${encodeURIComponent(url)}`;
+    },
     // router.prefetch is a no-op in dev mode by Next.js design; in production
     // it warms the RSC payload + route chunk so the next push() commits with
     // no network round-trip. Safe to call repeatedly — Next dedupes internally.
+    // FULL: workspace routes are dynamic, and the default prefetch stops at
+    // their loading boundary, leaving the click to fetch the rest. Their
+    // payload is a small client-component shell, so take all of it (MUL-9538).
     prefetch: (path: string) => {
-      router.prefetch(path);
+      router.prefetch(path, { kind: PrefetchKind.FULL });
     },
   };
 

@@ -1,129 +1,55 @@
 "use client";
 
-import React from "react";
-import {
-  User,
-  SlidersHorizontal,
-  Key,
-  Settings,
-  Users,
-  FolderGit2,
-  FlaskConical,
-  Bell,
-  Plug,
-  MessageCircle,
-  Tags,
-  CircleDot,
-  Keyboard,
-  ListTodo,
-  Zap,
-  Blocks,
-  CreditCard,
-  Server,
-} from "lucide-react";
-import { GitHubMark } from "./github-mark";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@multica/ui/components/ui/tabs";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
-import { useCurrentWorkspace } from "@multica/core/paths";
-import { useFeatureEnabled } from "@multica/core/config";
-import {
-  BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
-  PLUGINS_V1_FLAG,
-} from "@multica/core/feature-flags";
-import { useNavigation } from "../../navigation";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Lock, Search, X } from "@multica/ui/icons";
+import { prefersReducedMotion } from "@multica/core/appearance";
+import { useV1LayoutOverride } from "@multica/core/navigation";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
+import { isImeComposing } from "@multica/core/utils";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
+import { cn } from "@multica/ui/lib/utils";
+import { movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
+import { AppLink, useNavigation } from "../../navigation";
+import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
-import { ChatTab } from "./chat-tab";
-import { IssueTab } from "./issue-tab";
-import { TokensTab } from "./tokens-tab";
+import { AppearanceTab } from "./appearance-tab";
+import { DeveloperAccessTab } from "./developer-access-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
-import { RepositoriesTab } from "./repositories-tab";
-import { GitHubTab } from "./github-tab";
-import { IntegrationsTab } from "./integrations-tab";
-import { LabsTab } from "./labs-tab";
+import { CodeTab } from "./code-tab";
+import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
-import { LabelsTab } from "./labels-tab";
-import { IssueStatusesTab } from "./issue-statuses-tab";
-import { PropertiesTab } from "./properties-tab";
+import { TaxonomyTab } from "./taxonomy-tab";
+import { WorkflowsTab } from "../../workflows/workflows-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
+import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
 import { BillingTab } from "./billing-tab";
-import { CollapsedNavTrigger } from "../../layout/page-header";
+import {
+  SETTINGS_ANCHOR_ATTR,
+  SettingsHeaderContext,
+  type SettingsHeaderSlots,
+} from "./settings-layout";
+import { searchSettings } from "./settings-search";
+import { HighlightText } from "../../search/highlight-text";
+import { useSettingsSearchIndex } from "./use-settings-search-index";
+import {
+  useVisibleSettingsTabs,
+  type SettingsTabMeta,
+} from "./use-settings-tabs";
+import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
+import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
+import { PanelHeader } from "../../layout/panel-nav";
+import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
+import { ListColumn } from "../../layout/list-column";
+import { WorkspaceAvatar } from "../../workspace/workspace-avatar";
 import { useT } from "../../i18n";
-
-const ACCOUNT_TAB_KEYS = ["profile", "preferences", "shortcuts", "issue", "chat", "notifications", "tokens"] as const;
-const ACCOUNT_TAB_ICONS = {
-  profile: User,
-  preferences: SlidersHorizontal,
-  shortcuts: Keyboard,
-  issue: ListTodo,
-  chat: MessageCircle,
-  notifications: Bell,
-  tokens: Key,
-} as const;
-
-const WORKSPACE_TAB_KEYS = [
-  "general",
-  "repositories",
-  "github",
-  "integrations",
-  "labs",
-  "members",
-  "billing",
-  "labels",
-  "issue_statuses",
-  "properties",
-  "quick_actions",
-  "mcp",
-  "plugins",
-] as const;
-const WORKSPACE_TAB_VALUES = {
-  general: "workspace",
-  repositories: "repositories",
-  github: "github",
-  integrations: "integrations",
-  labs: "labs",
-  members: "members",
-  billing: "billing",
-  labels: "labels",
-  issue_statuses: "issue-statuses",
-  properties: "properties",
-  quick_actions: "quick-actions",
-  mcp: "mcp",
-  plugins: "plugins",
-} as const;
-const WORKSPACE_TAB_ICONS = {
-  general: Settings,
-  repositories: FolderGit2,
-  github: GitHubMark,
-  integrations: Plug,
-  labs: FlaskConical,
-  members: Users,
-  billing: CreditCard,
-  labels: Tags,
-  issue_statuses: CircleDot,
-  properties: SlidersHorizontal,
-  quick_actions: Zap,
-  mcp: Server,
-  plugins: Blocks,
-} as const;
-
-const DEFAULT_TAB = "profile";
-const TAB_QUERY_KEY = "tab";
-
-// Legacy `?tab=…` values that have been collapsed into another tab. Old
-// bookmarks still land on the correct surface without us preserving a
-// dead TabsContent entry. Lark used to be its own top-level workspace
-// tab; it now lives inside Integrations.
-const LEGACY_WORKSPACE_TAB_REDIRECTS: Record<string, string> = {
-  lark: "integrations",
-};
-
-const SETTINGS_TAB_TRIGGER_CLASS =
-  "h-8 shrink-0 px-2.5 hover:bg-surface-hover data-active:!bg-surface-selected data-active:!text-surface-selected-foreground data-active:hover:!bg-surface-selected md:!w-full md:px-2 md:after:hidden";
+import { getSecretScanningExtension } from "../../extensions";
 
 export interface ExtraSettingsTab {
   value: string;
@@ -133,167 +59,498 @@ export interface ExtraSettingsTab {
 }
 
 interface SettingsPageProps {
-  /** Additional tabs injected by platform (e.g. desktop daemon settings) */
-  extraAccountTabs?: ExtraSettingsTab[];
+  /** Device settings supplied by the desktop platform. */
+  extraDeviceTabs?: ExtraSettingsTab[];
 }
 
-export function SettingsPage({ extraAccountTabs }: SettingsPageProps = {}) {
+const SETTINGS_HEADER_RAIL = cn(
+  "flex min-w-0 flex-1 items-center gap-2",
+  "md:pl-[max(1rem,calc(50%-var(--settings-column)/2+2rem))]",
+  "md:group-has-[[data-sidebar=trigger]]/settings-header:pl-[max(0px,calc(50%-var(--settings-column)/2-0.25rem))]",
+  "md:pr-[max(1.5rem,calc(50%-var(--settings-column)/2+2.5rem))]",
+);
+
+const FLASH_MS = 1600;
+const ANCHOR_WAIT_MS = 1500;
+
+const EMPTY_EXTRA_DEVICE_TABS: ExtraSettingsTab[] = [];
+
+function renderTabContent(
+  tabValue: string,
+  extraDeviceTabs: readonly ExtraSettingsTab[],
+): React.ReactNode {
+  switch (tabValue) {
+    case "profile":
+      return <AccountTab />;
+    case "preferences":
+      return <PreferencesTab />;
+    case "appearance":
+      return <AppearanceTab />;
+    case "notifications":
+      return <NotificationsTab />;
+    case "shortcuts":
+      return <KeyboardShortcutsTab />;
+    case "access":
+      return <DeveloperAccessTab />;
+    case "voice-input":
+      return <VoiceInputTab />;
+    case "workspace":
+      return <WorkspaceTab />;
+    case "members":
+      return <MembersTab />;
+    case "billing":
+      return <BillingTab />;
+    case "workflows":
+      return <WorkflowsTab />;
+    case "taxonomy":
+      return <TaxonomyTab />;
+    case "quick-actions":
+      return <QuickActionsTab />;
+    case "code":
+      return <CodeTab />;
+    case "channels":
+      return <ChannelsTab />;
+    case "mcp":
+      return <McpTab />;
+    case "plugins":
+      return <PluginsTab />;
+    default: {
+      const secretScanning = getSecretScanningExtension()?.settings;
+      if (secretScanning && tabValue === secretScanning.value) {
+        return <secretScanning.Content />;
+      }
+      return extraDeviceTabs.find((tab) => tab.value === tabValue)?.content ?? null;
+    }
+  }
+}
+
+export function SettingsPage({
+  extraDeviceTabs = EMPTY_EXTRA_DEVICE_TABS,
+}: SettingsPageProps = {}) {
   const { t } = useT("settings");
-  const workspaceName = useCurrentWorkspace()?.name;
+  const workspace = useCurrentWorkspace();
+  const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
+  const isMember = role === "member";
+  const isGuest = role === "guest";
   const navigation = useNavigation();
-  const isMobile = useIsMobile();
-  const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-  const billingEnabled = useFeatureEnabled(
-    BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
-    false,
-  );
-
-  const visibleWorkspaceTabKeys = React.useMemo(
-    () =>
-      WORKSPACE_TAB_KEYS.filter(
-        (key) =>
-          (key !== "plugins" || pluginsEnabled) &&
-          (key !== "billing" || billingEnabled),
-      ),
-    [billingEnabled, pluginsEnabled],
-  );
-
-  // Whitelist of valid tab values; unknown ?tab=… values silently fall back to
-  // the default. Whitelisting also blocks junk like ?tab=<script> from
-  // surfacing in the DOM via Radix Tabs internals.
-  const validTabs = React.useMemo(
-    () =>
-      new Set<string>([
-        ...ACCOUNT_TAB_KEYS,
-        ...visibleWorkspaceTabKeys.map((key) => WORKSPACE_TAB_VALUES[key]),
-        ...(extraAccountTabs?.map((tab) => tab.value) ?? []),
-      ]),
-    [extraAccountTabs, visibleWorkspaceTabKeys],
-  );
-
-  const tabFromUrl = navigation.searchParams.get(TAB_QUERY_KEY);
-  const candidateTab = tabFromUrl
-    ? tabFromUrl === "billing" && !billingEnabled
+  const paths = useWorkspacePaths();
+  const shell = useAppShell();
+  const { v1LayoutEnabled } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
+  const sidebar = useSidebarSafe();
+  const hideInnerListColumn = v1Enabled && !sidebar?.isCompact;
+  const listCollapsed = useListColumnCollapsed();
+  const { groups, tabs, tabByValue } = useVisibleSettingsTabs({
+    isGuest,
+    extraDeviceTabs,
+  });
+  const location = resolveSettingsLocation(navigation.searchParams);
+  const wakeupsMoved = location.tab === "wakeups";
+  const wakeupsTarget = wakeupsHref(paths.autopilots());
+  const appsMoved = location.tab === "apps";
+  const appsTarget = movedAppsHref(paths.apps(), navigation.searchParams, location.section);
+  const { replace } = navigation;
+  useEffect(() => {
+    if (wakeupsMoved) replace(wakeupsTarget);
+    else if (appsMoved) replace(appsTarget);
+  }, [wakeupsMoved, wakeupsTarget, appsMoved, appsTarget, replace]);
+  const candidate =
+    location.tab === "billing" && !tabByValue.has("billing")
       ? "workspace"
-      : LEGACY_WORKSPACE_TAB_REDIRECTS[tabFromUrl] ?? tabFromUrl
-    : null;
-  const activeTab =
-    candidateTab && validTabs.has(candidateTab) ? candidateTab : DEFAULT_TAB;
+      : location.tab;
+  const active = tabByValue.get(candidate) ?? tabs[0]!;
+  const href = (value: string) =>
+    settingsHref(navigation.pathname, navigation.searchParams, value);
 
-  // replace (not push) so settings tab switches don't pollute browser history.
-  // Preserve any other query params the page may carry.
-  const handleTabChange = (next: string) => {
-    const params = new URLSearchParams(navigation.searchParams);
-    params.set(TAB_QUERY_KEY, next);
-    navigation.replace(`${navigation.pathname}?${params.toString()}`);
+  // --- header & sticky mini-title on scroll ---------------------------------
+  const [headerTrail, setHeaderTrail] = useState<HTMLElement | null>(null);
+  const [headerMeta, setHeaderMeta] = useState<HTMLElement | null>(null);
+  const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const headerSlots = useMemo<SettingsHeaderSlots>(
+    () => ({
+      trail: headerTrail,
+      meta: headerMeta,
+      actions: headerActions,
+      onDetailChange: setDetailOpen,
+    }),
+    [headerTrail, headerMeta, headerActions],
+  );
+  const ActiveIcon = active.icon;
+
+  // --- search ---------------------------------------------------------------
+  const [query, setQuery] = useState("");
+  const [activeResult, setActiveResult] = useState(0);
+  const index = useSettingsSearchIndex(tabs, { role });
+  const results = useMemo(() => searchSettings(index, query), [index, query]);
+  const openResult = (position: number) => {
+    const result = results[position];
+    if (!result) return;
+    setActiveResult(position);
+    navigation.push(
+      settingsHref(navigation.pathname, navigation.searchParams, result.tab, {
+        section: result.anchor,
+        integration: result.integration,
+      }),
+    );
   };
 
-  return (
-    <Tabs
-      value={activeTab}
-      onValueChange={handleTabChange}
-      orientation={isMobile ? "horizontal" : "vertical"}
-      className="flex flex-1 min-h-0 flex-col gap-0 overflow-y-auto md:flex-row md:overflow-hidden"
-    >
-      {/* Structural navigation; bounded setting groups remain in the content surface.
-          Stays on the content surface color (no shell tint): the desktop's active
-          tab merges into the card top, and a tinted panel under the first tabs
-          breaks that seam (MUL-4439). Zoning comes from the divider instead. */}
-      <div className="shrink-0 overflow-x-auto border-b border-surface-border p-2 md:w-56 md:overflow-y-auto md:border-b-0 md:border-r md:p-4">
-        {/* This page builds its own chrome instead of a PageHeader, so it has
-            to supply the nav trigger itself — below `xl` the nav is a sheet or
-            auto-collapsed, and settings has no other way back to it. */}
-        {/* The gap below this row belongs to the row, not to the heading: with
-            `items-center`, a bottom margin on the `h1` is part of the box being
-            centred, so it offsets the heading against the trigger beside it. */}
-        <div className="flex items-center md:mb-4">
-          <CollapsedNavTrigger />
-          <h1 className="sr-only text-body font-semibold md:not-sr-only md:px-2">{t(($) => $.page.title)}</h1>
-        </div>
-        <TabsList
-          variant="line"
-          className="flex w-max min-w-full flex-row items-center gap-1 p-0 md:w-full md:flex-col md:items-stretch"
+  // --- anchors & scroll restoration ----------------------------------------
+  const contentRef = useRef<HTMLDivElement>(null);
+  const contentKey = `${active.value}:${location.integration ?? ""}`;
+  const restoreScrollRef = useRestoredScrollRef(`settings:${contentKey}`);
+  const attachContent = useCallback(
+    (el: HTMLDivElement | null) => {
+      contentRef.current = el;
+      restoreScrollRef(el);
+      setScrolled((el?.scrollTop ?? 0) > 28);
+    },
+    [restoreScrollRef],
+  );
+  useEffect(() => {
+    const anchor = location.section;
+    if (!anchor) return;
+    let cancelled = false;
+    let flashTimer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+    const find = () => {
+      if (cancelled) return;
+      const target = contentRef.current?.querySelector<HTMLElement>(
+        `[${SETTINGS_ANCHOR_ATTR}="${CSS.escape(anchor)}"]`,
+      );
+      if (!target) {
+        if (Date.now() - startedAt < ANCHOR_WAIT_MS) {
+          requestAnimationFrame(find);
+        }
+        return;
+      }
+      target.scrollIntoView?.({
+        block: "center",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+      target.setAttribute("data-flash", "true");
+      flashTimer = setTimeout(() => target.removeAttribute("data-flash"), FLASH_MS);
+    };
+    requestAnimationFrame(find);
+    return () => {
+      cancelled = true;
+      if (flashTimer) clearTimeout(flashTimer);
+    };
+  }, [active.value, location.section]);
+
+  const navItem = (item: SettingsTabMeta) => {
+    const isActive = active.value === item.value;
+    return (
+      <li key={item.value}>
+        <AppLink
+          href={href(item.value)}
+          data-mc="nav-item"
+          data-active={isActive ? "true" : "false"}
+          aria-current={isActive ? "page" : undefined}
+          className={cn(
+            "flex min-h-7 items-center gap-2 rounded-nav-item px-2.5 py-1 text-label transition-[background-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+            isActive
+              ? "bg-surface font-medium text-foreground shadow-surface ring-1 ring-surface-border"
+              : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
+          )}
         >
-          {/* My Account group */}
-          <span className="hidden px-2 pb-1 pt-2 text-caption font-medium text-muted-foreground md:block">
-            {t(($) => $.page.my_account)}
-          </span>
-          {ACCOUNT_TAB_KEYS.map((key) => {
-            const Icon = ACCOUNT_TAB_ICONS[key];
-            return (
-              <TabsTrigger
-                key={key}
-                value={key}
-                className={SETTINGS_TAB_TRIGGER_CLASS}
-              >
-                <Icon className="h-4 w-4" />
-                {t(($) => $.page.tabs[key])}
-              </TabsTrigger>
-            );
-          })}
-          {extraAccountTabs?.map((tab) => (
-            <TabsTrigger
-              key={tab.value}
-              value={tab.value}
-              className={SETTINGS_TAB_TRIGGER_CLASS}
-            >
-              <tab.icon className="h-4 w-4" />
-              {tab.label}
-            </TabsTrigger>
-          ))}
-
-          {/* Workspace group */}
-          <span className="hidden truncate px-2 pb-1 pt-4 text-caption font-medium text-muted-foreground md:block">
-            {workspaceName ?? t(($) => $.page.workspace_fallback)}
-          </span>
-          {visibleWorkspaceTabKeys.map((key) => {
-            const Icon = WORKSPACE_TAB_ICONS[key];
-            return (
-              <TabsTrigger
-                key={key}
-                value={WORKSPACE_TAB_VALUES[key]}
-                className={SETTINGS_TAB_TRIGGER_CLASS}
-              >
-                <Icon className="h-4 w-4" />
-                {t(($) => $.page.tabs[key])}
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
-      </div>
-
-      {/* Right content */}
-      <div className="min-w-0 flex-1 md:overflow-y-auto">
-        <div className={`mx-auto w-full p-4 sm:p-6 md:p-8 ${activeTab === "labels" || activeTab === "issue-statuses" || activeTab === "properties" || activeTab === "quick-actions"
-              ? "max-w-5xl"
-              : "max-w-3xl"}`}>
-          <TabsContent value="profile"><AccountTab /></TabsContent>
-          <TabsContent value="preferences"><PreferencesTab /></TabsContent>
-          <TabsContent value="shortcuts"><KeyboardShortcutsTab /></TabsContent>
-          <TabsContent value="issue"><IssueTab /></TabsContent>
-          <TabsContent value="chat"><ChatTab /></TabsContent>
-          <TabsContent value="notifications"><NotificationsTab /></TabsContent>
-          <TabsContent value="tokens"><TokensTab /></TabsContent>
-          <TabsContent value="workspace"><WorkspaceTab /></TabsContent>
-          <TabsContent value="repositories"><RepositoriesTab /></TabsContent>
-          <TabsContent value="github"><GitHubTab /></TabsContent>
-          <TabsContent value="integrations"><IntegrationsTab /></TabsContent>
-          <TabsContent value="labs"><LabsTab /></TabsContent>
-          <TabsContent value="members"><MembersTab /></TabsContent>
-          {billingEnabled ? (
-            <TabsContent value="billing"><BillingTab /></TabsContent>
+          <item.icon
+            className={cn(
+              "size-4 shrink-0",
+              isActive ? "text-foreground" : "text-muted-foreground",
+            )}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          {isMember && item.adminOnly ? (
+            <Lock
+              className="size-3 shrink-0 text-faint-foreground"
+              aria-label={t(($) => $.page.admin_only)}
+            />
           ) : null}
-          <TabsContent value="labels"><LabelsTab /></TabsContent>
-          <TabsContent value="issue-statuses"><IssueStatusesTab /></TabsContent>
-          <TabsContent value="properties"><PropertiesTab /></TabsContent>
-          <TabsContent value="quick-actions"><QuickActionsTab /></TabsContent>
-          <TabsContent value="mcp"><McpTab /></TabsContent>
-          {pluginsEnabled ? <TabsContent value="plugins"><PluginsTab /></TabsContent> : null}
-          {extraAccountTabs?.map((tab) => (
-            <TabsContent key={tab.value} value={tab.value}>{tab.content}</TabsContent>
-          ))}
+        </AppLink>
+      </li>
+    );
+  };
+
+  const searchResults = (
+    <div className="space-y-1">
+      <p className="px-3 pb-1 text-caption text-muted-foreground" role="status">
+        {results.length > 0
+          ? t(($) => $.page.search_results, { count: results.length })
+          : t(($) => $.page.search_empty)}
+      </p>
+      <ul id="settings-search-results" role="listbox" aria-label={t(($) => $.page.search)}>
+        {results.map((result, position) => {
+          const page = tabByValue.get(result.tab);
+          const path = [page?.scopeLabel, result.anchor || result.integration ? page?.label : null]
+            .filter(Boolean)
+            .join(" › ");
+          return (
+            <li key={`${result.tab}#${result.anchor ?? ""}#${result.integration ?? ""}`}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={position === activeResult}
+                onClick={() => openResult(position)}
+                onMouseMove={() => setActiveResult(position)}
+                className={cn(
+                  "w-full rounded-lg px-3 py-2 text-left transition-colors duration-100 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+                  position === activeResult
+                    ? "bg-surface-selected text-surface-selected-foreground"
+                    : "hover:bg-surface-hover",
+                )}
+              >
+                <span className="block truncate text-label font-medium text-foreground">
+                  <HighlightText text={result.title} query={query} />
+                </span>
+                {result.snippet ? (
+                  <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                    <HighlightText text={result.snippet} query={query} />
+                  </span>
+                ) : null}
+                <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                  {path}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+
+  const showTopChromeTitle = detailOpen || scrolled;
+
+  return (
+    <div data-mc="settings-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row">
+      {!hideInnerListColumn && (
+        <ListColumn
+          collapsed={listCollapsed}
+          // Below md the navigation stacks above the content as a select.
+          // Under Multica 1.0 the single outer V1Sidebar transforms in place into
+          // the Settings sidebar on wide screens (>= 901px), so unmount this
+          // inner ListColumn and its resize handle there; keep the compact
+          // mobile select available below md.
+          className={cn("max-md:h-auto max-md:w-full", v1Enabled && "md:hidden")}
+          innerClassName="border-surface-border max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b"
+        >
+        <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />} />
+        <div className="px-4 pb-4 md:hidden">
+          <label className="sr-only" htmlFor="settings-navigation">
+            {t(($) => $.page.navigate)}
+          </label>
+          <select
+            id="settings-navigation"
+            className="h-10 w-full rounded-lg border border-input bg-background px-3 text-body text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            value={active.value}
+            onChange={(event) => navigation.push(href(event.target.value))}
+          >
+            {groups.flatMap((group) =>
+              group.subgroups.map((subgroup) => (
+                <optgroup
+                  key={`${group.key}:${subgroup.key}`}
+                  label={subgroup.label ? `${group.label} · ${subgroup.label}` : group.label}
+                >
+                  {subgroup.entries.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )),
+            )}
+          </select>
         </div>
+        <div className="relative mx-2 mb-3 hidden shrink-0 md:block">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveResult(0);
+            }}
+            onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActiveResult((current) =>
+                  Math.min(current + 1, Math.max(results.length - 1, 0)),
+                );
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActiveResult((current) => Math.max(current - 1, 0));
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                openResult(activeResult);
+              } else if (event.key === "Escape" && query) {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
+            placeholder={t(($) => $.page.search)}
+            aria-label={t(($) => $.page.search)}
+            aria-controls={query ? "settings-search-results" : undefined}
+            className="h-8 w-full rounded-lg border border-transparent bg-muted/65 pl-8 pr-7 text-label outline-none transition-[background-color,border-color] duration-150 ease-ui-out placeholder:text-muted-foreground hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query ? (
+            <TooltipHint label={t(($) => $.page.search_clear)}>
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label={t(($) => $.page.search_clear)}
+                className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipHint>
+          ) : null}
+        </div>
+        <nav
+          aria-label={t(($) => $.page.title)}
+          className="hidden min-h-0 overflow-x-hidden overflow-y-auto px-2 scrollbar-gutter-panel pb-6 md:block"
+        >
+          {query ? (
+            searchResults
+          ) : (
+            groups.map((group, groupIndex) => (
+              <div
+                key={group.key}
+                className={cn(
+                  groupIndex > 0 && "mt-4 border-t border-surface-border pt-4",
+                )}
+              >
+                {group.subgroups.map((subgroup, subgroupIndex) => {
+                  const id = `settings-group-${group.key}-${subgroup.key}`;
+                  const isWorkspaceHead =
+                    group.key === "workspace" && subgroupIndex === 0;
+                  const headingLabel = isWorkspaceHead
+                    ? group.label
+                    : subgroup.label ?? group.navLabel ?? group.label;
+                  return (
+                    <section
+                      key={id}
+                      aria-labelledby={id}
+                      className={cn(subgroupIndex > 0 && "mt-3")}
+                    >
+                      <div
+                        className={cn(
+                          "mb-1 flex h-5 min-w-0 items-center px-2.5",
+                          isWorkspaceHead ? "gap-2" : "gap-1.5",
+                        )}
+                      >
+                        {isWorkspaceHead ? (
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex size-4 shrink-0 items-center justify-center"
+                          >
+                            <WorkspaceAvatar
+                              name={group.label}
+                              avatarUrl={workspace?.avatar_url}
+                              radius="xs"
+                              className="size-4 border-0 text-micro leading-none"
+                            />
+                          </span>
+                        ) : null}
+                        <h2
+                          id={id}
+                          className={cn(
+                            "min-w-0 truncate font-sans text-caption leading-4",
+                            isWorkspaceHead
+                              ? "font-semibold text-foreground"
+                              : subgroup.label
+                                ? "font-medium text-faint-foreground"
+                                : "font-medium text-muted-foreground",
+                          )}
+                        >
+                          {headingLabel}
+                        </h2>
+                      </div>
+                      <ul className="space-y-px">{subgroup.entries.map(navItem)}</ul>
+                    </section>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </nav>
+        </ListColumn>
+      )}
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col bg-page-canvas"
+        style={{ "--settings-column": active.wide ? "60rem" : "47.5rem" } as React.CSSProperties}
+      >
+        {/* Slim top chrome: keeps Desktop frameless drag region, collapsed-nav
+            trigger, drill-in breadcrumb trails, and a quiet sticky title once
+            scrolled past the in-page display heading. */}
+        <PageHeader
+          className={cn(
+            "group/settings-header transition-[border-color] duration-150 ease-ui-out motion-reduce:transition-none",
+            showTopChromeTitle ? "border-surface-border" : "border-transparent",
+          )}
+          leading={
+            (v1Enabled ? Boolean(sidebar?.isCompact) : listCollapsed) ? (
+              <CollapsedNavTrigger />
+            ) : (
+              false
+            )
+          }
+        >
+          <div className={SETTINGS_HEADER_RAIL}>
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+                showTopChromeTitle ? "opacity-100" : "pointer-events-none opacity-0",
+              )}
+              aria-hidden={!showTopChromeTitle || undefined}
+            >
+              {detailOpen ? (
+                <h2 className="flex min-w-0 items-center gap-2 px-2 text-body font-medium">
+                  <ActiveIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <AppLink
+                    href={href(active.value)}
+                    className="shrink-0 text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground motion-reduce:transition-none"
+                  >
+                    {active.label}
+                  </AppLink>
+                  <span ref={setHeaderTrail} className="contents" />
+                </h2>
+              ) : (
+                <div className="flex min-w-0 items-center gap-2 px-2 text-body font-medium">
+                  <ActiveIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate">{active.label}</span>
+                  <span ref={setHeaderTrail} className="contents" />
+                </div>
+              )}
+              <span ref={setHeaderMeta} className="contents" />
+            </div>
+            <div ref={setHeaderActions} className="flex shrink-0 items-center gap-2 empty:hidden" />
+          </div>
+        </PageHeader>
+        <SettingsHeaderContext.Provider value={headerSlots}>
+          <div
+            ref={attachContent}
+            key={contentKey}
+            data-tab-scroll-root={`settings:${contentKey}`}
+            onScroll={(event) => {
+              const nextScrolled = event.currentTarget.scrollTop > 28;
+              if (nextScrolled !== scrolled) setScrolled(nextScrolled);
+            }}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
+          >
+            <div className="mx-auto w-full max-w-(--settings-column) px-4 pb-12 pt-3 sm:px-6 md:px-10 md:pb-14 md:pt-4">
+              {roleLoading && active.scopeKey === "workspace"
+                ? null
+                : renderTabContent(active.value, extraDeviceTabs)}
+            </div>
+          </div>
+        </SettingsHeaderContext.Provider>
       </div>
-    </Tabs>
+    </div>
   );
 }

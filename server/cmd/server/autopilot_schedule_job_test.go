@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/scheduler"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -58,6 +59,10 @@ func setupAutopilotScheduleJob(t *testing.T, cron string) (db.AutopilotTrigger, 
 		Enabled:        true,
 		CronExpression: pgtype.Text{String: cron, Valid: true},
 		Timezone:       pgtype.Text{String: "UTC", Valid: true},
+		// MUL-6951: the scheduler dispatches as this human; without it the run
+		// has no principal and fails closed.
+		CreatedByType: pgtype.Text{String: "member", Valid: true},
+		CreatedByID:   ap.CreatedByID,
 	})
 	if err != nil {
 		t.Fatalf("CreateAutopilotTrigger: %v", err)
@@ -81,13 +86,13 @@ func setupAutopilotScheduleJob(t *testing.T, cron string) (db.AutopilotTrigger, 
 			`DELETE FROM sys_cron_executions WHERE scope_kind = $1 AND scope_id = $2`,
 			scheduler.ScopeKindAutopilotTrigger, util.UUIDToString(trigger.ID),
 		)
-		_, _ = testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(bg, testutil.DeleteAutopilotByID, ap.ID)
 	})
 
 	mgr := scheduler.NewManager(testPool, scheduler.Options{
 		RunnerID: "autopilot-job-test",
 	})
-	if err := mgr.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)); err != nil {
+	if err := mgr.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)); err != nil {
 		t.Fatalf("register autopilot_schedule_dispatch job: %v", err)
 	}
 
@@ -351,10 +356,10 @@ func TestAutopilotScheduleJobTwoRunnersSingleWinner(t *testing.T) {
 
 	mgrA := scheduler.NewManager(testPool, scheduler.Options{RunnerID: "runner-A"})
 	mgrB := scheduler.NewManager(testPool, scheduler.Options{RunnerID: "runner-B"})
-	if err := mgrA.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)); err != nil {
+	if err := mgrA.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)); err != nil {
 		t.Fatalf("register A: %v", err)
 	}
-	if err := mgrB.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)); err != nil {
+	if err := mgrB.Register(scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)); err != nil {
 		t.Fatalf("register B: %v", err)
 	}
 
@@ -494,7 +499,7 @@ func TestAutopilotScheduleJobPausedAutopilotSkipsAtHandler(t *testing.T) {
 		t.Fatalf("pause autopilot: %v", err)
 	}
 
-	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)
+	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)
 
 	// Drive the handler directly. plan_time is arbitrary — what we
 	// are asserting is that the handler re-reads autopilot.status
@@ -629,7 +634,7 @@ func seedColdStartTrigger(t *testing.T, cron string) (db.AutopilotTrigger, *db.Q
 	}
 	t.Cleanup(func() {
 		if _, err := testPool.Exec(context.Background(),
-			`DELETE FROM autopilot WHERE id = $1`, ap.ID); err != nil {
+			testutil.DeleteAutopilotByID, ap.ID); err != nil {
 			t.Logf("cleanup autopilot: %v", err)
 		}
 	})
@@ -640,6 +645,10 @@ func seedColdStartTrigger(t *testing.T, cron string) (db.AutopilotTrigger, *db.Q
 		Enabled:        true,
 		CronExpression: pgtype.Text{String: cron, Valid: true},
 		Timezone:       pgtype.Text{String: "UTC", Valid: true},
+		// MUL-6951: the scheduler dispatches as this human; without it the run
+		// has no principal and fails closed.
+		CreatedByType: pgtype.Text{String: "member", Valid: true},
+		CreatedByID:   ap.CreatedByID,
 	})
 	if err != nil {
 		t.Fatalf("CreateAutopilotTrigger: %v", err)
@@ -694,7 +703,7 @@ func TestAutopilotScheduleJobColdStartHonorsLastFiredAt(t *testing.T) {
 	// closure returned here. Populate the cache by running the scope
 	// provider once — the provider does not consult `now`, so the
 	// value passed here is ignored.
-	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)
+	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)
 	if _, err := job.Scopes(ctx, pinnedNow); err != nil {
 		t.Fatalf("populate scope cache: %v", err)
 	}
@@ -749,7 +758,7 @@ func TestAutopilotScheduleJobColdStartBrandNewTriggerStillFires(t *testing.T) {
 		t.Fatalf("seed deterministic timestamps: %v", err)
 	}
 
-	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)
+	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)
 	if _, err := job.Scopes(ctx, pinnedNow); err != nil {
 		t.Fatalf("populate scope cache: %v", err)
 	}
@@ -792,7 +801,7 @@ func TestAutopilotScheduleJobColdStartSkipsStaleMissedOccurrence(t *testing.T) {
 		t.Fatalf("seed deterministic timestamps: %v", err)
 	}
 
-	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)
+	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc, 0)
 	if _, err := job.Scopes(ctx, pinnedNow); err != nil {
 		t.Fatalf("populate scope cache: %v", err)
 	}

@@ -19,10 +19,14 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   TextInput,
+  View,
 } from "react-native";
 import { Stack, router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { Text } from "@/components/ui/text";
 import { SubmitIssueButton } from "@/components/issue/submit-issue-button";
 import { CreateFormAttributeRow } from "@/components/issue/create-form-attribute-row";
 import { MentionSuggestionBar } from "@/components/issue/mention-suggestion-bar";
@@ -30,9 +34,15 @@ import { DescriptionField } from "@/components/issue/description-field";
 import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { useCreateIssue } from "@/data/mutations/issues";
 import { useNewIssueDraftStore } from "@/data/stores/new-issue-draft-store";
+import { useActorLookup } from "@/data/use-actor-name";
+import { useIssueStatuses } from "@/lib/use-issue-statuses";
+import { useColorScheme } from "@/lib/use-color-scheme";
+import { THEME } from "@/lib/theme";
 import { useMentionInput } from "@/lib/use-mention-input";
+import { useT } from "@/lib/i18n";
 
 export default function NewIssueModal() {
+  const { t } = useT("issues");
   const [title, setTitle] = useState("");
   const description = useMentionInput();
   // Attribute chips (status / priority / assignee / due date / project)
@@ -41,11 +51,19 @@ export default function NewIssueModal() {
   // React relationship. The store is reset on mount + on unmount so
   // re-opening the new-issue modal starts clean.
   const status = useNewIssueDraftStore((s) => s.status);
+  const setStatus = useNewIssueDraftStore((s) => s.setStatus);
   const priority = useNewIssueDraftStore((s) => s.priority);
   const assignee = useNewIssueDraftStore((s) => s.assignee);
   const dueDate = useNewIssueDraftStore((s) => s.dueDate);
   const project = useNewIssueDraftStore((s) => s.project);
   const resetDraft = useNewIssueDraftStore((s) => s.reset);
+  const { isParked, labelOf } = useIssueStatuses();
+  const { getName } = useActorLookup();
+  const { colorScheme } = useColorScheme();
+  const mutedFg = THEME[colorScheme].mutedForeground;
+  const isParkedWithAgent =
+    isParked(status) &&
+    (assignee?.type === "agent" || assignee?.type === "squad");
 
   useEffect(() => {
     resetDraft();
@@ -74,12 +92,13 @@ export default function NewIssueModal() {
           : {}),
         ...(dueDate ? { due_date: dueDate } : {}),
         ...(project ? { project_id: project.id } : {}),
+        ...(isParkedWithAgent ? { suppress_run: true } : {}),
       });
       router.back();
     } catch (err) {
       Alert.alert(
-        "Failed to create issue",
-        err instanceof Error ? err.message : "Unknown error",
+        t("errors.create_failed"),
+        err instanceof Error ? err.message : t("common:states.error"),
       );
     }
   }, [
@@ -90,7 +109,9 @@ export default function NewIssueModal() {
     assignee,
     dueDate,
     project,
+    isParkedWithAgent,
     createIssue,
+    t,
   ]);
 
   const headerRight = useCallback(
@@ -119,7 +140,7 @@ export default function NewIssueModal() {
           <TextInput
             value={title}
             onChangeText={setTitle}
-            placeholder="Issue title"
+            placeholder={t("new.title_placeholder")}
             placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
             className="text-2xl font-semibold text-foreground py-2"
             autoFocus
@@ -131,6 +152,27 @@ export default function NewIssueModal() {
             disabled={isSubmitting}
           />
           <CreateFormAttributeRow />
+          {isParkedWithAgent && assignee && (
+            <View className="flex-row items-center justify-between gap-2 rounded-lg border border-border bg-secondary/60 px-3 py-2">
+              <View className="flex-1 flex-row items-center gap-2">
+                <Ionicons name="pause-circle-outline" size={16} color={mutedFg} />
+                <Text className="flex-1 text-xs text-foreground">
+                  {t("parked.create_hint", {
+                    name: getName(assignee.type, assignee.id),
+                    status: labelOf(status),
+                  })}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setStatus("todo")}
+                className="rounded-md px-2 py-1 active:bg-secondary"
+              >
+                <Text className="text-xs font-medium text-primary">
+                  {t("parked.switch_to_todo")}
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </ScrollView>
 
         {/* Mention suggestions float above the keyboard only when the user

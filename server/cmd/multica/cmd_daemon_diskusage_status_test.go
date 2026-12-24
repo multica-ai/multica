@@ -175,7 +175,7 @@ func TestDiskUsageNeedsParentStatus(t *testing.T) {
 func TestRunDaemonDiskUsageByWorkspaceTableMakesNoRequest(t *testing.T) {
 	pinHumanCLIContext(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	t.Setenv("MULTICA_SERVER_URL", "")
 
@@ -206,7 +206,7 @@ func TestRunDaemonDiskUsageByWorkspaceTableMakesNoRequest(t *testing.T) {
 func TestRunDaemonDiskUsageTaskTableResolvesStatus(t *testing.T) {
 	pinHumanCLIContext(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	t.Setenv("MULTICA_SERVER_URL", "")
 
@@ -233,7 +233,7 @@ func TestRunDaemonDiskUsageTaskTableResolvesStatus(t *testing.T) {
 func TestRunDaemonDiskUsageJSONSurvivesServerFailure(t *testing.T) {
 	pinHumanCLIContext(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	t.Setenv("MULTICA_SERVER_URL", "")
 
@@ -278,7 +278,7 @@ func TestRunDaemonDiskUsageJSONSurvivesServerFailure(t *testing.T) {
 func TestRunDaemonDiskUsageAllProfilesUsesPerProfileToken(t *testing.T) {
 	pinHumanCLIContext(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	t.Setenv("MULTICA_SERVER_URL", "")
 
@@ -376,7 +376,7 @@ func TestPrintRepoCacheLineSilentWhenEmpty(t *testing.T) {
 func setupTaskDiskUsageContext(t *testing.T, home, ownerServerURL string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	t.Setenv("MULTICA_SERVER_URL", "")
 
@@ -482,7 +482,7 @@ func TestResolveDiskUsageRootTaskContext(t *testing.T) {
 
 	t.Run("outside a task keeps profile resolution", func(t *testing.T) {
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		redirectTestHome(t, home)
 		t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 		t.Setenv(daemon.TaskWorkspacesRootEnv, filepath.Join(t.TempDir(), "ignored"))
 
@@ -500,7 +500,7 @@ func TestRunDaemonDiskUsageHonorsProfileWorkspacesRoot(t *testing.T) {
 	pinHumanCLIContext(t)
 	home := t.TempDir()
 	customRoot := filepath.Join(t.TempDir(), "configured-workspaces")
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	if err := cli.SaveCLIConfig(cli.CLIConfig{WorkspacesRoot: customRoot}); err != nil {
 		t.Fatalf("SaveCLIConfig: %v", err)
@@ -528,7 +528,7 @@ func TestResolveDiskUsageRootEnvOverridesProfileConfig(t *testing.T) {
 	home := t.TempDir()
 	configRoot := filepath.Join(t.TempDir(), "configured-workspaces")
 	envRoot := filepath.Join(t.TempDir(), "env-workspaces")
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", envRoot)
 	if err := cli.SaveCLIConfig(cli.CLIConfig{WorkspacesRoot: configRoot}); err != nil {
 		t.Fatalf("SaveCLIConfig: %v", err)
@@ -550,7 +550,7 @@ func TestEnumerateDiskUsageRootsUsesAndDeduplicatesProfileConfig(t *testing.T) {
 	sharedRoot := filepath.Join(t.TempDir(), "shared-root")
 	uniqueRoot := filepath.Join(t.TempDir(), "unique-root")
 	neverRanRoot := filepath.Join(t.TempDir(), "never-ran-root")
-	t.Setenv("HOME", home)
+	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 
 	configs := []struct {
@@ -589,6 +589,105 @@ func TestEnumerateDiskUsageRootsUsesAndDeduplicatesProfileConfig(t *testing.T) {
 	for i := range want {
 		if roots[i] != want[i] {
 			t.Fatalf("roots[%d] = %+v, want %+v", i, roots[i], want[i])
+		}
+	}
+}
+
+func TestPrintDiskUsageTaskTableMarksInPlaceRun(t *testing.T) {
+	var output bytes.Buffer
+	printDiskUsageTaskTable(&output, daemon.DiskUsageReport{
+		TotalTaskCount: 2,
+		Tasks: []daemon.TaskDiskUsage{
+			{WorkspaceShort: "ws", TaskShort: "local", LocalDirectory: true},
+			{WorkspaceShort: "ws", TaskShort: "unknown"},
+		},
+	})
+	var localRow, unknownRow string
+	for _, line := range strings.Split(output.String(), "\n") {
+		if strings.Contains(line, "ws/local") {
+			localRow = line
+		}
+		if strings.Contains(line, "ws/unknown") {
+			unknownRow = line
+		}
+	}
+	if !strings.Contains(localRow, "in place") {
+		t.Fatalf("local run is missing its mode: %q", localRow)
+	}
+	if unknownRow == "" || strings.Contains(unknownRow, "in place") {
+		t.Fatalf("expected an unmarked row for the unknown run, got %q", unknownRow)
+	}
+}
+
+func TestRunDaemonDiskUsageAllProfilesIncludesNestedProfiles(t *testing.T) {
+	pinHumanCLIContext(t)
+	home := mkProfiles(t, "desktop-host", "team/dev")
+	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
+	nightlyRoot := filepath.Join(t.TempDir(), "nightly-root")
+	if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{WorkspacesRoot: nightlyRoot}, "team/nightly"); err != nil {
+		t.Fatal(err)
+	}
+
+	writeDefaultDiskUsageTaskFile(t, home, "ws0", "task0", "workdir/main.go")
+	writeDiskUsageTaskFile(t, home, "desktop-host", "ws1", "task1", "workdir/main.go")
+	writeDiskUsageTaskFile(t, home, "team/dev", "ws2", "task2", "workdir/main.go")
+	writeDiskUsageFile(t, filepath.Join(nightlyRoot, "ws3", "task3", "workdir", "main.go"))
+
+	cmd := newDiskUsageTestCmd(t)
+	for flag, value := range map[string]string{"all-profiles": "true", "output": "json"} {
+		if err := cmd.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return runDaemonDiskUsage(cmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report daemon.AggregateDiskUsageReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("decode disk usage report: %v", err)
+	}
+	var names []string
+	for _, root := range report.Roots {
+		names = append(names, root.Profile)
+	}
+	if got, want := strings.Join(names, ","), ",desktop-host,team/dev,team/nightly"; got != want {
+		t.Errorf("reported profiles = %q, want %q (default first)", got, want)
+	}
+	if report.TotalTaskCount != 4 || report.TotalSizeBytes != 4 {
+		t.Errorf("aggregate = %d runs / %d bytes, want 4 runs / 4 bytes", report.TotalTaskCount, report.TotalSizeBytes)
+	}
+}
+
+func TestRunDaemonDiskUsageAllProfilesDoesNotDoubleCountNestedRoots(t *testing.T) {
+	pinHumanCLIContext(t)
+	home := mkProfiles(t, "team", "team/dev")
+	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
+
+	writeDiskUsageTaskFile(t, home, "team", "ws0", "task0", "workdir/main.go")
+	writeDiskUsageTaskFile(t, home, "team/dev", "ws1", "task1", "workdir/main.go")
+
+	cmd := newDiskUsageTestCmd(t)
+	for flag, value := range map[string]string{"all-profiles": "true", "output": "json"} {
+		if err := cmd.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return runDaemonDiskUsage(cmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report daemon.AggregateDiskUsageReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("decode disk usage report: %v", err)
+	}
+	if len(report.Roots) != 3 || report.TotalTaskCount != 2 || report.TotalSizeBytes != 2 {
+		t.Fatalf("want default, team and team/dev, with a combined 2 runs / 2 bytes; got %s", out)
+	}
+	for i, profile := range []string{"team", "team/dev"} {
+		root := report.Roots[i+1]
+		if root.Profile != profile || root.Report.TotalTaskCount != 1 || root.Report.TotalSizeBytes != 1 {
+			t.Errorf("want %s with one run and one byte; got %+v", profile, root)
 		}
 	}
 }

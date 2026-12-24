@@ -29,11 +29,11 @@ func TestBuildCommentReplyInstructionsCodexLinux(t *testing.T) {
 	got := BuildCommentReplyInstructions("codex", issueID, triggerID, false)
 
 	for _, want := range []string{
-		"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md",
+		"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md --output table && rm ./reply.md",
 		"Write the body file first",
 		"--content-file ./reply.md",
 		"#4182",
-		"rm ./reply.md",
+		"Keep the `&&`",
 		"Do NOT write literal `\\n` escapes to simulate line breaks",
 		"do NOT reuse --parent values from previous turns",
 	} {
@@ -85,14 +85,14 @@ func TestBuildCommentReplyInstructionsNonCodexLinux(t *testing.T) {
 				got := BuildCommentReplyInstructions(provider, issueID, triggerID, false)
 
 				for _, want := range []string{
-					"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md",
+					"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md --output table && rm ./reply.md",
 					// MUL-5442 cross-channel dedup: shell-hazard mechanics live in
 					// the brief's Comment Formatting; the cookbook keeps the
 					// file-first order, the command, and the pointer.
 					"Write the body file first",
 					"## Comment Formatting",
 					"#4182",
-					"rm ./reply.md",
+					"Keep the `&&`",
 					"do NOT reuse --parent values from previous turns",
 					"Post your reply as a comment",
 				} {
@@ -140,11 +140,17 @@ func TestBuildCommentReplyInstructionsWindowsUsesContentFile(t *testing.T) {
 		t.Run(provider+"/windows", func(t *testing.T) {
 			got := BuildCommentReplyInstructions(provider, issueID, triggerID, false)
 			for _, want := range []string{
-				"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file",
+				"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md --output table",
 				// MUL-5442 cross-channel dedup: the $OutputEncoding trap's
 				// full mechanics live once, in the brief's Windows Comment
 				// Formatting variant; the per-turn cookbook keeps the ban,
 				// the one-line consequence, and the pointer.
+				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+				// #8627: the host OS does not fix the agent's shell — Claude
+				// Code with CLAUDE_CODE_USE_POWERSHELL_TOOL=0 runs Git Bash —
+				// so the Windows cookbook carries a `&&` variant too.
+				"Git Bash",
+				"multica issue comment add " + issueID + " --parent " + triggerID + " --content-file ./reply.md --output table && rm ./reply.md",
 				"Write the body file first",
 				"never pipe via `--content-stdin`",
 				"PowerShell drops non-ASCII",
@@ -204,28 +210,27 @@ func TestInjectRuntimeConfigKeepsTriggerCommentOutOfBrief(t *testing.T) {
 		t.Errorf("CLAUDE.md must not carry the trigger comment id (MUL-5377)\n---\n%s", s)
 	}
 	for _, want := range []string{
-		// MUL-5442 stage 1: the mode-router paragraph compressed to a
-		// "Turn mode." lead. Pin every routing RULE, not just the markers —
-		// a further compression that drops the one-block rule or the
-		// no-mode-line fallback must fail here (stage-1 review).
-		"**Turn mode.**",
-		"Steps 1–5 are shared",
-		"apply exactly one mode block",
-		"differ on issue status",
-		// The full fallback MAPPING, not its halves: "No mode line" and
-		// "Reply mode" pinned separately could both pass while the text
-		// says "No mode line → Ownership mode" (final-review catch).
-		"No mode line → Reply mode",
-		// The fallback is only safe because Reply mode's own status rule is
-		// conditional: no work, no status write (MUL-6300).
-		"Purely conversational turns (question, discussion, acknowledgement) never touch status",
-		"`Turn mode: Reply.`",
-		"`Turn mode: Ownership.`",
-		"Use the `--parent` value the per-turn user message gives you for this turn",
-		"do NOT reuse a `--parent` from an earlier turn in this session",
+		// MUL-6417 retired the turn-mode router: one workflow, delivery
+		// routed on what the per-turn message carries. Pin the routing RULE
+		// halves — a compression that drops either delivery case must fail
+		// here.
+		"**Every issue turn runs the same workflow.**",
+		"with the `--parent` value it gives you for THIS turn",
+		"never one from an earlier turn",
+		"With no triggering comment, post a new top-level comment",
+		// The no-write default that makes the un-routed workflow safe: a
+		// turn that moved nothing writes nothing (MUL-6300 → MUL-6417).
+		"questions, discussion, and acknowledgements never touch status",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("CLAUDE.md missing %q\n---\n%s", want, s)
+		}
+	}
+
+	// The retired router must not come back in any phrasing.
+	for _, banned := range []string{"Turn mode", "mode block", "No mode line"} {
+		if strings.Contains(s, banned) {
+			t.Errorf("CLAUDE.md still carries retired mode-router text %q (MUL-6417)\n---\n%s", banned, s)
 		}
 	}
 }
@@ -303,6 +308,10 @@ func TestInjectRuntimeConfigWindowsAssignmentBriefStaysFileOnly(t *testing.T) {
 				"## Comment Formatting",
 				"On Windows, **always write the comment body to a UTF-8 file",
 				"do NOT pipe via `--content-stdin`",
+				"use `--output table` to confirm success without echoing the body",
+				"Use `--output json` instead when you need the returned comment ID, attachment details, or other response fields",
+				"Gate the cleanup on the post succeeding",
+				"empty stdout alone does not prove success",
 			} {
 				if !strings.Contains(s, want) {
 					t.Errorf("%s missing Windows file-only guidance %q\n---\n%s", fileName, want, s)
@@ -347,5 +356,80 @@ func TestBuildCommentReplyInstructionsSquadLeaderCarveOut(t *testing.T) {
 	}
 	if strings.Contains(ordinary, "Unless your outcome is") {
 		t.Errorf("ordinary reply instructions leaked the leader carve-out\n---\n%s", ordinary)
+	}
+}
+
+// TestBuildDocCommentReplyInstructionsWindowsVariants pins the doc discussion
+// reply (MUL-9933) to the issue reply's per-shell cookbook: PowerShell 5.1 has
+// no `&&`, and a doc run gets no `## Comment Formatting` section, so the
+// Windows text must carry the file-first rule itself and must not point at a
+// section the brief does not have.
+//
+// Not parallel: mutates the package-level runtimeGOOS.
+func TestBuildDocCommentReplyInstructionsWindowsVariants(t *testing.T) {
+	saved := runtimeGOOS
+	t.Cleanup(func() { runtimeGOOS = saved })
+
+	const bash = "    multica doc comment add doc-1 --parent thread-1 --content-file ./reply.md --output table && rm ./reply.md\n"
+
+	runtimeGOOS = "linux"
+	got := BuildDocCommentReplyInstructions("doc-1", "thread-1")
+	if !strings.Contains(got, bash) {
+		t.Fatalf("non-Windows doc reply missing the gated command:\n%s", got)
+	}
+	if strings.Contains(got, "PowerShell") {
+		t.Fatalf("non-Windows doc reply must not carry the PowerShell variant:\n%s", got)
+	}
+
+	runtimeGOOS = "windows"
+	got = BuildDocCommentReplyInstructions("doc-1", "thread-1")
+	for _, want := range []string{
+		"PowerShell:\n\n    multica doc comment add doc-1 --parent thread-1 --content-file ./reply.md --output table\n    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n    Remove-Item ./reply.md\n",
+		"Git Bash:\n\n" + bash,
+		"never pipe via `--content-stdin`",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Windows doc reply missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Comment Formatting") {
+		t.Fatalf("doc runs have no ## Comment Formatting section to point at:\n%s", got)
+	}
+}
+
+// TestBuildWakeupReplyInstructionsWindowsVariants pins the wakeup delivery
+// reply (MUL-10271) to the shared per-shell cookbook: it used to be a bash
+// one-liner that PowerShell 5.1 cannot parse. The non-Windows command must
+// stay byte-identical to the old one.
+//
+// Not parallel: mutates the package-level runtimeGOOS.
+func TestBuildWakeupReplyInstructionsWindowsVariants(t *testing.T) {
+	saved := runtimeGOOS
+	t.Cleanup(func() { runtimeGOOS = saved })
+
+	const bash = "    multica issue comment add issue-1 --parent c-1 --content-file ./reply.md --output table && rm ./reply.md\n"
+
+	runtimeGOOS = "linux"
+	got := BuildWakeupReplyInstructions("issue-1", "c-1")
+	for _, want := range []string{bash, "original delivery thread", "not a new comment trigger"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("non-Windows wakeup reply missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "PowerShell") {
+		t.Fatalf("non-Windows wakeup reply must not carry the PowerShell variant:\n%s", got)
+	}
+
+	runtimeGOOS = "windows"
+	got = BuildWakeupReplyInstructions("issue-1", "c-1")
+	for _, want := range []string{
+		"PowerShell:\n\n    multica issue comment add issue-1 --parent c-1 --content-file ./reply.md --output table\n    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n    Remove-Item ./reply.md\n",
+		"Git Bash:\n\n" + bash,
+		"never pipe via `--content-stdin`",
+		"not a new comment trigger",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Windows wakeup reply missing %q:\n%s", want, got)
+		}
 	}
 }

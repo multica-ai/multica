@@ -1,6 +1,8 @@
 "use client";
 
+import { ApiError } from "@multica/core/api";
 import { issueStatusCategory } from "@multica/core/issues";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { issueListOptions, issueDetailOptions } from "@multica/core/issues/queries";
@@ -45,29 +47,48 @@ export interface IssueChipProps {
   /** Extra classes — callers layer interaction hints here
    *  (e.g. `hover:bg-accent cursor-pointer` for navigable variants). */
   className?: string;
+  /** Emphasize the identifier when this chip anchors an open side detail. */
+  selected?: boolean;
 }
 
 const BASE_CLASS =
-  "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1.5 rounded-md border mx-0.5 px-2 py-0.5 text-caption";
+  "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
+
+/** The issue a chip shows, from the issue list cache or, past its first page,
+ *  the issue's own query. Undefined until it loads, or when it is gone. */
+export function useChipIssue(issueId: string) {
+  const wsId = useWorkspaceId();
+  const { data: issues = [] } = useQuery(issueListOptions(wsId));
+  const listIssue = issues.find((i) => i.id === issueId);
+
+  // Fallback fetch for issues outside the list's first page (the first
+  // ISSUE_PAGE_SIZE issues across all categories).
+  const { data: detailIssue } = useQuery({
+    ...issueDetailOptions(wsId, issueId),
+    enabled: !listIssue,
+    // Recover transient failures on focus without repeatedly fetching missing
+    // issues. Hydrated queries stay fresh until invalidated (staleTime: Infinity).
+    refetchOnWindowFocus: (query) =>
+      !(query.state.error instanceof ApiError && query.state.error.status === 404),
+  });
+
+  return listIssue ?? detailIssue;
+}
 
 export function IssueChip({
   issueId,
   fallbackLabel,
   children,
   className,
+  selected = false,
 }: IssueChipProps) {
   const wsId = useWorkspaceId();
-  const { data: issues = [] } = useQuery(issueListOptions(wsId));
-  const listIssue = issues.find((i) => i.id === issueId);
-
-  // Fallback fetch for issues outside the first page of the list (e.g. Done).
-  const { data: detailIssue } = useQuery({
-    ...issueDetailOptions(wsId, issueId),
-    enabled: !listIssue,
-  });
-
-  const issue = listIssue ?? detailIssue;
+  const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
+  const issue = useChipIssue(issueId);
   const cls = className ? `${BASE_CLASS} ${className}` : BASE_CLASS;
+  const identifierClass = selected
+    ? "font-semibold text-foreground"
+    : "font-medium text-muted-foreground";
 
   if (children !== undefined) {
     return <span className={cls}>{children}</span>;
@@ -76,7 +97,7 @@ export function IssueChip({
   if (!issue) {
     return (
       <span className={cls}>
-        <span className="min-w-0 truncate font-medium text-muted-foreground">
+        <span className={`min-w-0 truncate ${identifierClass}`}>
           {fallbackLabel ?? issueId.slice(0, 8)}
         </span>
       </span>
@@ -88,9 +109,11 @@ export function IssueChip({
       <StatusIcon
         status={issue.status}
         category={issueStatusCategory(issue) ?? undefined}
+        color={statusColorOf(issue.status)}
+        icon={statusIconOf(issue.status)}
         className="h-3.5 w-3.5 shrink-0"
       />
-      <span className="font-medium text-muted-foreground shrink-0">
+      <span className={`${identifierClass} shrink-0`}>
         {issue.identifier}
       </span>
       <span className="min-w-0 truncate text-foreground">{issue.title}</span>

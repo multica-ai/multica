@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Trash2, UserRound } from "lucide-react";
-import { Button } from "@multica/ui/components/ui/button";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -28,20 +29,30 @@ import {
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { AppLink } from "../../navigation";
+import { useAppShell } from "../../layout/app-shell-context";
+import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
+import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ChatPreviewDockContext } from "../../editor/preview-dock";
+import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { ChatAutomationButton } from "./chat-automation-button";
+import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
- * Per-session header for the conversation pane: agent avatar + editable chat
- * title + agent subtitle, with a ⋯ menu (rename / view agent profile / delete).
- * The avatar's hover card is the lightweight "view profile" affordance; the
- * menu item navigates to the full agent page.
+ * Per-session header for the conversation pane, read as a breadcrumb: the
+ * agent the chat belongs to (a link to its page), then the chat's own title,
+ * which renames in place. The ⋯ menu holds the session actions.
  */
 export function ChatSessionHeader({
   session,
   agent,
   onArchive,
+  leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
@@ -49,22 +60,48 @@ export function ChatSessionHeader({
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
   onArchive?: (session: ChatSession) => void;
+  /**
+   * Far-left control: the nav toggle while the list is collapsed, or the way
+   * back to the list at compact widths. Nothing renders there without one.
+   */
+  leading?: ReactNode;
 }) {
   const { t } = useT("chat");
+  const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
+  const { push } = useNavigation();
   const updateSession = useUpdateChatSession();
   const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
+  const wakeups = useChatWakeups(session.id);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
 
   const isArchived = session.status === "archived";
 
   const [editing, setEditing] = useState(false);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
+  const isComposingRef = useRef(false);
+  // A browser can blur the input before it emits compositionend. Remember
+  // that intent so the final composed value is committed, not the draft.
+  const commitAfterCompositionRef = useRef(false);
+  const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
+
+  useEffect(() => {
+    clearPendingBlurCommit();
+    isComposingRef.current = false;
+    commitAfterCompositionRef.current = false;
+    setEditing(false);
+    setTitleMenuOpen(false);
+    setConfirmDelete(false);
+    setDraft(session.title ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
+  }, [session.id]);
 
   useEffect(() => {
     if (editing) {
@@ -73,14 +110,36 @@ export function ChatSessionHeader({
     }
   }, [editing]);
 
+  useEffect(
+    () => () => {
+      if (blurCommitTimeoutRef.current !== null) {
+        clearTimeout(blurCommitTimeoutRef.current);
+      }
+    },
+    [],
+  );
+
+  const clearPendingBlurCommit = () => {
+    if (blurCommitTimeoutRef.current === null) return;
+    clearTimeout(blurCommitTimeoutRef.current);
+    blurCommitTimeoutRef.current = null;
+  };
+
   const startRename = () => {
+    clearPendingBlurCommit();
+    isComposingRef.current = false;
+    commitAfterCompositionRef.current = false;
+    setTitleMenuOpen(false);
     setDraft(session.title ?? "");
     setEditing(true);
   };
 
-  const commitRename = () => {
+  const commitRename = (raw = draft) => {
+    clearPendingBlurCommit();
+    isComposingRef.current = false;
+    commitAfterCompositionRef.current = false;
     setEditing(false);
-    const trimmed = draft.trim();
+    const trimmed = raw.trim();
     if (!trimmed || trimmed === session.title) return;
     updateSession.mutate({ sessionId: session.id, title: trimmed });
   };
@@ -97,92 +156,184 @@ export function ChatSessionHeader({
       : setArchived.mutate({ sessionId: session.id, archived: true });
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
 
-  return (
-    <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      {agent ? (
-        <ActorAvatar actorType="agent" actorId={agent.id} size="lg" enableHoverCard showStatusDot />
-      ) : (
-        <span className="size-[30px] shrink-0" />
-      )}
-
-      <div className="min-w-0 flex-1">
-        {editing ? (
-          <input
-            ref={inputRef}
-            value={draft}
-            maxLength={200}
-            aria-label={t(($) => $.header.rename)}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitRename();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setEditing(false);
-              }
-            }}
-            className="w-full rounded-sm bg-background px-1 py-0.5 text-body font-semibold outline-none ring-1 ring-border focus-visible:ring-brand"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={startRename}
-            title={t(($) => $.header.rename)}
-            className="block max-w-full truncate text-left text-body font-semibold text-foreground outline-none hover:text-foreground/80 focus-visible:text-foreground/80"
-          >
-            {title}
-          </button>
-        )}
-        {agent && (
-          <div className="truncate text-caption text-muted-foreground">
-            {agent.name}
-            {agent.description ? ` · ${agent.description}` : ""}
-          </div>
-        )}
-      </div>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" />}
+  const sessionMenuItems = (
+    <>
+      <DropdownMenuItem onClick={startRename}>
+        <Pencil className="h-4 w-4" />
+        {t(($) => $.header.rename)}
+      </DropdownMenuItem>
+      {agent && (
+        <DropdownMenuItem
+          onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
         >
-          <MoreHorizontal className="h-4 w-4" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-auto">
-          <DropdownMenuItem onClick={startRename}>
-            <Pencil className="h-4 w-4" />
-            {t(($) => $.header.rename)}
+          <Settings2 className="h-4 w-4" />
+          {t(($) => $.header.agent_settings)}
+        </DropdownMenuItem>
+      )}
+      {agent && !session.is_project_main && (
+        <V1AgentSidebarMenuItem
+          entry={{ kind: "agent", agent }}
+          iconClassName="h-4 w-4"
+        />
+      )}
+      <DropdownMenuSeparator />
+      {isArchived ? (
+        <>
+          <DropdownMenuItem onClick={doUnarchive}>
+            <ArchiveRestore className="h-4 w-4" />
+            {t(($) => $.header.unarchive)}
           </DropdownMenuItem>
-          {agent && (
-            <DropdownMenuItem
-              render={<AppLink href={wsPaths.agentDetail(agent.id)} />}
-            >
-              <UserRound className="h-4 w-4" />
-              {t(($) => $.header.view_profile)}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          {isArchived ? (
-            <>
-              <DropdownMenuItem onClick={doUnarchive}>
-                <ArchiveRestore className="h-4 w-4" />
-                {t(($) => $.header.unarchive)}
-              </DropdownMenuItem>
-              {/* Hard delete is offered only once a chat is archived. */}
-              <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-                <Trash2 className="h-4 w-4" />
-                {t(($) => $.header.delete)}
-              </DropdownMenuItem>
-            </>
+          {/* Hard delete is offered only once a chat is archived. */}
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+            <Trash2 className="h-4 w-4" />
+            {t(($) => $.header.delete)}
+          </DropdownMenuItem>
+        </>
+      ) : (
+        <DropdownMenuItem onClick={doArchive}>
+          <Archive className="h-4 w-4" />
+          {t(($) => $.header.archive)}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+
+  const leaf = editing ? (
+    <input
+      ref={inputRef}
+      value={draft}
+      maxLength={200}
+      aria-label={t(($) => $.header.rename)}
+      onChange={(e) => setDraft(e.target.value)}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        isComposingRef.current = false;
+        if (!commitAfterCompositionRef.current) return;
+        commitRename(e.currentTarget.value);
+      }}
+      onBlur={(e) => {
+        if (isComposingRef.current) {
+          commitAfterCompositionRef.current = true;
+          const input = e.currentTarget;
+          // Let a compositionend queued by the same focus change win.
+          // If it never arrives, commit on the next task instead of
+          // leaving an unfocused editor open indefinitely.
+          clearPendingBlurCommit();
+          blurCommitTimeoutRef.current = setTimeout(() => {
+            if (!commitAfterCompositionRef.current) return;
+            // Without compositionend, the current DOM value is not
+            // known to be final. Close without persisting a partial
+            // composition instead of recreating the original bug.
+            if (isComposingRef.current) {
+              clearPendingBlurCommit();
+              isComposingRef.current = false;
+              commitAfterCompositionRef.current = false;
+              setEditing(false);
+              return;
+            }
+            commitRename(input.value);
+          }, 0);
+          return;
+        }
+        commitRename(e.currentTarget.value);
+      }}
+      onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitRename();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          clearPendingBlurCommit();
+          isComposingRef.current = false;
+          commitAfterCompositionRef.current = false;
+          setEditing(false);
+        }
+      }}
+      className="min-w-0 max-w-96 flex-1 rounded-sm bg-background px-1 py-0.5 text-body font-medium outline-none ring-1 ring-border focus-visible:ring-brand"
+    />
+  ) : (
+    <DropdownMenu modal={false} open={titleMenuOpen} onOpenChange={setTitleMenuOpen}>
+      <TooltipHint label={t(($) => $.header.title_menu_hint)}>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startRename();
+              }}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-left text-body font-medium text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover"
+            />
+          }
+        >
+          <span className="min-w-0 truncate">{title}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </DropdownMenuTrigger>
+      </TooltipHint>
+      <DropdownMenuContent align="start" className="w-auto">
+        {sessionMenuItems}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  return (
+    <>
+      <BreadcrumbHeader
+        leading={leading ?? false}
+        segments={
+          agent
+            ? [
+                {
+                  href: wsPaths.agentDetail(agent.id),
+                  label: (
+                    <>
+                      <ActorAvatar
+                        actorType="agent"
+                        actorId={agent.id}
+                        size="sm"
+                        profileLink={false}
+                        showStatusDot
+                      />
+                      <span className="truncate">{agent.name}</span>
+                    </>
+                  ),
+                  className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",
+                },
+              ]
+            : []
+        }
+        leaf={leaf}
+        actions={
+          <div className="flex items-center gap-0.5">
+          {v1Enabled ? (
+            <ChatAutomationButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
           ) : (
-            <DropdownMenuItem onClick={doArchive}>
-              <Archive className="h-4 w-4" />
-              {t(($) => $.header.archive)}
-            </DropdownMenuItem>
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <IconButton
+                  label={tCommon(($) => $.more_actions)}
+                  tooltipSide="bottom"
+                  className="text-muted-foreground"
+                />
+              }
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto">
+              {sessionMenuItems}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <ChatSidebarToggle />
+          </div>
+        }
+      />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
@@ -201,6 +352,34 @@ export function ChatSessionHeader({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
+  );
+}
+
+function ChatSidebarToggle() {
+  const dock = use(ChatPreviewDockContext);
+  return dock && (dock.active || dock.hasDetails) ? (
+    <SidebarButton collapsed={dock.collapsed} onToggle={dock.toggle} />
+  ) : null;
+}
+
+function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { t } = useT("issues");
+  const ref = useRef<HTMLButtonElement>(null);
+  useRightSidebarShortcut(ref, onToggle);
+  return (
+    <IconButton
+      ref={ref}
+      label={t(($) => $.detail.sidebar_tooltip)}
+      shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+      tooltipSide="bottom"
+      variant="ghost"
+      className={collapsed ? "text-muted-foreground" : "text-foreground"}
+      aria-expanded={!collapsed}
+      data-sidebar-open={!collapsed ? "true" : "false"}
+      onClick={onToggle}
+    >
+      <SidebarToggleIcon side="right" open={!collapsed} />
+    </IconButton>
   );
 }

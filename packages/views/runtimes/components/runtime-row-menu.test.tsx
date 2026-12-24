@@ -92,7 +92,7 @@ vi.mock("./shared", () => ({
   useHealthLabel: () => () => "Online",
 }));
 
-import { CliCell, RuntimeRowMenu, type RuntimeRow } from "./runtime-list";
+import { CliCell, HealthCell, RuntimeRowMenu, type RuntimeRow } from "./runtime-list";
 
 function makeRuntime(overrides: Partial<AgentRuntime>): AgentRuntime {
   return {
@@ -156,13 +156,14 @@ function makeAdapter(
     back: vi.fn(),
     pathname: "/ws-1/runtimes",
     searchParams: new URLSearchParams(),
+    hash: "",
     getShareableUrl: (p) => p,
     ...overrides,
   };
 }
 
-// The row menu is a plain exported component on the ListGrid version of the
-// list — render it directly with the row fields it reads.
+// The row menu is a plain exported component — render it directly with the
+// row fields it reads.
 function renderActionsCell(
   row: RuntimeRow,
   options: { detailHref?: string; adapter?: NavigationAdapter } = {},
@@ -338,5 +339,51 @@ describe("runtime list CLI column", () => {
       ),
     );
     expect(screen.getByText("—")).toBeInTheDocument();
+  });
+});
+
+function renderHealthCell(row: RuntimeRow) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  return render(
+    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <QueryClientProvider client={qc}>
+        <HealthCell
+          runtime={row.runtime}
+          workload={row.workload}
+          now={Date.parse("2026-04-27T12:00:00Z")}
+        />
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+}
+
+describe("runtime list health column", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows registration error details in a tooltip on hover even when the CLI column is hidden", async () => {
+    renderHealthCell(
+      makeRow(
+        makeRuntime({
+          profile_id: "profile-1",
+          status: "offline",
+          metadata: {
+            runtime_profile_registration_error: true,
+            runtime_profile_failure_reason:
+              'command "missing-codex" not found on PATH',
+            command_name: "missing-codex",
+          },
+        }),
+      ),
+    );
+
+    const label = screen.getByText("Registration error");
+    fireEvent.pointerEnter(label);
+
+    expect(
+      await screen.findByText(
+        'missing-codex: command "missing-codex" not found on PATH',
+      ),
+    ).toBeInTheDocument();
   });
 });

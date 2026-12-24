@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -23,7 +26,7 @@ import (
 // channel.InboundMessage and calls Handle, which routes by ChannelType to that
 // platform's registered resolver set and runs the same ordered pipeline for
 // every platform — installation route → two-phase dedup → group @bot filter →
-// identity + membership → ensure session → append+mark → /issue → durable
+// identity + membership → invoke permission → ensure session → append+mark → /issue → durable
 // debounced run trigger + detached media binding — then drives the detached
 // outbound replier + typing indicator.
 //
@@ -35,9 +38,10 @@ type Router struct {
 	mu   sync.RWMutex
 	sets map[channel.Type]ResolverSet
 
-	issues IssueCreator
-	tasks  TaskEnqueuer
-	reader SessionReader
+	issues    IssueCreator
+	tasks     TaskEnqueuer
+	reader    SessionReader
+	lifecycle ChannelChatLifecycle
 
 	batcher *pendingBatcher
 
@@ -74,6 +78,7 @@ type RouterConfig struct {
 	// Per-session ordering is unaffected. Defaults to 8.
 	MediaConcurrency int
 	Logger           *slog.Logger
+	Lifecycle        ChannelChatLifecycle
 }
 
 // NewRouter builds a Router around the shared (platform-agnostic) services:
@@ -99,6 +104,7 @@ func NewRouter(issues IssueCreator, tasks TaskEnqueuer, reader SessionReader, cf
 		issues:       issues,
 		tasks:        tasks,
 		reader:       reader,
+		lifecycle:    cfg.Lifecycle,
 		replyTimeout: cfg.ReplyTimeout,
 		mediaTimeout: cfg.MediaTimeout,
 		mediaCtx:     mediaCtx,
@@ -114,11 +120,16 @@ func NewRouter(issues IssueCreator, tasks TaskEnqueuer, reader SessionReader, cf
 // delay dwarfs every pipeline budget.
 const DefaultMediaTimeout = 45 * time.Second
 
+// maxRouteChangeRetries bounds an in-process retry loop when a connector keeps
+// reporting a stale route. A healthy conflict converges after re-resolving the
+// current route; a persistent schema or database fault must surface instead of
+// keeping the webhook handler alive forever.
+const maxRouteChangeRetries = 8
+
 // Dedup finalization is a short durability step after the claimed pipeline has
-// selected a terminal outcome. The request context may already be cancelled
-// (notably after repeated route conflicts), so preserve its values while giving
-// Mark/Release a bounded opportunity to commit instead of stranding a claim
-// until stale reclaim.
+// selected a terminal outcome. The request context may already be cancelled,
+// so preserve its values while giving Mark/Release a bounded opportunity to
+// commit instead of stranding a claim until stale reclaim.
 const dedupFinalizeTimeout = time.Second
 
 type mediaQueueEntry struct {
@@ -145,14 +156,24 @@ func (r *Router) EnableRunBatching(window time.Duration) {
 }
 
 // Drain cancels detached media processing, flushes debounced run triggers, and
-// joins media/reply goroutines until ctx ends. It returns whether everything
-// completed. Call on shutdown AFTER the Supervisor has stopped delivering
-// events; timed-out media retains its durable placeholder fallback.
+// joins media/reply goroutines, and the failure notices media resolvers sent
+// off on their own (MediaNoticeDrainer), until ctx ends. It returns whether
+// everything completed. Call on shutdown AFTER the Supervisor has stopped
+// delivering events; timed-out media retains its durable placeholder fallback.
 func (r *Router) Drain(ctx context.Context) bool {
 	r.mediaQueueMu.Lock()
 	r.stopping = true
 	r.mediaCancel()
 	r.mediaQueueMu.Unlock()
+
+	r.mu.RLock()
+	var noticeDrainers []MediaNoticeDrainer
+	for _, set := range r.sets {
+		if d, ok := set.Media.(MediaNoticeDrainer); ok {
+			noticeDrainers = append(noticeDrainers, d)
+		}
+	}
+	r.mu.RUnlock()
 
 	done := make(chan struct{})
 	go func() {
@@ -160,6 +181,11 @@ func (r *Router) Drain(ctx context.Context) bool {
 			r.batcher.FlushAll()
 		}
 		r.mediaWg.Wait()
+		// Only after mediaWg: every ResolveMedia has returned by then, so
+		// every notice it sent off has been started and none can start later.
+		for _, d := range noticeDrainers {
+			d.DrainMediaNotices()
+		}
 		r.replyWg.Wait()
 		close(done)
 	}()
@@ -183,24 +209,50 @@ var ErrNoResolverSet = errors.New("channel router: no resolver set for channel t
 // needs-binding, …) are not errors.
 func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 	// Preserve the user's original normalized text before any shared command
-	// rewrites. Session binders pass this source to command classifiers while
-	// Text remains the agent-readable body.
+	// rewrites. Session binders pass this source to command classifiers and to
+	// first-title selection (chatTitleSource) while Text remains the
+	// agent-readable body.
+	//
+	// INVARIANT: an adapter that enriches Text with content the member did not
+	// type — a quoted reply, recent group history — MUST set CommandText itself
+	// before its message reaches Router. This fallback assigns the ALREADY
+	// enriched Text, so an enriching adapter that leaves CommandText empty
+	// silently reinstates #8058 (the enrichment prefix becomes the Chat title)
+	// while every title test stays green. lark and telegram are today's only
+	// enriching adapters and both comply: lark maps the decoder's
+	// pre-enrichment CommandBody, telegram the cleaned instruction captured
+	// before enrichWithQuotedMessage (or the file's placeholder when it came
+	// without a caption).
 	if msg.CommandText == "" {
 		msg.CommandText = msg.Text
 	}
 
-	// /new is a channel-wide product command, not an adapter capability. Parse
-	// the original command source here even when an adapter already set
-	// ForceFresh, so bare-command classification stays identical across
-	// platforms. Only rewrite Text when the adapter has not already stripped
-	// the directive; Feishu enriches that stripped body before it reaches us.
+	// /new and /clear share one channel-wide parser. Adapters only normalize
+	// transport details; the semantic fork lives here so one inbound message has
+	// exactly one control-plane meaning.
+	control, hasControl := ParseControlCommand(msg.CommandText)
+	startChat := hasControl && control.Kind == ControlCommandNewChat
 	bareFresh := false
-	if body, ok := ParseFreshSessionCommand(msg.CommandText); ok {
+	if startChat {
+		// Rich-media adapters may already have stripped the original directive.
+		// A remainder beginning with /new is literal, so consume only an
+		// untouched command source here.
+		if msg.Text == msg.CommandText {
+			msg.Text = control.Body
+		}
+		// The consumed /new source must not be reinterpreted as /issue by a
+		// downstream classifier.
+		msg.CommandText = control.Body
+	} else if hasControl && control.Kind == ControlCommandFreshSession {
+		// Parse the original command source even when an adapter already set
+		// ForceFresh. Only rewrite Text when the adapter has not already stripped
+		// the directive; Feishu and rich-media adapters may have enriched or
+		// reconstructed that visible body before it reaches Router.
 		adapterAlreadyStripped := msg.ForceFresh
 		msg.ForceFresh = true
-		bareFresh = body == ""
+		bareFresh = control.Body == ""
 		if !adapterAlreadyStripped {
-			msg.Text = body
+			msg.Text = control.Body
 		}
 	}
 
@@ -212,11 +264,16 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		return ErrNoResolverSet
 	}
 
-	res, inst, err := r.dispatch(ctx, set, msg, bareFresh)
+	res, inst, err := r.dispatch(ctx, set, msg, bareFresh, startChat)
 	if err != nil {
+		outcome := "dispatch_failed"
+		if startChat {
+			outcome = "chat_start_failed"
+		}
 		r.logger.Error("channel router: dispatch error",
 			"channel_type", string(msg.Source.ChannelType),
 			"event_id", msg.EventID,
+			"outcome", outcome,
 			"error", err,
 		)
 		return err
@@ -226,6 +283,9 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		"event_id", msg.EventID,
 		"outcome", string(res.Outcome),
 		"drop_reason", string(res.DropReason),
+		"installation_id", util.UUIDToString(res.InstallationID),
+		"chat_session_id", util.UUIDToString(res.ChatSessionID),
+		"route_revision", res.ChannelRouteRevision,
 	)
 
 	// Typing indicator on ingest, detached so the reaction HTTP call never
@@ -234,7 +294,7 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		go func() {
 			tctx, cancel := context.WithTimeout(context.Background(), r.replyTimeout)
 			defer cancel()
-			set.Typing.OnIngested(tctx, inst, msg, res.ChatSessionID)
+			set.Typing.OnIngested(tctx, inst, msg, res.ChatSessionID, res.ChatMessageID)
 		}()
 	}
 	r.scheduleReply(set, inst, msg, res)
@@ -243,7 +303,7 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 
 // dispatch runs the pipeline and returns the typed result plus the resolved
 // installation (needed by the outbound side). Mirrors lark.Dispatcher.Handle.
-func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.InboundMessage, bareFresh bool) (Result, ResolvedInstallation, error) {
+func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.InboundMessage, bareFresh, startChat bool) (Result, ResolvedInstallation, error) {
 	// 1. Route to installation. The adapter maps the platform routing key
 	//    (carried on the message) to its installation row. These drop
 	//    branches run BEFORE the dedup claim because they have no valid
@@ -278,7 +338,7 @@ func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.Inbo
 		claimed = true
 	}
 
-	res, finalize, err := r.processClaimed(ctx, set, msg, inst, claimToken, bareFresh)
+	res, finalize, err := r.processClaimed(ctx, set, msg, inst, claimToken, bareFresh, startChat)
 
 	if claimed && finalize != finalizeNone {
 		finalizeCtx, finalizeCancel := context.WithTimeout(context.WithoutCancel(ctx), dedupFinalizeTimeout)
@@ -304,7 +364,7 @@ const (
 
 // processClaimed runs the post-dedup pipeline. Mirrors
 // lark.Dispatcher.processClaimed; see its boundary contract per step.
-func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh bool) (Result, dedupFinalize, error) {
+func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh, startChat bool) (Result, dedupFinalize, error) {
 	// 3. Group-mention filter (group chats only), before identity so an
 	//    unbound user's idle group chatter never spams a binding card.
 	if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
@@ -331,72 +391,67 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		}
 	}
 
-	// Platform discovery that exposes a conversation to workspace members must
-	// run only after both the @bot gate and sender membership validation. The
-	// resolver may also finalize a platform-specific target selected by that
-	// newly discovered route.
-	if set.Validated != nil {
-		inst, err = set.Validated.ResolveValidatedInbound(ctx, inst, identity, msg)
-		if err != nil {
-			if errors.Is(err, ErrTargetAgentArchived) {
-				return Result{
-					Outcome:        OutcomeAgentArchived,
-					InstallationID: inst.ID,
-					Sender:         msg.Source.SenderID,
-				}, finalizeMark, nil
-			}
-			return Result{}, finalizeRelease, fmt.Errorf("resolve validated inbound route: %w", err)
+	// 4a. Instance access gate: enforce temporary account disables and
+	//     ACCESS_ALLOWED_EMAILS before invoke permission, /help, /issue,
+	//     session creation, media resolution, or task enqueue.
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), ""); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonAccessNotAllowed), finalizeMark, nil
 		}
+		return Result{}, finalizeRelease, fmt.Errorf("check user access: %w", err)
 	}
 
-	// 5-6. Resolve the chat_session, then append the message and dedup Mark as
-	// the durable transition point. A platform route fence may reject the append
-	// when a concurrent reassignment committed first. Resolve the latest route
-	// and retry this same claimed message in-process: DingTalk has already ACKed
-	// the callback and will not redeliver it.
+	// 4b. Invoke permission (MUL-3963): the same verdict the web chat applies
+	//     before it opens a session. It judges the SENDER, never the installer
+	//     who owns a group's route, and it runs before anything is stored — so
+	//     a refused turn reaches no Chat, no /issue, and no later run's context.
+	allowed, err := r.tasks.MemberMayInvokeAgent(ctx, inst.AgentID, identity.UserID)
+	if err != nil {
+		// Release rather than mark: a lookup that did not answer is not a
+		// denial, and the redelivery is this message's remaining chance.
+		return Result{}, finalizeRelease, fmt.Errorf("check invoke permission: %w", err)
+	}
+	if !allowed {
+		_ = set.Audit.RecordDrop(ctx, inst.ID, msg, DropReasonInvokeDenied)
+		return Result{
+			Outcome:        OutcomeInvokeDenied,
+			DropReason:     DropReasonInvokeDenied,
+			InstallationID: inst.ID,
+			Sender:         msg.Source.SenderID,
+		}, finalizeMark, nil
+	}
+
+	// Help is answered before resolving a Chat so it cannot alter its route,
+	// history, or pending context boundary. A consumed /new or /clear body is
+	// literal agent input, even when it starts with /help.
+	if !startChat && !msg.ForceFresh && IsHelpCommand(msg.CommandText) {
+		return Result{
+			Outcome:        OutcomeHelp,
+			InstallationID: inst.ID,
+			Sender:         msg.Source.SenderID,
+		}, finalizeMark, nil
+	}
+
+	// 5-6. Resolve the current Chat route, then either append normally or
+	// atomically create the next Chat route with its optional first turn.
 	sessionCreator := identity.UserID
 	if msg.Source.ChatType == channel.ChatTypeGroup {
 		sessionCreator = inst.InstallerUserID
 	}
-	refreshChangedRoute := func() (Result, bool, error) {
-		if set.Validated == nil {
-			return Result{}, false, ErrRouteChanged
-		}
-		var routeErr error
-		inst, routeErr = set.Validated.ResolveValidatedInbound(ctx, inst, identity, msg)
-		if errors.Is(routeErr, ErrTargetAgentArchived) {
-			return Result{
-				Outcome:        OutcomeAgentArchived,
-				InstallationID: inst.ID,
-				Sender:         msg.Source.SenderID,
-			}, true, nil
-		}
-		if routeErr != nil {
-			return Result{}, false, fmt.Errorf("refresh validated inbound route: %w", routeErr)
-		}
-		return Result{}, false, nil
-	}
 
-	// The media budget is persisted only when the message actually carries
-	// media: a plain text message must never wait behind the media semaphore
-	// or fall back to the 45s deadline after a crash. It is a relative
-	// duration — the append transaction anchors it to the DB clock, the same
-	// clock every now()-based reader uses.
 	mediaPendingSeconds := 0.0
-	// AppendMessage must classify this exact CommandText again when it marks the
-	// durable message as a channel command. Platform binders must preserve the
-	// source carried in AppendParams.Message; changing it would let the media
-	// decision here disagree with the terminal outcome after the append.
-	parsedCommand, _ := ParseIssueCommand(msg.CommandText)
+	var parsedCommand *IssueCommand
+	if !startChat {
+		parsedCommand, _ = ParseIssueCommand(msg.CommandText)
+	}
 	issueNeedsUsage := parsedCommand != nil && parsedCommand.Title == ""
 	hasMedia := set.Media != nil && set.Media.HasMedia(msg)
+	// Only sender-selected context counts as input for an otherwise bare
+	// control command. Automatic recent history must not create an agent turn.
+	hasSelectedContext := msg.HasSelectedContext && strings.TrimSpace(msg.Text) != ""
+	persistStartedMessage := msg.CommandText != "" || hasSelectedContext || hasMedia
+	bareFresh = bareFresh && !hasSelectedContext && !hasMedia
 	resolveMedia := !issueNeedsUsage && hasMedia
-	// The local monotonic budget starts BEFORE the append: the DB anchors its
-	// fallback at now() during the insert, so a post-commit local start would
-	// end Δ(append latency) AFTER the durable deadline — a window where the
-	// task is already claimable while the resolver still runs, handing the
-	// agent a placeholder that binds moments later. Starting here keeps the
-	// ordering local-gives-up ≤ durable-fallback-fires.
 	localMediaDeadline := time.Now().Add(r.mediaTimeout)
 	if resolveMedia {
 		mediaPendingSeconds = r.mediaTimeout.Seconds()
@@ -404,32 +459,115 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 
 	var sessionID pgtype.UUID
 	var appendRes AppendResult
+	var started StartSessionResult
+	var startedTask db.AgentTaskQueue
+	startTaskCommitted := false
+	routeChangeRetries := 0
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return Result{}, finalizeRelease, ctxErr
 		}
-		sessionID, err = set.Session.EnsureSession(ctx, EnsureSessionParams{
-			Installation: inst,
-			Sender:       sessionCreator,
-			Message:      msg,
-		})
+
+		if startChat {
+			startedTask = db.AgentTaskQueue{}
+			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
+			if persistStartedMessage && !msg.SkipAgentRun {
+				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID)
+				switch {
+				case errors.Is(prepareErr, service.ErrChatTaskAgentNoRuntime), errors.Is(prepareErr, service.ErrChatTaskAgentArchived):
+					// Not a failure: redelivering the message cannot help. Start the
+					// Chat without a task and let the debounced trigger below tell the
+					// sender, as for any other message to an unavailable agent.
+				case prepareErr != nil:
+					return Result{}, finalizeRelease, fmt.Errorf("prepare started chat task: %w", prepareErr)
+				default:
+					beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
+						var enqueueErr error
+						startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
+							ctx, tx, session, identity.UserID, false, 1, prepared,
+						)
+						return enqueueErr
+					}
+				}
+			}
+			started, err = set.Session.StartSession(ctx, StartSessionParams{
+				Installation: inst, Creator: sessionCreator, Sender: identity.UserID, Message: msg,
+				ClaimToken: claimToken, MediaPendingSeconds: mediaPendingSeconds,
+				PersistMessage: persistStartedMessage, BeforeCommit: beforeCommit,
+			})
+			sessionID, appendRes = started.SessionID, started.Append
+		} else {
+			sessionID, err = set.Session.EnsureSession(ctx, EnsureSessionParams{
+				Installation: inst,
+				Sender:       sessionCreator,
+				Message:      msg,
+			})
+		}
+
 		if errors.Is(err, ErrRouteChanged) {
-			if result, done, refreshErr := refreshChangedRoute(); refreshErr != nil {
-				return Result{}, finalizeRelease, refreshErr
-			} else if done {
-				return result, finalizeMark, nil
+			routeChangeRetries++
+			r.logger.Info("channel route changed; retrying inbound",
+				"outcome", "chat_route_retry", "channel_type", string(msg.Source.ChannelType),
+				"event_id", msg.EventID, "attempt", routeChangeRetries,
+			)
+			if routeChangeRetries >= maxRouteChangeRetries {
+				return Result{}, finalizeRelease, fmt.Errorf(
+					"channel route did not stabilize after %d retries: %w",
+					maxRouteChangeRetries, ErrRouteChanged,
+				)
 			}
 			continue
 		}
 		if err != nil {
-			// Single tx; an error rolled it back, nothing landed. Release.
-			return Result{}, finalizeRelease, fmt.Errorf("ensure chat session: %w", err)
+			if errors.Is(err, ErrClaimLost) {
+				return Result{}, finalizeNone, err
+			}
+			return Result{}, finalizeRelease, fmt.Errorf("persist channel chat message: %w", err)
 		}
+
+		if startChat {
+			if startedTask.ID.Valid {
+				r.tasks.FinalizeChatTaskEnqueue(ctx, startedTask)
+				startTaskCommitted = true
+				// This run skips the debounced trigger, which is where every
+				// other message learns that the runtime is offline. Detached:
+				// the notice must not hold up the ACK.
+				r.replyWg.Add(1)
+				go func(task db.AgentTaskQueue, sessionID, bindingID pgtype.UUID, routeRevision int64) {
+					defer r.replyWg.Done()
+					ctx, cancel := context.WithTimeout(context.Background(), r.replyTimeout)
+					defer cancel()
+					r.emitIfAgentWaiting(ctx, set, inst, msg, task, sessionID, bindingID, routeRevision)
+				}(startedTask, sessionID, started.BindingID, started.RouteRevision)
+			}
+			r.notifyChatStarted(inst, sessionCreator, msg.Source.ChannelType, started)
+			if !persistStartedMessage {
+				finalize := finalizeMark
+				if appendRes.DedupMarked {
+					finalize = finalizeNone
+				}
+				return Result{
+					Outcome: OutcomeChatStarted, InstallationID: inst.ID,
+					ChatSessionID: sessionID, ChannelBindingID: started.BindingID,
+					ChannelRouteRevision: started.RouteRevision, Sender: msg.Source.SenderID,
+				}, finalize, nil
+			}
+			break
+		}
+
 		if bareFresh {
-			// ForceFresh is a task-dispatch property. A bare command has no useful
-			// task to dispatch, so remember the intent and apply it to the next real
-			// message instead of writing or running an empty turn.
-			if err := set.Session.MarkPendingFresh(ctx, sessionID); err != nil {
+			err = set.Session.MarkPendingFresh(ctx, sessionID, msg.MessageID)
+			if errors.Is(err, ErrRouteChanged) {
+				routeChangeRetries++
+				if routeChangeRetries >= maxRouteChangeRetries {
+					return Result{}, finalizeRelease, fmt.Errorf(
+						"channel route did not stabilize after %d retries: %w",
+						maxRouteChangeRetries, ErrRouteChanged,
+					)
+				}
+				continue
+			}
+			if err != nil {
 				return Result{}, finalizeRelease, fmt.Errorf("persist fresh command: %w", err)
 			}
 			return Result{
@@ -444,17 +582,21 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			SessionID:           sessionID,
 			Sender:              identity.UserID,
 			InstallationID:      inst.ID,
-			AgentID:             inst.AgentID,
-			RouteRevision:       inst.RouteRevision,
 			Message:             msg,
 			ClaimToken:          claimToken,
 			MediaPendingSeconds: mediaPendingSeconds,
 		})
 		if errors.Is(err, ErrRouteChanged) {
-			if result, done, refreshErr := refreshChangedRoute(); refreshErr != nil {
-				return Result{}, finalizeRelease, refreshErr
-			} else if done {
-				return result, finalizeMark, nil
+			routeChangeRetries++
+			r.logger.Info("channel route changed; retrying inbound",
+				"outcome", "chat_route_retry", "channel_type", string(msg.Source.ChannelType),
+				"event_id", msg.EventID, "attempt", routeChangeRetries,
+			)
+			if routeChangeRetries >= maxRouteChangeRetries {
+				return Result{}, finalizeRelease, fmt.Errorf(
+					"channel route did not stabilize after %d retries: %w",
+					maxRouteChangeRetries, ErrRouteChanged,
+				)
 			}
 			continue
 		}
@@ -476,10 +618,17 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 	}
 
 	res := Result{
-		Outcome:        OutcomeIngested,
-		InstallationID: inst.ID,
-		ChatSessionID:  sessionID,
-		Sender:         msg.Source.SenderID,
+		Outcome:              OutcomeIngested,
+		InstallationID:       inst.ID,
+		ChatSessionID:        sessionID,
+		ChatMessageID:        appendRes.MessageID,
+		ChannelBindingID:     appendRes.BindingID,
+		ChannelRouteRevision: appendRes.RouteRevision,
+		Sender:               msg.Source.SenderID,
+	}
+	if startChat {
+		res.ChannelBindingID = started.BindingID
+		res.ChannelRouteRevision = started.RouteRevision
 	}
 	var mediaIssue db.Issue
 	var deferredIssueTaskID pgtype.UUID
@@ -505,8 +654,8 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			)
 		}
 		// One lookup feeds both the broadcast payload's identifier and the
-		// chat reply's.
-		prefix := r.issuePrefix(ctx, inst.WorkspaceID)
+		// chat reply's deep link.
+		prefix, workspaceSlug := r.issueWorkspaceIdentity(ctx, inst.WorkspaceID)
 		var assignedRunFireAt time.Time
 		if resolveMedia {
 			// The generic deferred-task sweeper is the crash fallback. Leave room
@@ -521,6 +670,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			res.IssueNumber = duplicate.Number
 			res.IssueTitle = duplicate.Title
 			res.IssueIdentifier = service.IssueIdentifier(prefix, duplicate.Number)
+			res.IssueWorkspaceSlug = workspaceSlug
 			res.IssueDuplicate = true
 			// A duplicate is a terminal product outcome, not an infrastructure
 			// failure and not a chat prompt. Finalize the durable chat message's
@@ -543,6 +693,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		// Same renderer the broadcast payload uses, so a degraded prefix can't
 		// show the chat "#42" while the realtime list shows "-42".
 		res.IssueIdentifier = service.IssueIdentifier(prefix, issueRes.Issue.Number)
+		res.IssueWorkspaceSlug = workspaceSlug
 		// IssueService.Create already enqueues the assigned agent's issue task.
 		// Scheduling the command as a chat run too makes the agent execute the
 		// same /issue input again. A synchronous issue command is terminal.
@@ -568,14 +719,68 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 	//    just quote the slash command back. The chat_message is still durable
 	//    and the OutboundReplier still fires — only the debounced run trigger
 	//    (and therefore the typing indicator) is suppressed.
-	if !msg.SkipAgentRun {
-		r.scheduleRun(set, inst, msg, sessionID, identity.UserID)
-		res.runScheduled = true
+	if !msg.SkipAgentRun && !startTaskCommitted {
+		pendingContexts := appendRes.PendingContexts
+		if len(pendingContexts) == 0 {
+			pendingContexts = []PendingContext{{
+				Revision: appendRes.ContextRevision, InitiatorUserID: identity.UserID,
+			}}
+		}
+		for _, pending := range pendingContexts {
+			revision := pending.Revision
+			forceFresh := revision == appendRes.ContextRevision && msg.ForceFresh
+			if revision == appendRes.ContextRevision {
+				r.scheduleRunWithFresh(
+					set, inst, msg, sessionID, identity.UserID,
+					res.ChannelBindingID, res.ChannelRouteRevision, forceFresh, revision, appendRes.MessageID,
+				)
+			} else if pending.InitiatorUserID.Valid {
+				r.scheduleRecoveredRun(
+					set, inst, msg, sessionID, pending.InitiatorUserID,
+					res.ChannelBindingID, res.ChannelRouteRevision, revision, appendRes.MessageID,
+				)
+			} else {
+				slog.Warn("skipping recovered channel context without initiator snapshot",
+					"chat_session_id", util.UUIDToString(sessionID),
+					"context_revision", revision,
+				)
+			}
+		}
 	}
+	res.runScheduled = !msg.SkipAgentRun && (startTaskCommitted || !startChat)
 	if resolveMedia {
 		r.enqueueMedia(set, inst, identity, appendRes.MessageID, msg, sessionID, mediaIssue, pgtype.Text{}, "", deferredIssueTaskID, localMediaDeadline)
 	}
+	if appendRes.BecameVisible && !startChat {
+		r.notifyChatCreated(
+			inst, sessionCreator, msg.Source.ChannelType, sessionID,
+			appendRes.RouteRevision, appendRes.InitialTitle,
+		)
+	}
+	if appendRes.InitialTitle != "" && r.lifecycle != nil {
+		if !startChat && !appendRes.BecameVisible {
+			r.lifecycle.ChannelChatTitleInitialized(inst.WorkspaceID, sessionCreator, sessionID, appendRes.InitialTitle)
+		}
+		r.lifecycle.GenerateChannelChatTitle(inst.WorkspaceID, sessionCreator, sessionID, appendRes.InitialTitle, chatTitleSource(msg.Text, msg.CommandText, !startChat && msg.ForceFresh))
+	}
 	return res, postAppendFinalize, nil
+}
+
+func (r *Router) notifyChatStarted(inst ResolvedInstallation, creatorID pgtype.UUID, channelType channel.Type, started StartSessionResult) {
+	r.notifyChatCreated(
+		inst, creatorID, channelType, started.SessionID,
+		started.RouteRevision, started.Append.InitialTitle,
+	)
+}
+
+func (r *Router) notifyChatCreated(inst ResolvedInstallation, creatorID pgtype.UUID, channelType channel.Type, sessionID pgtype.UUID, routeRevision int64, title string) {
+	if r.lifecycle != nil {
+		r.lifecycle.ChannelChatStarted(ChannelChatStartedEvent{
+			WorkspaceID: inst.WorkspaceID, CreatorID: creatorID, AgentID: inst.AgentID,
+			SessionID: sessionID, InstallationID: inst.ID,
+			ChannelType: channelType, RouteRevision: routeRevision, Title: title,
+		})
+	}
 }
 
 // enqueueMedia detaches remote media I/O from Handle while preserving message
@@ -669,11 +874,19 @@ func (r *Router) enqueueMediaJob(set ResolverSet, inst ResolvedInstallation, ide
 
 const mediaFinalizeTimeout = 5 * time.Second
 
+// mediaAbandonNoticeTimeout bounds a resolver's NotifyMediaAbandoned. It runs
+// beside database finalization rather than inside mediaFinalizeTimeout, so it
+// is sized for a chat write rather than for a query: a profile lookup, a wait
+// for the chat's turn behind an answer already streaming, and one server
+// acknowledgement.
+const mediaAbandonNoticeTimeout = 15 * time.Second
+
 func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation, identity ResolvedIdentity, chatMessageID pgtype.UUID, msg channel.InboundMessage, sessionID pgtype.UUID, issue db.Issue, issueDescriptionBase pgtype.Text, issueCommandText string, issueTaskID pgtype.UUID, resolveRemote bool, deadline time.Time) {
 	ctx, cancel := context.WithDeadline(r.mediaCtx, deadline)
 	defer cancel()
 
 	resolved := msg
+	started := false
 	if !resolveRemote {
 		resolved.MediaRefs = nil
 	} else if ctx.Err() == nil {
@@ -681,6 +894,7 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		// shutdown): resolving on a dead context would only churn through
 		// intent writes that immediately fail.
 		resolved = set.Media.ResolveMedia(ctx, inst, identity, sessionID, chatMessageID, msg)
+		started = true
 	}
 	finalizeCtx, finalizeCancel := context.WithTimeout(context.Background(), mediaFinalizeTimeout)
 	defer finalizeCancel()
@@ -689,14 +903,25 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		// will not gain an attachment row. Nothing is deleted here — their
 		// intent-ledger rows were written before the uploads, and the
 		// reconciler reclaims unreferenced objects after the settle delay.
+		dropped := resolved.MediaRefs
 		resolved.MediaRefs = nil
 		r.logger.Warn("channel router: media resolution incomplete; using placeholder",
 			"channel_type", string(msg.Source.ChannelType),
 			"event_id", msg.EventID,
 			"message_id", msg.MessageID,
 			"error", err)
+		// The log above is the only record of this, and the person who sent
+		// the attachment cannot read it. The resolver was cut off or never
+		// started, and cannot see the refs dropped just above, so the notice
+		// it owns does not cover them either.
+		//
+		// A resolver that does not implement the interface is left untouched:
+		// the assertion misses and nothing else on this path changes.
+		if notifier, ok := set.Media.(MediaAbandonNotifier); ok {
+			r.notifyMediaAbandoned(notifier, inst, msg, MediaAbandonment{Cause: err, Started: started, Dropped: dropped})
+		}
 	}
-	bindErr := set.Session.BindMedia(finalizeCtx, BindMediaParams{
+	bindRes, bindErr := set.Session.BindMedia(finalizeCtx, BindMediaParams{
 		MessageID:            chatMessageID,
 		SessionID:            sessionID,
 		WorkspaceID:          inst.WorkspaceID,
@@ -706,7 +931,16 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		IssueCommandText:     issueCommandText,
 		Body:                 resolved.Text,
 		MediaRefs:            resolved.MediaRefs,
+		PersistBody:          resolveRemote && resolved.Text != msg.Text,
 	})
+	if bindErr == nil && bindRes.InitialTitle != "" && r.lifecycle != nil {
+		creatorID := identity.UserID
+		if msg.Source.ChatType == channel.ChatTypeGroup {
+			creatorID = inst.InstallerUserID
+		}
+		r.lifecycle.ChannelChatTitleInitialized(inst.WorkspaceID, creatorID, sessionID, bindRes.InitialTitle)
+		r.lifecycle.GenerateChannelChatTitle(inst.WorkspaceID, creatorID, sessionID, bindRes.InitialTitle, bindRes.TitleSource)
+	}
 	if bindErr != nil {
 		// Never delete inline: the attachments may or may not have landed
 		// (an ambiguous commit), but the intent rows are deleted in the SAME
@@ -740,6 +974,32 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 	}
 }
 
+// notifyMediaAbandoned hands the abandonment to the resolver without making
+// finalization wait for it. The notice is a chat write: it can wait on a
+// profile lookup, on the chat's turn behind an answer already streaming, and
+// on the server's acknowledgement, and none of that may spend the budget that
+// binds the message, clears its pending-media marker and promotes its task.
+//
+// It starts before finalization rather than after, because nothing in the
+// notice depends on how finalization goes. The refs are already dropped, so
+// the message is bound with the placeholder either way and the agent reads
+// "[Image]" with no file behind it: "the attachment did not arrive" is true
+// whatever the bind returns. Starting first gives the notice its best chance
+// of reaching the chat ahead of the agent's answer, which cannot begin until
+// the promotion below.
+//
+// It is counted in mediaWg, so Drain waits for it like any other media work;
+// its own deadline is what keeps that wait bounded.
+func (r *Router) notifyMediaAbandoned(n MediaAbandonNotifier, inst ResolvedInstallation, msg channel.InboundMessage, a MediaAbandonment) {
+	r.mediaWg.Add(1)
+	go func() {
+		defer r.mediaWg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), mediaAbandonNoticeTimeout)
+		defer cancel()
+		n.NotifyMediaAbandoned(ctx, inst, msg, a)
+	}()
+}
+
 func (r *Router) finishMediaQueue(key string, done chan struct{}) {
 	r.mediaQueueMu.Lock()
 	defer r.mediaQueueMu.Unlock()
@@ -750,23 +1010,71 @@ func (r *Router) finishMediaQueue(key string, done chan struct{}) {
 	delete(r.mediaQueues, key)
 }
 
-// scheduleRun hands the per-session run trigger to the debouncer (or fires it
-// inline when batching is disabled).
-func (r *Router) scheduleRun(set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, sessionID, initiatorUserID pgtype.UUID) {
-	fresh := msg.ForceFresh
+// scheduleRunWithFresh hands the per-session/context run trigger to the
+// debouncer (or fires it inline when batching is disabled).
+func (r *Router) scheduleRunWithFresh(
+	set ResolverSet,
+	inst ResolvedInstallation,
+	msg channel.InboundMessage,
+	sessionID, initiatorUserID, bindingID pgtype.UUID,
+	routeRevision int64,
+	fresh bool,
+	contextRevision int64,
+	throughMessageID pgtype.UUID,
+) {
+	r.scheduleRunMode(
+		set, inst, msg, sessionID, initiatorUserID, bindingID,
+		routeRevision, fresh, contextRevision, true, throughMessageID,
+	)
+}
+
+func (r *Router) scheduleRecoveredRun(
+	set ResolverSet,
+	inst ResolvedInstallation,
+	msg channel.InboundMessage,
+	sessionID, initiatorUserID, bindingID pgtype.UUID,
+	routeRevision, contextRevision int64,
+	throughMessageID pgtype.UUID,
+) {
+	r.scheduleRunMode(
+		set, inst, msg, sessionID, initiatorUserID, bindingID,
+		routeRevision, false, contextRevision, false, throughMessageID,
+	)
+}
+
+func (r *Router) scheduleRunMode(
+	set ResolverSet,
+	inst ResolvedInstallation,
+	msg channel.InboundMessage,
+	sessionID, initiatorUserID, bindingID pgtype.UUID,
+	routeRevision int64,
+	fresh bool,
+	contextRevision int64,
+	replace bool,
+	throughMessageID pgtype.UUID,
+) {
 	if r.batcher == nil {
-		r.flushChatRun(set, inst, msg, sessionID, initiatorUserID, fresh)
+		r.flushChatRun(
+			set, inst, msg, sessionID, initiatorUserID, bindingID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID,
+		)
 		return
 	}
-	key := keyForSession(sessionID)
+	key := keyForSessionContext(sessionID, contextRevision)
 	flush := func() {
-		// A later message may replace this closure inside the debounce window.
-		// AppendMessage persists ForceFresh on the channel binding, and
-		// EnqueueChatTask consumes it transactionally, so correctness does not
-		// depend on which message's in-memory closure wins.
-		r.flushChatRun(set, inst, msg, sessionID, initiatorUserID, fresh)
+		// A later message in this same durable context generation may replace
+		// the closure. /clear advances the generation and therefore uses a distinct
+		// batch key; the pre-boundary flush remains armed independently.
+		r.flushChatRun(
+			set, inst, msg, sessionID, initiatorUserID, bindingID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID,
+		)
 	}
-	r.batcher.Schedule(key, flush)
+	if replace {
+		r.batcher.Schedule(key, flush)
+	} else {
+		r.batcher.ScheduleIfAbsent(key, flush)
+	}
 }
 
 // chatRunFlushTimeout bounds the detached flush (session reload + enqueue +
@@ -776,7 +1084,17 @@ const chatRunFlushTimeout = 10 * time.Second
 // flushChatRun is the debounced run-trigger: reload session, enqueue exactly
 // one chat task for the window, and emit the offline/archived notice (only
 // known here now) via the replier. Errors are logged, not returned.
-func (r *Router) flushChatRun(set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, sessionID, initiatorUserID pgtype.UUID, forceFresh bool) {
+func (r *Router) flushChatRun(
+	set ResolverSet,
+	inst ResolvedInstallation,
+	msg channel.InboundMessage,
+	sessionID, initiatorUserID, bindingID pgtype.UUID,
+	routeRevision int64,
+	forceFresh bool,
+	contextRevision int64,
+	recovered bool,
+	throughMessageID pgtype.UUID,
+) {
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
 	defer cancel()
 
@@ -784,46 +1102,72 @@ func (r *Router) flushChatRun(set ResolverSet, inst ResolvedInstallation, msg ch
 	if err != nil {
 		r.logger.Error("channel router: flush reload chat session failed",
 			"chat_session_id", uuidString(sessionID), "err", err.Error())
-		r.clearTyping(ctx, set, sessionID)
+		r.clearTyping(ctx, set, sessionID, TypingSettlement{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID, ThroughMessageID: throughMessageID, ContextRevision: contextRevision})
 		return
 	}
-	if _, err := r.tasks.EnqueueChatTask(ctx, session, initiatorUserID, forceFresh); err != nil {
+	task, err := r.tasks.EnqueueChannelChatTask(
+		ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
+	)
+	if err != nil {
 		// No task was enqueued, so no task lifecycle event will ever publish and
 		// the platform's bus-driven typing clear can never fire. Clear the
 		// indicator here (before any notice) so the "processing" reaction does
 		// not stick on the user's message.
-		r.clearTyping(ctx, set, sessionID)
+		r.clearTyping(ctx, set, sessionID, TypingSettlement{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID, ThroughMessageID: throughMessageID, ContextRevision: contextRevision})
 		switch {
 		case errors.Is(err, service.ErrChatTaskAgentNoRuntime):
-			r.emitFlushReply(ctx, set, inst, msg, sessionID, OutcomeAgentOffline)
+			r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeAgentOffline)
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
-			r.emitFlushReply(ctx, set, inst, msg, sessionID, OutcomeAgentArchived)
+			r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeAgentArchived)
 		default:
 			r.logger.Error("channel router: flush enqueue chat task failed",
 				"chat_session_id", uuidString(sessionID), "err", err.Error())
 		}
+		return
+	}
+	// A recovered run belongs to earlier messages; msg is only the one that
+	// re-armed it, and its own run already sends the notice.
+	if !recovered {
+		r.emitIfAgentWaiting(ctx, set, inst, msg, task, sessionID, bindingID, routeRevision)
+	}
+}
+
+// emitIfAgentWaiting tells the sender when the run just queued cannot start
+// because the agent's runtime is offline. The run is safe either way, so a
+// failed lookup only costs the notice.
+func (r *Router) emitIfAgentWaiting(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, task db.AgentTaskQueue, sessionID, bindingID pgtype.UUID, routeRevision int64) {
+	waiting, err := r.tasks.TaskAwaitsRuntime(ctx, task)
+	if err != nil {
+		r.logger.Warn("channel router: runtime lookup for a queued chat task failed",
+			"chat_session_id", uuidString(sessionID), "task_id", uuidString(task.ID), "err", err.Error())
+		return
+	}
+	if waiting {
+		r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeAgentWaiting)
 	}
 }
 
 // clearTyping asks the platform to drop the "processing" indicator for a session
 // whose flush produced no task run. A nil TypingNotifier (platform without the
 // feature) is a no-op.
-func (r *Router) clearTyping(ctx context.Context, set ResolverSet, sessionID pgtype.UUID) {
+func (r *Router) clearTyping(ctx context.Context, set ResolverSet, sessionID pgtype.UUID, scope TypingSettlement) {
 	if set.Typing != nil {
-		set.Typing.OnSettled(ctx, sessionID)
+		set.Typing.OnSettled(ctx, sessionID, scope)
 	}
 }
 
-// emitFlushReply delivers an offline/archived notice for a flushed run.
-func (r *Router) emitFlushReply(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, sessionID pgtype.UUID, outcome Outcome) {
+// emitFlushReply delivers an offline/waiting/archived notice for a flushed run.
+func (r *Router) emitFlushReply(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, sessionID, bindingID pgtype.UUID, routeRevision int64, outcome Outcome) {
 	if set.Replier == nil {
 		return
 	}
 	set.Replier.Reply(ctx, inst, msg, Result{
-		Outcome:        outcome,
-		InstallationID: inst.ID,
-		ChatSessionID:  sessionID,
-		Sender:         msg.Source.SenderID,
+		Outcome:              outcome,
+		InstallationID:       inst.ID,
+		ChatSessionID:        sessionID,
+		ChannelBindingID:     bindingID,
+		ChannelRouteRevision: routeRevision,
+		Sender:               msg.Source.SenderID,
 	})
 }
 
@@ -854,6 +1198,10 @@ func keyForSession(sessionID pgtype.UUID) string {
 	return string(sessionID.Bytes[:])
 }
 
+func keyForSessionContext(sessionID pgtype.UUID, contextRevision int64) string {
+	return fmt.Sprintf("%s:%d", keyForSession(sessionID), contextRevision)
+}
+
 // applyFinalize flips the in-flight claim row to its terminal state,
 // token-fenced. Best-effort: a transport failure cannot abort the outcome.
 func (r *Router) applyFinalize(ctx context.Context, set ResolverSet, instID pgtype.UUID, messageID string, claimToken pgtype.UUID, action dedupFinalize) {
@@ -872,6 +1220,7 @@ func (r *Router) drop(ctx context.Context, set ResolverSet, msg channel.InboundM
 }
 
 func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, originType string, creatorUserID, sessionID pgtype.UUID, cmd IssueCommand, issuePrefix string, assignedRunFireAt time.Time) (service.IssueCreateResult, error) {
+	cmd.Title = strings.TrimSpace(util.SanitizeTextForPostgres(cmd.Title))
 	if cmd.Title == "" {
 		return service.IssueCreateResult{}, ErrEmptyIssueTitle
 	}
@@ -908,17 +1257,17 @@ func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, ori
 	return r.issues.Create(ctx, params, opts)
 }
 
-// issuePrefix reads the workspace's issue key (the "MUL" in MUL-42). A read
-// failure is not worth failing issue creation over, so it degrades to empty
-// and only the rendered identifier suffers.
-func (r *Router) issuePrefix(ctx context.Context, workspaceID pgtype.UUID) string {
+// issueWorkspaceIdentity reads the workspace slug and issue key prefix. A read
+// failure is not worth failing issue creation over, so it degrades to empty and
+// only the rendered identifier/link suffers.
+func (r *Router) issueWorkspaceIdentity(ctx context.Context, workspaceID pgtype.UUID) (prefix, slug string) {
 	ws, err := r.reader.GetWorkspace(ctx, workspaceID)
 	if err != nil {
-		r.logger.Warn("channel engine: workspace lookup for issue prefix failed",
+		r.logger.Warn("channel engine: workspace lookup for issue identity failed",
 			"workspace_id", util.UUIDToString(workspaceID), "error", err)
-		return ""
+		return "", ""
 	}
-	return ws.IssuePrefix
+	return ws.IssuePrefix, ws.Slug
 }
 
 // ErrEmptyIssueTitle is a defensive invariant error. Router handles a

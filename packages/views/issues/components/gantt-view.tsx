@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import type { GanttZoom } from "@multica/core/issues/stores/view-store";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { Issue, IssueStatusCategory } from "@multica/core/types";
-import { issueStatusCategory } from "@multica/core/issues";
-import { dateOnlyToUTCDate } from "@multica/core/issues/date";
+import { issueStatusCategory, statusColumnKeys } from "@multica/core/issues";
+import { dateOnlyToUTCDate, todayDateOnly } from "@multica/core/issues/date";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -18,6 +19,12 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { Button } from "@multica/ui/components/ui/button";
 import { AppLink } from "../../navigation";
+import {
+  PEEK_TARGET_ATTR,
+  useIsIssuePeeked,
+  useIssuePeekActions,
+  useIssuePeekLinkProps,
+} from "../surface/peek-context";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { StatusIcon } from "./status-icon";
@@ -25,11 +32,10 @@ import { PriorityIcon } from "./priority-icon";
 import { IssueActionsContextMenu } from "../actions";
 import { sortIssues } from "../utils/sort";
 import { useLocale, useT } from "../../i18n";
+import { useRestoredScrollEntry, useRestoredScrollRef } from "../../platform";
 
-// ---------------------------------------------------------------------------
 // Date utilities — everything is UTC-day-aligned so a `due_date` ISO string
 // produced anywhere maps to exactly one column on the axis.
-// ---------------------------------------------------------------------------
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -65,9 +71,7 @@ function isWeekStartUTC(d: Date): boolean {
   return d.getUTCDay() === 1; // Monday
 }
 
-// ---------------------------------------------------------------------------
 // Geometry
-// ---------------------------------------------------------------------------
 
 const ROW_HEIGHT = 36;
 const HEADER_HEIGHT = 56;
@@ -107,9 +111,7 @@ function computeRange(issues: Issue[], today: Date, zoom: GanttZoom): Range {
   };
 }
 
-// ---------------------------------------------------------------------------
 // Top axis — sticky on vertical scroll. Renders month + day/week ticks.
-// ---------------------------------------------------------------------------
 
 function GanttAxis({
   range,
@@ -232,10 +234,8 @@ function GanttAxis({
   );
 }
 
-// ---------------------------------------------------------------------------
 // Background layer — weekend shading, week/month gridlines, today line.
 // Rendered once across the full timeline track height behind all bars.
-// ---------------------------------------------------------------------------
 
 function BackgroundLayer({
   range,
@@ -287,27 +287,20 @@ function BackgroundLayer({
   );
 }
 
-// ---------------------------------------------------------------------------
 // Bar color by status (uses semantic Tailwind tokens, not hardcoded colors).
-// ---------------------------------------------------------------------------
 
 // Keyed by CATEGORY, not by status key: an issue on a custom status draws in
 // the color of the category it behaves as. Keying this by IssueStatus made the
 // lookup `undefined` for every custom key, so the bar lost its color entirely.
 // (MUL-6243)
 const STATUS_BAR_BG: Record<IssueStatusCategory, string> = {
-  backlog: "bg-muted-foreground/60",
-  todo: "bg-muted-foreground/70",
-  in_progress: "bg-warning",
-  in_review: "bg-success",
+  unstarted: "bg-muted-foreground/70",
+  started: "bg-warning",
   done: "bg-info",
-  blocked: "bg-destructive",
-  cancelled: "bg-muted-foreground/40",
+  closed: "bg-muted-foreground/40",
 };
 
-// ---------------------------------------------------------------------------
 // One row — left label cell + right timeline track with absolute bar.
-// ---------------------------------------------------------------------------
 
 function ScheduledRow({
   issue,
@@ -324,11 +317,14 @@ function ScheduledRow({
   const locale = useLocale();
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const { colorOf, iconOf } = useIssueStatuses(wsId);
   const { data: projects = [] } = useQuery({
     ...projectListOptions(wsId),
     enabled: !!issue.project_id,
   });
   const project = issue.project_id ? projects.find((pr) => pr.id === issue.project_id) : undefined;
+  const peeked = useIsIssuePeeked(issue.id);
+  const peekLinkProps = useIssuePeekLinkProps(issue);
 
   const start = parseDay(issue.start_date);
   const due = parseDay(issue.due_date);
@@ -366,18 +362,31 @@ function ScheduledRow({
   return (
     <IssueActionsContextMenu issue={issue}>
       <div
-        className="flex border-b border-foreground/5 hover:bg-accent/30 transition-colors"
+        {...{ [PEEK_TARGET_ATTR]: issue.id }}
+        data-peeked={peeked ? "" : undefined}
+        className={cn(
+          "group/gantt-row flex border-b border-foreground/5 transition-colors hover:bg-accent/30",
+          peeked && "bg-brand/8 hover:bg-brand/11",
+        )}
         style={{ height: ROW_HEIGHT }}
       >
-        {/* Sticky label cell */}
+        {/* Sticky label cell — carries the opaque peeked brand tint so scrolled
+            timeline bars never show through, without a leading inset bar. */}
         <AppLink
-          href={p.issueDetail(issue.id)}
+          href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
-          className="sticky left-0 z-[1] flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0"
+          className={cn(
+            "sticky left-0 z-1 flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
+            peeked &&
+              "bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] group-hover/gantt-row:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]",
+          )}
           style={{ width: LEFT_COL_WIDTH }}
+          {...peekLinkProps}
         >
           <StatusIcon
             status={issue.status}
+            color={colorOf(issue.status)}
+            icon={iconOf(issue.status)}
             category={issueStatusCategory(issue) ?? undefined}
             className="h-3.5 w-3.5"
           />
@@ -406,14 +415,15 @@ function ScheduledRow({
               <TooltipTrigger
                 render={
                   <AppLink
-                    href={p.issueDetail(issue.id)}
+                    href={p.issueDetail(issueRouteRef(issue))}
                     newTabTitle={issue.identifier}
+                    {...peekLinkProps}
                     className={cn(
                       "absolute top-1/2 -translate-y-1/2 transition-opacity hover:opacity-90",
                       bar.isMarker
                         ? "h-3 w-3 rotate-45 rounded-[2px]"
                         : "h-5 rounded-md",
-                      STATUS_BAR_BG[issueStatusCategory(issue) ?? "todo"],
+                      STATUS_BAR_BG[issueStatusCategory(issue) ?? "unstarted"],
                       inverted && "ring-2 ring-destructive ring-offset-1 ring-offset-background",
                     )}
                     style={{ left: bar.left, width: bar.width }}
@@ -447,9 +457,32 @@ function ScheduledRow({
   );
 }
 
-// ---------------------------------------------------------------------------
 // GanttView — public component
-// ---------------------------------------------------------------------------
+
+// Issue dates live on a UTC-aligned axis, but the viewer's calendar
+// determines which column means today. Recheck on return from sleep.
+function useGanttToday() {
+  const [day, setDay] = useState(todayDateOnly);
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setDay(todayDateOnly());
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime());
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return useMemo(() => dateOnlyToUTCDate(day)!, [day]);
+}
+
+const GANTT_SCROLL_KEY = "gantt";
 
 export function GanttView({ issues }: { issues: Issue[] }) {
   const { t } = useT("issues");
@@ -458,8 +491,12 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const act = useViewStoreApi().getState();
+  // Board order for `sort=status`, archived included: an issue can still sit on
+  // an archived status and has to rank with the rest (MUL-7379).
+  const statusCatalog = useIssueStatuses(useWorkspaceId());
+  const statusOrder = useMemo(() => statusColumnKeys(statusCatalog, true), [statusCatalog]);
 
-  const today = useMemo(() => startOfDayUTC(new Date()), []);
+  const today = useGanttToday();
   const dayPx = DAY_PX_BY_ZOOM[zoom];
 
   // `issues` is already the canvas set: the surface applies the shared
@@ -472,8 +509,15 @@ export function GanttView({ issues }: { issues: Issue[] }) {
     // "position" makes no sense on a gantt — default to start_date asc when
     // the user hasn't picked a more specific sort.
     const sortField = sortBy === "position" ? "start_date" : sortBy;
-    return sortIssues(issues, sortField, sortDirection);
-  }, [issues, sortBy, sortDirection]);
+    return sortIssues(issues, sortField, sortDirection, statusOrder);
+  }, [issues, sortBy, sortDirection, statusOrder]);
+
+  // Side peek steps through the rows top to bottom.
+  const peek = useIssuePeekActions();
+  useEffect(() => {
+    peek?.publishColumns([scheduled.map((issue) => issue.id)]);
+  }, [peek, scheduled]);
+  useEffect(() => () => peek?.publishColumns(null), [peek]);
 
   const range = useMemo(
     () => computeRange(scheduled, today, zoom),
@@ -484,12 +528,49 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   const todayOffsetDays = daysBetween(range.start, today);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
+  // Pull-based scroll restoration (MUL-4741) for the two-axis scroller. A
+  // restored horizontal offset replaces the jump to today on mount.
+  const restoreScrollRef = useRestoredScrollRef(GANTT_SCROLL_KEY);
+  const restoredLeft = useRestoredScrollEntry(GANTT_SCROLL_KEY)?.left ?? 0;
+  const previousAxis = useRef<{ el: HTMLDivElement; start: Date; dayPx: number } | null>(null);
+  // The offset the scroller was last left at. A shorter axis commits before
+  // any effect runs and the browser clamps scrollLeft right away, so reading
+  // it back would lose the dates that were in view.
+  const lastLeft = useRef(0);
+  const keepRestoredLeft = useRef(restoredLeft > 0);
+  const attachScroller = useCallback(
+    (el: HTMLDivElement | null) => {
+      scrollRef.current = el;
+      restoreScrollRef(el);
+      if (el && el !== previousAxis.current?.el) lastLeft.current = el.scrollLeft;
+    },
+    [restoreScrollRef],
+  );
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const target = Math.max(0, LEFT_COL_WIDTH + todayOffsetDays * dayPx - 240);
-    el.scrollLeft = target;
-  }, [todayOffsetDays, dayPx]);
+    // The empty state unmounts the scroller; a new one starts fresh.
+    const prev = previousAxis.current?.el === el ? previousAxis.current : null;
+    previousAxis.current = { el, start: range.start, dayPx };
+    if (!prev && keepRestoredLeft.current) {
+      keepRestoredLeft.current = false;
+      lastLeft.current = el.scrollLeft;
+      return;
+    }
+    keepRestoredLeft.current = false;
+    if (prev && prev.dayPx === dayPx) {
+      const shift = daysBetween(range.start, prev.start) * dayPx;
+      if (shift === 0) return;
+      // Keep the same dates in view when midnight or the issue set shifts
+      // the range.
+      el.scrollLeft = Math.max(0, lastLeft.current + shift);
+    } else {
+      // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
+      const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
+      el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
+    }
+    lastLeft.current = el.scrollLeft;
+  }, [range.start, dayPx, todayOffsetDays]);
 
   if (scheduled.length === 0) {
     return (
@@ -538,7 +619,14 @@ export function GanttView({ issues }: { issues: Issue[] }) {
       </div>
 
       {/* Body — single scroll container drives both vertical + horizontal */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
+      <div
+        ref={attachScroller}
+        onScroll={(e) => {
+          lastLeft.current = e.currentTarget.scrollLeft;
+        }}
+        data-tab-scroll-root={GANTT_SCROLL_KEY}
+        className="flex-1 min-h-0 overflow-auto"
+      >
         <div style={{ minWidth: LEFT_COL_WIDTH + timelineWidth }}>
           {/* Sticky header row */}
           <div className="sticky top-0 z-20 flex">

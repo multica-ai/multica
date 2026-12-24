@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
-import { IssueDetail, IssueDetailSkeleton, IssueNotFound } from "./issue-detail";
+import { useT } from "../../i18n";
+import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
+import { IssuePeekHost } from "./issue-peek";
 
 interface IssueDetailRouteProps {
   /**
@@ -15,6 +17,11 @@ interface IssueDetailRouteProps {
    */
   routeId: string;
   onDelete?: () => void;
+  /**
+   * The decoded file name of a `/{ws}/issues/{segment}/deliverables/{name}`
+   * link: open the newest version of that deliverable.
+   */
+  deliverable?: string;
 }
 
 /**
@@ -24,10 +31,20 @@ interface IssueDetailRouteProps {
  * A replace, not a push: the UUID URL is the same page, and a history entry
  * for it would make Back bounce the user between two spellings of one issue.
  */
-export function useCanonicalIssueUrl(routeId: string, identifier: string | undefined) {
+export function useCanonicalIssueUrl(
+  routeId: string,
+  identifier: string | undefined,
+  hash = "",
+  deliverable?: string,
+) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
-  const canonicalHref = identifier ? paths.issueDetail(identifier) : null;
+  // A deliverable link keeps its `/deliverables/{name}` tail: dropping it
+  // would turn the address into a plain issue link while the file is open.
+  const canonicalRef = identifier ? issueRouteRef({ id: routeId, identifier }) : null;
+  const canonicalHref = canonicalRef
+    ? `${deliverable ? paths.issueDeliverable(canonicalRef, deliverable) : paths.issueDetail(canonicalRef)}${hash}`
+    : null;
   // `useWorkspacePaths()` and the navigation adapter are both rebuilt on
   // render, so this ref — not the dependency array — is what guarantees the
   // replace runs once per target instead of on every commit.
@@ -41,6 +58,23 @@ export function useCanonicalIssueUrl(routeId: string, identifier: string | undef
   }, [canonicalHref, identifier, routeId, navigation]);
 }
 
+export function parseCommentHighlightHash(hash: string): string | undefined {
+  const match = /^#comment-([A-Za-z0-9_-]+)$/.exec(hash);
+  return match?.[1];
+}
+
+/** `#app-request-<id>`: an app's confirmation request on the issue, as a notification links it. */
+export function parseAppRequestHighlightHash(hash: string): string | undefined {
+  const match = /^#app-request-([A-Za-z0-9_-]+)$/.exec(hash);
+  return match?.[1];
+}
+
+function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string } {
+  const { hash } = useNavigation();
+
+  return { hash, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
+}
+
 /**
  * Route-level wrapper around `IssueDetail` for `/{ws}/issues/{id}`.
  *
@@ -52,13 +86,42 @@ export function useCanonicalIssueUrl(routeId: string, identifier: string | undef
  *    the route and only the route — the inbox renders `IssueDetail` in a side
  *    panel, where replacing the URL would navigate the user out of the inbox.
  */
-export function IssueDetailRoute({ routeId, onDelete }: IssueDetailRouteProps) {
+export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetailRouteProps) {
   const wsId = useWorkspaceId();
-  const { canonicalId, issue, isResolving, notFound } = useCanonicalIssue(wsId, routeId);
+  const {
+    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
+  } = useCanonicalIssue(wsId, routeId);
+  const highlight = useHighlightHash();
+  const paths = useWorkspacePaths();
+  const navigation = useNavigation();
+  const { t } = useT("issues");
 
-  useCanonicalIssueUrl(routeId, issue?.identifier);
+  useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
+  // A UUID or differently-cased address is about to be rewritten, which mounts
+  // a new page (a new route segment on web). Landing here would scroll a page
+  // that is about to go, and record the landing as done for the next one.
+  const landsHere = routeId === issue?.identifier;
 
-  if (isResolving) return <IssueDetailSkeleton />;
+  // Once the link has opened its file and the viewer has closed (or the file
+  // is missing), the address becomes the plain issue page. A replace: Back
+  // should leave the issue, not re-open the file.
+  const issueRef = issueRouteRef({ id: routeId, identifier: issue?.identifier });
+  const latestNav = useRef({ paths, navigation });
+  latestNav.current = { paths, navigation };
+  const onDeliverableLinkDone = useCallback(() => {
+    const { paths, navigation } = latestNav.current;
+    navigation.replace(paths.issueDetail(issueRef));
+  }, [issueRef]);
+
+  if (loadFailed) {
+    return <IssueLoadError showBackLink={!onDelete} onRetry={retry} isRetrying={isRetrying} />;
+  }
+
+  if (isResolving || (!issue && !notFound)) {
+    return (
+      <IssueDetailSkeleton />
+    );
+  }
 
   // Render not-found here rather than handing the unresolved segment down.
   // `IssueDetail` would mount a second observer on the query that just failed,
@@ -66,5 +129,24 @@ export function IssueDetailRoute({ routeId, onDelete }: IssueDetailRouteProps) {
   // unbounded request loop that never settles. See `CanonicalIssue.notFound`.
   if (notFound || !canonicalId) return <IssueNotFound showBackLink={!onDelete} />;
 
-  return <IssueDetail issueId={canonicalId} onDelete={onDelete} />;
+  // The page hosts a docked side preview so Shift+Click on an issue mention in
+  // the description or comments opens it beside the page. Keyed so moving to
+  // another issue closes the preview.
+  return (
+    <IssuePeekHost
+      key={canonicalId}
+      scopeLabel={t(($) => $.peek.issue_scope)}
+      highlightStepMention
+    >
+      <IssueDetail
+        issueId={canonicalId}
+        skipInitialRefetch={hasLoaded}
+        onDelete={onDelete}
+        highlightCommentId={landsHere ? highlight.commentId : undefined}
+        highlightAppRequestId={landsHere ? highlight.appRequestId : undefined}
+        openDeliverable={deliverable}
+        onDeliverableLinkDone={deliverable ? onDeliverableLinkDone : undefined}
+      />
+    </IssuePeekHost>
+  );
 }

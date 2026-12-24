@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,17 +22,23 @@ import (
 )
 
 const (
-	DefaultServerURL         = "ws://localhost:8080/ws"
-	DefaultPollInterval      = 30 * time.Second
-	DefaultHeartbeatInterval = 15 * time.Second
+	DefaultServerURL    = "ws://localhost:8080/ws"
+	DefaultPollInterval = 30 * time.Second
+	// DefaultWSClaimPollInterval is the upper bound for missed-event safety
+	// polls while task availability and claims use a healthy WebSocket. The
+	// poller applies downward-only jitter before each sleep.
+	DefaultWSClaimPollInterval = 3 * time.Minute
+	DefaultHeartbeatInterval   = 15 * time.Second
 	// DefaultAgentTimeout is the optional absolute wall-clock cap on a single
-	// agent run. 0 = no cap: a run is bounded only by the inactivity watchdogs
-	// (DefaultAgentIdleWatchdog / DefaultAgentToolWatchdog), so a session that keeps emitting events is
+	// agent run. 0 = no cap: a run is bounded only by the inactivity watchdog
+	// (DefaultAgentIdleWatchdog), so a session that keeps emitting events is
 	// never killed merely for running long (MUL-3064). Operators who want a
 	// hard ceiling for cost/resource control can set MULTICA_AGENT_TIMEOUT.
 	DefaultAgentTimeout                   = 0
 	DefaultCodexSemanticInactivityTimeout = 10 * time.Minute
 	DefaultCodexHandshakeTimeout          = 30 * time.Second
+	DefaultCodexTurnInterruptTimeout      = 2 * time.Second
+	DefaultCodexThreadHandshakeTimeout    = 60 * time.Second
 	// DefaultOpenCodeIdleWatchdog shortens the no-message budget for OpenCode
 	// runs while they are not executing a tool. OpenCode streams text and tool
 	// events incrementally, so a completely silent interval here covers both a
@@ -43,48 +51,91 @@ const (
 	// on a stuck child process (e.g. `docker ps` against a frozen dockerd),
 	// in which case `cmd.Wait()` never returns. With no wall-clock cap
 	// (DefaultAgentTimeout = 0) such a run would otherwise sit at "running"
-	// forever, so this watchdog is its sole liveness net. The previous 5 min default
-	// killed legitimate long assistant outputs (e.g. RFC-length writeups)
-	// where the model streams a single message for many minutes without any
-	// daemon-visible activity — see MUL-2300. 30 min keeps the safety net for
-	// truly stuck runs (dockerd hang) while leaving headroom for long writes.
-	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable.
-	DefaultAgentIdleWatchdog = 30 * time.Minute
-	// DefaultAgentToolWatchdog bounds how long a single tool call may stay in
-	// flight (tool_use emitted, no tool_result and no other message) before the
-	// idle watchdog force-stops the run. The idle watchdog ignores its normal
-	// window while a tool is in flight, because a real build/install/test
-	// legitimately runs silently for many minutes — but with no wall-clock cap
-	// (DefaultAgentTimeout = 0) a backend that emits tool_use and never the
-	// matching tool_result would otherwise run forever. This is the backstop for
-	// that stuck-tool case (MUL-3064). Set MULTICA_AGENT_TOOL_WATCHDOG=0 to
-	// disable, in which case an in-flight tool never force-stops the run.
-	DefaultAgentToolWatchdog              = 2 * time.Hour
-	DefaultRuntimeName                    = "Local Agent"
-	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
-	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
-	DefaultWorkspaceSyncInterval          = 30 * time.Minute
-	DefaultWorkspaceSyncMaxBackoff        = 30 * time.Minute
-	DefaultHealthPort                     = 19514
-	DefaultMaxConcurrentTasks             = 20
-	DefaultGCInterval                     = 2 * time.Hour
-	DefaultGCTTL                          = 24 * time.Hour      // 1 day — AI-coding issues rarely stay open long
-	DefaultGCOrphanTTL                    = 72 * time.Hour      // 3 days — orphans with no meta (crashes, pre-GC leftovers)
-	DefaultGCArtifactTTL                  = 12 * time.Hour      // 12h — drop regenerable artifacts once a task has been completed this long
-	DefaultGCCodexSessionTTL              = 14 * 24 * time.Hour // 14 days — reclaim per-issue Codex session stores untouched this long
-	DefaultGCHermesMemoryTTL              = 90 * 24 * time.Hour // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
-	DefaultGCHermesSessionTTL             = 14 * 24 * time.Hour // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
-	DefaultGCRepoTTL                      = 30 * 24 * time.Hour // 30 days — evict a bare repo cache no task has checked out this long
-	DefaultAutoUpdateCheckInterval        = 6 * time.Hour       // how often the daemon polls GitHub for a newer CLI release
+	// forever, so this watchdog is its sole liveness net.
+	//
+	// The budget answers one question: how long may the LONGEST legitimate
+	// silent step take? Not "how fast do we want to notice a hang". Those
+	// two costs are wildly asymmetric — force-stopping a healthy run throws
+	// away the work and flips the issue to blocked, while noticing a hang
+	// late only holds a concurrency slot. So the value tracks the legitimate
+	// end: a single RFC-length assistant message (MUL-2300, which moved this
+	// from 5 min to 30 min), a subagent, a full test suite. 30 min still cut
+	// real work short, so this is 2h.
+	//
+	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
+	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	DefaultRuntimeName                          = "Local Agent"
+	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
+	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
+	DefaultWorkspaceSyncInterval                = 30 * time.Minute
+	DefaultWorkspaceSyncMaxBackoff              = 30 * time.Minute
+	DefaultHealthPort                           = 19514
+	DefaultMaxConcurrentTasks                   = 20
+	DefaultGCInterval                           = 2 * time.Hour
+	DefaultGCTTL                                = 24 * time.Hour          // 1 day — AI-coding issues rarely stay open long
+	DefaultGCCompletedTaskTTL                   = 14 * 24 * time.Hour     // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
+	DefaultGCUnchangedCheckoutTTL               = 24 * time.Hour          // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
+	DefaultGCIdleChatCheckoutTTL                = 7 * 24 * time.Hour      // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
+	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
+	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
+	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
+	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
+	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
+	DefaultGCRepoTTL                            = 30 * 24 * time.Hour     // 30 days — evict a bare repo cache no task has checked out this long
+	DefaultGCRepoMaintenancePruneAge            = 7 * 24 * time.Hour      // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
+	DefaultRepoCachePartialClone                = true                    // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported
+	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
+	// daemon predating the temp dir execution lock carry no liveness signal at
+	// all, and age cannot supply one: a task may legitimately run for weeks
+	// (DefaultAgentTimeout is 0), a pre-lock daemon on another profile can
+	// still be running one, and every daemon on the machine shares the temp
+	// base. Reclaiming those is therefore an operator's explicit call, made
+	// when no pre-lock daemon is running here. Dirs that DO carry the lock are
+	// reclaimed on liveness and never touch this knob.
+	DefaultGCTaskTempLegacyTTL     = time.Duration(0)
+	DefaultAutoUpdateCheckInterval = 6 * time.Hour // how often the daemon polls GitHub for a newer CLI release
 )
 
 // DefaultGCArtifactPatterns lists basename matches that the GC loop treats as
-// regenerable build artifacts. Kept conservative: only directories that are
-// always cheap to recreate (`pnpm install`, `next build`, `turbo build`). Things
-// like `dist/`, `build/`, `.cache/` or `.venv/` may legitimately hold source or
-// release output in some repos and are NOT included by default — set
-// MULTICA_GC_ARTIFACT_PATTERNS to extend the list per deployment.
-var DefaultGCArtifactPatterns = []string{"node_modules", ".next", ".turbo"}
+// regenerable build and dependency caches. Removal always protects Git-tracked
+// files (`git ls-files`), nested Git checkouts, and symlinks/Windows junctions.
+// Generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) inside a
+// Git checkout additionally require positive `.gitignore` confirmation
+// (`git check-ignore`) before removal. Set MULTICA_GC_ARTIFACT_PATTERNS to
+// override the list per deployment.
+var DefaultGCArtifactPatterns = []string{
+	// JavaScript / TypeScript / Frontend
+	"node_modules",
+	".next",
+	".turbo",
+	"dist",
+	"build",
+	"out",
+	".vite",
+	".cache",
+	".nuxt",
+	".svelte-kit",
+	"coverage",
+	".parcel-cache",
+	".pnpm-store",
+	// Rust
+	"target",
+	// Python
+	".venv",
+	"venv",
+	"__pycache__",
+	".pytest_cache",
+	".mypy_cache",
+	".ruff_cache",
+	".tox",
+	// Mobile / JVM / Swift / Dart
+	"DerivedData",
+	"Pods",
+	".gradle",
+	".dart_tool",
+	".build",
+}
 
 // Config holds all daemon configuration.
 type Config struct {
@@ -94,29 +145,38 @@ type Config struct {
 	DeviceName                     string
 	RuntimeName                    string
 	CLIVersion                     string                // multica CLI version (e.g. "0.1.13")
+	CLICommit                      string                // full build revision embedded in the running CLI; empty/unknown if unavailable
 	LaunchedBy                     string                // "desktop" when spawned by the Electron app, empty for standalone
 	Profile                        string                // profile name (empty = default)
-	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, mcode (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
+	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
-	KeepEnvAfterTask               bool                  // preserve env after task for debugging
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
+	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
+	GCUnchangedCheckoutTTL         time.Duration         // reclaim clean read-only workdir/<repo> checkouts on open issues while keeping envRoot logs/output (default: 24h; 0 disables)
+	GCIdleChatCheckoutTTL          time.Duration         // reclaim clean workdir/<repo> checkouts on idle active chats while keeping chat metadata and history (default: 7d; 0 disables)
 	GCOrphanTTL                    time.Duration         // clean orphan dirs with no meta, or dirs whose issue gc-check returns 404, once they exceed this age (default: 72h). The 404 path uses the same TTL — a scoped-down token can't instantly wipe live workspaces.
 	GCArtifactTTL                  time.Duration         // once a task has been completed for at least this long, drop regenerable artifacts: pattern-matched build outputs when the parent record keeps the directory (an open issue), and the exact daemon-managed Codex cache for every task kind (default: 12h, set 0 to disable both)
-	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup (default: node_modules, .next, .turbo)
+	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup
+	GCMaxBytes                     int64                 // soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (default: 50 GiB; 0 disables)
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	RepoGitTimeout                 time.Duration         // ceiling for a single git subprocess in the repo cache: fetch, worktree add, reset, etc. (default: 10m, configurable via MULTICA_REPO_GIT_TIMEOUT)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
+	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
+	RepoCachePartialClone          bool                  // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported (default: true)
 	GCCodexSessionTTL              time.Duration         // reclaim a per-issue Codex session store (~/.codex/multica-sessions/<agent>/<issue>) untouched for at least this long, so a done/abandoned issue's conversation history does not accumulate forever (default: 14d, set 0 to disable)
+	GCClaudeSessionTTL             time.Duration         // reclaim orphan Claude project transcript dirs (~/.claude/projects/<encoded-cwd>/) whose Multica task workdir no longer exists (default: 14d, set 0 to disable)
 	GCHermesMemoryTTL              time.Duration         // reclaim a per-agent Hermes memory store (<profile dir>/hermes-state/<agent>/<profile>) untouched for at least this long, so a deleted agent's memory does not sit on disk forever (default: 90d, set 0 to disable)
 	GCHermesSessionTTL             time.Duration         // reclaim a per-conversation Hermes session store (<profile dir>/hermes-sessions/<agent>/<profile>/<conversation>) untouched for at least this long, so a done or abandoned conversation's transcript does not accumulate forever (default: 14d, set 0 to disable)
+	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
 	PollInterval                   time.Duration
+	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
 	AgentTimeout                   time.Duration
 	CodexSemanticInactivityTimeout time.Duration
@@ -127,14 +187,24 @@ type Config struct {
 	// for app-servers that are legitimately slow to their first event (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
 	CodexHandshakeTimeout           time.Duration
-	OpenCodeIdleWatchdog            time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
-	AgentIdleWatchdog               time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
-	AgentToolWatchdog               time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = disabled); backstop for hung tools now that there is no wall-clock cap
-	ClaudeArgs                      []string
-	CodexArgs                       []string
-	CodebuddyArgs                   []string
-	QwenArgs                        []string
-	QwenpawArgs                     []string
+	CodexInheritUserHooks           bool
+	CodexHooksEnvOverride           bool
+	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
+	// for app-server to acknowledge turn/interrupt and emit turn/completed.
+	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
+	// latency recorded in the Codex lifecycle logs.
+	CodexTurnInterruptTimeout   time.Duration
+	CodexThreadHandshakeTimeout time.Duration
+	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
+	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
+	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	ClaudeArgs                  []string
+	CodexArgs                   []string
+	CodebuddyArgs               []string
+	QwenArgs                    []string
+	DroidArgs                   []string
+	AmpArgs                     []string
+	QwenpawArgs                 []string
 
 	// ProfileCommandOverrides maps a custom runtime profile_id -> the absolute
 	// executable path to use for that profile on THIS machine (MUL-3284).
@@ -148,15 +218,19 @@ type Config struct {
 // Overrides allows CLI flags to override environment variables and defaults.
 // Zero values are ignored and the env/default value is used instead.
 type Overrides struct {
-	ServerURL         string
-	WorkspacesRoot    string
-	PollInterval      time.Duration
-	HeartbeatInterval time.Duration
+	ServerURL           string
+	WorkspacesRoot      string
+	PollInterval        time.Duration
+	WSClaimPollInterval time.Duration
+	HeartbeatInterval   time.Duration
 	// AgentTimeout is a pointer so an explicit `--agent-timeout 0` (no cap) is
 	// distinguishable from "flag not passed". nil = use env/default.
 	AgentTimeout                   *time.Duration
+	AgentIdleWatchdog              *time.Duration
+	AgentToolWatchdog              *time.Duration
 	CodexSemanticInactivityTimeout time.Duration
 	CodexHandshakeTimeout          time.Duration
+	CodexInheritUserHooks          bool
 	MaxConcurrentTasks             int
 	DaemonID                       string
 	DeviceName                     string
@@ -242,7 +316,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
 	if len(agents) == 0 && !overrides.AllowNoAgents {
-		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, or mcode and ensure it is on PATH")
+		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
 
 	claudeArgs, err := shellArgsFromEnv("MULTICA_CLAUDE_ARGS")
@@ -258,6 +332,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 	qwenArgs, err := shellArgsFromEnv("MULTICA_QWEN_ARGS")
+	if err != nil {
+		return Config{}, err
+	}
+	ampArgs, err := shellArgsFromEnv("MULTICA_AMP_ARGS")
+	if err != nil {
+		return Config{}, err
+	}
+	droidArgs, err := shellArgsFromEnv("MULTICA_DROID_ARGS")
 	if err != nil {
 		return Config{}, err
 	}
@@ -280,6 +362,16 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if overrides.PollInterval > 0 {
 		pollInterval = overrides.PollInterval
 	}
+	wsClaimPollInterval, err := durationFromEnv("MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL", DefaultWSClaimPollInterval)
+	if err != nil {
+		return Config{}, err
+	}
+	if overrides.WSClaimPollInterval > 0 {
+		wsClaimPollInterval = overrides.WSClaimPollInterval
+	}
+	if wsClaimPollInterval <= 0 {
+		return Config{}, fmt.Errorf("MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL must be positive (got %s)", wsClaimPollInterval)
+	}
 
 	heartbeatInterval, err := durationFromEnv("MULTICA_DAEMON_HEARTBEAT_INTERVAL", DefaultHeartbeatInterval)
 	if err != nil {
@@ -297,7 +389,82 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		agentTimeout = *overrides.AgentTimeout
 	}
 
-	codexSemanticInactivityTimeout, err := durationFromEnv("MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT", DefaultCodexSemanticInactivityTimeout)
+	// MULTICA_AGENT_IDLE_WATCHDOG=0 disables the per-task idle watchdog. We
+	// route 0 through durationFromEnv so the operator can opt out without
+	// patching the binary; any positive duration overrides DefaultAgentIdleWatchdog.
+	agentIdleWatchdog, err := durationFromEnv("MULTICA_AGENT_IDLE_WATCHDOG", DefaultAgentIdleWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+	if overrides.AgentIdleWatchdog != nil {
+		agentIdleWatchdog = *overrides.AgentIdleWatchdog
+	}
+	// MULTICA_OPENCODE_IDLE_WATCHDOG narrows the no-message window for
+	// OpenCode's streamed model responses. Zero removes the provider-specific
+	// override and falls back to MULTICA_AGENT_IDLE_WATCHDOG; positive values
+	// cannot extend the global bound, and the global zero still disables the
+	// whole mechanism.
+	openCodeIdleWatchdog, err := durationFromEnv("MULTICA_OPENCODE_IDLE_WATCHDOG", DefaultOpenCodeIdleWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+
+	// The in-flight-tool budget defaults to the idle budget: the tool window
+	// only ever existed because 30 min was too short for a real build/install/
+	// test, and now that the idle budget is sized for the longest legitimate
+	// silent step it already covers those.
+	//
+	// The derivation tracks in BOTH directions, which is the point of collapsing
+	// this to one number. Raising MULTICA_AGENT_IDLE_WATCHDOG no longer leaves
+	// tool calls silently pinned to the old ceiling — and lowering it now also
+	// lowers the tool budget, where previously a shortened idle window left
+	// tools at a separate, larger 2h. That second direction is a real behaviour
+	// change for anyone who had deliberately shortened the idle window; the
+	// override below is how they keep the two apart.
+	//
+	// MULTICA_AGENT_TOOL_WATCHDOG still overrides for the deliberate "tools may
+	// run longer than the model may think" case, and 0 keeps its meaning: never
+	// force-stop while a tool is in flight.
+	//
+	// A Cursor background shell counts as in flight for as long as the launched
+	// process lives, not just until Cursor reports the launch complete — that is
+	// what keeps a legitimate long background job on the tool budget instead of
+	// the shorter idle one. The consequence at 0 is the same one a foreground
+	// tool that never returns already has: such a run is bounded only by
+	// MULTICA_AGENT_TIMEOUT, which is itself 0 by default. Operators who want a
+	// stalled background shell bounded must leave this non-zero.
+	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", agentIdleWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+	if overrides.AgentToolWatchdog != nil {
+		agentToolWatchdog = *overrides.AgentToolWatchdog
+	}
+
+	// Codex runs a semantic-inactivity timer of its own inside the app-server
+	// protocol, and unlike the daemon's watchdog it is NOT tool-aware: a
+	// commandExecution that emits nothing for the whole window trips it even
+	// though a tool is plainly in flight. That one timer therefore stands in
+	// for BOTH daemon watchdogs on a Codex run, so it has to be sized like the
+	// larger of them — otherwise a quiet test suite or an output-buffering
+	// `docker build` dies at the Codex ceiling long before the daemon budget
+	// that was supposed to protect it, and "we raised the budget to 2h" is
+	// simply false for Codex users.
+	//
+	// A tool budget of 0 means "never force-stop while a tool is in flight",
+	// which this timer cannot express — it has no way to see the tool. It falls
+	// back to the idle budget rather than running unbounded, which is the
+	// conservative reading.
+	//
+	// When the whole watchdog suite is disabled (idle = 0), Codex keeps its own
+	// built-in default. Disabling the daemon's watchdogs has never disabled this
+	// timer, and quietly turning it into "unbounded" here would be a much larger
+	// change than this one.
+	codexSemanticDefault := DefaultCodexSemanticInactivityTimeout
+	if agentIdleWatchdog > 0 {
+		codexSemanticDefault = max(agentIdleWatchdog, agentToolWatchdog)
+	}
+	codexSemanticInactivityTimeout, err := durationFromEnv("MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT", codexSemanticDefault)
 	if err != nil {
 		return Config{}, err
 	}
@@ -345,29 +512,25 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if overrides.CodexHandshakeTimeout > 0 {
 		codexHandshakeTimeout = overrides.CodexHandshakeTimeout
 	}
-
-	// MULTICA_AGENT_IDLE_WATCHDOG=0 disables the per-task idle watchdog. We
-	// route 0 through durationFromEnv so the operator can opt out without
-	// patching the binary; any positive duration overrides DefaultAgentIdleWatchdog.
-	agentIdleWatchdog, err := durationFromEnv("MULTICA_AGENT_IDLE_WATCHDOG", DefaultAgentIdleWatchdog)
+	// Preserve the legacy global override semantics while giving the heavy
+	// thread RPCs a wider built-in default. The CLI resolves flag, env and
+	// persisted config values into Overrides, while embedded callers may reach
+	// LoadConfig with the environment directly.
+	codexThreadHandshakeTimeout := DefaultCodexThreadHandshakeTimeout
+	if raw, ok := os.LookupEnv("MULTICA_CODEX_HANDSHAKE_TIMEOUT"); ok && strings.TrimSpace(raw) != "" {
+		if parsed, parseErr := parseFlexDuration(strings.TrimSpace(raw)); parseErr == nil && parsed > 0 {
+			codexThreadHandshakeTimeout = codexHandshakeTimeout
+		}
+	}
+	if overrides.CodexHandshakeTimeout > 0 {
+		codexThreadHandshakeTimeout = overrides.CodexHandshakeTimeout
+	}
+	codexTurnInterruptTimeout, err := durationFromEnv("MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT", DefaultCodexTurnInterruptTimeout)
 	if err != nil {
 		return Config{}, err
 	}
-	// MULTICA_OPENCODE_IDLE_WATCHDOG narrows the no-message window for
-	// OpenCode's streamed model responses. Zero removes the provider-specific
-	// override and falls back to MULTICA_AGENT_IDLE_WATCHDOG; positive values
-	// cannot extend the global bound, and the global zero still disables the
-	// whole mechanism.
-	openCodeIdleWatchdog, err := durationFromEnv("MULTICA_OPENCODE_IDLE_WATCHDOG", DefaultOpenCodeIdleWatchdog)
-	if err != nil {
-		return Config{}, err
-	}
-
-	// MULTICA_AGENT_TOOL_WATCHDOG=0 disables the in-flight-tool backstop; any
-	// positive duration overrides DefaultAgentToolWatchdog.
-	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", DefaultAgentToolWatchdog)
-	if err != nil {
-		return Config{}, err
+	if codexTurnInterruptTimeout <= 0 {
+		codexTurnInterruptTimeout = DefaultCodexTurnInterruptTimeout
 	}
 
 	maxConcurrentTasks, err := intFromEnv("MULTICA_DAEMON_MAX_CONCURRENT_TASKS", DefaultMaxConcurrentTasks)
@@ -438,9 +601,6 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		healthPort = overrides.HealthPort
 	}
 
-	// Keep env after task: env > default (false)
-	keepEnv := os.Getenv("MULTICA_KEEP_ENV_AFTER_TASK") == "true" || os.Getenv("MULTICA_KEEP_ENV_AFTER_TASK") == "1"
-
 	// GC config: env > defaults
 	gcEnabled := true
 	if v := os.Getenv("MULTICA_GC_ENABLED"); v == "false" || v == "0" {
@@ -461,6 +621,29 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// Full removal of a completed task environment is irreversible: it takes
+	// the checkout, .git (including work an agent left uncommitted), output/
+	// and logs/ with it. The default is bounded on every server, self-host
+	// included, because unbounded retention fills the disk of any long-lived
+	// daemon whose issues sit open (in review, awaiting response, backlog) and
+	// nobody is watching it. 14d is deliberately generous: past that much idle
+	// time main has usually moved far enough that a fresh checkout beats a
+	// stale worktree. Operators who want the old keep-until-terminal behavior
+	// set MULTICA_GC_COMPLETED_TASK_TTL=0.
+	// Local-directory tasks keep their daemon logs and output; this TTL removes
+	// only their Codex home, and only when session history is stored elsewhere.
+	gcCompletedTaskTTL, err := durationFromEnv("MULTICA_GC_COMPLETED_TASK_TTL", DefaultGCCompletedTaskTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcUnchangedCheckoutTTL, err := durationFromEnv("MULTICA_GC_UNCHANGED_CHECKOUT_TTL", DefaultGCUnchangedCheckoutTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcIdleChatCheckoutTTL, err := durationFromEnv("MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL", DefaultGCIdleChatCheckoutTTL)
+	if err != nil {
+		return Config{}, err
+	}
 	gcOrphanTTL, err := durationFromEnv("MULTICA_GC_ORPHAN_TTL", DefaultGCOrphanTTL)
 	if err != nil {
 		return Config{}, err
@@ -469,7 +652,19 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcMaxBytes, err := bytesFromEnv("MULTICA_GC_MAX_BYTES", DefaultGCMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
 	gcCodexSessionTTL, err := durationFromEnv("MULTICA_GC_CODEX_SESSION_TTL", DefaultGCCodexSessionTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcClaudeSessionTTL, err := durationFromEnv("MULTICA_GC_CLAUDE_SESSION_TTL", DefaultGCClaudeSessionTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcTaskTempLegacyTTL, err := durationFromEnv("MULTICA_GC_TASK_TEMP_LEGACY_TTL", DefaultGCTaskTempLegacyTTL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -486,6 +681,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 	gcRepoMaintenanceEnabled := boolFromEnv("MULTICA_GC_REPO_MAINTENANCE_ENABLED", true)
+	gcRepoMaintenancePruneAge, err := durationFromEnv("MULTICA_GC_REPO_PRUNE_AGE", DefaultGCRepoMaintenancePruneAge)
+	if err != nil {
+		return Config{}, err
+	}
+	if gcRepoMaintenancePruneAge <= 0 {
+		gcRepoMaintenancePruneAge = DefaultGCRepoMaintenancePruneAge
+	}
+	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
 
 	// Auto-update config: default -> env override -> CLI override.
@@ -520,6 +723,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		autoReloadEnabled = false
 	}
 
+	inheritHooks, hooksOverride := lookupBoolEnv("MULTICA_CODEX_INHERIT_USER_HOOKS")
+	if !hooksOverride {
+		inheritHooks = overrides.CodexInheritUserHooks
+	}
 	return Config{
 		ServerBaseURL:                   serverBaseURL,
 		DaemonID:                        daemonID,
@@ -529,30 +736,42 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
-		KeepEnvAfterTask:                keepEnv,
 		GCEnabled:                       gcEnabled,
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
+		GCCompletedTaskTTL:              gcCompletedTaskTTL,
+		GCUnchangedCheckoutTTL:          gcUnchangedCheckoutTTL,
+		GCIdleChatCheckoutTTL:           gcIdleChatCheckoutTTL,
 		GCOrphanTTL:                     gcOrphanTTL,
 		GCArtifactTTL:                   gcArtifactTTL,
 		GCArtifactPatterns:              gcArtifactPatterns,
+		GCMaxBytes:                      gcMaxBytes,
 		GCRepoTTL:                       gcRepoTTL,
 		RepoGitTimeout:                  repoGitTimeout,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
+		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
+		RepoCachePartialClone:           repoCachePartialClone,
 		GCCodexSessionTTL:               gcCodexSessionTTL,
+		GCClaudeSessionTTL:              gcClaudeSessionTTL,
 		GCHermesMemoryTTL:               gcHermesMemoryTTL,
 		GCHermesSessionTTL:              gcHermesSessionTTL,
+		GCTaskTempLegacyTTL:             gcTaskTempLegacyTTL,
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		AutoReloadEnabled:               autoReloadEnabled,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
+		CodexInheritUserHooks:           inheritHooks,
+		CodexHooksEnvOverride:           hooksOverride,
 		PollInterval:                    pollInterval,
+		WSClaimPollInterval:             wsClaimPollInterval,
 		HeartbeatInterval:               heartbeatInterval,
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
+		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
+		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
@@ -560,6 +779,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
 		QwenArgs:                        qwenArgs,
+		DroidArgs:                       droidArgs,
+		AmpArgs:                         ampArgs,
 		QwenpawArgs:                     qwenpawArgs,
 		ProfileCommandOverrides:         profileCommandOverrides,
 	}, nil
@@ -572,11 +793,12 @@ func LoadConfig(overrides Overrides) (Config, error) {
 const officialCloudHost = "api.multica.ai"
 
 // isOfficialCloudServer reports whether the resolved server base URL points
-// at Multica's hosted cloud. Used to pick the auto-update default: cloud
+// at Multica's hosted cloud. Used to pick defaults that are safe on
+// infrastructure we operate but not on someone else's: auto-update (cloud
 // users run a server that publishes the matching CLI release, so opt-in
-// self-update is safe; self-host users may run a fork or pin to an older
-// server, so the default flips to off. Matching is host-only and
-// case-insensitive — port and path are ignored.
+// self-update is safe, while self-host users may run a fork or pin to an
+// older server). Matching is host-only and case-insensitive — port and path
+// are ignored.
 func isOfficialCloudServer(baseURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
@@ -841,28 +1063,302 @@ func isExecutableFile(path string) bool {
 // descriptor registry (agent.BuiltinRuntimeCommands) so adding a new fork
 // doesn't require editing this list by hand.
 var defaultAgentCommandNames = append([]string{
-	"claude", "codex", "opencode", "deveco", "openclaw", "hermes",
-	"pi", "cursor-agent", "copilot", "kimi", "reasonix", "dsh", "kiro-cli", "codebuddy", "agy", "qodercli", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "mcode",
+	"claude", "codex", "opencode", "codearts", "deveco", "openclaw", "hermes",
+	"pi", "cursor-agent", "copilot", "kimi", "reasonix", "dsh", "kiro-cli", "codebuddy", "agy", "qodercli", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "droid", "amp", "mcode", "muse", "devin", "dim", "zeroclaw", "zcode",
 }, agent.BuiltinRuntimeCommands()...)
+
+// zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
+var zcodeDesktopAppBundlePaths = func() []string {
+	if runtime.GOOS == "linux" {
+		return []string{"/opt/ZCode/zcode"}
+	}
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
+	paths := []string{filepath.Join("/Applications", bundle)}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, "Applications", bundle))
+	}
+	return paths
+}
 
 // codexDesktopAppBundlePaths returns candidate macOS app-bundle locations for
 // the bundled Codex CLI. OpenAI relocated the Desktop app from Codex.app to
-// ChatGPT.app (#5205). Candidates are ordered by install location first
-// (system /Applications before user ~/Applications); within each location the
-// new ChatGPT.app path is tried before the legacy Codex.app path, so updated
-// installs win while older installs still resolve.
+// ChatGPT.app (#5205), then nested the CLI under Resources/codex-cli/bin
+// (#8941). Candidates are ordered by install location first (system
+// /Applications before user ~/Applications). Within each location the current
+// ChatGPT.app nested path is tried before the flat Resources/codex path, which
+// is tried before the legacy Codex.app path, so the newest install wins while
+// older installs still resolve.
 var codexDesktopAppBundlePaths = func() []string {
 	paths := []string{
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Applications/Codex.app/Contents/Resources/codex",
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		paths = append(paths,
+			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
 			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
 			filepath.Join(home, "Applications", "Codex.app", "Contents", "Resources", "codex"),
 		)
 	}
 	return paths
+}
+
+// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that
+// DeepSeek Harness Desktop manages. The app never installs `dsh` onto PATH, so
+// a GUI-launched daemon misses it on exec.LookPath and the login-shell fallback
+// cannot rescue it either — a user's rc files have no reason to know that path.
+//
+// Only DEFAULT locations are covered, and nothing here reads an install receipt
+// or the registry, so an install put somewhere else still needs
+// MULTICA_DSH_PATH. This is a convenience for the common case, never a contract
+// — which is why a miss falls through to "dsh not found" rather than to a guess.
+var dshDesktopAppBundlePaths = func() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return dshDesktopBundlePathsFor(runtime.GOOS, os.Getenv, home)
+}
+
+// dshDesktopBundlePathsFor builds the candidate list for one platform.
+//
+// Taking goos/env/home as arguments, rather than reading runtime.GOOS and
+// os.Getenv inline, is what makes the Windows layout assertable from any host.
+// The alternative leaves the Windows branch testable only on Windows, which in
+// this package has meant untested.
+//
+// Generated shims come first on BOTH platforms, and that order is the point: a
+// shim runs the Desktop app's own Electron binary as node, by absolute path, so
+// it needs nothing on PATH. The macOS app-bundle script below is the same CLI
+// entered through `#!/usr/bin/env node`, so it only works on a machine that
+// happens to have node installed — a last resort, not a first choice.
+func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
+	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
+	if goos == "darwin" {
+		// The CLI entry point inside the app bundle, tried last. System-wide
+		// /Applications before the per-user ~/Applications, matching
+		// codexDesktopAppBundlePaths.
+		const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
+		paths = append(paths, filepath.Join("/Applications", bundle))
+		if home != "" {
+			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		}
+	}
+	return paths
+}
+
+// dshDesktopAppDataDir returns the per-user directory DSH Desktop keeps its
+// state in, which is also where it generates the CLI shims.
+//
+// Roaming application data on Windows, NOT the install directory: the app
+// installs to Program Files or %LOCALAPPDATA%\Programs, but the CLI it drives
+// lives beside its other per-user state. That also makes one lookup cover both
+// install modes, since a per-machine install still generates these shims into
+// each user's own roaming directory.
+//
+// %APPDATA% is preferred over composing from home because it is redirected on
+// managed and roaming-profile machines; the home-relative form is the last
+// resort for a daemon started with a stripped environment.
+func dshDesktopAppDataDir(goos string, env func(string) string, home string) string {
+	const app = "DSH Desktop"
+	switch goos {
+	case "darwin":
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, "Library", "Application Support", app)
+	case "windows":
+		if appData := strings.TrimSpace(env("APPDATA")); appData != "" {
+			return filepath.Join(appData, app)
+		}
+		if home != "" {
+			return filepath.Join(home, "AppData", "Roaming", app)
+		}
+	}
+	return ""
+}
+
+// dshDesktopShimNames are the launchable file names a generated shim directory
+// can hold, most likely first.
+//
+// The macOS app-bundle entry point — lib/bin.js — deliberately has no Windows
+// counterpart. It is a Node script macOS starts through its shebang; Windows
+// has no shebang, exec.LookPath rejects a .js unless PATHEXT says otherwise,
+// and CreateProcess cannot start one either. Listing it there would register a
+// runtime that fails on every spawn, which is the failure executableCandidate
+// exists to prevent.
+func dshDesktopShimNames(goos string) []string {
+	if goos == "windows" {
+		return []string{"dsh.exe", "dsh.cmd", "dsh.bat"}
+	}
+	return []string{"dsh"}
+}
+
+// dshDesktopShimTiers are the directories under the app-data root whose
+// subdirectories are generated CLI payloads, in preference order.
+//
+// host-commands wins because that is the layout whose shim was confirmed to
+// run: it sets DSH_HOME and invokes the Desktop executable by absolute path.
+// The cli payload is the other shape, kept as a fallback for a Desktop version
+// that does not generate host-commands — on at least one Windows install its
+// shim exits 9009 (cmd.exe's "command not found") because what it forwards to
+// is not there. Ranking it second is what stops a broken-but-present shim being
+// chosen over a working one; nothing here executes a candidate, so order is the
+// only lever available.
+//
+// profiled marks the tier that keys its payloads by DSH profile
+// (host-commands/<profile>/generations). The profile set is the user's, so that
+// level is enumerated rather than assumed.
+var dshDesktopShimTiers = []struct {
+	dir      string
+	profiled bool
+}{
+	{dir: "host-commands", profiled: true},
+	{dir: "cli"},
+}
+
+// dshBinDir is one generated command directory plus the keys that order it.
+type dshBinDir struct {
+	path    string
+	name    string
+	modTime time.Time
+}
+
+// dshDesktopBinDirsIn collects the bin directories under root, unsorted.
+//
+// DSH Desktop lays its generated command directories out in two shapes, and a
+// host can be on either depending on which version generated them:
+//
+//	<root>/bin            — flat
+//	<root>/<id>/bin       — one payload directory per generation
+//
+// The payload id is a content hash, sometimes with a generation uuid appended,
+// so it is enumerated rather than composed. Only directories holding a bin are
+// accepted, so a stray file or a half-extracted download is skipped rather than
+// turned into a candidate.
+//
+// The flat directory carries a zero timestamp, which sorts it last: a host that
+// has both shapes is one where the generational layout is the newer of the two.
+func dshDesktopBinDirsIn(root string) []dshBinDir {
+	if root == "" {
+		return nil
+	}
+	var dirs []dshBinDir
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Name() == "bin" {
+				continue
+			}
+			binDir := filepath.Join(root, entry.Name(), "bin")
+			if !isExistingDir(binDir) {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			dirs = append(dirs, dshBinDir{path: binDir, name: entry.Name(), modTime: info.ModTime()})
+		}
+	}
+	if flat := filepath.Join(root, "bin"); isExistingDir(flat) {
+		dirs = append(dirs, dshBinDir{path: flat, name: ""})
+	}
+	return dirs
+}
+
+// sortDshBinDirs orders generated directories newest first.
+//
+// This is what protects a host mid-upgrade: a new payload is written and the
+// previous one can be left in place, and the newest is the one the app is
+// actually driving. The name breaks ties, because two payloads written in the
+// same filesystem timestamp tick must still produce one stable answer rather
+// than whatever ReadDir returned — and because the answer feeds PATH and
+// process launches, an order that changes between rounds is a daemon that picks
+// a different CLI each time.
+func sortDshBinDirs(dirs []dshBinDir) {
+	sort.SliceStable(dirs, func(i, j int) bool {
+		if !dirs[i].modTime.Equal(dirs[j].modTime) {
+			return dirs[i].modTime.After(dirs[j].modTime)
+		}
+		return dirs[i].name > dirs[j].name
+	})
+}
+
+// dshDesktopBinDirs returns the bin directories under root, newest first.
+func dshDesktopBinDirs(root string) []string {
+	dirs := dshDesktopBinDirsIn(root)
+	sortDshBinDirs(dirs)
+	paths := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		paths = append(paths, dir.path)
+	}
+	return paths
+}
+
+// isExistingDir reports whether path is a directory that exists.
+func isExistingDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// dshDesktopShimCandidates expands the generated CLI payloads under appData
+// into launchable candidate paths.
+//
+// Tier order is applied first and payload age second, so a working shim in the
+// preferred tier always outranks a newer one in the fallback tier. Within a
+// tier every root is pooled before sorting, so the newest generation wins even
+// when it belongs to a different DSH profile than the one ReadDir happened to
+// return first.
+func dshDesktopShimCandidates(appData string, names []string) []string {
+	if appData == "" || len(names) == 0 {
+		return nil
+	}
+	var paths []string
+	for _, spec := range dshDesktopShimTiers {
+		var tierDirs []dshBinDir
+		for _, root := range dshDesktopPayloadRoots(filepath.Join(appData, spec.dir), spec.profiled) {
+			tierDirs = append(tierDirs, dshDesktopBinDirsIn(root)...)
+		}
+		sortDshBinDirs(tierDirs)
+		for _, dir := range tierDirs {
+			for _, name := range names {
+				paths = append(paths, filepath.Join(dir.path, name))
+			}
+		}
+	}
+	return paths
+}
+
+// dshDesktopPayloadRoots resolves one tier to the directories whose contents
+// dshDesktopBinDirsIn enumerates.
+//
+// A profiled tier keys its payloads by DSH profile and puts them under a
+// `generations` directory (host-commands/<profile>/generations). The profile
+// names belong to the user, so that level is enumerated; an unprofiled tier
+// holds its payloads directly.
+func dshDesktopPayloadRoots(dir string, profiled bool) []string {
+	if !profiled {
+		return []string{dir}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var roots []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		generations := filepath.Join(dir, entry.Name(), "generations")
+		if isExistingDir(generations) {
+			roots = append(roots, generations)
+		}
+	}
+	return roots
 }
 
 // loginShellResolveTimeout caps how long the daemon will wait for the user's
@@ -882,7 +1378,9 @@ const loginShellResolveTimeout = 3 * time.Second
 // once this delay elapses, so the total daemon-startup penalty caused by a
 // pathological rc file is bounded by `timeout + waitDelay`, not by however
 // long the user's background processes happen to run.
-const loginShellResolveWaitDelay = 2 * time.Second
+//
+// A var so tests can prove the ceiling holds without waiting it out.
+var loginShellResolveWaitDelay = 2 * time.Second
 
 // supportedLoginShells limits which interpreters we will invoke via
 // `<shell> -ilc <script>`. Sticking to POSIX-compatible shells means the

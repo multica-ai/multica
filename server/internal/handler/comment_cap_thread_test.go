@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // The comment-list endpoint shares ListCommentsForIssue with the timeline, so the
@@ -63,6 +66,7 @@ func assertNoOrphanCommentRows(t *testing.T, rows []CommentResponse) {
 // exactly commentHardCap comments is complete, so the fold must still run —
 // inferring truncation from the row count would silently stop folding here.
 func TestListComments_ExactlyAtCapStillFolds(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "exactly at cap still folds")
 
 	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
@@ -100,6 +104,7 @@ func TestListComments_ExactlyAtCapStillFolds(t *testing.T) {
 // folding, so folded_count reflects the complete thread rather than a partial
 // window.
 func TestListComments_TruncatedCompleteThreadStillFolds(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "truncated complete thread still folds")
 
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
@@ -157,6 +162,7 @@ func TestListComments_TruncatedCompleteThreadStillFolds(t *testing.T) {
 // TestListComments_RootResolvedTruncatedUsesCompleteFoldedCount is the
 // root-resolved variant: completion restores all six replies before folding.
 func TestListComments_RootResolvedTruncatedUsesCompleteFoldedCount(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "root resolved truncated")
 
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
@@ -198,8 +204,10 @@ func TestListComments_RootResolvedTruncatedUsesCompleteFoldedCount(t *testing.T)
 }
 
 // TestListComments_RootsOnlyHardCapKeepsNewestRoots pins the roots-only window:
-// the API must not retain the oldest 2000 roots and silently lose new discussion.
+// the API must not retain the oldest commentHardCap roots and silently lose new
+// discussion.
 func TestListComments_RootsOnlyHardCapKeepsNewestRoots(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "roots only keeps newest")
 
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
@@ -229,7 +237,51 @@ func TestListComments_RootsOnlyHardCapKeepsNewestRoots(t *testing.T) {
 	}
 }
 
+// TestListComments_RootsOnlyCursorReadsPastTheCap pins the root cursor: the
+// window's oldest root, at full timestamp precision, reads the roots the cap
+// left out, so every root is reachable exactly once even when several share a
+// second.
+func TestListComments_RootsOnlyCursorReadsPastTheCap(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "roots only cursor")
+
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	var want []string
+	for i := 0; i < 2*commentHardCap+5; i++ {
+		want = append(want, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Millisecond), "root", nil, nil))
+	}
+
+	var pages [][]string
+	query := "roots_only=true"
+	for len(pages) < 10 {
+		w, rows := listComments(t, issueID, query)
+		if rows == nil {
+			t.Fatalf("query %q failed: %d %s", query, w.Code, w.Body.String())
+		}
+		pages = append(pages, ids(rows))
+		before, beforeID := nextThreadCursor(w)
+		if before == "" {
+			break
+		}
+		if beforeID != rows[0].ID {
+			t.Fatalf("cursor id = %s, want the window's oldest root %s", beforeID, rows[0].ID)
+		}
+		query = "roots_only=true&" + cursorQuery(0, before, beforeID)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("read %d windows, want 3 for %d roots under a cap of %d", len(pages), len(want), commentHardCap)
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, pages[i]...)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("windows joined to %d roots, want all %d once and in order", len(got), len(want))
+	}
+}
+
 func TestListComments_RootsOnlyExactCapIsNotTruncated(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "roots only exact cap")
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	bulkSeedComments(t, issueID, base, commentHardCap)
@@ -247,6 +299,7 @@ func TestListComments_RootsOnlyExactCapIsNotTruncated(t *testing.T) {
 // --thread read cannot lose the newest resolution reply. The returned thread is
 // partial, so fold must remain suppressed even though the resolution is visible.
 func TestListComments_UntailedThreadHardCapKeepsNewestReplies(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "thread keeps newest replies")
 
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
@@ -285,6 +338,7 @@ func TestListComments_UntailedThreadHardCapKeepsNewestReplies(t *testing.T) {
 }
 
 func TestListComments_UntailedThreadExactCapStillFolds(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "thread exact cap still folds")
 
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -309,6 +363,7 @@ func TestListComments_UntailedThreadExactCapStillFolds(t *testing.T) {
 // affected reply is dropped rather than returned as an unrenderable orphan. The
 // response must stay bounded and must terminate.
 func TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "deep chain beyond budget")
 
 	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Second)
@@ -347,6 +402,7 @@ func TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned(t *testing.T) {
 // TestListComments_SharedAncestorFetchedOnce checks the dedup in the walk: many
 // replies pointing at one old root must not duplicate that root.
 func TestListComments_SharedAncestorFetchedOnce(t *testing.T) {
+	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "shared ancestor")
 
 	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
@@ -389,6 +445,7 @@ func TestListComments_SharedAncestorFetchedOnce(t *testing.T) {
 // The walk filters on issue_id and workspace_id at every level, so the foreign
 // comment must never appear and the anomalous reply must be pruned.
 func TestListComments_CrossIssueParentNeverCrossesBoundary(t *testing.T) {
+	shrinkListCapsForTest(t)
 	otherIssueID := createIssueForTimeline(t, "other issue")
 	issueID := createIssueForTimeline(t, "cross issue parent")
 
@@ -422,6 +479,7 @@ func TestListComments_CrossIssueParentNeverCrossesBoundary(t *testing.T) {
 // but a different workspace_id, so retaining issue_id filtering while removing
 // workspace_id filtering must still make this test fail.
 func TestListComments_CrossWorkspaceParentNeverCrossesBoundary(t *testing.T) {
+	shrinkListCapsForTest(t)
 	ctx := context.Background()
 	issueID := createIssueForTimeline(t, "cross workspace parent")
 
@@ -441,7 +499,7 @@ func TestListComments_CrossWorkspaceParentNeverCrossesBoundary(t *testing.T) {
 			// Deleting the foreign parent cascades to the anomalous reply below.
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,
@@ -485,6 +543,7 @@ func TestListComments_CrossWorkspaceParentNeverCrossesBoundary(t *testing.T) {
 // workspace, but one of its stored children does not; the batched descendant
 // query must not pull that child into the response.
 func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T) {
+	shrinkListCapsForTest(t)
 	ctx := context.Background()
 	issueID := createIssueForTimeline(t, "cross workspace descendant")
 
@@ -505,7 +564,7 @@ func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T)
 		if foreignChildID != "" {
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignChildID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,

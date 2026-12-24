@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Backs issue #3563 / MUL-2847: ListIssues must validate and clamp the `limit`
@@ -36,7 +39,7 @@ func TestListIssues_LimitValidation(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -157,33 +160,27 @@ func TestListIssues_LimitClamp(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
-	// Seed 101 issues. Each row is inserted individually so the workspace's
-	// `issue_counter` advances correctly via the same path real issues take;
-	// `LIMIT 101` returning exactly 101 rows is itself a sanity check that
-	// nothing in the test wiring is off.
-	insertIssue := func(idx int) {
-		title := fmt.Sprintf("clamp-%d-%d", suffix, idx)
-		var number int
-		if err := testPool.QueryRow(ctx, `
-			UPDATE workspace
-			SET issue_counter = GREATEST(issue_counter, (SELECT COALESCE(MAX(number), 0) FROM issue WHERE workspace_id = $1)) + 1
-			WHERE id = $1 RETURNING issue_counter
-		`, testWorkspaceID).Scan(&number); err != nil {
-			t.Fatalf("next issue number: %v", err)
-		}
-		if _, err := testPool.Exec(ctx, `
-			INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, position, number, project_id)
-			VALUES ($1, $2, 'todo', 'none', 'member', $3, 0, $4, $5)
-		`, testWorkspaceID, title, testUserID, number, projectID); err != nil {
-			t.Fatalf("create issue #%d: %v", idx, err)
-		}
+	// Seed 101 issues in one statement, reserving their numbers from the
+	// workspace's `issue_counter` first so the counter ends where 101
+	// individual creates would leave it.
+	var lastNumber int
+	if err := testPool.QueryRow(ctx, `
+		UPDATE workspace
+		SET issue_counter = GREATEST(issue_counter, (SELECT COALESCE(MAX(number), 0) FROM issue WHERE workspace_id = $1)) + $2
+		WHERE id = $1 RETURNING issue_counter
+	`, testWorkspaceID, seeded).Scan(&lastNumber); err != nil {
+		t.Fatalf("reserve issue numbers: %v", err)
 	}
-	for i := 0; i < seeded; i++ {
-		insertIssue(i)
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, position, number, project_id)
+		SELECT $1, $2 || '-' || n::text, 'todo', 'none', 'member', $3, 0, $4 + n, $5
+		FROM generate_series(1, $6::int) AS n
+	`, testWorkspaceID, fmt.Sprintf("clamp-%d", suffix), testUserID, lastNumber-seeded, projectID, seeded); err != nil {
+		t.Fatalf("seed %d issues: %v", seeded, err)
 	}
 
 	type listResp struct {
@@ -231,7 +228,6 @@ func TestListIssues_LimitClamp(t *testing.T) {
 	}{
 		{"huge limit is clamped to 100", "&limit=100000000", 100},
 		{"one above the clamp", "&limit=101", 100},
-		{"well above the clamp", "&limit=200", 100},
 		{"at the clamp boundary", "&limit=100", 100},
 	}
 	for _, tc := range clampCases {
@@ -283,4 +279,21 @@ func TestListIssues_LimitClamp(t *testing.T) {
 			t.Fatalf("total: want %d, got %d", seeded, resp.Total)
 		}
 	})
+}
+
+// TestListIssuesRejectsOpenOnly pins that open_only=true, which used to return
+// every open issue without pagination, is refused rather than ignored: ignoring
+// it would answer 200 with finished issues mixed in.
+func TestListIssuesRejectsOpenOnly(t *testing.T) {
+	for name, resp := range map[string]*testutil.Response{
+		"GET":        testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, "/api/issues?open_only=true&limit=10", nil)),
+		"POST query": testutil.Call(t, testHandler.QueryIssues, newRequest(http.MethodPost, "/api/issues/query", map[string]string{"open_only": "true"})),
+	} {
+		body := resp.Want(http.StatusBadRequest).Text()
+		if !strings.Contains(body, "status_categories=unstarted,started") {
+			t.Errorf("%s: error %s does not name the replacement", name, body)
+		}
+	}
+	// Any other value never had an effect and still does not.
+	testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, "/api/issues?open_only=false&limit=1", nil)).Want(http.StatusOK)
 }

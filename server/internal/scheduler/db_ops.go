@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // ErrLeaseLost is returned by heartbeat / terminal-update primitives
@@ -63,6 +66,10 @@ func tryClaim(
 	dbTime time.Time,
 	runnerID string,
 ) (claim, error) {
+	// Use the database statement time for each new lease. The tick time
+	// still gates retry and stale eligibility, but earlier handlers may
+	// have consumed the entire timeout before this claim.
+
 	// Fresh-insert path. ON CONFLICT DO NOTHING means losers do not
 	// touch the existing row — we follow up with the steal/retry path
 	// only if this insert was a conflict.
@@ -72,13 +79,15 @@ func tryClaim(
 			status, attempt, max_attempts,
 			runner_id, lease_token,
 			heartbeat_at, stale_after,
-			started_at, updated_at
+			started_at, updated_at,
+			id
 		) VALUES (
 			$1, $2, $3, $4,
 			'RUNNING', 1, $5,
 			$6, gen_random_uuid(),
-			$7::timestamptz, $7::timestamptz + make_interval(secs => $8),
-			$7::timestamptz, $7::timestamptz
+			statement_timestamp(), statement_timestamp() + make_interval(secs => $7),
+			statement_timestamp(), statement_timestamp(),
+			COALESCE($8::uuid, gen_random_uuid())
 		)
 		ON CONFLICT ON CONSTRAINT uq_sys_cron_execution DO NOTHING
 		RETURNING id, lease_token, attempt
@@ -93,7 +102,11 @@ func tryClaim(
 		job.Name, scope.Kind, scope.ID, planTime,
 		job.MaxAttempts,
 		runnerID,
-		dbTime, staleSecs,
+		staleSecs,
+		// Execution rows are append-only and high-churn, so the id is a v7 for
+		// primary-key locality. lease_token stays gen_random_uuid(): it is a
+		// claim token, and it must not carry a guessable timestamp.
+		dbid.NewV7(),
 	).Scan(&c.ID, &c.LeaseToken, &c.Attempt)
 	if err == nil {
 		c.Won = true
@@ -112,15 +125,15 @@ func tryClaim(
 		       attempt       = attempt + 1,
 		       runner_id     = $1,
 		       lease_token   = gen_random_uuid(),
-		       heartbeat_at  = $2::timestamptz,
-		       stale_after   = $2::timestamptz + make_interval(secs => $3),
-		       started_at    = $2::timestamptz,
+		       heartbeat_at  = statement_timestamp(),
+		       stale_after   = statement_timestamp() + make_interval(secs => $3),
+		       started_at    = statement_timestamp(),
 		       finished_at   = NULL,
 		       duration_ms   = NULL,
 		       next_retry_at = NULL,
 		       error_code    = NULL,
 		       error_msg     = NULL,
-		       updated_at    = $2::timestamptz
+		       updated_at    = statement_timestamp()
 		 WHERE job_name   = $4
 		   AND scope_kind = $5
 		   AND scope_id   = $6
@@ -269,8 +282,14 @@ func finishFailure(
 	if errorCode == "" {
 		errorCode = "handler_error"
 	}
+	// A partial rune would make Postgres reject the entire update.
+	errorMsg = util.SanitizeTextForPostgres(errorMsg)
 	if len(errorMsg) > 4000 {
-		errorMsg = errorMsg[:4000]
+		end := 4000
+		for !utf8.RuneStart(errorMsg[end]) {
+			end--
+		}
+		errorMsg = errorMsg[:end]
 	}
 
 	tag, err := pool.Exec(ctx, `
@@ -392,4 +411,47 @@ func latestPlan(
 		info.NextRetryAt = nextRetry.Time.UTC()
 	}
 	return info, nil
+}
+
+// latestPlans looks up one row per scope using the execution key index.
+// Scopes without history get the zero value on map lookup.
+func latestPlans(ctx context.Context, pool *pgxpool.Pool, jobName string, scopes []Scope) (map[Scope]LatestPlanInfo, error) {
+	kinds, ids := make([]string, len(scopes)), make([]string, len(scopes))
+	for i, scope := range scopes {
+		kinds[i], ids[i] = scope.Kind, scope.ID
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT s.kind, s.id, e.plan_time, e.status, e.attempt, e.max_attempts, e.next_retry_at
+		  FROM unnest($2::text[], $3::text[]) AS s(kind, id)
+		  CROSS JOIN LATERAL (
+		      SELECT plan_time, status, attempt, max_attempts, next_retry_at
+		        FROM sys_cron_executions
+		       WHERE job_name = $1 AND scope_kind = s.kind AND scope_id = s.id
+		       ORDER BY plan_time DESC
+		       LIMIT 1
+		  ) e
+	`, jobName, kinds, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	history := make(map[Scope]LatestPlanInfo, len(scopes))
+	for rows.Next() {
+		var scope Scope
+		var info LatestPlanInfo
+		var nextRetry pgtype.Timestamptz
+		if err := rows.Scan(&scope.Kind, &scope.ID, &info.PlanTime, &info.Status, &info.Attempt, &info.MaxAttempts, &nextRetry); err != nil {
+			return nil, err
+		}
+		info.Found = true
+		info.PlanTime = info.PlanTime.UTC()
+		if nextRetry.Valid {
+			info.NextRetryAt = nextRetry.Time.UTC()
+		}
+		history[scope] = info
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return history, nil
 }

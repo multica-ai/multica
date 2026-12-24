@@ -11,8 +11,14 @@
  *   - chat:done                 → patch messages inline + refresh pendingTask
  *   - chat:quick_actions        → patch the async quick-actions supplement
  *                                  onto the assistant message
- *   - task:queued / dispatch    → seed / promote pendingTask
+ *   - task:queued               → refresh pendingTask, and messages
+ *                                  unless the turn's message is already
+ *                                  cached (a re-queued steer moves its
+ *                                  message to a new turn)
+ *   - task:dispatch             → promote pendingTask
+ *   - task:running              → promote pendingTask + refresh steering capability
  *   - task:cancelled            → refresh pendingTask + messages
+ *   - chat:cancel_finalized     → refresh the durable cancellation outcome
  *   - task:completed            → no-op for messages (chat:done already
  *                                  wrote the assistant message); just
  *                                  refresh pendingTask
@@ -82,10 +88,21 @@ export function useChatSessionRealtime(
           if (!isMine(payload)) return;
           promotePendingTaskToRunning(qc, payload);
         }),
+        ws.on("task:running", (payload) => {
+          if (!isMine(payload)) return;
+          promotePendingTaskToRunning(qc, payload);
+        }),
         ws.on("task:cancelled", (payload) => {
           if (!isMine(payload)) return;
           invalidatePendingTask(qc, sessionId);
           qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+        }),
+        // Revocation arms durable chat settlement in its transaction. The
+        // outcome may arrive after task:cancelled (including after an offline
+        // daemon's ack), so refresh again when the authoritative row is ready.
+        ws.on("chat:cancel_finalized", (payload) => {
+          if (!isMine(payload)) return;
+          invalidateMine();
         }),
         ws.on("task:completed", (payload) => {
           if (!isMine(payload)) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { RowActionsMenu } from "./row-actions-menu";
+import { RowActionsMenu, RowActionsPointMenu } from "./row-actions-menu";
 
 describe("RowActionsMenu", () => {
   it("names its trigger so a screen reader can announce the row's actions", () => {
@@ -47,23 +47,6 @@ describe("RowActionsMenu", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
-  it("hides only where the pointer can hover, never by viewport width", () => {
-    // A width breakpoint would strand every wide touch surface — a phone in
-    // landscape clears `md` while still having no hover, so it would lose this
-    // menu and get hover controls it cannot trigger.
-    render(
-      <RowActionsMenu
-        label="Chat actions"
-        groups={[[{ key: "archive", icon: null, label: "Archive", onSelect: vi.fn() }]]}
-      />,
-    );
-
-    const trigger = screen.getByRole("button", { name: "Chat actions" });
-
-    expect(trigger.className).toContain("[@media(hover:hover)]:hidden");
-    expect(trigger.className).not.toMatch(/(^|\s)(sm|md|lg|xl|2xl):hidden/);
-  });
-
   it("renders nothing when every group is empty", () => {
     // A running chat with no pending task has no action to offer; an empty
     // trigger would be a dead control.
@@ -71,4 +54,15 @@ describe("RowActionsMenu", () => {
 
     expect(container).toBeEmptyDOMElement();
   });
+});
+
+it("does not open an empty cursor menu", () => {
+  render(
+    <RowActionsPointMenu
+      menu={{ open: true, point: { x: 30, y: 40 } }}
+      onOpenChange={vi.fn()}
+      groups={[[], []]}
+    />,
+  );
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });

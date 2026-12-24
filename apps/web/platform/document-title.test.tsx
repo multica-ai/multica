@@ -7,8 +7,8 @@
  * the platform wiring web owns: the site suffix, the unknown-route and
  * navigation behavior of `document.title`.
  */
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { render, waitFor } from "@testing-library/react";
 
 const route = vi.hoisted(() => ({ pathname: "/acme/issues", search: "" }));
 vi.mock("next/navigation", () => ({
@@ -52,6 +52,28 @@ describe("formatDocumentTitle", () => {
     );
   });
 
+  it("normalizes HTML ASCII whitespace before clipping the page name", () => {
+    expect(formatDocumentTitle("  Chat\t\n\f\r  question  ")).toBe(
+      "Chat question | Multica",
+    );
+    expect(formatDocumentTitle(`Chat${"\n".repeat(MAX_PAGE_TITLE_LENGTH)}question`)).toBe(
+      "Chat question | Multica",
+    );
+  });
+
+  it("round-trips through document.title without changing the intended value", () => {
+    const formatted = formatDocumentTitle("Why did this fail?\n\nhttps://example.test/issue");
+    document.title = formatted;
+
+    expect(document.title).toBe(formatted);
+  });
+
+  it("preserves non-ASCII spaces within the page name", () => {
+    expect(formatDocumentTitle("Chat\u00a0\u2003question")).toBe(
+      "Chat\u00a0\u2003question | Multica",
+    );
+  });
+
   it("falls back to the site title rather than a bare suffix", () => {
     expect(formatDocumentTitle("")).toBe(SITE_TITLE);
     expect(formatDocumentTitle("   ")).toBe(SITE_TITLE);
@@ -84,7 +106,58 @@ describe("formatDocumentTitle", () => {
   });
 });
 
+/**
+ * Make `document.title` read back the way Chromium does: every code point
+ * <= U+0020 and U+007F folds into one space and the ends are trimmed, which is
+ * more than the HTML spec's (and jsdom's) ASCII-whitespace folding. Writes stop
+ * reaching the DOM after a cap, so a title loop fails the test instead of
+ * hanging it.
+ */
+function emulateChromiumTitleCanonicalization() {
+  const native = Object.getOwnPropertyDescriptor(Document.prototype, "title")!;
+  const stats = { writes: 0 };
+  Object.defineProperty(document, "title", {
+    configurable: true,
+    get() {
+      return (native.get!.call(this) as string)
+        // eslint-disable-next-line no-control-regex -- emulating C0 folding is the point
+        .replace(/[\u0000-\u0020\u007f]+/g, " ")
+        .trim();
+    },
+    set(value: string) {
+      stats.writes += 1;
+      if (stats.writes <= 50) native.set!.call(this, value);
+    },
+  });
+  return stats;
+}
+
 describe("WorkspaceDocumentTitle", () => {
+  afterEach(() => {
+    // Drop the per-instance override, falling back to Document.prototype.
+    delete (document as { title?: string }).title;
+  });
+
+  it("settles when the browser canonicalizes the title on read", async () => {
+    open("/acme/agents/a1");
+    presentation.title = "Example\u0006Agent";
+    const chromium = emulateChromiumTitleCanonicalization();
+
+    render(<WorkspaceDocumentTitle />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(document.title).toBe("Example Agent | Multica");
+    expect(chromium.writes).toBe(1);
+
+    // An external write is still undone, once.
+    document.title = SITE_TITLE;
+    await waitFor(() => {
+      expect(document.title).toBe("Example Agent | Multica");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chromium.writes).toBe(3);
+  });
+
   it("names the tab after the open issue", () => {
     open("/acme/issues/MUL-123");
     presentation.title = "MUL-123: Fix login";
@@ -137,5 +210,43 @@ describe("WorkspaceDocumentTitle", () => {
     view.rerender(<WorkspaceDocumentTitle />);
 
     expect(document.title).toBe("Inbox | Multica");
+  });
+  it("restores the workspace title when route metadata overwrites it", async () => {
+    open("/acme/issues/MUL-123");
+    presentation.title = "MUL-123: Fix login";
+    render(<WorkspaceDocumentTitle />);
+
+    document.title = SITE_TITLE;
+
+    await waitFor(() => {
+      expect(document.title).toBe("MUL-123: Fix login | Multica");
+    });
+  });
+  it("updates when navigating from one issue to another", () => {
+    open("/acme/issues/HIBE-63");
+    presentation.title = "HIBE-63: First issue";
+    const view = render(<WorkspaceDocumentTitle />);
+    expect(document.title).toBe("HIBE-63: First issue | Multica");
+
+    open("/acme/issues/HIBE-64");
+    presentation.title = "HIBE-64: Second issue";
+    view.rerender(<WorkspaceDocumentTitle />);
+
+    expect(document.title).toBe("HIBE-64: Second issue | Multica");
+  });
+
+  it("restores the latest issue after metadata overwrites a later navigation", async () => {
+    open("/acme/issues/HIBE-63");
+    presentation.title = "HIBE-63: First issue";
+    const view = render(<WorkspaceDocumentTitle />);
+
+    open("/acme/issues/HIBE-64");
+    presentation.title = "HIBE-64: Second issue";
+    view.rerender(<WorkspaceDocumentTitle />);
+    document.title = SITE_TITLE;
+
+    await waitFor(() => {
+      expect(document.title).toBe("HIBE-64: Second issue | Multica");
+    });
   });
 });

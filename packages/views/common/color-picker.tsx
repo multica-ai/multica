@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Dices, Pipette } from "lucide-react";
+import { Dices, Pipette } from "@multica/ui/icons";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
-import { Button } from "@multica/ui/components/ui/button";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../i18n";
 import {
   type Hsv,
@@ -154,7 +155,7 @@ export function ColorPickerPanel({
   const currentHex = normalizeHex(value) ?? hsvToHex(hsv);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       {/* Saturation / value area */}
       <div
         role="slider"
@@ -198,18 +199,17 @@ export function ColorPickerPanel({
       </div>
 
       {/* Eyedropper + hue slider */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         {eyedropperSupported && (
-          <Button
+          <IconButton
             type="button"
             variant="outline"
             size="icon-sm"
-            aria-label={t(($) => $.color_picker.eyedropper)}
-            title={t(($) => $.color_picker.eyedropper)}
+            label={t(($) => $.color_picker.eyedropper)}
             onClick={pickFromScreen}
           >
             <Pipette className="size-3.5" />
-          </Button>
+          </IconButton>
         )}
         <div
           role="slider"
@@ -248,7 +248,7 @@ export function ColorPickerPanel({
       </div>
 
       {/* Hex input */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <span
           className="size-6 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
           style={{ backgroundColor: currentHex }}
@@ -265,6 +265,7 @@ export function ColorPickerPanel({
           }}
           onBlur={() => setHexDraft(null)}
           onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
             if (event.key === "Enter") setHexDraft(null);
           }}
         />
@@ -299,6 +300,7 @@ export function ColorPickerPanel({
               onChange(preset);
             }}
             className={cn(
+              // eslint-disable-next-line no-restricted-syntax -- color swatch
               "size-5 rounded-full transition-transform hover:scale-110",
               currentHex === preset &&
                 "ring-2 ring-ring ring-offset-2 ring-offset-surface-raised",

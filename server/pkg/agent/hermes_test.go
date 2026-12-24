@@ -16,17 +16,6 @@ import (
 	"time"
 )
 
-func TestNewReturnsHermesBackend(t *testing.T) {
-	t.Parallel()
-	b, err := New("hermes", Config{ExecutablePath: "/nonexistent/hermes"})
-	if err != nil {
-		t.Fatalf("New(hermes) error: %v", err)
-	}
-	if _, ok := b.(*hermesBackend); !ok {
-		t.Fatalf("expected *hermesBackend, got %T", b)
-	}
-}
-
 // ── extractACPSessionID ──
 
 func TestExtractACPSessionID(t *testing.T) {
@@ -90,6 +79,171 @@ func TestExtractACPCurrentModelIDMissing(t *testing.T) {
 	t.Parallel()
 	if got := extractACPCurrentModelID(json.RawMessage(`{"sessionId":"ses_123"}`)); got != "" {
 		t.Errorf("got %q, want empty", got)
+	}
+}
+
+// ── acpModelIDsEquivalent ──
+
+func TestACPModelIDsEquivalent(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		configured string
+		current    string
+		want       bool
+	}{
+		{
+			// The regression this helper exists for: agent.model is stored
+			// bare, Hermes reports the provider-encoded form. A raw string
+			// compare missed, so the MUL-5029 skip-gate never fired and every
+			// turn re-sent set_model — rebuilding the runtime-side agent and
+			// re-running the provider auto-detection the gate exists to avoid.
+			name:       "bare configured vs provider-encoded current",
+			configured: "claude-sonnet-4-5",
+			current:    "custom:claude-sonnet-4-5",
+			want:       true,
+		},
+		{
+			name:       "both provider-encoded and identical",
+			configured: "custom:claude-sonnet-4-5",
+			current:    "custom:claude-sonnet-4-5",
+			want:       true,
+		},
+		{
+			name:       "second bare model vs encoded",
+			configured: "claude-haiku-4-5",
+			current:    "custom:claude-haiku-4-5",
+			want:       true,
+		},
+		{
+			// A real provider switch must still send set_model.
+			name:       "same model, different explicit providers",
+			configured: "openrouter:claude-sonnet-4-5",
+			current:    "custom:claude-sonnet-4-5",
+			want:       false,
+		},
+		{
+			name:       "different models under same provider",
+			configured: "custom:claude-sonnet-4-5",
+			current:    "custom:claude-haiku-4-5",
+			want:       false,
+		},
+		{
+			name:       "different bare models",
+			configured: "claude-sonnet-4-5",
+			current:    "custom:claude-opus-4-5",
+			want:       false,
+		},
+		{
+			// Hermes lowercases the provider when encoding; a config written
+			// with different casing must still match.
+			name:       "provider casing differs",
+			configured: "Custom:Claude-Sonnet-4-5",
+			current:    "custom:claude-sonnet-4-5",
+			want:       true,
+		},
+		{
+			// Older runtime / unparsable state: fall through and send
+			// set_model, preserving prior behaviour.
+			name:       "empty current",
+			configured: "claude-sonnet-4-5",
+			current:    "",
+			want:       false,
+		},
+		{
+			name:       "empty configured",
+			configured: "",
+			current:    "custom:claude-sonnet-4-5",
+			want:       false,
+		},
+		{
+			name:       "both empty",
+			configured: "",
+			current:    "",
+			want:       false,
+		},
+		{
+			name:       "surrounding whitespace is ignored",
+			configured: "  claude-sonnet-4-5 ",
+			current:    "custom:claude-sonnet-4-5",
+			want:       true,
+		},
+		{
+			// Model names carrying a slash (OpenRouter-style) must not be
+			// confused with the provider prefix.
+			name:       "slash-bearing model name, bare vs encoded",
+			configured: "moonshotai/kimi-k2.6",
+			current:    "nous:moonshotai/kimi-k2.6",
+			want:       true,
+		},
+		{
+			// The asymmetric case. A bare *configured* id expresses no
+			// provider preference, but an explicit one does, and a bare
+			// *current* id cannot confirm it was honoured. Treating this as
+			// equivalent would silently swallow the switch the member asked
+			// for, so it must fall through and send set_model.
+			//
+			// Bare current ids are not hypothetical: acp_effort_test.go
+			// captures an unprefixed `gpt-5.6-sol` from jcode, which routes
+			// through this same backend. Hermes Agent's encoder has a bare
+			// branch too, though a normally-configured install resolves a
+			// provider and reports the prefixed form.
+			name:       "explicit configured provider vs bare current",
+			configured: "openrouter:hermes-4",
+			current:    "hermes-4",
+			want:       false,
+		},
+		{
+			// Both sides bare and identical: nothing to switch to, and the
+			// runtimes above really do answer this way.
+			name:       "both bare and identical",
+			configured: "hermes-4",
+			current:    "hermes-4",
+			want:       true,
+		},
+		{
+			name:       "both bare, different models",
+			configured: "hermes-4",
+			current:    "gpt-5.6-sol",
+			want:       false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := acpModelIDsEquivalent(tc.configured, tc.current); got != tc.want {
+				t.Errorf("acpModelIDsEquivalent(%q, %q) = %v, want %v",
+					tc.configured, tc.current, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSplitACPModelID(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in           string
+		wantProvider string
+		wantModel    string
+	}{
+		{"custom:claude-sonnet-4-5", "custom", "claude-sonnet-4-5"},
+		{"claude-sonnet-4-5", "", "claude-sonnet-4-5"},
+		{"nous:moonshotai/kimi-k2.6", "nous", "moonshotai/kimi-k2.6"},
+		{"", "", ""},
+		// Leading colon carries no provider — index 0 is not a separator.
+		{":weird", "", ":weird"},
+		// Only the first colon separates; the rest belongs to the model.
+		{"custom:vendor:model", "custom", "vendor:model"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			t.Parallel()
+			gotProvider, gotModel := splitACPModelID(tc.in)
+			if gotProvider != tc.wantProvider || gotModel != tc.wantModel {
+				t.Errorf("splitACPModelID(%q) = (%q, %q), want (%q, %q)",
+					tc.in, gotProvider, gotModel, tc.wantProvider, tc.wantModel)
+			}
+		})
 	}
 }
 
@@ -661,9 +815,51 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 	cases := []struct {
 		name    string
 		options string
+		title   string // toolCall.title; defaults to an ordinary write approval
 		wantErr bool   // true → JSON-RPC error reply, no outcome
 		wantID  string // expected selected optionId when wantErr == false
 	}{
+		{
+			// Kimi Code forwards AskUserQuestion as a permission request whose
+			// answer options are all kind=allow_once plus a reject_once "Skip"
+			// (packages/acp-server/src/question.ts). Auto-granting would pick
+			// options[0] and hand the agent a fabricated user answer
+			// (GitHub multica#12366); a question must be skipped instead.
+			name:    "kimi question selects skip, never an answer",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"Delete the branch","kind":"allow_once"},{"optionId":"q0_opt_1","name":"Keep it","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// Any request offering several allow_once options is a choice,
+			// not an approval, whatever its title.
+			name:    "several allow_once options are a choice, not a grant",
+			title:   "Which branch?",
+			options: `[{"optionId":"q0_opt_0","name":"main","kind":"allow_once"},{"optionId":"q0_opt_1","name":"dev","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// Kimi Code's multi-option plan_review: picking plan_opt_0 would
+			// approve a plan the user never chose. Select the offered revise.
+			name:    "kimi multi-option plan review is not approved",
+			title:   "ExitPlanMode",
+			options: `[{"optionId":"plan_opt_0","name":"Option A","kind":"allow_once"},{"optionId":"plan_opt_1","name":"Option B","kind":"allow_once"},{"optionId":"plan_revise","name":"Revise","kind":"reject_once"},{"optionId":"plan_reject_and_exit","name":"Reject and Exit","kind":"reject_once"}]`,
+			wantID:  "plan_revise",
+		},
+		{
+			// A session-scoped id does not turn a choice into an approval.
+			name:    "choice with session-scoped id still not granted",
+			options: `[{"optionId":"a","kind":"allow_once"},{"optionId":"b","kind":"allow_once"},{"optionId":"approve_for_session","kind":"allow_always"},{"optionId":"reject","kind":"reject_once"}]`,
+			wantID:  "reject",
+		},
+		{
+			// A question with no offered skip must still never be answered:
+			// protocol error, which the agent treats as dismissed.
+			name:    "question without skip errors",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"A","kind":"allow_once"},{"optionId":"q0_opt_1","name":"B","kind":"allow_once"}]`,
+			wantErr: true,
+		},
 		{
 			// Hermes edit-approval offers only these two and requires
 			// exactly "allow_once"; this is the multica#5300 regression
@@ -751,7 +947,11 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 				pending: make(map[int]*pendingRPC),
 			}
 
-			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"write: reply.md","content":[]}}}`)
+			title := tc.title
+			if title == "" {
+				title = "write: reply.md"
+			}
+			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"` + title + `","content":[]}}}`)
 
 			got := w.String()
 			var resp struct {
@@ -1626,6 +1826,95 @@ func TestHermesClientHandleUsageUpdateCumulative(t *testing.T) {
 	}
 }
 
+// Hermes' adapter carries no token fields on the standard usage_update frame —
+// only `size`/`used` — so its cumulative per-run counters ride on the ACP
+// extensibility key (STOE-30).
+func TestHermesClientHandleUsageUpdateFromMeta(t *testing.T) {
+	t.Parallel()
+
+	c := &hermesClient{pending: make(map[int]*pendingRPC)}
+
+	c.handleLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"usage_update","size":131072,"used":4096,"_meta":{"usage":{"inputTokens":73752,"outputTokens":7511,"cachedReadTokens":685384,"cachedWriteTokens":0}}}}}`)
+
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+
+	if c.usage.InputTokens != 73752 {
+		t.Errorf("inputTokens: got %d, want 73752", c.usage.InputTokens)
+	}
+	if c.usage.OutputTokens != 7511 {
+		t.Errorf("outputTokens: got %d, want 7511", c.usage.OutputTokens)
+	}
+	if c.usage.CacheReadTokens != 685384 {
+		t.Errorf("cacheReadTokens: got %d, want 685384", c.usage.CacheReadTokens)
+	}
+}
+
+// The standard top-level usage stays authoritative when a runtime reports both
+// representations, matching withFallback's precedence.
+func TestHermesClientHandleUsageUpdatePrefersTopLevelUsage(t *testing.T) {
+	t.Parallel()
+
+	c := &hermesClient{pending: make(map[int]*pendingRPC)}
+
+	c.handleLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"usage_update","usage":{"inputTokens":100,"outputTokens":50},"_meta":{"usage":{"inputTokens":900,"outputTokens":900}}}}}`)
+
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+
+	if c.usage.InputTokens != 100 {
+		t.Errorf("inputTokens: got %d, want 100", c.usage.InputTokens)
+	}
+	if c.usage.OutputTokens != 50 {
+		t.Errorf("outputTokens: got %d, want 50", c.usage.OutputTokens)
+	}
+}
+
+// The daemon's live metering sink (ExecOptions.OnUsage) has to see the same
+// cumulative totals, keyed by the model the terminal usage map will use.
+func TestHermesClientLiveUsageMidRun(t *testing.T) {
+	t.Parallel()
+
+	var got []map[string]TokenUsage
+	c := &hermesClient{
+		pending:    make(map[int]*pendingRPC),
+		usageModel: "nous:moonshotai/kimi-k2.6",
+		onUsage:    func(usage map[string]TokenUsage) { got = append(got, usage) },
+	}
+
+	// Before any usage frame the run is unknown, not zero.
+	if u := c.liveUsage(); u != nil {
+		t.Errorf("liveUsage with no usage frame: got %v, want nil", u)
+	}
+
+	c.handleLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"usage_update","_meta":{"usage":{"inputTokens":100,"outputTokens":50}}}}}`)
+	c.handleLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"usage_update","_meta":{"usage":{"inputTokens":300,"outputTokens":120,"cachedReadTokens":80}}}}}`)
+
+	if len(got) != 2 {
+		t.Fatalf("onUsage calls: got %d, want 2", len(got))
+	}
+	u := got[1]["nous:moonshotai/kimi-k2.6"]
+	if u.InputTokens != 300 || u.OutputTokens != 120 || u.CacheReadTokens != 80 {
+		t.Errorf("live snapshot: got %+v", u)
+	}
+	if terminal := c.liveUsage(); terminal["nous:moonshotai/kimi-k2.6"].InputTokens != 300 {
+		t.Errorf("terminal snapshot key/values: got %+v", terminal)
+	}
+}
+
+// A backend that is not metered live must not pay for the snapshot.
+func TestHermesClientLiveUsageWithoutSink(t *testing.T) {
+	t.Parallel()
+
+	c := &hermesClient{pending: make(map[int]*pendingRPC)}
+	c.handleLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"usage_update","_meta":{"usage":{"inputTokens":100,"outputTokens":50}}}}}`)
+
+	if c.usage.InputTokens != 100 {
+		t.Errorf("inputTokens: got %d, want 100", c.usage.InputTokens)
+	}
+	c.notifyUsage() // nil onUsage must be a no-op, not a panic
+}
+
 // ── extractPromptResult ──
 
 func TestHermesClientExtractPromptResult(t *testing.T) {
@@ -1990,13 +2279,17 @@ func TestHermesProviderErrorSnifferHandlesPartialLines(t *testing.T) {
 func TestHermesProviderErrorSnifferBoundedBuffer(t *testing.T) {
 	t.Parallel()
 
-	s := newACPProviderErrorSniffer("hermes")
-	for i := 0; i < 20; i++ {
-		// Each line differs so dedup doesn't merge them.
-		s.Write([]byte(`⚠️  API call failed (HTTP 400) attempt ` + string(rune('a'+i%26)) + `: Non-retryable error` + "\n"))
-	}
-	if len(s.lines) > acpMaxErrorLines {
-		t.Errorf("sniffer kept %d lines, limit is %d", len(s.lines), acpMaxErrorLines)
+	for _, provider := range []string{"hermes", "kimi"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newACPProviderErrorSniffer(provider)
+			for i := 0; i < 20; i++ {
+				// Each line differs so dedup doesn't merge them.
+				s.Write([]byte(`⚠️  API call failed (HTTP 400) attempt ` + string(rune('a'+i%26)) + `: Non-retryable error` + "\n"))
+			}
+			if len(s.lines) > acpMaxErrorLines {
+				t.Errorf("sniffer kept %d lines, limit is %d", len(s.lines), acpMaxErrorLines)
+			}
+		})
 	}
 }
 
@@ -2086,6 +2379,208 @@ func TestHermesProviderErrorSnifferStillCapturesErrorRootRecords(t *testing.T) {
 	msg := s.terminalMessage()
 	if !strings.Contains(msg, "HTTP 429") {
 		t.Fatalf("real error: expected genuine ERROR root record to remain terminal, got %q", msg)
+	}
+}
+
+// A fail-open startup warning is diagnostic context, not the task's causal
+// failure. If execution continues and the provider later exhausts its retries,
+// the terminal provider error must be the result surfaced to the daemon.
+func TestHermesProviderErrorSnifferTerminalErrorWinsOverRelayWarning(t *testing.T) {
+	t.Parallel()
+
+	relayWarning := "2026-09-24 14:49:35 [WARNING] agent.relay_runtime: Hermes Relay runtime initialization failed\n" +
+		"Traceback (most recent call last):\n" +
+		"ModuleNotFoundError: No module named 'nemo_relay'\n"
+	providerFailure := "⚠️  Attempt 3/3 failed: HTTP 429: rate limit exceeded\n" +
+		"❌ Rate limited after 3 retries — HTTP 429: rate limit exceeded\n" +
+		"💀 Final error: HTTP 429: rate limit exceeded\n"
+
+	s := newACPProviderErrorSniffer("hermes")
+	if _, err := s.Write([]byte(relayWarning + providerFailure)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	status, errStr := promoteACPResultOnProviderError("completed", "", "", s)
+	if status != "failed" {
+		t.Fatalf("terminal provider failure must fail the run, got %q", status)
+	}
+	if !strings.Contains(errStr, "HTTP 429") {
+		t.Fatalf("terminal provider failure must be surfaced, got %q", errStr)
+	}
+	if strings.Contains(errStr, "nemo_relay") {
+		t.Fatalf("fail-open Relay warning replaced the terminal provider failure: %q", errStr)
+	}
+}
+
+func TestHermesProviderErrorSnifferRelayWarningStaysFailOpen(t *testing.T) {
+	t.Parallel()
+
+	s := newACPProviderErrorSniffer("hermes")
+	if _, err := s.Write([]byte(
+		"2026-09-24 14:49:35 [WARNING] agent.relay_runtime: Hermes Relay runtime initialization failed\n" +
+			"ModuleNotFoundError: No module named 'nemo_relay'\n",
+	)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	status, errStr := promoteACPResultOnProviderError("completed", "", "Done.", s)
+	if status != "completed" || errStr != "" {
+		t.Fatalf("fail-open Relay warning changed a successful run: status=%q error=%q", status, errStr)
+	}
+}
+
+func TestHermesProviderErrorSnifferPreservesFailureDetails(t *testing.T) {
+	t.Parallel()
+
+	const relayWarning = "ModuleNotFoundError: No module named 'nemo_relay'\n"
+	const rateLimitDetail = "📝 Error: HTTP 429: rate limit exceeded\n"
+	const historyDetail = "📝 Error: HTTP 400: the message at position 43 with role 'assistant' must not be empty\n"
+	const abort400 = "❌ Non-retryable client error (HTTP 400). Aborting.\n"
+	const exhausted429 = "❌ API call failed after 3 retries: RateLimitError [HTTP 429]\n"
+
+	tests := []struct {
+		name     string
+		stderr   string
+		want     string
+		unwanted string
+		poisoned bool
+	}{
+		{
+			// Hermes emits the actionable detail before its generic abort summary:
+			// https://github.com/NousResearch/hermes-agent/issues/14387.
+			name: "detail before abort summary",
+			stderr: "⚠️ API call failed (attempt 1/3): TypeError\n" +
+				"📝 Error: Completions.create() got an unexpected keyword argument 'stream_options'\n" +
+				"⚠️ Non-retryable error (HTTP None) — trying fallback...\n" +
+				"❌ Non-retryable error (HTTP None): Completions.create() got an unexpected keyword argument 'stream_options'\n" +
+				"❌ Non-retryable client error (HTTP None). Aborting.\n",
+			want: "stream_options",
+		},
+		{
+			name: "poisoned history before abort summary",
+			stderr: "⚠️ API call failed (attempt 1/3): BadRequestError [HTTP 400]\n" +
+				historyDetail + abort400,
+			want:     "must not be empty",
+			poisoned: true,
+		},
+		{
+			name: "repeated retry details",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed (attempt 2/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed (attempt 3/3): RateLimitError [HTTP 429]\n" + rateLimitDetail + exhausted429,
+			want: "rate limit exceeded",
+		},
+		{
+			name: "rate limit then poisoned history",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed (attempt 2/3): BadRequestError [HTTP 400]\n" + historyDetail + abort400,
+			want:     "must not be empty",
+			unwanted: "rate limit exceeded",
+			poisoned: true,
+		},
+		{
+			name: "stale history detail does not poison final rate limit",
+			stderr: "⚠️ API call failed (attempt 1/3): BadRequestError [HTTP 400]\n" + historyDetail +
+				"⚠️ API call failed (attempt 2/3): RateLimitError [HTTP 429]\n" + rateLimitDetail + exhausted429,
+			want:     "rate limit exceeded",
+			unwanted: "must not be empty",
+		},
+		{
+			name: "final retry repeats an earlier error",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed (attempt 2/3): HTTP 503\n📝 Error: HTTP 503: service unavailable\n" +
+				"⚠️ API call failed (attempt 3/3): RateLimitError [HTTP 429]\n" + rateLimitDetail + exhausted429,
+			want:     "rate limit exceeded",
+			unwanted: "service unavailable",
+		},
+		{
+			name: "final attempt without detail uses its own header",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed (attempt 2/3): BadRequestError [HTTP 400]\n" + abort400,
+			want:     "HTTP 400",
+			unwanted: "rate limit exceeded",
+		},
+		{
+			name: "standalone terminal error replaces recovered retry",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"Request succeeded; continuing with the next operation\n" +
+				"❌ Non-retryable client error (HTTP 401). Aborting.\n",
+			want:     "HTTP 401",
+			unwanted: "rate limit exceeded",
+		},
+		{
+			name: "status changes without an attempt header",
+			stderr: "⚠️ API call failed (attempt 1/3): RateLimitError [HTTP 429]\n" + rateLimitDetail +
+				"⚠️ API call failed: HTTP 401\n" +
+				"❌ Non-retryable client error (HTTP 401). Aborting.\n",
+			want:     "HTTP 401",
+			unwanted: "rate limit exceeded",
+		},
+		{
+			name: "standalone terminal error does not reuse poisoned history",
+			stderr: "⚠️ API call failed (attempt 1/3): BadRequestError [HTTP 400]\n" + historyDetail +
+				"❌ Non-retryable client error (HTTP 401). Aborting.\n",
+			want:     "HTTP 401",
+			unwanted: "must not be empty",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, warning := range []string{"", relayWarning} {
+				t.Run(fmt.Sprintf("relay=%t", warning != ""), func(t *testing.T) {
+					s := newACPProviderErrorSniffer("hermes")
+					for _, line := range strings.SplitAfter(warning+tt.stderr, "\n") {
+						if _, err := s.Write([]byte(line)); err != nil {
+							t.Fatalf("Write: %v", err)
+						}
+					}
+					status, message := promoteACPResultOnProviderError("completed", "", "", s)
+					if status != "failed" || !strings.Contains(message, tt.want) {
+						t.Errorf("status=%q error=%q, want failed with %q", status, message, tt.want)
+					}
+					if strings.Contains(message, "nemo_relay") || (tt.unwanted != "" && strings.Contains(message, tt.unwanted)) {
+						t.Errorf("unrelated error detail surfaced: %q", message)
+					}
+					if got := s.isPoisonedHistory(); got != tt.poisoned {
+						t.Errorf("isPoisonedHistory()=%v, want %v; error=%q", got, tt.poisoned, message)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestHermesProviderErrorSnifferDetailSurvivesDiagnosticOverflow(t *testing.T) {
+	t.Parallel()
+
+	s := newACPProviderErrorSniffer("hermes")
+	s.Write([]byte("⚠️ API call failed (attempt 3/3): BadRequestError [HTTP 400]\n" +
+		"📝 Error: HTTP 400: messages[43].content must not be empty\n"))
+	for i := 0; i < 32; i++ {
+		s.Write([]byte(fmt.Sprintf("[ERROR] API call failed: HTTP 400 diagnostic %d\n", i)))
+	}
+	status, message := promoteACPResultOnProviderError("completed", "", "", s)
+	if status != "failed" || !strings.Contains(message, "messages[43].content must not be empty") {
+		t.Fatalf("diagnostics displaced the failure detail: status=%q error=%q", status, message)
+	}
+	if !s.isPoisonedHistory() {
+		t.Fatalf("diagnostics lost the poisoned-history signal: %q", message)
+	}
+	// A new failure must still replace the pinned detail after overflow.
+	s.Write([]byte("❌ Non-retryable client error (HTTP 401). Aborting.\n"))
+	if message := s.terminalMessage(); !strings.Contains(message, "HTTP 401") || s.isPoisonedHistory() {
+		t.Fatalf("new terminal failure did not replace the old detail: %q", message)
+	}
+}
+
+func TestHermesProviderErrorSnifferWithoutHeader(t *testing.T) {
+	t.Parallel()
+
+	s := newACPProviderErrorSniffer("hermes")
+	s.Write([]byte("RuntimeError: No LLM provider configured\n"))
+	status, message := promoteACPResultOnProviderError("completed", "", "", s)
+	if status != "failed" || !strings.Contains(message, "No LLM provider configured") {
+		t.Fatalf("bare runtime error lost: status=%q error=%q", status, message)
 	}
 }
 
@@ -2431,6 +2926,290 @@ func TestHermesProviderErrorSnifferTerminalNonRetryable(t *testing.T) {
 		if msg := s.terminalMessage(); msg == "" {
 			t.Errorf("expected %q to be classified as terminal", line)
 		}
+	}
+}
+
+// TestACPProviderErrorSnifferKimiApiError covers the kimi-specific error
+// format that was previously invisible to the sniffer, causing tasks to
+// silently complete instead of failing (GitHub multica#5760):
+//
+//	error: failed to run prompt: provider.api_error: 400 the message at
+//	position 43 with role 'assistant' must not be empty
+//
+// The line has no emoji prefix and uses lowercase "error:", so the original
+// acpErrorHeaderRe / acpErrorDetailRe did not capture it. The fix adds
+// provider.api_error as an additional header match, recognises 4xx codes as
+// terminal, and extracts the error message after "provider.api_error: NNN ".
+func TestACPProviderErrorSnifferKimiApiError(t *testing.T) {
+	t.Parallel()
+
+	stderr := "error: failed to run prompt: provider.api_error: 400 the message at position 43 with role 'assistant' must not be empty\n"
+	s := newACPProviderErrorSniffer("kimi")
+	if _, err := s.Write([]byte(stderr)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	msg := s.terminalMessage()
+	if msg == "" {
+		t.Fatal("expected a non-empty terminal message; sniffer did not recognise provider.api_error line")
+	}
+	if !strings.Contains(msg, "must not be empty") {
+		t.Errorf("expected error detail about empty assistant message, got %q", msg)
+	}
+	if !strings.Contains(msg, "kimi") {
+		t.Errorf("expected provider prefix 'kimi' in message, got %q", msg)
+	}
+
+	// promoteACPResultOnProviderError must flip completed→failed so resumed
+	// sessions with a permanently broken history surface as task failures.
+	finalStatus, finalError := promoteACPResultOnProviderError("completed", "", "", s)
+	if finalStatus != "failed" {
+		t.Errorf("status = %q, want %q", finalStatus, "failed")
+	}
+	if !strings.Contains(finalError, "must not be empty") {
+		t.Errorf("error = %q, want it to mention the empty assistant message", finalError)
+	}
+}
+
+// TestACPProviderErrorSnifferKimiApiError5xx verifies that a 5xx
+// provider.api_error (potentially transient) is captured but not classified
+// as terminal, so it only promotes to failed when output is also empty.
+func TestACPProviderErrorSnifferKimiApiError5xx(t *testing.T) {
+	t.Parallel()
+
+	stderr := "error: provider.api_error: 503 upstream temporarily unavailable\n"
+	s := newACPProviderErrorSniffer("kimi")
+	s.Write([]byte(stderr))
+
+	if s.terminalMessage() != "" {
+		t.Error("5xx provider.api_error should not be classified as terminal")
+	}
+	if s.message() == "" {
+		t.Error("5xx provider.api_error should still be captured as a non-terminal error")
+	}
+}
+
+// TestACPProviderErrorSnifferKimiRateLimitNotTerminal verifies that a
+// kimi-style 429 is captured for diagnostic purposes but is NOT marked
+// as terminal. The kimi adapter retries rate-limit errors internally;
+// a run that ultimately succeeds must stay status=completed regardless
+// of how many 429 warnings appeared on stderr during retries.
+func TestACPProviderErrorSnifferKimiRateLimitNotTerminal(t *testing.T) {
+	t.Parallel()
+
+	s := newACPProviderErrorSniffer("kimi")
+	s.Write([]byte("error: failed to run prompt: provider.api_error: 429 rate limit exceeded\n"))
+
+	if msg := s.terminalMessage(); msg != "" {
+		t.Errorf("429 should not be terminal, got %q", msg)
+	}
+	if msg := s.message(); msg == "" {
+		t.Error("429 should still be captured for diagnostics (message() must be non-empty)")
+	}
+
+	// promoteACPResultOnProviderError must leave status=completed when the
+	// adapter ultimately produced a real answer after internal retries.
+	finalStatus, _ := promoteACPResultOnProviderError("completed", "", "here is the answer", s)
+	if finalStatus != "completed" {
+		t.Errorf("status = %q, want completed: 429 + non-empty output must not be promoted to failed", finalStatus)
+	}
+}
+
+// TestACPProviderErrorSnifferPoisonedHistory verifies that the
+// "provider.api_error: 400 … must not be empty" pattern is detected as a
+// poisoned session so the backend can set ResumeRejected=true and the daemon
+// drops the broken session pointer instead of replaying the same bad history.
+func TestACPProviderErrorSnifferPoisonedHistory(t *testing.T) {
+	t.Parallel()
+
+	// Single-line format: 400 + role 'assistant' + must not be empty on the
+	// same line. This is the format emitted by some kimi-cli versions.
+	s := newACPProviderErrorSniffer("kimi")
+	s.Write([]byte("error: failed to run prompt: provider.api_error: 400 the message at position 43 with role 'assistant' must not be empty\n"))
+	if !s.isPoisonedHistory() {
+		t.Fatal("single-line: expected isPoisonedHistory()=true for 400 assistant-empty error")
+	}
+
+	// Two-line format: kimi emits the status on the error header and the
+	// human-readable detail on a separate "detail:" line. isPoisonedHistory
+	// must detect this across lines, not only when both markers are on the
+	// same line.
+	s4 := newACPProviderErrorSniffer("kimi")
+	s4.Write([]byte("error: failed to run prompt: provider.api_error: 400\n"))
+	s4.Write([]byte("detail: messages[43].content: content must not be empty\n"))
+	if !s4.isPoisonedHistory() {
+		t.Fatal("two-line: expected isPoisonedHistory()=true when 400 and must-not-be-empty are on separate lines")
+	}
+
+	// A plain 400 with a different error message is terminal but not a
+	// poisoned history — the session may still be healthy.
+	s2 := newACPProviderErrorSniffer("kimi")
+	s2.Write([]byte("error: failed to run prompt: provider.api_error: 400 invalid model specified\n"))
+	if s2.isPoisonedHistory() {
+		t.Error("plain 400 without must-not-be-empty should not be classified as poisoned history")
+	}
+
+	// "must not be empty" on a detail line paired with a 429 header must
+	// not match — 429 is transient and not provider.api_error: 400.
+	s5 := newACPProviderErrorSniffer("kimi")
+	s5.Write([]byte("⚠️ API call failed after 3 retries: RateLimitError [HTTP 429]\n"))
+	s5.Write([]byte("detail: field must not be empty\n"))
+	if s5.isPoisonedHistory() {
+		t.Error("429 RateLimitError with must-not-be-empty detail should not be classified as poisoned history")
+	}
+}
+
+// TestACPProviderErrorSnifferMessageLockedPreservesAPIErrorStatus verifies
+// that messageLocked forwards the "provider.api_error: NNN" prefix into the
+// formatted output even when the human-readable detail arrives on a separate
+// stderr line. This is the contract classifyPoisonedError relies on.
+func TestACPProviderErrorSnifferMessageLockedPreservesAPIErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	// Two-line format: status on header, detail on next line.
+	s := newACPProviderErrorSniffer("kimi")
+	s.Write([]byte("error: failed to run prompt: provider.api_error: 400\n"))
+	s.Write([]byte("detail: messages[43].content: content must not be empty\n"))
+	msg := s.terminalMessage()
+	if !strings.Contains(msg, "provider.api_error: 400") {
+		t.Errorf("two-line: terminalMessage() should include provider.api_error: 400, got %q", msg)
+	}
+	if !strings.Contains(msg, "must not be empty") {
+		t.Errorf("two-line: terminalMessage() should include the detail text, got %q", msg)
+	}
+
+	// Single-line format: status and detail on the same line.
+	s2 := newACPProviderErrorSniffer("kimi")
+	s2.Write([]byte("error: failed to run prompt: provider.api_error: 400 the message at position 43 with role 'assistant' must not be empty\n"))
+	msg2 := s2.terminalMessage()
+	if !strings.Contains(msg2, "provider.api_error: 400") {
+		t.Errorf("single-line: terminalMessage() should include provider.api_error: 400, got %q", msg2)
+	}
+	if !strings.Contains(msg2, "must not be empty") {
+		t.Errorf("single-line: terminalMessage() should include the detail text, got %q", msg2)
+	}
+}
+
+// TestACPProviderErrorSnifferMixedRetry429Then400 verifies that when a kimi
+// adapter emits a transient 429 (internally retried) followed by a terminal
+// 400 (poisoned history), messageLocked pairs the 400 status tag with the
+// 400's own detail — not with the 429's "rate limit" text. This ensures that
+// taskfailure.UnresumableHistory can see the history locator in the final
+// surfaced error string (GitHub multica#5785 P1 from Aug 10 review).
+func TestACPProviderErrorSnifferMixedRetry429Then400(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		stderrSeq []string
+		wantIn    string
+		wantNotIn string
+	}{
+		{
+			name: "single-line 400 after 429",
+			stderrSeq: []string{
+				"error: provider.api_error: 429 rate limit exceeded\n",
+				"error: provider.api_error: 400 the message at position 43 with role 'assistant' must not be empty\n",
+			},
+			wantIn:    "must not be empty",
+			wantNotIn: "rate limit",
+		},
+		{
+			name: "two-line 400 after 429",
+			stderrSeq: []string{
+				"error: provider.api_error: 429 rate limit exceeded\n",
+				"error: provider.api_error: 400\n",
+				"detail: messages[43].content: content must not be empty\n",
+			},
+			wantIn:    "must not be empty",
+			wantNotIn: "rate limit",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newACPProviderErrorSniffer("kimi")
+			for _, line := range tt.stderrSeq {
+				if _, err := s.Write([]byte(line)); err != nil {
+					t.Fatalf("Write: %v", err)
+				}
+			}
+			msg := s.terminalMessage()
+			if !strings.Contains(msg, "provider.api_error: 400") {
+				t.Errorf("expected provider.api_error: 400 in message, got %q", msg)
+			}
+			if !strings.Contains(msg, tt.wantIn) {
+				t.Errorf("expected %q in message, got %q", tt.wantIn, msg)
+			}
+			if strings.Contains(msg, tt.wantNotIn) {
+				t.Errorf("must not include %q (from 429) in message, got %q", tt.wantNotIn, msg)
+			}
+			if !s.isPoisonedHistory() {
+				t.Error("mixed 429→400 with assistant-empty detail must be classified as poisoned history")
+			}
+		})
+	}
+}
+
+// TestACPProviderErrorSnifferFinalizeFlushesPartialLine verifies that a
+// terminal error written to stderr WITHOUT a trailing newline is still detected
+// after Finalize() is called. Without Finalize(), a process that exits after
+// writing its last line without '\n' leaves the partial line in s.remains and
+// the sniffer reports no error, causing the task to land as completed/empty.
+func TestACPProviderErrorSnifferFinalizeFlushesPartialLine(t *testing.T) {
+	t.Parallel()
+
+	const line = "error: provider.api_error: 400 the message at position 43 with role 'assistant' must not be empty"
+
+	s := newACPProviderErrorSniffer("kimi")
+	// Write without trailing newline — simulates a process that exits without '\n'.
+	if _, err := s.Write([]byte(line)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	if msg := s.terminalMessage(); msg != "" {
+		t.Errorf("before Finalize: expected empty terminalMessage (partial line still buffered), got %q", msg)
+	}
+
+	s.Finalize()
+
+	msg := s.terminalMessage()
+	if msg == "" {
+		t.Fatal("after Finalize: expected non-empty terminalMessage for error written without trailing newline")
+	}
+	if !strings.Contains(msg, "must not be empty") {
+		t.Errorf("after Finalize: expected 'must not be empty' in message, got %q", msg)
+	}
+	if !strings.Contains(msg, "provider.api_error: 400") {
+		t.Errorf("after Finalize: expected 'provider.api_error: 400' in message, got %q", msg)
+	}
+}
+
+// TestACPProviderErrorSnifferNonKimiIgnoresProviderApiError verifies that the
+// kimi-specific provider.api_error patterns are scoped to kimi only. Other ACP
+// backends (hermes, grok, kiro, qoder, qwenpaw, reasonix, traecli) must not
+// classify a provider.api_error line as terminal — tool output can legitimately
+// echo such lines when calling an underlying Kimi API, and a run with real
+// output must stay completed (GitHub multica#5785 P1 from Aug 10 review).
+func TestACPProviderErrorSnifferNonKimiIgnoresProviderApiError(t *testing.T) {
+	t.Parallel()
+
+	for _, provider := range []string{"hermes", "grok", "kiro", "qoder", "qwenpaw", "reasonix", "traecli"} {
+		t.Run(provider, func(t *testing.T) {
+			s := newACPProviderErrorSniffer(provider)
+			s.Write([]byte("provider.api_error: 400 assistant must not be empty\n"))
+
+			if msg := s.terminalMessage(); msg != "" {
+				t.Errorf("provider %q: provider.api_error in tool output must not be terminal, got %q", provider, msg)
+			}
+
+			// With real output the run must stay completed even if the sniffer
+			// captured the line via a non-terminal path.
+			status, _ := promoteACPResultOnProviderError("completed", "", "successful output", s)
+			if status != "completed" {
+				t.Errorf("provider %q: run with real output must stay completed, got %q", provider, status)
+			}
+		})
 	}
 }
 
@@ -2787,6 +3566,84 @@ func TestHermesBackendDoesNotPromoteOnTransientRetry(t *testing.T) {
 		}
 		if !strings.Contains(result.Output, "Here is the answer") {
 			t.Errorf("expected the successful agent turn to be in output, got %q", result.Output)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for result")
+	}
+}
+
+// fakeHermesACPPoisonedHistoryScript mimics a hermes-style adapter that emits
+// the "assistant message must not be empty" error in the Python [ERROR] log
+// format when asked to resume a session whose history is corrupted. This uses
+// the hermes-native stderr format (emoji-prefixed, after-N-retries), NOT the
+// bare kimi provider.api_error format — the kimi patterns are scoped to kimi.
+func fakeHermesACPPoisonedHistoryScript() string {
+	return `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses_poison"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "2026-01-01 00:00:01 [ERROR] root: ❌ API call failed after 3 retries: BadRequestError the message at position 43 with role 'assistant' must not be empty" >&2
+      printf '%s\n' '❌ Non-retryable client error (HTTP 400). Aborting.' >&2
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      exit 0
+      ;;
+  esac
+done
+`
+}
+
+// TestHermesBackendPoisonedHistorySetsResumeRejected verifies the fix
+// for the kimi "assistant message must not be empty" scenario: when
+// the sniffer detects a 400 with the poisoned-history signal the
+// backend must set ResumeRejected=true so the daemon drops the broken
+// session and tries fresh (via the tools==0 gate) instead of
+// resuming the same corrupt history on every subsequent task.
+func TestHermesBackendPoisonedHistorySetsResumeRejected(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(fakeHermesACPPoisonedHistoryScript()))
+
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("new hermes backend: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+		Timeout:         5 * time.Second,
+		ResumeSessionID: "ses_poison",
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "failed" {
+			t.Fatalf("expected status=failed for poisoned history, got %q", result.Status)
+		}
+		if !result.ResumeRejected {
+			t.Error("expected ResumeRejected=true so the daemon clears the broken session")
+		}
+		if !strings.Contains(result.Error, "must not be empty") {
+			t.Errorf("expected error to mention the poisoned history detail, got %q", result.Error)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for result")
@@ -3391,6 +4248,99 @@ func TestHermesSendsSetModelWhenModelDiffersFromCurrent(t *testing.T) {
 	}
 }
 
+// TestHermesSkipsRedundantSetModelForBareConfiguredModel pins the defect this
+// change exists for, at the level it actually lives at. agent.model is stored
+// bare (the spelling the CLI documents) while the session reports the
+// provider-encoded form, so the raw == in the MUL-5029 gate missed and
+// set_model went out every turn. Asserting on acpModelIDsEquivalent alone
+// would not have caught that the gate never fired.
+func TestHermesSkipsRedundantSetModelForBareConfiguredModel(t *testing.T) {
+	t.Parallel()
+
+	recordPath := filepath.Join(t.TempDir(), "frames.jsonl")
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(fakeACPRecordingScriptWithCurrentModel(recordPath, "ses_new", "custom:deepseek-v4-pro")))
+
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("new hermes backend: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+		Timeout: 5 * time.Second,
+		Model:   "deepseek-v4-pro",
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+	select {
+	case result := <-session.Result:
+		if result.Status != "completed" {
+			t.Fatalf("expected completed result, got %q: %s", result.Status, result.Error)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for result")
+	}
+
+	assertNoRecordedFrame(t, recordPath, "session/set_model")
+}
+
+// TestHermesSendsSetModelWhenExplicitProviderAndBareCurrent guards the
+// asymmetry of the equivalence rules. A caller that names a provider
+// explicitly must get the switch even when the runtime reports a bare current
+// id, because a bare id cannot confirm which provider is actually in use.
+// Runtimes really do answer this way — acp_effort_test.go captures an
+// unprefixed `gpt-5.6-sol` from jcode, which routes through this backend.
+func TestHermesSendsSetModelWhenExplicitProviderAndBareCurrent(t *testing.T) {
+	t.Parallel()
+
+	recordPath := filepath.Join(t.TempDir(), "frames.jsonl")
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(fakeACPRecordingScriptWithCurrentModel(recordPath, "ses_new", "hermes-4")))
+
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("new hermes backend: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+		Timeout: 5 * time.Second,
+		Model:   "openrouter:hermes-4",
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+	select {
+	case result := <-session.Result:
+		if result.Status != "completed" {
+			t.Fatalf("expected completed result, got %q: %s", result.Status, result.Error)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for result")
+	}
+
+	frame := findRecordedFrame(t, recordPath, "session/set_model")
+	params, ok := frame["params"].(map[string]any)
+	if !ok {
+		t.Fatalf("session/set_model params: got %T, want map", frame["params"])
+	}
+	if params["modelId"] != "openrouter:hermes-4" {
+		t.Errorf("session/set_model.modelId = %v, want openrouter:hermes-4", params["modelId"])
+	}
+}
+
 // TestHermesResumeIncludesMcpServers pins the contract that
 // session/resume carries the managed MCP set. Without this, a resumed
 // Hermes task lost access to MCP tools that a fresh task on the same
@@ -3677,6 +4627,7 @@ func TestParseHermesProfileArgs(t *testing.T) {
 		{"amid other args", []string{"--yolo", "--profile", "coder", "-x"}, "coder", true, false, 1, 2},
 		{"space-form invalid value ignored", []string{"-p", "no:xdist"}, "", false, false, -1, 0},
 		{"value-flag hides a following -p", []string{"-m", "-p", "research"}, "", false, false, -1, 0},
+		{"parser-derived value flags hide a following -p", []string{"--reasoning", "-p", "research", "--in", "-p", "coder"}, "", false, false, -1, 0},
 		{"double-dash sentinel stops scan", []string{"--", "-p", "research"}, "", false, false, -1, 0},
 		{"mcp add --args passthrough stops scan", []string{"mcp", "add", "srv", "--args", "-p", "research"}, "", false, false, -1, 0},
 		{"only the first occurrence is selected", []string{"-p", "research", "--profile", "coder"}, "research", true, false, 0, 2},

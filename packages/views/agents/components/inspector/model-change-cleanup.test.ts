@@ -6,6 +6,7 @@ import { buildModelChangeUpdate } from "./model-change-cleanup";
 const FAST_HIGH: RuntimeModel = {
   id: "gpt-5.6-sol",
   label: "GPT-5.6 Sol",
+  supports_explicit_standard_service_tier: true,
   thinking: {
     supported_levels: [
       { value: "medium", label: "Medium" },
@@ -18,11 +19,13 @@ const FAST_HIGH: RuntimeModel = {
 const PLAIN: RuntimeModel = {
   id: "gpt-5.4-mini",
   label: "GPT-5.4 mini",
+  supports_explicit_standard_service_tier: true,
 };
 
 const MEDIUM_ONLY: RuntimeModel = {
   id: "gpt-5.5",
   label: "GPT-5.5",
+  supports_explicit_standard_service_tier: true,
   thinking: { supported_levels: [{ value: "medium", label: "Medium" }] },
   service_tiers: [{ id: "priority", name: "Fast" }],
 };
@@ -33,6 +36,20 @@ const CLAUDE_MEDIUM_ONLY: RuntimeModel = {
   id: "claude-sonnet-4-6",
   label: "Claude Sonnet 4.6",
   thinking: { supported_levels: [{ value: "medium", label: "Medium" }] },
+};
+
+// zcode's registry always pairs levels with a default; the composite id shape
+// matches what discovery reports (providerId/modelId).
+const ZCODE_GLM: RuntimeModel = {
+  id: "zai-api/GLM-5.3",
+  label: "GLM-5.3",
+  thinking: {
+    supported_levels: [
+      { value: "low", label: "low" },
+      { value: "max", label: "max" },
+    ],
+    default_level: "max",
+  },
 };
 
 describe("buildModelChangeUpdate (MUL-5390)", () => {
@@ -62,6 +79,30 @@ describe("buildModelChangeUpdate (MUL-5390)", () => {
         catalog: CATALOG,
       }),
     ).toEqual({ model: "gpt-5.6-sol" });
+  });
+
+  it("keeps Codex explicit standard across model changes", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "codex",
+        model: "gpt-5.4-mini",
+        thinkingLevel: "",
+        serviceTier: "default",
+        catalog: CATALOG,
+      }),
+    ).toEqual({ model: "gpt-5.4-mini" });
+  });
+
+  it("clears explicit standard when an older daemon does not advertise support", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "codex",
+        model: "gpt-5.4-mini",
+        thinkingLevel: "",
+        serviceTier: "default",
+        catalog: [{ id: "gpt-5.4-mini", label: "GPT-5.4 mini" }],
+      }),
+    ).toEqual({ model: "gpt-5.4-mini", service_tier: "" });
   });
 
   it("clears only the unsupported half", () => {
@@ -140,5 +181,60 @@ describe("buildModelChangeUpdate (MUL-5390)", () => {
         catalog: CATALOG,
       }),
     ).toEqual({ model: "gpt-5.4-mini" });
+  });
+
+  // zcode's session/create rejects a reasoning-capable selection without an
+  // explicit level, so an empty stored level must never survive a model change.
+  it("prefills the catalog default for zcode when no level is stored", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "zcode",
+        model: "zai-api/GLM-5.3",
+        thinkingLevel: "",
+        serviceTier: "",
+        catalog: [ZCODE_GLM],
+      }),
+    ).toEqual({ model: "zai-api/GLM-5.3", thinking_level: "max" });
+  });
+
+  it("resolves an unsupported zcode level to the catalog default, not empty", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "zcode",
+        model: "zai-api/GLM-5.3",
+        thinkingLevel: "ultra",
+        serviceTier: "",
+        catalog: [ZCODE_GLM],
+      }),
+    ).toEqual({ model: "zai-api/GLM-5.3", thinking_level: "max" });
+  });
+
+  it("keeps a still-supported zcode level on model change", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "zcode",
+        model: "zai-api/GLM-5.3",
+        thinkingLevel: "low",
+        serviceTier: "",
+        catalog: [ZCODE_GLM],
+      }),
+    ).toEqual({ model: "zai-api/GLM-5.3" });
+  });
+
+  it("leaves a zcode level unset when the catalog carries no default", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "zcode",
+        model: "zai-api/GLM-5.3",
+        thinkingLevel: "",
+        serviceTier: "",
+        catalog: [
+          {
+            ...ZCODE_GLM,
+            thinking: { supported_levels: ZCODE_GLM.thinking!.supported_levels },
+          },
+        ],
+      }),
+    ).toEqual({ model: "zai-api/GLM-5.3" });
   });
 });

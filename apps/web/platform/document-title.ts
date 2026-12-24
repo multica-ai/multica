@@ -13,7 +13,7 @@
  */
 
 /** Root fallback — the title of a page that has nothing more specific to say. */
-export const SITE_TITLE = "Multica — Project Management for Human + Agent Teams";
+export const SITE_TITLE = "Multica — The Team Workspace for Coding Agents";
 
 /** Appended to every page-specific title. */
 export const TITLE_SUFFIX = " | Multica";
@@ -54,7 +54,9 @@ function clipTitle(title: string): string {
  * rendering a bare ` | Multica`.
  */
 export function formatDocumentTitle(pageTitle: string | null | undefined): string {
-  const trimmed = pageTitle?.trim();
+  // Match document.title's ASCII whitespace folding so the title observer
+  // compares the same value the browser reads back after a write.
+  const trimmed = pageTitle?.replace(/[\t\n\f\r ]+/g, " ").trim();
   if (!trimmed) return SITE_TITLE;
   return `${clipTitle(trimmed)}${TITLE_SUFFIX}`;
 }

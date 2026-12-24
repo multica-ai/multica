@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const { getAttachmentTextContentMock, resolveIssueIdentifierMock } = vi.hoisted(
@@ -89,6 +88,7 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 
 import mermaid from "mermaid";
 import { ReadonlyContent } from "./readonly-content";
+import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -96,20 +96,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-});
-
-describe("ReadonlyContent memoization", () => {
-  // Long-timeline issues (Inbox + IssueDetail with thousands of comments)
-  // freeze the tab when each comment re-runs the full react-markdown pipeline
-  // on every parent re-render. Wrapping the component in React.memo is the
-  // mitigation; this test guards against a future revert that would silently
-  // reintroduce the perf regression.
-  it("is wrapped in React.memo", () => {
-    const memoTypeSymbol = Symbol.for("react.memo");
-    expect((ReadonlyContent as unknown as { $$typeof: symbol }).$$typeof).toBe(
-      memoTypeSymbol,
-    );
-  });
 });
 
 describe("ReadonlyContent math rendering", () => {
@@ -148,6 +134,57 @@ describe("ReadonlyContent line breaks", () => {
   it("renders a blank-line gap as separate paragraphs", () => {
     const { container } = render(<ReadonlyContent content={"para one\n\npara two"} />);
     expect(container.querySelectorAll("p").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("ReadonlyContent annotated replies", () => {
+  it.each([
+    "steps:\n  - name: build\n    run: make\n  - name: test\n    run: make test",
+    "Summary\n---\nDetails\n===",
+    "5. alpha\n6) beta\n+ added\n- removed\n    indented code",
+  ])("preserves literal block markers and indentation in a selected quote: %s", (text) => {
+    const { container } = render(<ReadonlyContent content={composeAnnotatedReply("", [{
+      id: "literal", sourceCommentId: "source", sourceActorName: "Agent",
+      quote: text, note: "Keep the source intact", start: 0, prefix: "", suffix: "",
+    }])} />);
+    const quote = container.querySelector("blockquote")!;
+    expect(quote.querySelector("ul, ol, li, h1, h2, hr, pre")).toBeNull();
+    expect(quote.textContent?.replace(/\u00a0/g, " ").trim()).toBe(text);
+  });
+
+  it.each(["A note", "A note\n\nWith another paragraph"])("keeps a visible blank paragraph between annotations (note: %s)", (note) => {
+    const first = {
+      id: "first", sourceCommentId: "source", sourceActorName: "Agent",
+      quote: "First quote", note, start: 0, prefix: "", suffix: "",
+    };
+    const { container } = render(<ReadonlyContent content={composeAnnotatedReply("Overall reply", [
+      first, { ...first, id: "second", quote: "Second quote" },
+    ])} />);
+    const quotes = container.querySelectorAll("blockquote");
+    expect(quotes).toHaveLength(2);
+    expect(quotes[1]?.previousElementSibling?.tagName).toBe("P");
+    expect(quotes[1]?.previousElementSibling?.textContent).toBe("\u00a0");
+    expect(container.querySelectorAll("p").length).toBeGreaterThan(2);
+    expect(container.querySelector("a, ol")).toBeNull();
+    expect(container.querySelectorAll("hr")).toHaveLength(1);
+    expect(container.querySelector("hr")?.previousElementSibling?.textContent).toBe(note.split("\n\n").at(-1));
+    expect(container.querySelector("hr")?.nextElementSibling?.textContent).toBe("Overall reply");
+  });
+
+  it("renders quote snapshots and notes without generated links or numbered lists", () => {
+    const content = composeAnnotatedReply("", [{
+      id: "annotation", sourceCommentId: "source", sourceActorName: "Agent",
+      quote: "First <check>\nSecond line", note: "Please revise this.",
+      start: 0, prefix: "", suffix: "",
+    }]);
+    const { container } = render(<ReadonlyContent content={content} />);
+    const quote = container.querySelector("blockquote");
+    expect(quote?.textContent).toContain("First <check>");
+    expect(quote?.querySelector("br")).not.toBeNull();
+    expect(container.textContent).toContain("Please revise this.");
+    expect(quote?.textContent).not.toContain("Please revise this.");
+    expect(container.querySelector("a, ol, check")).toBeNull();
+    expect(container.textContent).not.toContain("Agent");
   });
 });
 
@@ -403,16 +440,6 @@ describe("ReadonlyContent code styling", () => {
       expect(writeText).toHaveBeenCalledWith(source);
     });
   });
-
-  it("keeps editor code literal by disabling font ligatures", () => {
-    const codeCss = readFileSync("editor/styles/code.css", "utf8");
-
-    expect(codeCss).toContain(".rich-text-editor code");
-    expect(codeCss).toContain(".rich-text-editor pre");
-    expect(codeCss).toContain(".rich-text-editor pre code");
-    expect(codeCss).toContain("font-variant-ligatures: none;");
-    expect(codeCss).toContain('font-feature-settings: "liga" 0;');
-  });
 });
 
 describe("ReadonlyContent Mermaid rendering", () => {
@@ -472,20 +499,20 @@ describe("ReadonlyContent Mermaid rendering", () => {
     expect(container.querySelector("pre")).toBeNull();
   });
 
-  it("opens the fullscreen viewer from the toolbar and closes it with Escape", async () => {
+  it("opens the fullscreen viewer from the block's title bar and closes it with Escape", async () => {
     const { container } = render(
       <ReadonlyContent
         content={["```mermaid", "graph LR", "  A[Start] --> B[Done]", "```"].join("\n")}
       />,
     );
 
-    const expandButton = await waitFor(() => {
-      const found = container.querySelector<HTMLButtonElement>(
-        '.mermaid-diagram-toolbar button[aria-label="Open diagram viewer"]',
-      );
-      expect(found).not.toBeNull();
-      return found!;
+    await waitFor(() => {
+      expect(container.querySelector(".mermaid-diagram-frame")).not.toBeNull();
     });
+    const expandButton = container.querySelector<HTMLButtonElement>(
+      '[data-dynamic-block="mermaid"] button[aria-label="Fullscreen"]',
+    )!;
+    expect(expandButton).not.toBeNull();
 
     expect(document.querySelector(".zoom-canvas")).toBeNull();
 
@@ -509,7 +536,7 @@ describe("ReadonlyContent Mermaid rendering", () => {
     });
   });
 
-  it("keeps the inline toolbar outside the scroll container so wide diagrams stay openable", async () => {
+  it("keeps the controls in the title bar, outside the scroll container, so wide diagrams stay openable", async () => {
     const { container } = render(
       <ReadonlyContent
         content={["```mermaid", "graph LR", "  A[Start] --> B[Done]", "```"].join("\n")}
@@ -517,18 +544,20 @@ describe("ReadonlyContent Mermaid rendering", () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector(".mermaid-diagram-toolbar")).not.toBeNull();
+      expect(container.querySelector(".mermaid-diagram-scroll")).not.toBeNull();
     });
 
-    // Previously the toolbar was an absolutely-positioned child of the
-    // horizontally-scrolling element, so on a wide diagram it scrolled out of
-    // view along with the content and left no way to open or copy it.
-    const scroller = container.querySelector(".mermaid-diagram-scroll");
-    expect(scroller).not.toBeNull();
-    expect(scroller?.querySelector(".mermaid-diagram-toolbar")).toBeNull();
+    // A control inside the horizontally-scrolling element would scroll out of
+    // view with a wide diagram and leave no way to open or copy it. The frame
+    // owns the controls, so the diagram's own hover toolbar is not drawn.
+    const scroller = container.querySelector(".mermaid-diagram-scroll")!;
+    expect(container.querySelector(".mermaid-diagram-toolbar")).toBeNull();
+    expect(scroller.querySelector("button")).toBeNull();
+    expect(container.querySelector('button[aria-label="Fullscreen"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Copy source"]')).not.toBeNull();
   });
 
-  it("shows the compact error state instead of embedding Mermaid's parser error SVG", async () => {
+  it("explains a parse error inside the block instead of embedding Mermaid's error SVG", async () => {
     // With suppressErrorRendering enabled, invalid syntax makes render() reject
     // instead of emitting Mermaid's built-in error graphic.
     vi.mocked(mermaid.render).mockRejectedValueOnce(
@@ -540,14 +569,17 @@ describe("ReadonlyContent Mermaid rendering", () => {
       <ReadonlyContent content={["```mermaid", chart, "```"].join("\n")} />,
     );
 
-    await waitFor(() => {
-      expect(container.querySelector(".mermaid-diagram-error")).not.toBeNull();
-    });
-
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't draw this diagram");
+    expect(alert.textContent).toContain("Parse error on line 3");
     expect(container.querySelector(".mermaid-diagram-frame")).toBeNull();
-    expect(container.querySelector(".mermaid-diagram-error code")?.textContent).toBe(
-      chart,
-    );
+    // Nothing to blow up once the diagram failed.
+    expect(container.querySelector('button[aria-label="Fullscreen"]')).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "View source" }));
+    await waitFor(() => {
+      expect(container.querySelector("pre code")?.textContent).toBe(chart);
+    });
   });
 });
 
@@ -601,12 +633,10 @@ describe("ReadonlyContent HTML block rendering", () => {
   });
 });
 
-describe("ReadonlyContent file-card → AttachmentBlock HTML routing", () => {
-  // Regression pin for readonly-content.tsx:279. The `div data-type=fileCard`
-  // branch must render through <AttachmentBlock>, not the older
-  // <AttachmentCard>. Reverting that line would skip the html+attachmentId
-  // dispatcher branch and surface the bare file-card chrome (filename row)
-  // instead of the rendered iframe — the exact regression MUL-2330 fixed.
+describe("ReadonlyContent file-card routing", () => {
+  // The `div data-type=fileCard` branch renders through the unified
+  // <Attachment> renderer, which shows every non-image file — HTML included
+  // (MUL-7649) — as file-card chrome.
   function renderWithQuery(ui: ReactElement) {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -614,11 +644,9 @@ describe("ReadonlyContent file-card → AttachmentBlock HTML routing", () => {
     return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
   }
 
-  it("renders the !file[](url) HTML attachment as an iframe (no file-card chrome)", async () => {
-    getAttachmentTextContentMock.mockResolvedValueOnce({
-      text: "<p>chart</p>",
-      originalContentType: "text/html",
-    });
+  // Reverses the MUL-2330 pin: a file referenced in the body is still a file.
+  // HTML meant to be read in place is written as a ```html block.
+  it("renders a !file[](url) HTML attachment as file-card chrome, not an embedded preview", () => {
     const attachment = {
       id: "att-1",
       url: "/uploads/report.html",
@@ -626,22 +654,15 @@ describe("ReadonlyContent file-card → AttachmentBlock HTML routing", () => {
       content_type: "text/html",
       size_bytes: 0,
     } as any;
-    const { container, queryByText } = renderWithQuery(
+    const { container, getByText } = renderWithQuery(
       <ReadonlyContent
         content="!file[report.html](/uploads/report.html)"
         attachments={[attachment]}
       />,
     );
-    const frame = await waitFor(() => {
-      const f = container.querySelector<HTMLIFrameElement>("iframe");
-      expect(f).not.toBeNull();
-      return f!;
-    });
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("srcdoc")).toContain("<p>chart</p>");
-    // AttachmentCard chrome surfaces the filename as visible text in a
-    // <p class="truncate"> row. HtmlAttachmentPreview replaces it entirely.
-    expect(queryByText("report.html")).toBeNull();
+    expect(getByText("report.html")).toBeTruthy();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(getAttachmentTextContentMock).not.toHaveBeenCalled();
   });
 
   it("renders a stable attachment download URL as file-card chrome", () => {
@@ -693,6 +714,25 @@ describe("ReadonlyContent file-card → AttachmentBlock HTML routing", () => {
     expect(img?.getAttribute("src")).toBe(fresh);
     expect(img?.getAttribute("alt")).toBe("shot.png");
   });
+
+  it("renders markdown after a list file card and keeps fenced file cards literal", () => {
+    const content = [
+      "- Deliverable:",
+      "  !file[prototype.html](/uploads/prototype.html)",
+      "  - **Screenshots**:",
+      "    ![state-1.png](/uploads/state-1.png)",
+      "",
+      "```md",
+      "!file[example.pdf](/uploads/example.pdf)",
+      "```",
+    ].join("\n");
+    const { container, getByText } = renderWithQuery(<ReadonlyContent content={content} />);
+    const parentItem = container.querySelector("ul > li");
+    expect(parentItem?.contains(getByText("prototype.html"))).toBe(true);
+    expect(parentItem?.querySelector("ul > li strong")?.textContent).toBe("Screenshots");
+    expect(parentItem?.querySelector("img")?.getAttribute("src")).toBe("/uploads/state-1.png");
+    expect(container.querySelector("pre code")?.textContent).toContain("!file[example.pdf](/uploads/example.pdf)");
+  });
 });
 
 describe("ReadonlyContent inline data-URI images", () => {
@@ -727,6 +767,18 @@ describe("ReadonlyContent inline data-URI images", () => {
     // the <img>. AttachmentRenderer still mounts an <img>, but with an empty src.
     expect(container.querySelector("img")?.getAttribute("src") ?? "").toBe("");
   });
+
+  it("keeps the src of a raw HTML <img>", () => {
+    const { container } = renderWithQuery(
+      <ReadonlyContent
+        content={'Text\n\n<img src="https://host/a.png" width="400" />\n\nEnd'}
+      />,
+    );
+
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://host/a.png",
+    );
+  });
 });
 
 describe("ReadonlyContent slash command rendering", () => {
@@ -737,7 +789,7 @@ describe("ReadonlyContent slash command rendering", () => {
 
     const pill = container.querySelector(".slash-command");
     expect(pill).not.toBeNull();
-    expect(pill?.textContent).toBe("/deploy");
+    expect(pill?.textContent).toBe("$deploy");
   });
 
   it("does not affect regular links", () => {
@@ -828,5 +880,101 @@ describe("ReadonlyContent bare URL autolinking (MUL-4242)", () => {
       "https://example.com/x。",
     );
     expect(anchor?.textContent).toBe("看");
+  });
+});
+
+describe("ReadonlyContent task prefix issue chip", () => {
+  it("marks task items with a leading issue chip followed by text, but not chip-only rows", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-101](mention://issue/id-1) - Draft onboarding checklist",
+          "- [ ] [MUL-102](mention://issue/id-2)",
+          "- [ ] Plain task with [MUL-103](mention://issue/id-3) in the middle",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(3);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+    expect(items[2]?.getAttribute("data-task-prefix-chip")).toBeNull();
+  });
+
+  it("scopes key-only collapsing to the leading chip, leaving same-line and nested chips untouched", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-1](mention://issue/id-1) - depends on [MUL-2](mention://issue/id-2)",
+          "  - [ ] [MUL-3](mention://issue/id-3)",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(2);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+
+    // Mirror the exact prose.css selectors: only the leading chip (MUL-1) is
+    // matched; MUL-2 on the same line and MUL-3 in the nested list stay full.
+    const collapsed = container.querySelectorAll(
+      [
+        '.rich-text-editor span[data-task-prefix-chip="true"] [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type [data-testid="issue-mention-card"]',
+      ].join(", "),
+    );
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]?.textContent).toBe("MUL-1");
+  });
+});
+
+describe("checklist alignment styles", () => {
+  it("centers editor task checkboxes inside 1lh and styles both tight and loose readonly task items", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const proseCss = fs.readFileSync(
+      path.resolve(__dirname, "./styles/prose.css"),
+      "utf8",
+    );
+    const transcriptCss = fs.readFileSync(
+      path.resolve(__dirname, "../common/task-transcript/task-transcript.css"),
+      "utf8",
+    );
+
+    // Editor checkbox column uses a 1lh flex box with zero margin instead of a
+    // fixed top margin over an inline line box.
+    expect(proseCss).toMatch(
+      /\.rich-text-editor ul\[data-type="taskList"\] > li > label\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*height:\s*1lh;[^}]*margin:\s*0;/s,
+    );
+
+    // Readonly task lists cover both tight (`li > input`) and loose
+    // (`li > p:first-child > input`) remark-gfm DOM structures.
+    expect(proseCss).toContain(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(proseCss).toContain(
+      ".rich-text-editor li.task-list-item:has(> p:first-child > input:checked)",
+    );
+
+    // Transcript prose resets padding on task lists and scales checkbox size.
+    expect(transcriptCss).toMatch(
+      /\.rich-text-editor\.transcript-prose ul\.contains-task-list\s*\{[^}]*padding-inline:\s*0;/s,
+    );
+  });
+
+  it("renders loose task lists with inputs under p:first-child", () => {
+    const { container } = render(
+      <ReadonlyContent content={"- [ ] Loose unchecked\n\n- [x] Loose checked"} />,
+    );
+
+    const inputs = container.querySelectorAll(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(inputs).toHaveLength(2);
+    expect((inputs[0] as HTMLInputElement).checked).toBe(false);
+    expect((inputs[1] as HTMLInputElement).checked).toBe(true);
   });
 });

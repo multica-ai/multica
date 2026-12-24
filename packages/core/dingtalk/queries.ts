@@ -8,7 +8,13 @@ import { api } from "../api";
 export const dingtalkKeys = {
   all: (wsId: string) => ["dingtalk", wsId] as const,
   installations: (wsId: string) => [...dingtalkKeys.all(wsId), "installations"] as const,
-  groupRoutes: (wsId: string) => [...dingtalkKeys.all(wsId), "group-routes"] as const,
+  groups: (wsId: string) => [...dingtalkKeys.all(wsId), "groups"] as const,
+  agentGroups: (wsId: string, agentId: string) =>
+    [...dingtalkKeys.groups(wsId), "agent", agentId] as const,
+  inactiveGroups: (wsId: string, installationId: string) =>
+    [...dingtalkKeys.groups(wsId), "inactive", installationId] as const,
+  agentInactiveGroups: (wsId: string, agentId: string, installationId: string) =>
+    [...dingtalkKeys.agentGroups(wsId, agentId), "inactive", installationId] as const,
 };
 
 export const dingtalkInstallationsOptions = (wsId: string) =>
@@ -18,14 +24,16 @@ export const dingtalkInstallationsOptions = (wsId: string) =>
     enabled: !!wsId,
   });
 
-export const dingtalkGroupRoutesOptions = (wsId: string) =>
+export const dingtalkAgentGroupsOptions = (wsId: string, agentId: string) =>
   queryOptions({
-    queryKey: dingtalkKeys.groupRoutes(wsId),
-    queryFn: () => api.listDingTalkGroupRoutes(wsId),
-    enabled: !!wsId,
-    // Group discovery is driven by DingTalk Stream callbacks rather than an
-    // HTTP mutation, so poll lightly while the settings panel is open. Stop
-    // after a failed retry cycle: a persistent server error must require an
-    // explicit user retry instead of producing another request every 5s.
-    refetchInterval: (query) => (query.state.status === "error" ? false : 5_000),
+    queryKey: dingtalkKeys.agentGroups(wsId, agentId),
+    queryFn: () => api.listAgentDingTalkGroups(agentId),
+    enabled: !!wsId && !!agentId,
+    // Agent detail uses a separate cache and a permission-scoped endpoint; it
+    // must never borrow the admin workspace inventory and filter it client-side.
+    refetchInterval: (query) =>
+      query.state.status === "success" &&
+      query.state.data?.group_discovery_supported === true
+        ? 5_000
+        : false,
   });

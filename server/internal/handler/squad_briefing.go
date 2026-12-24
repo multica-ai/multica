@@ -2,9 +2,15 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -18,8 +24,19 @@ import (
 //
 // Keep this text English-only (matches existing agent-harness conventions)
 // and keep the mention syntax exactly aligned with util.MentionRe — the
-// "Squad Roster" block below renders concrete examples that round-trip
-// through util.ParseMentions, and the protocol text refers to that format.
+// "Squad Roster" block below renders copyable examples as inline code so the
+// briefing itself does not trigger, and the pasted syntax round-trips
+// through util.ParseMentions. The protocol text refers to that format.
+//
+// Responsibility 5 is the single statement of the no_action rule (MUL-6984).
+// The runtime brief's workflow step 4 and ## Output, and the per-turn reply
+// imperative, carry only the EXCEPTION to their own instruction and point
+// back here; before that split the rule existed in four copies that had
+// already drifted on the MUL-6622 failure fallback. When the rule changes,
+// it changes here. Do not restate it on another surface, and do not say so
+// inside the text: this const is sent to the model on every leader turn, so
+// a note addressed to maintainers is tokens the leader pays for and cannot
+// act on.
 const squadOperatingProtocolHeader = `## Squad Operating Protocol
 
 **If you are reading this section, you have been activated as a squad LEADER
@@ -57,6 +74,13 @@ Your responsibilities, in order:
    ` + "`" + `failed` + "`" + ` (you hit an error).
    This is mandatory on every turn — it records your decision in the
    issue timeline so humans can see you evaluated the trigger.
+   Record it against the issue THIS turn is running on (the issue id in
+   your task context). It does not need to be assigned to your squad.
+   If the call fails, make sure the turn still leaves a record, without
+   breaking the one-comment-per-turn rule: post a short comment with the
+   outcome and the error ONLY if you have not already commented this turn
+   (the no_action case). If you already posted a delegation comment, that
+   comment is the record — do not add a second one.
 4. **Stop after dispatching.** Once your delegation comment is posted
    and evaluation recorded, end your turn. Do not continue working,
    do not write code, do not open files. You will be re-triggered
@@ -68,21 +92,34 @@ Your responsibilities, in order:
    activity and decide whether to delegate the next step, escalate to
    the human reporter, or close the loop. If no action is needed
    (e.g. a member posted a progress update that requires no response),
-   record ` + "`" + `no_action` + "`" + ` and exit silently.`
+   record ` + "`" + `no_action` + "`" + ` and exit silently. Exiting silently
+   means posting NO comment at all — not one announcing no_action, not
+   one acknowledging another agent, not one saying you are exiting. The
+   ` + "`" + `squad activity` + "`" + ` call IS the record; a comment on top of
+   it is noise. That prohibition holds only while the call succeeds — if
+   it errors, responsibility 3 applies and the turn leaves one short
+   comment instead. Silent does not mean an empty final reply: still end
+   the turn with one short line of text (e.g. "no_action: <reason>").
+   Once ` + "`" + `no_action` + "`" + ` is recorded the server never posts that line,
+   and some runtimes fail a turn that ends with no text at all.`
 
 // squadParentStatusOwned is responsibility 6 for the case where the issue this
 // leader was woken on is assigned to THIS squad. Only then does the leader own
 // the parent's status arc.
 //
-// This grant is what the reply-mode leader bullet routes on, by section name:
-// present → the leader owns the parent's arc, absent → no status writes at
-// all (MUL-6300). The ordinary assignee-scoped arc never applies to a leader,
-// because the parent is assigned to the squad, not to the leader agent — so
-// without this section a leader could never wrap the parent up, and the
-// @mention-dispatch shape (no child issues, so no child-done system comment)
-// would leave it stuck in in_progress forever. The "even when no comment
-// asked you to" clause makes the standing nature explicit — keep the heading
-// text in sync with writeWorkflowIssue.
+// Since MUL-6417 the runtime brief has no grant routing that consumes this
+// section by name: the unified workflow writes status as the work changes it
+// (in_progress when a turn starts advancing the issue's ask, the reached
+// state at turn end), and the leader's only brief-side special case is that a
+// dispatch turn leaves the parent in_progress. This section's
+// job is the owning/guest permission boundary, drawn at the Agent Identity
+// layer (Instruction Precedence puts it above the workflow). The owning
+// leader needs the standing wrap-up instruction below — the @mention-dispatch
+// shape (no child issues, so no sub-issue wakeup) never produces a
+// trigger that asks for in_review, so without it the parent would sit in
+// in_progress forever; the guest leader gets the prohibition instead
+// (squadParentStatusNotOwned). Both compositions are pinned by
+// handler/squad_parent_status_contract_test.go.
 const squadParentStatusOwned = `6. **Own the parent issue status.** This issue is assigned to your squad,
    so its status is yours to manage (unless Agent Identity forbids status
    changes). On the first assignment turn, move the parent to
@@ -93,6 +130,82 @@ const squadParentStatusOwned = `6. **Own the parent issue status.** This issue i
    itself the standing instruction that authorizes that change, so do it even
    when no comment asked you to. Leave ` + "`" + `done` + "`" + ` to a human reviewer or
    existing integrations (for example a PR with close intent that merges).`
+
+// leaderWorkflow says whether an owning leader's issue follows a project
+// workflow that came with the claim, and whether the daemon's runtime brief
+// still states the built-in in_progress / in_review rules (MUL-8145).
+type leaderWorkflow int
+
+const (
+	leaderNoWorkflow leaderWorkflow = iota
+	// leaderWorkflowCurrentDaemon: the runtime brief points at
+	// [Project workflow] and states no built-in moves.
+	leaderWorkflowCurrentDaemon
+	// leaderWorkflowStatusMap: [Project workflow] is a status map with no
+	// per-step commands; the runtime brief states its rules (MUL-9913).
+	leaderWorkflowStatusMap
+	// leaderWorkflowLegacyDaemon: the runtime brief still says to set
+	// in_progress first and in_review on delivery, so responsibility 6 has
+	// to rule those moves out for this issue.
+	leaderWorkflowLegacyDaemon
+	// leaderWorkflowStepMoved: the run's binding no longer matches the issue,
+	// so it must leave status unchanged even when its squad owns the issue.
+	leaderWorkflowStepMoved
+)
+
+const squadParentStatusStepMoved = `6. **Leave the parent issue's status unchanged for this run.** This issue
+   is assigned to your squad, but this run's workflow binding no longer matches
+   the issue's current step. Follow the explanation in ` + "`" + `[Project workflow]` + "`" + `.
+   Keep the current status even when you confirm the overall goal is met; do
+   not change it to mark progress or delivery. This overrides the status rules
+   in your runtime instructions. Leave a comment if something needs attention;
+   a member can review the current state and explicitly rerun the work.`
+
+// squadParentStatusOwnedInWorkflow is responsibility 6 for an owning leader
+// whose issue follows a project workflow that came with the claim (MUL-8145).
+// The workflow may list neither in_progress nor in_review — the server rejects
+// a status outside it — and entering a step with a handler reassigns the
+// issue, so squadParentStatusOwned's "move to in_progress, then in_review"
+// would be refused or hand the parent away mid-dispatch. The ownership
+// boundary and the standing wrap-up authorization stay; the moves become the
+// [Project workflow] commands the runtime brief points at.
+const squadParentStatusOwnedInWorkflow = `6. **Own the parent issue status — through its project workflow.** This issue
+   is assigned to your squad and follows its project workflow, so its status
+   is yours to move (unless Agent Identity forbids status changes), using only
+   the commands in ` + "`" + `[Project workflow]` + "`" + `. Delegate only the current
+   step's work and pass its instructions and constraints to members in your
+   delegation comment; their observer brief does not include step instructions.
+   The parent stays at its
+   current step while members work — a successful dispatch is not completion.
+   On later turns, do not move it for routine progress updates. When you
+   confirm the current step's goal is met, run that block's Step done command — this
+   responsibility is itself the standing instruction that authorizes that
+   change, so do it even when no comment asked you to.`
+
+// squadParentStatusOwnedInStatusMap is squadParentStatusOwnedInWorkflow for
+// a [Project workflow] status map, which lists no Step done command: the
+// leader picks the status from the map once the step's goal is met.
+const squadParentStatusOwnedInStatusMap = `6. **Own the parent issue status — through its project workflow.** This issue
+   is assigned to your squad and follows its project workflow, so its status
+   is yours to move (unless Agent Identity forbids status changes), using only
+   the statuses in the ` + "`" + `[Project workflow]` + "`" + ` status map. Delegate only the current
+   step's work and pass its instructions and constraints to members in your
+   delegation comment; their observer brief does not include step instructions.
+   The parent stays at its
+   current step while members work — a successful dispatch is not completion.
+   On later turns, do not move it for routine progress updates. When you
+   confirm the current step's goal is met, move it to the status the map gives
+   for that step's finished work — this responsibility is itself the standing
+   instruction that authorizes that change, so do it even when no comment
+   asked you to.`
+
+// squadParentStatusWorkflowOverridesRuntime follows
+// squadParentStatusOwnedInWorkflow for a daemon whose runtime brief still
+// states the built-in moves.
+const squadParentStatusWorkflowOverridesRuntime = `
+   This overrides the in_progress / in_review rules in your runtime
+   instructions: never set either on this issue just to mark progress or
+   delivery.`
 
 // squadParentStatusNotOwned is responsibility 6 for every other leader path:
 // an @squad mention on an issue owned by someone else (MUL-3724), and
@@ -119,14 +232,17 @@ const squadOperatingProtocolHardRules = `Hard rules:
   other suitable members. The squad exists so work is split — bypassing
   it defeats the point.
 - Do NOT @mention members who don't appear in the Squad Roster below;
-  they are not part of this squad.
+  it lists every member you can delegate to.
 - One delegation comment per turn is enough. Avoid spamming multiple
   near-identical comments.
 - If the squad has no member capable of the task, post a comment
   explaining the gap (and @mention the issue's reporter if possible)
   rather than silently doing the work.
 - ALWAYS call ` + "`" + `multica squad activity` + "`" + ` before ending your turn —
-  even when the outcome is no_action.
+  even when the outcome is no_action. If it errors on a turn where you
+  posted no comment, leave one short comment instead; never let an
+  evaluation end with no record at all, and never post a second comment
+  just to report the error.
 - A child issue you create with ` + "`" + `--status todo` + "`" + ` and an agent assignee
   already fires that agent automatically — the assignment IS the trigger.
   If you also @mention the same agent on this parent issue for the same
@@ -135,11 +251,50 @@ const squadOperatingProtocolHardRules = `Hard rules:
   @mention on this issue, or create a ` + "`" + `todo` + "`" + ` child issue assigned to
   them. Never both for the same work.`
 
+// squadSteerRule is added to the hard rules only for a daemon that ships a
+// CLI with --steer (protocol.DaemonCapabilityCLICommentSteerV1): an older CLI
+// rejects the flag and the comment is never posted.
+const squadSteerRule = `- A worker already running on this issue gets a new comment only after its
+  run ends. To correct it mid-run (wrong direction, a missing fact, a
+  narrower scope), steer that run instead: add the comment with
+  ` + "`" + `--steer <run-id>` + "`" + ` (run ids from ` + "`" + `multica issue runs <issue-id> --active` + "`" + `), or
+  ` + "`" + `--steer-active` + "`" + ` for every running worker you may steer. Only a run that
+  accepts additional messages (` + "`" + `can_supplement: true` + "`" + ` in
+  ` + "`" + `multica issue runs <issue-id> --active --output json` + "`" + `) can be steered, and
+  the command reports per run whether it was. New work is still a normal
+  delegation.`
+
+// squadLeaderDirectHandoff tells the leader of a direct-handoff squad which
+// replies still reach it. It narrows responsibility 4's re-trigger list; the
+// guard numbers are the server's (service.SquadHandoff*Limit).
+var squadLeaderDirectHandoff = fmt.Sprintf(`## Handoff Mode: Direct
+
+Members of this squad hand the issue to each other directly: when a member
+finishes, it @mentions the next member (or a person) in its result comment,
+and that handoff does NOT wake you. Delegate only the first step, then handle
+exceptions. You are woken when:
+- a member replies without naming a next step, or reports the issue done;
+- a member's run fails;
+- the same two members pass the issue back and forth more than %d rounds;
+- the issue exceeds %d member handoffs in 24 hours.
+When you delegate the next step after one of these, the round count starts over.`,
+	service.SquadHandoffRoundLimit, service.SquadHandoffDailyLimit)
+
 // squadOperatingProtocolFor assembles the protocol, selecting the parent-status
-// responsibility that matches this leader's actual authority over the issue.
-func squadOperatingProtocolFor(ownsIssueStatus bool) string {
+// responsibility that matches this leader's actual authority over the issue
+// and, for an owner, whether the issue's project workflow governs its moves.
+func squadOperatingProtocolFor(ownsIssueStatus bool, workflow leaderWorkflow) string {
 	status := squadParentStatusNotOwned
-	if ownsIssueStatus {
+	switch {
+	case ownsIssueStatus && workflow == leaderWorkflowStepMoved:
+		status = squadParentStatusStepMoved
+	case ownsIssueStatus && workflow == leaderWorkflowCurrentDaemon:
+		status = squadParentStatusOwnedInWorkflow
+	case ownsIssueStatus && workflow == leaderWorkflowStatusMap:
+		status = squadParentStatusOwnedInStatusMap
+	case ownsIssueStatus && workflow == leaderWorkflowLegacyDaemon:
+		status = squadParentStatusOwnedInWorkflow + squadParentStatusWorkflowOverridesRuntime
+	case ownsIssueStatus:
 		status = squadParentStatusOwned
 	}
 	return squadOperatingProtocolHeader + "\n" + status + "\n\n" + squadOperatingProtocolHardRules
@@ -160,14 +315,30 @@ func squadOperatingProtocolFor(ownsIssueStatus bool) string {
 // including ones where the squad is a guest on someone else's issue, so this
 // flag is what keeps status authority from leaking along with the roster.
 //
-// Archived agent members are skipped — there's no point asking the leader
-// to delegate to a retired agent. Members whose underlying record can't be
-// loaded (deleted user/agent races, FK weirdness) are also skipped silently.
-func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad, ownsIssueStatus bool) string {
+// workflow says whether the claim carries a [Project workflow] block for the
+// issue; an owning leader then moves the parent with that block's commands
+// instead of in_progress / in_review (MUL-8145).
+//
+// steer adds the rule for steering a running worker; see squadSteerRule.
+//
+// It returns an error when the roster could not be read; see squadRosterRows.
+func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad, ownsIssueStatus bool, workflow leaderWorkflow, steer bool) (string, error) {
+	roster, err := buildSquadRoster(ctx, q, squad)
+	if err != nil {
+		return "", err
+	}
 	var sb strings.Builder
-	sb.WriteString(squadOperatingProtocolFor(ownsIssueStatus))
+	sb.WriteString(squadOperatingProtocolFor(ownsIssueStatus, workflow))
+	if steer {
+		sb.WriteString("\n")
+		sb.WriteString(squadSteerRule)
+	}
+	if squad.HandoffMode == service.SquadHandoffModeDirect {
+		sb.WriteString("\n\n")
+		sb.WriteString(squadLeaderDirectHandoff)
+	}
 	sb.WriteString("\n\n")
-	sb.WriteString(buildSquadRoster(ctx, q, squad))
+	sb.WriteString(roster)
 
 	if trimmed := strings.TrimSpace(squad.Instructions); trimmed != "" {
 		sb.WriteString("\n\n## Squad Instructions (")
@@ -175,12 +346,13 @@ func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 		sb.WriteString(")\n\n")
 		sb.WriteString(trimmed)
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 // buildSquadRoster renders the "## Squad Roster" section: a leader self-row
-// plus one row per non-archived member, with literal mention markdown.
-func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) string {
+// plus one row per member the leader can delegate to, with literal mention
+// markdown.
+func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) (string, error) {
 	var sb strings.Builder
 	sb.WriteString("## Squad Roster\n\n")
 
@@ -198,34 +370,57 @@ func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) string
 
 	members, err := q.ListSquadMembers(ctx, squad.ID)
 	if err != nil {
-		members = nil
+		return "", fmt.Errorf("list squad members: %w", err)
 	}
-
-	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, util.UUIDToString(squad.LeaderID))
-
-	rows := make([]string, 0, len(members))
-	for _, m := range members {
-		// Skip the leader if they happen to also be in the member list —
-		// they're already shown above and we don't want self-delegation.
-		if m.MemberType == "agent" && util.UUIDToString(m.MemberID) == util.UUIDToString(squad.LeaderID) {
-			continue
-		}
-		row := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
-		if row != "" {
-			rows = append(rows, row)
-		}
+	// The leader may also be in the member list, but it is already shown above
+	// and must not be offered itself.
+	rows, err := squadRosterRows(ctx, q, squad, members, util.UUIDToString(squad.LeaderID))
+	if err != nil {
+		return "", err
 	}
-
 	if len(rows) == 0 {
-		sb.WriteString("\nMembers: (none — you are the only member of this squad)\n")
-		return sb.String()
+		sb.WriteString("\nMembers: (none — this squad has no other member you can delegate to)\n")
+		return sb.String(), nil
 	}
 
 	sb.WriteString("\nMembers:\n")
 	for _, r := range rows {
 		sb.WriteString(r)
 	}
-	return sb.String()
+	return sb.String(), nil
+}
+
+// squadRosterRows renders one row per member that can be handed work, for both
+// the leader and the member seat. Agents in exclude are left out.
+//
+// Archived agents, deleted records and unknown member types cannot take work,
+// and a retry would not change that: they are left out and logged. A failed
+// read is an error instead. Rendering it as a missing row, or as an empty
+// squad, would tell the leader it has nobody to delegate to, so the claim has
+// to fail and be retried.
+func squadRosterRows(ctx context.Context, q *db.Queries, squad db.Squad, members []db.SquadMember, exclude ...string) ([]string, error) {
+	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, util.UUIDToString(squad.LeaderID))
+	rows := make([]string, 0, len(members))
+	skipped := map[string]int{}
+	for _, m := range members {
+		if m.MemberType == "agent" && slices.Contains(exclude, util.UUIDToString(m.MemberID)) {
+			continue
+		}
+		row, skipReason, err := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
+		if err != nil {
+			return nil, err
+		}
+		if skipReason != "" {
+			skipped[skipReason]++
+			continue
+		}
+		rows = append(rows, row)
+	}
+	if len(skipped) > 0 {
+		slog.Info("squad roster left out members that cannot take work",
+			"squad_id", util.UUIDToString(squad.ID), "skipped", skipped)
+	}
+	return rows, nil
 }
 
 func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.SquadMember, leaderID string) (map[string][]string, bool) {
@@ -260,35 +455,40 @@ func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.
 	return byAgentID, true
 }
 
-// renderMemberRow renders a single roster row, returning "" if the member
-// can't be resolved or should be skipped (e.g. archived agent).
-func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) string {
+// renderMemberRow renders a single roster row, or returns why the member
+// cannot take work. err means the member's record could not be read.
+func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) (row, skipReason string, err error) {
 	id := util.UUIDToString(m.MemberID)
 	role := strings.TrimSpace(m.Role)
 	switch m.MemberType {
 	case "agent":
 		ag, err := q.GetAgent(ctx, m.MemberID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "deleted", nil
+		}
 		if err != nil {
-			return ""
+			return "", "", fmt.Errorf("load squad member agent %s: %w", id, err)
 		}
 		if ag.ArchivedAt.Valid {
-			return ""
+			return "", "archived", nil
 		}
 		// Agents carry skills; surfacing them lets the leader delegate by
 		// capability instead of guessing from the free-text role label.
-		return formatRosterRow(ag.Name, "agent", role, agentSkillsRosterSegment(skillNamesByAgentID, skillsLoaded, id), formatMention(ag.Name, "agent", id))
+		return formatRosterRow(ag.Name, "agent", role, agentSkillsRosterSegment(skillNamesByAgentID, skillsLoaded, id), formatMention(ag.Name, "agent", id)), "", nil
 	case "member":
 		user, err := q.GetUser(ctx, m.MemberID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "deleted", nil
+		}
 		if err != nil {
-			return ""
+			return "", "", fmt.Errorf("load squad member user %s: %w", id, err)
 		}
 		// Mention syntax for humans uses the user_id (matches the rest of
 		// the product — see util.MentionRe and frontend mention payloads).
 		// Humans have no Multica skills, so no skills segment is rendered.
-		userID := util.UUIDToString(m.MemberID)
-		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", userID))
+		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", id)), "", nil
 	default:
-		return ""
+		return "", "unsupported_type", nil
 	}
 }
 
@@ -335,4 +535,148 @@ func formatRosterRow(name, kind, role, skills, mention string) string {
 // uses the mention:// scheme with the entity type and UUID.
 func formatMention(name, mentionType, id string) string {
 	return "[@" + name + "](mention://" + mentionType + "/" + id + ")"
+}
+
+// squadMemberHandoffLeader and squadMemberHandoffDirect are the "Handing Off"
+// section of a member brief, one per squad handoff mode. %s is the leader's
+// name; the direct text also takes the two guard limits.
+const squadMemberHandoffLeader = `## Handing Off
+
+This squad uses leader dispatch. When you finish your part, post your result
+as one comment on this issue. Your reply wakes the leader, %s, who decides
+the next step.`
+
+const squadMemberHandoffDirect = `## Handing Off
+
+Members of this squad hand the issue to each other directly. When you finish
+your part, decide the next step yourself and state it in your result comment:
+- Another member should continue or review the work: @mention exactly that
+  member, using the mention markdown under Your Squad. Never ask for a review
+  of your own work.
+- A person needs to decide: @mention that person. The leader is not woken;
+  the person replies on the issue.
+- You are blocked, the work is out of scope, or you are unsure what comes
+  next: do not @mention anyone and say why. Your reply goes to the leader, %s.
+- The whole issue is done: say so without @mentioning anyone. The leader
+  wraps it up.
+Name one next owner per comment. The same two members can pass the issue back
+and forth at most %d rounds, and an issue takes at most %d member handoffs in
+24 hours. Past either limit, or when a member's run fails, the issue goes back
+to the leader.`
+
+// buildSquadMemberBriefing composes the squad context appended to a member's
+// Instructions when it claims a non-leader task on an issue assigned to its
+// squad: who it is in the squad, the roster it can hand off to, the squad's
+// rules, and how it hands off under the squad's handoff mode.
+//
+// It must never contain squadBriefingMarker ("## Squad Operating Protocol"):
+// a daemon that predates leader_role_resolved infers the leader role from
+// that heading.
+//
+// It returns an error when the roster could not be read; see squadRosterRows.
+func buildSquadMemberBriefing(ctx context.Context, q *db.Queries, squad db.Squad, self db.Agent) (string, error) {
+	leaderName := "the leader"
+	if leader, err := q.GetAgent(ctx, squad.LeaderID); err == nil {
+		leaderName = leader.Name
+	}
+	members, err := q.ListSquadMembers(ctx, squad.ID)
+	if err != nil {
+		return "", fmt.Errorf("list squad members: %w", err)
+	}
+	selfID := util.UUIDToString(self.ID)
+	roster, err := buildSquadMemberRoster(ctx, q, squad, leaderName, members, selfID)
+	if err != nil {
+		return "", err
+	}
+	role := ""
+	for _, m := range members {
+		if m.MemberType == "agent" && util.UUIDToString(m.MemberID) == selfID {
+			role = strings.TrimSpace(m.Role)
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("## Squad Member Brief\n\n")
+	sb.WriteString("You are working on this issue as ")
+	sb.WriteString(self.Name)
+	sb.WriteString(", a member of the squad \"")
+	sb.WriteString(squad.Name)
+	sb.WriteString("\". The squad leader, ")
+	sb.WriteString(leaderName)
+	sb.WriteString(", dispatches work and handles exceptions; you do your part and hand off.")
+	if role != "" {
+		sb.WriteString("\nYour role in this squad: \"")
+		sb.WriteString(role)
+		sb.WriteString("\".")
+	}
+	sb.WriteString("\n\n")
+	sb.WriteString(roster)
+
+	if trimmed := strings.TrimSpace(squad.Instructions); trimmed != "" {
+		sb.WriteString("\n## Squad Rules (")
+		sb.WriteString(squad.Name)
+		sb.WriteString(")\n\n")
+		sb.WriteString(trimmed)
+		sb.WriteString("\n")
+	}
+	sb.WriteString("\n")
+	if squad.HandoffMode == service.SquadHandoffModeDirect {
+		sb.WriteString(fmt.Sprintf(squadMemberHandoffDirect, leaderName, service.SquadHandoffRoundLimit, service.SquadHandoffDailyLimit))
+	} else {
+		sb.WriteString(fmt.Sprintf(squadMemberHandoffLeader, leaderName))
+	}
+	return sb.String(), nil
+}
+
+// buildSquadMemberRoster is buildSquadRoster from a member's seat: the leader
+// row, then every other member that can take work. The member itself is left
+// out so it cannot pick itself as the next owner.
+func buildSquadMemberRoster(ctx context.Context, q *db.Queries, squad db.Squad, leaderName string, members []db.SquadMember, selfID string) (string, error) {
+	var sb strings.Builder
+	sb.WriteString("## Your Squad\n\nLeader:\n- ")
+	sb.WriteString(leaderName)
+	sb.WriteString(" — agent — `")
+	sb.WriteString(formatMention(leaderName, "agent", util.UUIDToString(squad.LeaderID)))
+	sb.WriteString("`\n")
+
+	rows, err := squadRosterRows(ctx, q, squad, members, util.UUIDToString(squad.LeaderID), selfID)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		sb.WriteString("\nOther members: (none you can hand off to)\n")
+		return sb.String(), nil
+	}
+	sb.WriteString("\nOther members:\n")
+	for _, r := range rows {
+		sb.WriteString(r)
+	}
+	return sb.String(), nil
+}
+
+// squadMemberBriefingForClaim returns the member brief for a non-leader claim
+// on an issue assigned to a squad the agent belongs to, or "" when the run is
+// not a squad member turn. An error means the squad could not be read.
+func squadMemberBriefingForClaim(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (string, error) {
+	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
+		return "", nil
+	}
+	squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load squad: %w", err)
+	}
+	if squad.ArchivedAt.Valid || squad.LeaderID == agent.ID {
+		return "", nil
+	}
+	isMember, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{SquadID: squad.ID, MemberType: "agent", MemberID: agent.ID})
+	if err != nil {
+		return "", fmt.Errorf("check squad membership: %w", err)
+	}
+	if !isMember {
+		return "", nil
+	}
+	return buildSquadMemberBriefing(ctx, q, squad, agent)
 }

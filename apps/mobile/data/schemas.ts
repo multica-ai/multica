@@ -6,8 +6,7 @@
  * array doesn't take the page down).
  *
  * If web/desktop later need these same schemas, promote them to core; until
- * then they live here so mobile satisfies its "Parse, don't cast" rule
- * (root CLAUDE.md "API Response Compatibility") for these endpoints.
+ * then they live here so mobile validates responses instead of casting for these endpoints.
  */
 import { z } from "zod";
 import type {
@@ -20,6 +19,7 @@ import type {
   ChatSession,
   Comment,
   InboxItem,
+  InboxWorkspaceUnread,
   IssueLabelsResponse,
   Label,
   ListLabelsResponse,
@@ -91,6 +91,8 @@ export const CommentSchema = z.object({
   resolved_by_type: z.string().nullable().default(null),
   resolved_by_id: z.string().nullable().default(null),
   source_task_id: z.string().nullable().optional(),
+  // Tombstone marker (#8296); a malformed value reads as a live comment.
+  deleted_at: z.string().nullable().optional().catch(undefined),
 }).loose() as unknown as z.ZodType<Comment>;
 
 export const EMPTY_COMMENT: Comment = {
@@ -115,8 +117,7 @@ export const EMPTY_COMMENT: Comment = {
  *  Loose() so future group additions on the backend don't break parsing.
  *  Value type is z.string() (not z.enum) so a future server-side value like
  *  "snoozed" downgrades gracefully (read sites treat unknown as enabled)
- *  instead of failing schema parse and dropping the entire preferences map.
- *  Per CLAUDE.md "Enum drift downgrades, not crashes". */
+ *  instead of failing schema parse and dropping the entire preferences map. */
 export const NotificationPreferenceResponseSchema = z.object({
   workspace_id: z.string().default(""),
   preferences: z.record(z.string(), z.string()).default({}),
@@ -145,14 +146,6 @@ export const EMPTY_LIST_LABELS_RESPONSE: ListLabelsResponse = {
   total: 0,
 };
 
-export const IssueLabelsResponseSchema = z.object({
-  labels: z.array(LabelSchema).default([]),
-}).loose();
-
-export const EMPTY_ISSUE_LABELS_RESPONSE: IssueLabelsResponse = {
-  labels: [],
-};
-
 export const ProjectSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -163,10 +156,16 @@ export const ProjectSchema = z.object({
   priority: z.string(),
   lead_type: z.string().nullable(),
   lead_id: z.string().nullable(),
+  creator_type: z.string().nullable().default(null).catch(null),
+  creator_id: z.string().nullable().default(null).catch(null),
   // .default(null) so a project from an older backend that omits these keys
   // parses to null instead of degrading the batch to the empty fallback.
   start_date: z.string().nullable().default(null),
   due_date: z.string().nullable().default(null),
+  lead_agent_id: z.string().nullable().optional().catch(undefined),
+  chat_session_id: z.string().nullable().optional().catch(undefined),
+  chat_session_owner_id: z.string().nullable().optional().catch(undefined),
+  archived_at: z.string().nullable().optional().catch(undefined),
   created_at: z.string(),
   updated_at: z.string(),
   issue_count: z.number().default(0),
@@ -235,9 +234,7 @@ export const EMPTY_LIST_PROJECT_RESOURCES_RESPONSE: ListProjectResourcesResponse
   total: 0,
 };
 
-// =====================================================
 // Chat (sessions / messages / pending task)
-// =====================================================
 // Lenient on every field that's purely informational (status enum, timestamps,
 // agent/creator ids). `.loose()` so server-added fields pass through. The two
 // fields mobile keys behaviour on — `id` and `chat_session_id` — are required.
@@ -248,8 +245,7 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   agent_id: z.string().default(""),
   creator_id: z.string().default(""),
   title: z.string().default(""),
-  // Enum drift defense (root CLAUDE.md "Enum drift downgrades, not crashes"):
-  // unknown server values fall back to "active" so the row still renders.
+  // Enum drift defense: unknown server values fall back to "active" so the row still renders.
   status: z.enum(["active", "archived"]).catch("active"),
   has_unread: z.boolean().default(false),
   // Unread assistant messages after the read cursor. Optional (not defaulted)
@@ -279,7 +275,7 @@ export const ChatMessageSchema: z.ZodType<ChatMessage> = z.object({
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
-  message_kind: z.enum(["message", "no_response"]).catch("message").optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "project_notice", "project_kickoff", "project_checkin"]).catch("message").optional(),
   // One malformed optional suggestion must not erase an otherwise valid
   // conversation. The server validates these too; this is mixed-version and
   // corrupted-cache defense at the mobile boundary.
@@ -299,6 +295,8 @@ const ChatQueuedTaskSchema = z.object({
   status: z.string().default("queued"),
   created_at: z.string().default(""),
   message_id: z.string().optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "project_notice", "project_kickoff", "project_checkin"]).optional().catch(undefined),
+  wakeup_id: z.string().optional().catch(undefined),
   content: z.string().optional(),
 }).loose();
 
@@ -317,16 +315,22 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   status: z.string().optional(),
   created_at: z.string().optional(),
   supports_queue: z.boolean().optional(),
+  can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
 }).loose();
 
 export const EMPTY_CHAT_PENDING_TASK: ChatPendingTask = {};
 
+// Steering fields are additive: servers before #10715 omit them and a
+// malformed value degrades to the legacy queued reading, never a failed send.
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
   message_id: z.string(),
   task_id: z.string(),
   supports_queue: z.boolean().optional(),
   queued: z.boolean().optional().catch(undefined),
+  steered: z.boolean().optional().catch(undefined),
+  message_task_id: z.string().min(1).optional().catch(undefined),
+  message_created_at: z.string().min(1).optional().catch(undefined),
   created_at: z.string().default(""),
 }).loose();
 
@@ -335,37 +339,40 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
 // error). Mirrors web's TaskMessagePayload type and the WS `task:message`
 // payload so the mobile cache shape stays interchangeable with web's.
 export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object({
-  task_id: z.string(),
-  issue_id: z.string().default(""),
-  chat_session_id: z.string().optional(),
-  seq: z.number().default(0),
+  call_id: z.string().optional().catch(undefined),
+  task_id: z.string().default("").catch(""),
+  issue_id: z.string().default("").catch(""),
+  chat_session_id: z.string().optional().catch(undefined),
+  seq: z.number().default(0).catch(0),
   // Enum drift defense: unknown server-side types fall back to "text" so
   // the row still renders (as a plain markdown chunk) instead of crashing
-  // the timeline. Matches root CLAUDE.md "Enum drift downgrades, not crashes".
+  // the timeline.
   type: z
     .enum(["text", "thinking", "tool_use", "tool_result", "error"])
     .catch("text"),
-  tool: z.string().optional(),
-  content: z.string().optional(),
-  input: z.record(z.string(), z.unknown()).optional(),
-  output: z.string().optional(),
-  created_at: z.string().optional(),
+  tool: z.string().optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  input: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  output: z.string().optional().catch(undefined),
+  // Optional with no default: absent means no daemon measured this record's
+  // completeness, which is not the same as measured-and-complete. `.catch`
+  // keeps a malformed value from failing the row and emptying the transcript.
+  output_truncated: z.boolean().optional().catch(undefined),
+  created_at: z.string().optional().catch(undefined),
 }).loose();
 
 export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema).default([]);
 
 export const EMPTY_TASK_MESSAGE_LIST: TaskMessagePayload[] = [];
 
-// =====================================================
 // Search (issues + projects)
-// =====================================================
 // Mirrors SearchIssueResult / SearchProjectResult in packages/core/types/api.ts.
 // Web does not currently route search responses through parseWithFallback, so
 // the schemas live mobile-side. Promote to core when web adopts the same
 // defense.
 //
-// match_source is the server's hint of which field matched. Enum-drift defense
-// (root CLAUDE.md "Enum drift downgrades, not crashes"): unknown values fall
+// match_source is the server's hint of which field matched. Enum-drift defense:
+// unknown values fall
 // back to "title" so the row still renders without a snippet line.
 
 const SearchIssueResultSchema = IssueSchema.safeExtend({
@@ -375,12 +382,10 @@ const SearchIssueResultSchema = IssueSchema.safeExtend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
-  total: z.number().default(0),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
   issues: [],
-  total: 0,
 };
 
 const SearchProjectResultSchema = ProjectSchema.safeExtend({
@@ -390,23 +395,21 @@ const SearchProjectResultSchema = ProjectSchema.safeExtend({
 
 export const SearchProjectsResponseSchema = z.object({
   projects: z.array(SearchProjectResultSchema).default([]),
-  total: z.number().default(0),
 }).loose();
 
 export const EMPTY_SEARCH_PROJECTS_RESPONSE: SearchProjectsResponse = {
   projects: [],
-  total: 0,
 };
 
-// =====================================================
 // Agent tasks (per-issue runs, active + history)
-// =====================================================
 // Mirrors AgentTask in packages/core/types/agent.ts. Backend handlers:
 //   GET  /api/issues/{id}/active-task → { tasks: AgentTask[] } (may be empty)
 //   GET  /api/issues/{id}/task-runs   → AgentTask[]
-// Lenient on every field — status / kind / failure_reason all use `.catch()`
-// so a future server-side enum value renders a generic fallback rather than
-// crashing the row (root CLAUDE.md "Enum drift downgrades, not crashes").
+// Lenient on every field — status / kind use `.catch()` so a future
+// server-side enum value renders a generic fallback rather than crashing the
+// row. failure_reason is
+// an open string instead: its taxonomy grows on the backend's cadence, so a
+// value this build has never seen must survive parsing and degrade at render.
 
 export const AgentTaskSchema: z.ZodType<AgentTask> = z.object({
   id: z.string(),
@@ -414,7 +417,16 @@ export const AgentTaskSchema: z.ZodType<AgentTask> = z.object({
   runtime_id: z.string().default(""),
   issue_id: z.string().default(""),
   status: z
-    .enum(["queued", "dispatched", "running", "completed", "failed", "cancelled"])
+    .enum([
+      "queued",
+      "deferred",
+      "dispatched",
+      "waiting_local_directory",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+    ])
     .catch("queued"),
   priority: z.number().default(0),
   dispatched_at: z.string().nullable().default(null),
@@ -422,14 +434,27 @@ export const AgentTaskSchema: z.ZodType<AgentTask> = z.object({
   completed_at: z.string().nullable().default(null),
   result: z.unknown().default(null),
   error: z.string().nullable().default(null),
+  // Open string, not an enum — same contract as `failure_reason` in
+  // packages/core/types/agent.ts and as the chat message schema above. The
+  // backend taxonomy passed the six coarse values at MUL-1949 and keeps
+  // growing (26 canonical reasons today), so an installed build meets reasons
+  // it predates.
+  //
+  // This field WAS a closed six-value enum, which made the whole thing moot:
+  // `.catch("")` erased every refined reason to `undefined`, so run-row's
+  // badge map has been unreachable for anything but the coarse values since
+  // MUL-5370 widened it, and every agent_error.* / skill_bundle_unavailable /
+  // environment_prepare_failed run rendered a bare "Failed" (#7913). Unknown
+  // reasons are the badge map's problem to degrade, not the parser's to drop.
+  //
   // Backend uses empty string ("") as the "not failed" sentinel (Go
   // `omitempty` on a custom string-typed enum). Normalize that to `undefined`
   // so downstream truthy checks (`if (task.failure_reason)`) don't have to
   // special-case both null/undefined AND "".
   failure_reason: z
-    .enum(["agent_error", "timeout", "runtime_offline", "runtime_recovery", "manual", ""])
+    .string()
     .optional()
-    .catch("")
+    .catch(undefined)
     .transform((v) => (v === "" ? undefined : v)),
   created_at: z.string().default(""),
   chat_session_id: z.string().optional(),
@@ -455,9 +480,7 @@ export interface ActiveTasksResponse {
 export const EMPTY_AGENT_TASK_LIST: AgentTask[] = [];
 export const EMPTY_ACTIVE_TASKS_RESPONSE: ActiveTasksResponse = { tasks: [] };
 
-// =====================================================
 // User / Workspace / Inbox / Member / Agent
-// =====================================================
 // Mobile reads these on every cold start (auth → workspaces → inbox → members
 // → agents form the boot sequence). A schema drift in any of them used to
 // cascade — getMe failure flushed the user, listWorkspaces failure landed the
@@ -476,7 +499,6 @@ export const UserSchema: z.ZodType<User> = z.object({
   avatar_url: z.string().nullable().default(null),
   onboarded_at: z.string().nullable().default(null),
   onboarding_questionnaire: z.record(z.string(), z.unknown()).default({}),
-  starter_content_state: z.string().nullable().default(null),
   language: z.string().nullable().default(null),
   profile_description: z.string().default(""),
   timezone: z.string().nullable().default(null),
@@ -494,7 +516,6 @@ export const EMPTY_USER: User = {
   avatar_url: null,
   onboarded_at: null,
   onboarding_questionnaire: {},
-  starter_content_state: null,
   language: null,
   profile_description: "",
   timezone: null,
@@ -512,6 +533,7 @@ export const WorkspaceSchema: z.ZodType<Workspace> = z.object({
   repos: z.array(z.object({ url: z.string() }).loose()).default([]),
   issue_prefix: z.string().default(""),
   avatar_url: z.string().nullable().default(null),
+  feature_flags: z.record(z.string(), z.boolean()).optional().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -567,17 +589,57 @@ const InboxItemSchema: z.ZodType<InboxItem> = z.object({
   read: z.boolean().default(false),
   archived: z.boolean().default(false),
   created_at: z.string().default(""),
-  details: z.record(z.string(), z.string()).nullable().default(null),
+  // `details` is free-form JSON on the server, and some producers write
+  // numbers (children_done records `total` and `stage` as ints). Renderers read
+  // strings, so scalars are stringified; any other value is dropped so one
+  // unexpected field cannot fail the array parse and blank the whole Inbox.
+  details: z.preprocess(
+    normalizeInboxDetails,
+    z.record(z.string(), z.string()).nullable().default(null),
+  ),
 }).loose();
+
+function normalizeInboxDetails(value: unknown): unknown {
+  if (value == null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const out: Record<string, string> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (typeof v === "string") out[key] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[key] = String(v);
+    else if (typeof v === "boolean") out[key] = String(v);
+  }
+  return out;
+}
 
 export const InboxListSchema = z.array(InboxItemSchema).default([]);
 export const EMPTY_INBOX_LIST: InboxItem[] = [];
+
+// Cross-workspace unread summary (`GET /api/inbox/unread-summary`): one entry
+// per workspace the user belongs to that has unread items, already
+// deduplicated per issue server-side. Backs the inbox tab badge. Mirrors
+// InboxUnreadSummarySchema in packages/core/api/schemas.ts. On malformed JSON
+// the fallback is an empty list, which reads as "nothing unread" — the badge
+// simply hides rather than showing a wrong number.
+const InboxWorkspaceUnreadSchema: z.ZodType<InboxWorkspaceUnread> = z
+  .object({
+    workspace_id: z.string(),
+    count: z.number().catch(0),
+  })
+  .loose();
+
+export const InboxUnreadSummarySchema = z
+  .array(InboxWorkspaceUnreadSchema)
+  .default([]);
+export const EMPTY_INBOX_UNREAD_SUMMARY: InboxWorkspaceUnread[] = [];
 
 export const MemberWithUserSchema: z.ZodType<MemberWithUser> = z.object({
   id: z.string(),
   workspace_id: z.string().default(""),
   user_id: z.string().default(""),
-  role: z.enum(["owner", "admin", "member"]).catch("member"),
+  // `guest` (MUL-9420) must survive parsing: folded into `member`, a guest
+  // would be offered every member control the server then refuses.
+  role: z.enum(["owner", "admin", "member", "guest"]).catch("member"),
   created_at: z.string().default(""),
   name: z.string().default(""),
   email: z.string().default(""),
@@ -611,6 +673,17 @@ export const AgentSchema: z.ZodType<Agent> = z.object({
   name: z.string().default(""),
   description: z.string().default(""),
   instructions: z.string().default(""),
+  conversation_starters: z
+    .array(
+      z
+        .object({
+          label: z.string().default(""),
+          prompt: z.string().default(""),
+        })
+        .loose(),
+    )
+    .catch([])
+    .default([]),
   avatar_url: z.string().nullable().default(null),
   runtime_mode: z.string().catch("daemon") as unknown as z.ZodType<
     Agent["runtime_mode"]
@@ -730,4 +803,4 @@ export const EMPTY_ISSUE_FALLBACK: import("@multica/core/types").Issue = {
 };
 
 // Helpers re-exported for ergonomic single-import at the call site.
-export type { Label, Project, ProjectResource };
+export type { Project };

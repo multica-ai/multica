@@ -42,9 +42,13 @@ import { resetMountedBlocks } from "./mounted-block-registry";
 
 const CHART = "flowchart LR\n  A --> B";
 const CACHED_HEIGHT = 412;
-const SKELETON_HEIGHT = 280;
+// What the shell reserves for the whole block: the 34px header chrome (32px
+// bar + 2px borders) plus the body — the 280px skeleton, or the cached drawn
+// height plus the diagram's 40px framed inset (padding + compact zoom).
+const SKELETON_BLOCK_HEIGHT = 34 + 280;
+const CACHED_BLOCK_HEIGHT = 34 + CACHED_HEIGHT + 40;
 
-/** Mirrors the DJB2 key derivation in editor/mermaid-diagram.tsx. */
+/** Mirrors the layout-cache key: editor/mermaid-diagram.tsx + utils/source-hash.ts. */
 function cacheKey(chart: string): string {
   let hash = 5381;
   for (let i = 0; i < chart.length; i++) {
@@ -61,7 +65,10 @@ beforeEach(() => {
     cacheKey(CHART),
     JSON.stringify({ width: 800, height: CACHED_HEIGHT }),
   );
-  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    disconnect() {}
+  });
 });
 
 afterEach(() => {
@@ -90,8 +97,8 @@ describe("RichFenceBlock reserved height", () => {
   it("reserves the skeleton height on the server, not the cached height", () => {
     const html = serverRender(block());
 
-    expect(html).toContain(`min-height:${SKELETON_HEIGHT}px`);
-    expect(html).not.toContain(`min-height:${CACHED_HEIGHT}px`);
+    expect(html).toContain(`min-height:${SKELETON_BLOCK_HEIGHT}px`);
+    expect(html).not.toContain(`min-height:${CACHED_BLOCK_HEIGHT}px`);
   });
 
   it("uses the skeleton height on the client's first frame despite a warm cache", () => {
@@ -104,7 +111,7 @@ describe("RichFenceBlock reserved height", () => {
     flushSync(() => root.render(block()));
 
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
-    expect(shell.style.minHeight).toBe(`${SKELETON_HEIGHT}px`);
+    expect(shell.style.minHeight).toBe(`${SKELETON_BLOCK_HEIGHT}px`);
 
     act(() => root.unmount());
     container.remove();
@@ -134,7 +141,7 @@ describe("RichFenceBlock reserved height", () => {
     container.remove();
   });
 
-  it("adopts the cached height after mount, so the zero-shift benefit survives", async () => {
+  it("adopts the cached height after hydration while waiting for intersection", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -146,13 +153,13 @@ describe("RichFenceBlock reserved height", () => {
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
     // The point of the cache is preserved: after hydration the block reserves
     // the real height rather than a generic skeleton.
-    expect(shell.style.minHeight).toBe(`${CACHED_HEIGHT}px`);
+    expect(shell.style.minHeight).toBe(`${CACHED_BLOCK_HEIGHT}px`);
 
     await act(async () => root.unmount());
     container.remove();
   });
 
-  it("falls back to the skeleton height when the cache is cold", async () => {
+  it("falls back to the skeleton height before intersection when the cache is cold", async () => {
     window.sessionStorage.clear();
 
     const container = document.createElement("div");
@@ -164,9 +171,21 @@ describe("RichFenceBlock reserved height", () => {
     });
 
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
-    expect(shell.style.minHeight).toBe(`${SKELETON_HEIGHT}px`);
+    expect(shell.style.minHeight).toBe(`${SKELETON_BLOCK_HEIGHT}px`);
 
     await act(async () => root.unmount());
     container.remove();
+  });
+
+  it("releases the shell when the real diagram renders", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(block()));
+
+    const shell = container.querySelector<HTMLElement>("[data-rich-block-shell]")!;
+    expect(shell.querySelector("iframe")).not.toBeNull();
+    expect(shell.style.minHeight).toBe("");
+    await act(async () => root.unmount());
   });
 });

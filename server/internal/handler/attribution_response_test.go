@@ -8,8 +8,45 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+func TestTaskCommentChangeCancellation(t *testing.T) {
+	id := "11111111-1111-1111-1111-111111111111"
+	for _, tc := range []struct {
+		name, taskID, status, context string
+		want                          bool
+	}{
+		{"edited input", id, "cancelled", `{"comment_change_cancelled_task_id":"` + id + `"}`, true},
+		{"manual stop", id, "cancelled", `{}`, false},
+		{"retry inherits context", "22222222-2222-2222-2222-222222222222", "cancelled", `{"comment_change_cancelled_task_id":"` + id + `"}`, false},
+		{"not cancelled", id, "running", `{"comment_change_cancelled_task_id":"` + id + `"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := taskToResponse(db.AgentTaskQueue{ID: parseUUID(tc.taskID), Status: tc.status, Context: []byte(tc.context)}, "")
+			if got.CancelledByCommentChange != tc.want {
+				t.Fatalf("cancelled_by_comment_change = %v, want %v", got.CancelledByCommentChange, tc.want)
+			}
+		})
+	}
+}
+
+func TestComputeTaskKindPreservesLinkedQuickCreateOrigin(t *testing.T) {
+	issueID := parseUUID("11111111-1111-1111-1111-111111111111")
+	if got := computeTaskKind(db.AgentTaskQueue{
+		IssueID: issueID,
+		Context: []byte(`{"type":"quick_create","prompt":"Create an issue"}`),
+	}); got != "quick_create" {
+		t.Fatalf("linked quick-create kind = %q, want quick_create", got)
+	}
+	if got := computeTaskKind(db.AgentTaskQueue{
+		IssueID: issueID,
+		Context: []byte(`{"head_sha":"abc123"}`),
+	}); got != "direct" {
+		t.Fatalf("ordinary linked task kind = %q, want direct", got)
+	}
+}
 
 // TestTaskAttributionBase covers the pure row→attribution mapping (MUL-4302 §9):
 // source label + precise flag, initiator/originator raw refs, evidence, lineage —
@@ -128,7 +165,7 @@ func TestListTasksByIssueHydratesAttribution(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	// direct_human: accountable == originator == the fixture user, whose name
 	// lives in the global user table — so hydration has a name to fill.
@@ -140,7 +177,7 @@ func TestListTasksByIssueHydratesAttribution(t *testing.T) {
 	`, agentID, issueID, testUserID).Scan(&taskID); err != nil {
 		t.Fatalf("create attributed task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	req := newRequest("GET", "/api/issues/"+issueID+"/tasks", nil)
 	req = withURLParam(req, "id", issueID)

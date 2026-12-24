@@ -26,5 +26,25 @@ export function findModelCapabilityEntry(
 ): RuntimeModel | undefined {
   if (!model) return undefined;
   const lookupId = modelIdForCapabilityLookup(provider, model);
-  return models.find((entry) => entry.id === lookupId);
+  // Normalize the catalog side too. Claude discovery reports what the CLI
+  // would really run, tag included (`claude-opus-5[1m]`), so comparing a
+  // stripped query against raw catalog ids would miss the entry for the very
+  // model the user just picked — and hiding a model's own effort picker is how
+  // that failure would show up (MUL-6961). Mirrors the daemon's lookup in
+  // ValidateThinkingLevelWith.
+  return models.find(
+    (entry) => modelIdForCapabilityLookup(provider, entry.id) === lookupId,
+  );
+}
+
+/**
+ * Providers whose protocol refuses a reasoning-capable model selection that
+ * carries no level: zcode's session/create answers -32603 "Reasoning level is
+ * required" (verified against the 0.16.9 binary), so the empty
+ * "no override / follow CLI config" thinking_level is not a launchable state
+ * there. The UI must persist an explicit level — the catalog's
+ * `default_level` stands in until the user picks one.
+ */
+export function thinkingLevelRequiredForProvider(provider: string): boolean {
+  return provider === "zcode";
 }

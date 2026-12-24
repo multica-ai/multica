@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -40,7 +41,7 @@ func flushChannelChatRun(t *testing.T, ctx context.Context, sessionID string) db
 	if err != nil {
 		t.Fatalf("EnqueueChatTask: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, task.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, task.ID) })
 	return task
 }
 
@@ -55,8 +56,7 @@ type claimResult struct {
 func claimTaskRaw(t *testing.T, runtimeID, daemonID string) claimResult {
 	t.Helper()
 	w := httptest.NewRecorder()
-	req := newDaemonTokenRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil,
-		testWorkspaceID, daemonID)
+	req := newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runtimeId", runtimeID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -99,7 +99,8 @@ func TestChannelChat_ReplyLandingInsideDebounceWindowStillAnswersTheNextMessage(
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
-	_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "channel debounce boundary")
+	agentID, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "channel debounce boundary")
+	seedChannelBindingOfChatType(t, ctx, agentID, sessionID, "wecom", "p2p", "", "")
 
 	// Turn 1: message in, window expires, task claimed and running.
 	appendChannelUserMessage(t, ctx, sessionID, "测试下")
@@ -115,7 +116,7 @@ func TestChannelChat_ReplyLandingInsideDebounceWindowStillAnswersTheNextMessage(
 	stranded := appendChannelUserMessage(t, ctx, sessionID, "挺好的 正常了")
 
 	// Turn 1 finishes inside that window and writes its reply.
-	if _, err := testHandler.TaskService.CompleteTask(ctx, first.ID, completeResult(t, "通了。"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, first.ID, completeResult(t, "通了。"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
 

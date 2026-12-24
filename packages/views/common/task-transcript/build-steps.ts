@@ -10,10 +10,9 @@ import type { TimelineItem } from "./build-timeline";
  * the pair back together, so one call reads as one line and its result is that
  * line's detail.
  *
- * Pairing is positional because the events carry no call id. `agent.Message`
- * has `CallID` all the way to the daemon, but `TaskMessageData` drops it before
- * the report and `task_message` has no column for it — until that lands, a
- * result belongs to the oldest still-open call with the same tool name.
+ * Identified events pair by their opaque call ID, regardless of completion
+ * order or tool name. Only events without identity use the legacy tool-name
+ * FIFO; mixing the two would attach orphan results to unrelated calls.
  */
 
 /** One tool call. Either side can be missing: a call still running has no
@@ -87,20 +86,20 @@ function durationBetween(start?: string, end?: string): number | undefined {
   const a = timeMs(start);
   const b = timeMs(end);
   if (a === undefined || b === undefined) return undefined;
-  // Clamp rather than drop: the daemon flushes in 500ms batches, so a fast
-  // call can land with its result on the same tick or one tick earlier.
+  // Clamp rather than drop: a daemon wall-clock adjustment can make a result
+  // appear just before its call. Zero is preserved as "unknown" in the UI.
   return Math.max(0, b - a);
 }
 
 /** Fold `tool_use` / `tool_result` pairs into single steps, in stream order. */
 export function buildSteps(items: TimelineItem[]): TraceStep[] {
   const steps: TraceStep[] = [];
-  // Open calls per tool, oldest first. FIFO rather than nearest-preceding:
-  // when a provider runs two calls of the same tool in parallel it returns
-  // them in call order more often than in reverse.
+  // Separate ID and tool-name keys so a missing/unmatched ID never consumes
+  // an identified call through the legacy fallback (or vice versa).
   const open = new Map<string, TraceCallStep[]>();
 
   for (const item of items) {
+    const pairingKey = item.callId ? `id:${item.callId}` : `tool:${item.tool ?? ""}`;
     if (item.type === "tool_use") {
       const tool = item.tool ?? "";
       const step: TraceCallStep = {
@@ -111,15 +110,15 @@ export function buildSteps(items: TimelineItem[]): TraceStep[] {
         startedAt: item.created_at,
       };
       steps.push(step);
-      const queue = open.get(tool);
+      const queue = open.get(pairingKey);
       if (queue) queue.push(step);
-      else open.set(tool, [step]);
+      else open.set(pairingKey, [step]);
       continue;
     }
 
     if (item.type === "tool_result") {
       const tool = item.tool ?? "";
-      const pending = open.get(tool)?.shift();
+      const pending = open.get(pairingKey)?.shift();
       if (pending) {
         pending.result = item;
         pending.endedAt = item.created_at;
@@ -160,15 +159,21 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
       rows.push(...run);
     } else {
       const first = run[0]!;
-      const last = run[run.length - 1]!;
+      // Call order no longer implies completion order. Do not display a
+      // completed span while any member still lacks its end timestamp.
+      const endedAt = run.every((step) => timeMs(step.endedAt) !== undefined)
+        ? run.reduce((latest, step) =>
+            timeMs(step.endedAt)! > timeMs(latest)! ? step.endedAt : latest,
+          first.endedAt)
+        : undefined;
       rows.push({
         kind: "group",
         seq: first.seq,
         tool: first.tool,
         steps: run,
         startedAt: first.startedAt,
-        endedAt: last.endedAt,
-        durationMs: durationBetween(first.startedAt, last.endedAt),
+        endedAt,
+        durationMs: durationBetween(first.startedAt, endedAt),
       });
     }
     run = [];
@@ -201,10 +206,6 @@ export function isGroupRow(row: TraceRow): row is TraceGroupRow {
 
 export function isCallStep(row: TraceRow): row is TraceCallStep {
   return row.kind === "call";
-}
-
-export function isMessageStep(row: TraceRow): row is TraceMessageStep {
-  return row.kind === "text" || row.kind === "thinking" || row.kind === "error";
 }
 
 /** Every call inside a row, so a group and a lone call read the same way. */
@@ -252,6 +253,42 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
   return out;
 }
 
+export interface RunTimeBounds {
+  startMs: number;
+  endMs: number;
+  totalMs: number;
+}
+
+/**
+ * Shared wall-clock bounds for a run. Both the model/tool summary (`buildLanes`)
+ * and the waterfall axis (`buildWaterfallWindow`) read from this so the summary
+ * totals and every row's bar always share the exact same window.
+ *
+ * Returns `null` when the events carry no usable timestamps or collapse to
+ * zero duration.
+ */
+export function resolveRunTimeBounds(
+  steps: readonly TraceStep[],
+  runStart: string | undefined,
+  runEnd: string | undefined,
+  nowMs?: number,
+): RunTimeBounds | null {
+  const stamps = steps
+    .flatMap((step) => [timeMs(step.startedAt), timeMs(step.kind === "call" ? step.endedAt : undefined)])
+    .filter((ms): ms is number => ms !== undefined);
+  if (stamps.length === 0) return null;
+
+  const startMs = Math.min(timeMs(runStart) ?? Infinity, ...stamps);
+  const endCandidates = [timeMs(runEnd), nowMs, ...stamps].filter(
+    (ms): ms is number => ms !== undefined,
+  );
+  const endMs = Math.max(...endCandidates);
+  const totalMs = endMs - startMs;
+  if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
+
+  return { startMs, endMs, totalMs };
+}
+
 /**
  * Two lanes: what the tools were doing, and what the model was doing.
  *
@@ -261,29 +298,30 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
  * gaps between tool calls ARE the model's time, which is what makes the
  * "28 minutes went where" question answerable at all.
  *
+ * When `nowMs` is supplied (a live run), unfinished tool calls (`!step.result`)
+ * extend to the shared window end before interval merging so overlapping live
+ * calls are still deduplicated.
+ *
  * Returns null when the events carry no usable timestamps; callers drop the
  * timeline entirely rather than draw an axis that means nothing.
  */
 export function buildLanes(
-  steps: TraceStep[],
+  steps: readonly TraceStep[],
   runStart: string | undefined,
   runEnd: string | undefined,
+  nowMs?: number,
 ): TraceLanes | null {
-  const stamps = steps
-    .flatMap((step) => [timeMs(step.startedAt), timeMs(step.kind === "call" ? step.endedAt : undefined)])
-    .filter((ms): ms is number => ms !== undefined);
-  if (stamps.length === 0) return null;
-
-  const startMs = Math.min(timeMs(runStart) ?? Infinity, ...stamps);
-  const endMs = Math.max(timeMs(runEnd) ?? -Infinity, ...stamps);
-  const totalMs = endMs - startMs;
-  if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
+  const bounds = resolveRunTimeBounds(steps, runStart, runEnd, nowMs);
+  if (!bounds) return null;
+  const { startMs, endMs, totalMs } = bounds;
 
   const calls: Interval[] = [];
   for (const step of steps) {
     if (step.kind !== "call") continue;
     const start = timeMs(step.startedAt);
-    const end = timeMs(step.endedAt);
+    const end =
+      timeMs(step.endedAt) ??
+      (!step.result && nowMs !== undefined ? endMs : undefined);
     if (start === undefined || end === undefined || end <= start) continue;
     calls.push({
       start: Math.max(startMs, start),
@@ -326,7 +364,7 @@ export function buildLanes(
  * therefore carries state (fine / delivered / failed), never taxonomy — the
  * token set has no categorical ramp to spend on five event types.
  */
-function kindForGap(steps: TraceStep[], from: number, to: number): LaneSegmentKind {
+function kindForGap(steps: readonly TraceStep[], from: number, to: number): LaneSegmentKind {
   let kind: LaneSegmentKind = "think";
   for (const step of steps) {
     if (step.kind === "call") continue;
@@ -354,6 +392,16 @@ export function timelineTicks(totalMs: number, maxTicks = 6): number[] {
   const interval = steps.find((step) => totalMs / step <= maxTicks) ?? steps[steps.length - 1]!;
   const ticks: number[] = [];
   for (let at = 0; at < totalMs; at += interval) ticks.push(at);
+  const lastRoundTick = ticks[ticks.length - 1];
+  // The exact run end is more useful than a nearby round tick. Keeping both
+  // makes labels such as `2m` and `2m 2s` occupy the same right-edge pixels.
+  if (
+    lastRoundTick !== undefined &&
+    lastRoundTick > 0 &&
+    totalMs - lastRoundTick < interval / 2
+  ) {
+    ticks.pop();
+  }
   ticks.push(totalMs);
   return ticks;
 }
@@ -394,10 +442,16 @@ export interface ToolKindTotals {
   other: number;
 }
 
-export function toolKindTotals(steps: TraceStep[]): ToolKindTotals {
+export function toolKindTotals(steps: readonly TraceStep[], nowMs?: number): ToolKindTotals {
   const totals: ToolKindTotals = { command: 0, write: 0, read: 0, other: 0 };
   for (const step of steps) {
-    if (step.kind !== "call" || step.durationMs === undefined) continue;
+    if (step.kind !== "call") continue;
+    let durationMs = step.durationMs;
+    if (durationMs === undefined && !step.result && nowMs !== undefined) {
+      const start = timeMs(step.startedAt);
+      if (start !== undefined && nowMs > start) durationMs = nowMs - start;
+    }
+    if (durationMs === undefined) continue;
     const input = step.call?.input;
     const kind: keyof ToolKindTotals =
       typeof input?.command === "string"
@@ -412,17 +466,7 @@ export function toolKindTotals(steps: TraceStep[]): ToolKindTotals {
               typeof input?.query === "string"
             ? "read"
             : "other";
-    totals[kind] += step.durationMs;
+    totals[kind] += durationMs;
   }
   return totals;
-}
-
-/** Below these, a timeline is chrome: it would render a handful of bars that
- *  say less than the durations already on each row. */
-export const TIMELINE_MIN_STEPS = 8;
-export const TIMELINE_MIN_MS = 60_000;
-
-export function shouldShowTimeline(steps: TraceStep[], lanes: TraceLanes | null): boolean {
-  if (!lanes) return false;
-  return steps.length >= TIMELINE_MIN_STEPS && lanes.totalMs >= TIMELINE_MIN_MS;
 }

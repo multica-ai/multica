@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -51,7 +52,7 @@ func TestCompleteTask_ContextExhaustionFromOlderDaemonIsRecordedAsFailed(t *test
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("setup: create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	var taskID string
 	if err := testPool.QueryRow(ctx, `
@@ -61,12 +62,12 @@ func TestCompleteTask_ContextExhaustionFromOlderDaemonIsRecordedAsFailed(t *test
 	`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 		t.Fatalf("setup: create task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	// Exactly what an older daemon posts: a successful completion whose output
 	// is the provider's notice, carrying the saturated session id.
 	w := httptest.NewRecorder()
-	req := newDaemonTokenRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",
+	req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",
 		map[string]any{
 			"output": "Prompt is too long · the request is ~274931 tokens (limit 200000) but this conversation is only ~1597 tokens — " +
 				"the rest is system prompt, tool definitions, and attachment content. A single-exchange conversation cannot be " +
@@ -74,7 +75,7 @@ func TestCompleteTask_ContextExhaustionFromOlderDaemonIsRecordedAsFailed(t *test
 			"session_id": "sess-saturated-6402",
 			"work_dir":   "/tmp/gh6402",
 		},
-		testWorkspaceID, "legit-daemon")
+	)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("taskId", taskID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -176,7 +177,7 @@ func TestCompleteTask_RealAnswerStillCompletes(t *testing.T) {
 			`, testWorkspaceID, testUserID, tc.number).Scan(&issueID); err != nil {
 				t.Fatalf("setup: create issue: %v", err)
 			}
-			t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+			t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 			var taskID string
 			if err := testPool.QueryRow(ctx, `
@@ -186,12 +187,12 @@ func TestCompleteTask_RealAnswerStillCompletes(t *testing.T) {
 			`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 				t.Fatalf("setup: create task: %v", err)
 			}
-			t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+			t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 			w := httptest.NewRecorder()
-			req := newDaemonTokenRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",
+			req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",
 				map[string]any{"output": tc.output, "session_id": "sess-healthy"},
-				testWorkspaceID, "legit-daemon")
+			)
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("taskId", taskID)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))

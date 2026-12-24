@@ -1,24 +1,50 @@
-import { Cloud, Monitor, Wifi, WifiHigh, WifiOff } from "lucide-react";
-import { Badge } from "@multica/ui/components/ui/badge";
+import {
+  Cloud,
+  Laptop,
+  Monitor,
+  Wifi,
+  WifiHigh,
+  WifiOff,
+  type IconComponent,
+} from "@multica/ui/icons";
+import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import type { RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
+import type { RuntimeMachine } from "./runtime-machines";
 import { useT } from "../../i18n";
 
-export function RuntimeModeIcon({ mode }: { mode: string }) {
-  return mode === "cloud" ? (
-    <Cloud className="h-3.5 w-3.5" />
-  ) : (
-    <Monitor className="h-3.5 w-3.5" />
-  );
+export function machineIcon(
+  machine: Pick<RuntimeMachine, "isCurrent" | "section">,
+): IconComponent {
+  if (machine.isCurrent) return Laptop;
+  return machine.section === "cloud" ? Cloud : Monitor;
 }
 
-// Compact provider tag: small logo square + provider name. Used in dense
-// list rows to identify which CLI / model provider a runtime is wired to.
-export function ProviderChip({ provider }: { provider: string }) {
+export function shortDaemonId(id: string | null): string | null {
+  if (!id) return null;
+  if (id.length <= 10) return id;
+  return `${id.slice(0, 6)}··${id.slice(-2)}`;
+}
+
+export function ProviderIconStack({ providers }: { providers: string[] }) {
+  const visible = providers.slice(0, 4);
+  const extra = providers.length - visible.length;
+  if (visible.length === 0) return null;
   return (
-    <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-caption font-medium text-muted-foreground">
-      <ProviderLogo provider={provider} className="h-3 w-3" />
-      <span className="capitalize">{provider}</span>
+    <span className="flex min-w-0 items-center -space-x-1">
+      {visible.map((provider) => (
+        <span
+          key={provider}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-xs bg-background ring-1 ring-border"
+        >
+          <ProviderLogo provider={provider} className="h-3.5 w-3.5" />
+        </span>
+      ))}
+      {extra > 0 && (
+        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground ring-1 ring-border">
+          +{extra}
+        </span>
+      )}
     </span>
   );
 }
@@ -27,13 +53,15 @@ export function ProviderChip({ provider }: { provider: string }) {
 // The mapping intentionally reuses our existing tokens (success/warning/
 // muted-foreground/destructive) instead of introducing runtime-specific
 // colours — keeps the palette small and consistent with Skills.
-// Maps each derived 4-state runtime health to a semantic colour class.
 // Labels flow through useT — see useHealthLabel below.
-const HEALTH_VISUAL: Record<RuntimeHealth, { dot: string; tone: string }> = {
-  online: { dot: "bg-success", tone: "bg-success/10 text-success" },
-  recently_lost: { dot: "bg-warning", tone: "bg-warning/10 text-warning" },
-  offline: { dot: "bg-muted-foreground/40", tone: "bg-muted text-muted-foreground" },
-  about_to_gc: { dot: "bg-destructive", tone: "bg-destructive/10 text-destructive" },
+const HEALTH_VISUAL: Record<
+  RuntimeHealth,
+  { dot: string; badgeVariant: BadgeProps["variant"] }
+> = {
+  online: { dot: "bg-success", badgeVariant: "success" },
+  recently_lost: { dot: "bg-warning", badgeVariant: "warning" },
+  offline: { dot: "bg-muted-foreground/40", badgeVariant: "neutral" },
+  long_offline: { dot: "bg-destructive", badgeVariant: "destructive" },
 };
 
 export function HealthDot({
@@ -65,7 +93,7 @@ export function HealthDot({
 //   online        → Wifi (full bars, success)
 //   recently_lost → WifiHigh (fewer bars, warning) — transient hiccup
 //   offline       → WifiOff (slashed, muted) — long unreachable
-//   about_to_gc   → WifiOff (slashed, destructive) — sweeper coming
+//   long_offline  → WifiOff (slashed, destructive) — prolonged outage
 const HEALTH_ICON: Record<
   RuntimeHealth,
   { Icon: typeof Wifi; tone: string }
@@ -73,7 +101,7 @@ const HEALTH_ICON: Record<
   online: { Icon: Wifi, tone: "text-success" },
   recently_lost: { Icon: WifiHigh, tone: "text-warning" },
   offline: { Icon: WifiOff, tone: "text-muted-foreground" },
-  about_to_gc: { Icon: WifiOff, tone: "text-destructive" },
+  long_offline: { Icon: WifiOff, tone: "text-destructive" },
 };
 
 export function HealthIcon({
@@ -97,7 +125,7 @@ const HEALTH_LABEL_EN: Record<RuntimeHealth, string> = {
   online: "Online",
   recently_lost: "Recently lost",
   offline: "Offline",
-  about_to_gc: "About to GC",
+  long_offline: "Long offline",
 };
 
 export function healthLabel(health: RuntimeHealth | "loading"): string {
@@ -122,48 +150,12 @@ export function HealthBadge({
 }) {
   const labelOf = useHealthLabel();
   if (health === "loading") {
-    return (
-      <Badge variant="secondary" className="bg-muted text-muted-foreground">
-        —
-      </Badge>
-    );
+    return <Badge variant="neutral">—</Badge>;
   }
-  const v = HEALTH_VISUAL[health];
   return (
-    <Badge variant="secondary" className={v.tone}>
-      <span className={`h-1.5 w-1.5 rounded-full ${v.dot}`} />
+    <Badge variant={HEALTH_VISUAL[health].badgeVariant} dot>
       {labelOf(health)}
     </Badge>
-  );
-}
-
-export function InfoField({
-  label,
-  value,
-  mono,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div>
-      <div className="text-caption text-muted-foreground">{label}</div>
-      <div
-        className={`mt-0.5 text-body truncate ${mono ? "font-mono text-caption" : ""}`}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-export function TokenCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border px-3 py-2">
-      <div className="text-caption text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-body font-semibold tabular-nums">{value}</div>
-    </div>
   );
 }
 

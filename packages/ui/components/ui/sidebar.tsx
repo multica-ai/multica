@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next"
 
 import { useIsCompact } from "@multica/ui/hooks/use-mobile"
 import { cn } from "@multica/ui/lib/utils"
-import { Button } from "@multica/ui/components/ui/button"
+import { IconButton } from "@multica/ui/components/common/icon-button"
 import { Input } from "@multica/ui/components/ui/input"
 import { Separator } from "@multica/ui/components/ui/separator"
 import {
@@ -24,19 +24,37 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip"
-import { PanelLeftIcon } from "lucide-react"
+import { ICON_STROKE_WIDTH } from "@multica/ui/icons"
 
-const SIDEBAR_WIDTH_DEFAULT = 256
+const SIDEBAR_WIDTH_DEFAULT = 280
 const SIDEBAR_WIDTH_MIN = 200
-const SIDEBAR_WIDTH_MAX = 360
+const SIDEBAR_WIDTH_MAX = 320
 const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width"
+// Until the person drags the edge, a theme picks the width (docs/theming.md).
+// Keep the bounds and default in step with the three constants above.
+const SIDEBAR_WIDTH_THEMED = "clamp(200px, var(--sidebar-panel-width, 280px), 320px)"
+// List columns (Inbox, Chat) hold two-line rows with an avatar, so they get
+// their own width instead of the nav's: one shared value is either too narrow
+// for the rows or too wide for the nav's short labels.
+const LIST_COLUMN_WIDTH_DEFAULT = 320
+const LIST_COLUMN_WIDTH_MIN = 280
+const LIST_COLUMN_WIDTH_MAX = 480
+const LIST_COLUMN_WIDTH_STORAGE_KEY = "list_column_width"
+// Docs tree column (Multica 1.0) keeps its own width so resizing it never
+// resizes the outer left sidebar or Inbox/Chat list columns.
+const DOCS_TREE_WIDTH_DEFAULT = 248
+const DOCS_TREE_WIDTH_MIN = 200
+const DOCS_TREE_WIDTH_MAX = 360
+const DOCS_TREE_WIDTH_STORAGE_KEY = "docs_tree_width"
+// Chat thread list column keeps its own width independent of Inbox.
+const CHAT_LIST_WIDTH_STORAGE_KEY = "chat_list_width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_DRAG_THRESHOLD = 2
-// Tailwind `lg`–`xl`: wide enough to keep a two-pane list/detail surface, too
-// narrow to also spend 256px on the nav. The nav starts collapsed here and the
-// header's trigger brings it back.
-const SIDEBAR_AUTO_COLLAPSE_QUERY = "(min-width: 1024px) and (max-width: 1279px)"
+// Tailwind `md`–`lg`: wide enough to keep a two-pane list/detail surface, too
+// narrow to also spend the panel's width on the nav by default. The nav starts
+// collapsed here and the header's trigger docks it back.
+const SIDEBAR_AUTO_COLLAPSE_QUERY = "(min-width: 768px) and (max-width: 1023px)"
 
 /**
  * Paints an element with whatever the sidebar wrapper is currently filled with.
@@ -58,6 +76,43 @@ function clampSidebarWidth(width: number) {
   return Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, width))
 }
 
+function clampListColumnWidth(width: number) {
+  return Math.max(LIST_COLUMN_WIDTH_MIN, Math.min(LIST_COLUMN_WIDTH_MAX, width))
+}
+
+function clampDocsTreeWidth(width: number) {
+  return Math.max(DOCS_TREE_WIDTH_MIN, Math.min(DOCS_TREE_WIDTH_MAX, width))
+}
+
+function useStoredWidth(
+  storageKey: string,
+  defaultWidth: number,
+  clamp: (width: number) => number
+) {
+  const [width, setWidth] = React.useState(defaultWidth)
+  const [stored, setStored] = React.useState(false)
+  React.useEffect(() => {
+    const raw = localStorage.getItem(storageKey)
+    if (raw) {
+      const storedWidth = Number(raw)
+      if (Number.isFinite(storedWidth)) {
+        setWidth(clamp(storedWidth))
+        setStored(true)
+      }
+    }
+  }, [storageKey, clamp])
+  const commit = React.useCallback(
+    (w: number) => {
+      const clamped = clamp(w)
+      setWidth(clamped)
+      setStored(true)
+      localStorage.setItem(storageKey, String(clamped))
+    },
+    [storageKey, clamp]
+  )
+  return [width, commit, stored] as const
+}
+
 type SidebarContextProps = {
   state: "expanded" | "collapsed"
   open: boolean
@@ -66,8 +121,7 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void
   /**
    * The sidebar is an overlay sheet rather than a column in the main flow.
-   * True below the compact breakpoint, which covers tablets and folded inner
-   * screens as well as phones, not phones alone.
+   * True below the compact breakpoint (`md`).
    */
   isCompact: boolean
   toggleSidebar: () => void
@@ -86,11 +140,15 @@ type SidebarContextProps = {
 
 type SidebarResizeContextProps = {
   commitWidth: (width: number) => void
+  commitListWidth: (width: number) => void
+  commitDocsTreeWidth: (width: number) => void
+  commitChatListWidth: (width: number) => void
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
-// Width previews are written directly to the two layout shells during drag.
-// This context only exposes the one committed state transition on pointer-up.
+// Width previews are written directly to the layout shells and opt-in chrome
+// consumers during drag. This context only exposes the one committed state
+// transition on pointer-up.
 const SidebarResizeContext = React.createContext<SidebarResizeContextProps | null>(null)
 
 function useSidebar() {
@@ -120,6 +178,7 @@ function SidebarProvider({
   open: openProp,
   onOpenChange: setOpenProp,
   hasExternalTrigger = false,
+  compactBreakpoint,
   className,
   style,
   children,
@@ -137,25 +196,35 @@ function SidebarProvider({
    * forgets leaves a collapsed nav with no way back.
    */
   hasExternalTrigger?: boolean
+  /**
+   * Optional viewport width (exclusive) below which the sidebar renders as a
+   * compact overlay drawer. Defaults to the standard `md` (768px) breakpoint.
+   */
+  compactBreakpoint?: number
 }) {
-  const isCompact = useIsCompact()
+  const isCompact = useIsCompact(compactBreakpoint)
   const [openMobile, setOpenMobile] = React.useState(false)
 
-  const [width, _setWidth] = React.useState(SIDEBAR_WIDTH_DEFAULT)
-  React.useEffect(() => {
-    const stored = localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)
-    if (stored) {
-      const storedWidth = Number(stored)
-      if (Number.isFinite(storedWidth)) {
-        _setWidth(clampSidebarWidth(storedWidth))
-      }
-    }
-  }, [])
-  const commitWidth = React.useCallback((w: number) => {
-    const clamped = clampSidebarWidth(w)
-    _setWidth(clamped)
-    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clamped))
-  }, [])
+  const [width, commitWidth, widthStored] = useStoredWidth(
+    SIDEBAR_WIDTH_STORAGE_KEY,
+    SIDEBAR_WIDTH_DEFAULT,
+    clampSidebarWidth
+  )
+  const [listWidth, commitListWidth] = useStoredWidth(
+    LIST_COLUMN_WIDTH_STORAGE_KEY,
+    LIST_COLUMN_WIDTH_DEFAULT,
+    clampListColumnWidth
+  )
+  const [docsTreeWidth, commitDocsTreeWidth] = useStoredWidth(
+    DOCS_TREE_WIDTH_STORAGE_KEY,
+    DOCS_TREE_WIDTH_DEFAULT,
+    clampDocsTreeWidth
+  )
+  const [chatListWidth, commitChatListWidth] = useStoredWidth(
+    CHAT_LIST_WIDTH_STORAGE_KEY,
+    LIST_COLUMN_WIDTH_DEFAULT,
+    clampListColumnWidth
+  )
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -165,7 +234,7 @@ function SidebarProvider({
   // because nothing ever read it, and restoring the pair would be a bug rather
   // than a feature: the auto-collapse below drives `setOpen(false)` from the
   // viewport, so persisting its result would carry a collapse the user never
-  // asked for out of the `lg`–`xl` band and into their next session on a wider
+  // asked for out of the `md`–`lg` band and into their next session on a wider
   // display. Persisting this needs a source that distinguishes a user toggle
   // from an automated one — not a cookie on this callback.
   const [_open, _setOpen] = React.useState(defaultOpen)
@@ -182,7 +251,7 @@ function SidebarProvider({
     [setOpenProp, open]
   )
 
-  // Auto-collapse across the `lg`–`xl` band. Only the two crossings are
+  // Auto-collapse across the `md`–`lg` band. Only the two crossings are
   // automated: entering it parks the state we came in with and closes the nav,
   // leaving it restores that state. Anything the user does in between — most
   // of all re-opening the nav — is left alone until the next crossing.
@@ -196,8 +265,12 @@ function SidebarProvider({
     latest.current = { open, setOpen }
   })
   const parkedOpenRef = React.useRef<boolean | null>(null)
+  const autoCollapseQuery =
+    compactBreakpoint && compactBreakpoint > 768 && compactBreakpoint < 1024
+      ? `(min-width: ${compactBreakpoint}px) and (max-width: 1023px)`
+      : SIDEBAR_AUTO_COLLAPSE_QUERY
   React.useEffect(() => {
-    const mql = window.matchMedia(SIDEBAR_AUTO_COLLAPSE_QUERY)
+    const mql = window.matchMedia(autoCollapseQuery)
     const apply = (matches: boolean) => {
       if (matches) {
         if (parkedOpenRef.current !== null) return
@@ -212,7 +285,7 @@ function SidebarProvider({
     const onChange = (e: MediaQueryListEvent) => apply(e.matches)
     mql.addEventListener("change", onChange)
     return () => mql.removeEventListener("change", onChange)
-  }, [])
+  }, [autoCollapseQuery])
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
@@ -248,8 +321,11 @@ function SidebarProvider({
   const resizeContextValue = React.useMemo<SidebarResizeContextProps>(
     () => ({
       commitWidth,
+      commitListWidth,
+      commitDocsTreeWidth,
+      commitChatListWidth,
     }),
-    [commitWidth]
+    [commitWidth, commitListWidth, commitDocsTreeWidth, commitChatListWidth]
   )
 
   return (
@@ -259,7 +335,10 @@ function SidebarProvider({
           data-slot="sidebar-wrapper"
           style={
             {
-              "--sidebar-width": `${width}px`,
+              "--sidebar-width": widthStored ? `${width}px` : SIDEBAR_WIDTH_THEMED,
+              "--list-column-width": `${listWidth}px`,
+              "--docs-tree-width": `${docsTreeWidth}px`,
+              "--chat-list-width": `${chatListWidth}px`,
               "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
               ...style,
             } as React.CSSProperties
@@ -334,19 +413,26 @@ function Sidebar({
             <SheetTitle>Sidebar</SheetTitle>
             <SheetDescription>Displays the mobile sidebar.</SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          {/*
+            On a short screen (phone landscape, a foldable's outer display) a
+            pinned header and footer leave the nav list only a few rows, so
+            the whole sheet scrolls as one column instead.
+          */}
+          <div className="flex h-full w-full flex-col [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:[&>[data-slot=sidebar-content]]:flex-none">
+            {children}
+          </div>
         </SheetContent>
       </Sheet>
     )
   }
 
-  // `lg`, not `md`: this CSS gate has to agree with the `useIsCompact()` gate
-  // that chose the in-flow branch over the sheet above. While they disagreed,
+  // `md`: this CSS gate has to agree with the `useIsCompact()` gate that
+  // chose the in-flow branch over the sheet above. While they disagreed,
   // every load between the two breakpoints painted a 256px sidebar for one
   // frame before the hook resolved and collapsed it into a sheet.
   return (
     <div
-      className="group peer hidden text-sidebar-foreground lg:block"
+      className="group peer hidden text-sidebar-foreground md:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
@@ -357,7 +443,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-out motion-reduce:transition-none",
+          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-ui-out motion-reduce:transition-none",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
@@ -369,7 +455,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-out motion-reduce:transition-none lg:flex",
+          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-ui-out motion-reduce:transition-none md:flex",
           "data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
@@ -382,7 +468,7 @@ function Sidebar({
         <div
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
-          className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+          className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-surface group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
         >
           {children}
         </div>
@@ -391,30 +477,85 @@ function Sidebar({
   )
 }
 
+function SidebarToggleIcon({
+  open,
+  side = "left",
+  className,
+}: {
+  open: boolean
+  side?: "left" | "right"
+  className?: string
+}) {
+  const isRight = side === "right"
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={ICON_STROKE_WIDTH + 0.05}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("size-4", className)}
+    >
+      {/* Outer squircle frame matching Multica's PanelLeft / PanelRight geometry */}
+      <path d="M2.75 9.5 C2.75 6.5 2.75 5.26 3.63 4.38 C4.51 3.5 5.75 3.5 8.75 3.5 L15.25 3.5 C18.25 3.5 19.49 3.5 20.37 4.38 C21.25 5.26 21.25 6.5 21.25 9.5 L21.25 14.5 C21.25 17.5 21.25 18.74 20.37 19.62 C19.49 20.5 18.25 20.5 15.25 20.5 L8.75 20.5 C5.75 20.5 4.51 20.5 3.63 19.62 C2.75 18.74 2.75 17.5 2.75 14.5 Z" />
+      {/* Permanent slim rail bar (resting silhouette when collapsed) */}
+      <rect
+        x={isRight ? 16.75 : 5.5}
+        y="6.25"
+        width="1.75"
+        height="11.5"
+        rx="0.875"
+        fill="currentColor"
+        stroke="none"
+      />
+      {/* Seamless width extension that expands into a solid sidebar block when open */}
+      <rect
+        x={isRight ? 14 : 6.25}
+        y="6.25"
+        width="3.75"
+        height="11.5"
+        rx="0.9"
+        fill="currentColor"
+        stroke="none"
+        className={cn(
+          isRight ? "origin-[17.75px_12px]" : "origin-[6.25px_12px]",
+          "transition-[scale,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
+          open ? "scale-x-100 opacity-100" : "scale-x-0 opacity-0",
+        )}
+      />
+    </svg>
+  )
+}
+
 function SidebarTrigger({
   className,
   onClick,
+  shortcut,
   ...props
-}: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+}: Omit<React.ComponentProps<typeof IconButton>, "label">) {
+  const { open, openMobile, isCompact, toggleSidebar } = useSidebar()
   const { t } = useTranslation("ui")
+  const isOpen = isCompact ? openMobile : open
 
   return (
-    <Button
+    <IconButton
       data-sidebar="trigger"
-      data-slot="sidebar-trigger"
-      variant="ghost"
-      size="icon-sm"
+      data-sidebar-open={isOpen ? "true" : "false"}
+      label={t(($) => $.toggle_sidebar)}
+      shortcut={shortcut}
+      tooltipSide="bottom"
       className={cn(className)}
       onClick={(event) => {
         onClick?.(event)
-        toggleSidebar()
+        // A host that routes the toggle elsewhere prevents the default.
+        if (!event.defaultPrevented) toggleSidebar()
       }}
       {...props}
     >
-      <PanelLeftIcon />
-      <span className="sr-only">{t(($) => $.toggle_sidebar)}</span>
-    </Button>
+      <SidebarToggleIcon open={isOpen} />
+    </IconButton>
   )
 }
 
@@ -433,6 +574,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
     wrapperEl: HTMLElement
     gapEl: HTMLElement
     containerEl: HTMLElement
+    liveWidthConsumers: HTMLElement[]
   } | null>(null)
   const cancelActiveDragRef = React.useRef<(() => void) | null>(null)
 
@@ -450,6 +592,9 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       const gapEl = sidebarEl?.querySelector<HTMLElement>("[data-slot='sidebar-gap']")
       const containerEl = sidebarEl?.querySelector<HTMLElement>("[data-slot='sidebar-container']")
       if (!sidebarEl || !wrapperEl || !gapEl || !containerEl) return
+      const liveWidthConsumers = Array.from(
+        wrapperEl.querySelectorAll<HTMLElement>("[data-sidebar-resize-consumer]")
+      )
 
       const startWidth = clampSidebarWidth(containerEl.getBoundingClientRect().width)
       dragRef.current = {
@@ -461,6 +606,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
         wrapperEl,
         gapEl,
         containerEl,
+        liveWidthConsumers,
       }
 
       wrapperEl.setAttribute("data-sidebar-resizing", "true")
@@ -488,6 +634,9 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
           }
           drag.gapEl.style.removeProperty("width")
           drag.containerEl.style.removeProperty("width")
+          for (const consumer of drag.liveWidthConsumers) {
+            consumer.style.removeProperty("--sidebar-live-width")
+          }
           drag.wrapperEl.removeAttribute("data-sidebar-resizing")
         }
 
@@ -514,11 +663,15 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
         if (nextWidth === drag.latestWidth) return
 
         drag.latestWidth = nextWidth
-        // Only the two layout shells depend on the live width. Direct writes
-        // let the browser coalesce layout at paint time without a React commit
-        // or an inherited custom-property invalidation on the whole app tree.
+        // Direct writes let the browser coalesce layout at paint time without
+        // a React commit or an inherited custom-property invalidation on the
+        // whole app tree. Optional chrome consumers receive the same preview
+        // through a local custom property.
         drag.gapEl.style.width = `${nextWidth}px`
         drag.containerEl.style.width = `${nextWidth}px`
+        for (const consumer of drag.liveWidthConsumers) {
+          consumer.style.setProperty("--sidebar-live-width", `${nextWidth}px`)
+        }
       }
       const onPointerUp = (event: PointerEvent) => {
         if (event.pointerId === e.pointerId) finishDrag("commit")
@@ -557,7 +710,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       onPointerDown={onPointerDown}
       title={toggleLabel}
       className={cn(
-        "absolute inset-y-0 z-20 hidden w-4 touch-none cursor-ew-resize transition-[transform,background-color] ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
+        "absolute inset-y-0 z-20 hidden w-4 touch-none cursor-ew-resize transition-[translate,background-color] ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
         "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar",
         "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
         "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
@@ -573,7 +726,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       data-slot="sidebar-inset"
       className={cn(
-        "relative flex w-full flex-1 flex-col bg-page-canvas lg:peer-data-[variant=inset]:m-2 lg:peer-data-[variant=inset]:ml-0 lg:peer-data-[variant=inset]:rounded-xl lg:peer-data-[variant=inset]:ring-1 lg:peer-data-[variant=inset]:ring-surface-border lg:peer-data-[variant=inset]:shadow-[var(--surface-shadow)] lg:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
+        "relative flex w-full flex-1 flex-col bg-page-canvas md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:ring-1 md:peer-data-[variant=inset]:ring-surface-border md:peer-data-[variant=inset]:shadow-surface md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
         className
       )}
       {...props}
@@ -666,7 +819,7 @@ function SidebarGroupLabel({
     props: mergeProps<"div">(
       {
         className: cn(
-          "flex h-8 shrink-0 items-center rounded-md px-2 text-caption font-medium text-muted-foreground ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+          "flex h-8 shrink-0 items-center rounded-md px-2 text-caption text-muted-foreground ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
           className
         ),
       },
@@ -741,7 +894,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-body ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-body ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent data-active:[&_svg_.icon-body]:fill-current [&_svg]:size-4.5 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       variant: {
@@ -750,7 +903,7 @@ const sidebarMenuButtonVariants = cva(
           "bg-background shadow-[0_0_0_1px_var(--color-sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--color-sidebar-accent)]",
       },
       size: {
-        default: "h-8 text-body",
+        default: "h-[34px] text-body",
         sm: "h-7 text-caption",
         lg: "h-12 text-body group-data-[collapsible=icon]:p-0!",
       },
@@ -945,7 +1098,7 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-body data-[size=sm]:text-caption data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
+          "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-body data-[size=sm]:text-caption data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent [&>span:last-child]:truncate [&>svg]:size-4.5 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
           className
         ),
       },
@@ -985,7 +1138,12 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarSeparator,
+  SidebarToggleIcon,
   SidebarTrigger,
+  clampDocsTreeWidth,
+  clampListColumnWidth,
+  clampSidebarWidth,
   useSidebar,
+  useSidebarResize,
   useSidebarSafe,
 }

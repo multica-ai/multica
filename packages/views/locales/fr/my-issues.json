@@ -1,0 +1,28 @@
+{
+  "page": {
+    "breadcrumb": "Mes tâches",
+    "workspace_fallback": "Espace de travail",
+    "empty_title": "Aucune tâche pour l'instant",
+    "empty_description": "Les tâches qui vous sont assignées, que vous avez créées ou qui impliquent vos agents et squads apparaîtront ici."
+  },
+  "header": {
+    "scope": {
+      "all_label": "Toutes",
+      "agents_description": "Tâches assignées à mes agents et squads"
+    },
+    "issue_count_one": "{{count}} tâche",
+    "issue_count_other": "{{count}} tâches",
+    "grouping": "Regroupement",
+    "group_status": "Statut",
+    "group_assignee": "Assigné à",
+    "ordering": "Tri",
+    "ascending": "Croissant",
+    "descending": "Décroissant",
+    "view_board": "Vue tableau",
+    "view_label": "Vue",
+    "sort_manual": "Manuel"
+  },
+  "errors": {
+    "move_failed": "Échec du déplacement de la tâche"
+  }
+}

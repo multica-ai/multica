@@ -1,17 +1,26 @@
 "use client";
 
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { StatusIcon } from "../../issues/components";
+import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { StatusIcon } from "../../issues/components/status-icon";
 import {
   IssueAgentActivityIndicator,
 } from "../../issues/components/issue-agent-activity-indicator";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { DeferredTooltip } from "../../common/deferred-tooltip";
+import { Archive, ArchiveRestore } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import type { InboxView } from "./inbox-view";
-import { InboxDetailLabel } from "./inbox-detail-label";
-import { getInboxDisplayTitle } from "./inbox-display";
+import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
+import {
+  getInboxDisplayTitle,
+  inboxIssueRef,
+  isQuotaNotice,
+} from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
+import { useStatusLabel } from "../../issues/utils/status-label";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { useT } from "../../i18n";
@@ -39,22 +48,32 @@ export function InboxListItem({
   item,
   view,
   isSelected,
+  kept,
+  settled = false,
   onClick,
   onAction,
 }: {
   item: InboxItem;
   view: InboxView;
   isSelected: boolean;
+  /** Why the open row is kept in place (`keepOpenInboxRow`), replacing its stale detail label. */
+  kept?: string | null;
+  /** Kept after leaving the live Inbox (archived/snoozed), so live row actions are suppressed. */
+  settled?: boolean;
   onClick: () => void;
   // Archive in the main list, unarchive in the archived one — the row action is
   // always the reversal of the current view, so the two lists share this row.
   onAction: () => void;
 }) {
   const { t } = useT("inbox");
+  const reduceMotion = useReducedMotion();
   const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
   // Inbox is a cross-workspace surface, so the catalog is read against the
   // item's OWN workspace rather than the route's. (MUL-6243)
-  const { categoryOf: statusCategoryOf } = useIssueStatuses(item.workspace_id);
+  const { categoryOf: statusCategoryOf, colorOf: statusColorOf, iconOf: statusIconOf } =
+    useIssueStatuses(item.workspace_id);
+  const statusLabelOf = useStatusLabel(item.workspace_id);
   const openContextMenu = useInboxContextMenu();
   // Null-safe slug (not useWorkspacePaths, which throws): the row renders in
   // tests and could render outside a workspace route; without a slug the
@@ -62,20 +81,30 @@ export function InboxListItem({
   const slug = useWorkspaceSlug();
   const issueHref =
     slug && item.issue_id
-      ? paths.workspace(slug).issueDetail(item.issue_id)
+      ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
       : null;
   const intentNavigate = useIntentNavigate();
-  const displayTitle = getInboxDisplayTitle(item);
+  const displayTitle = isQuotaNotice(item.type)
+    ? typeLabels[item.type]
+    : getInboxDisplayTitle(item);
   const isArchivedView = view === "archived";
   // Archiving deliberately leaves `read` untouched so unarchiving restores the
   // real unread state, so archived rows would otherwise keep an unread marker
-  // the user cannot clear from this view. Suppress the affordance here only.
-  const showUnread = item.read !== true && !isArchivedView;
+  // the user cannot clear from this view. Suppress the affordance here only,
+  // and on rows kept in place after leaving the list.
+  const showUnread = item.read !== true && !isArchivedView && !kept;
   const ActionIcon = isArchivedView ? ArchiveRestore : Archive;
   const actionLabel = isArchivedView
     ? t(($) => $.list.unarchive_tooltip)
     : t(($) => $.list.archive_tooltip);
   const actorType = item.actor_type ?? item.recipient_type;
+  // The glyph is per CATEGORY, so it alone cannot tell "In Review" from a
+  // custom "Human Review" — moving between two statuses of the same category
+  // left this row pixel-identical and read as "the inbox never updated"
+  // (MUL-6395). Colour is what carries a custom status's own identity, exactly
+  // as the status-changed detail label already renders it. `colorOf` returns
+  // null for a built-in, which keeps it on its semantic token.
+  const statusColor = item.issue_status ? statusColorOf(item.issue_status) : null;
 
   return (
     // A div, not a <button>: the row carries its own controls (the action
@@ -83,6 +112,9 @@ export function InboxListItem({
     // are invalid HTML that screen readers cannot reach. `role="button"` plus
     // the Enter/Space handler keeps the row's own keyboard behavior.
     <div
+      data-mc="inbox-item"
+      data-read={item.read === true ? "true" : "false"}
+      data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
       onClick={(e) => {
@@ -107,9 +139,11 @@ export function InboxListItem({
       // `select-none` mirrors what Base UI's own trigger used to merge in, so
       // right-clicking a row never starts a text selection.
       onContextMenu={
-        openContextMenu ? (e) => openContextMenu(item, e) : undefined
+        openContextMenu && (!settled || Boolean(issueHref))
+          ? (e) => openContextMenu(item, e, settled ? { settled: true } : undefined)
+          : undefined
       }
-      className={`group flex w-full cursor-default select-none items-center gap-3 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
+      className={`group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
         isSelected
           ? "bg-accent"
           : "hover:bg-accent/50 data-[popup-open]:bg-accent/50"
@@ -124,62 +158,106 @@ export function InboxListItem({
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            {showUnread && (
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-            )}
+            <AnimatePresence initial={false}>
+              {showUnread && (
+                <motion.span
+                  key="unread-dot"
+                  data-mc="unread-dot"
+                  initial={false}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{
+                    opacity: 0,
+                    scale: 0,
+                    width: 0,
+                    transition: { duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT },
+                  }}
+                  className="size-1.5 shrink-0 rounded-full bg-brand"
+                />
+              )}
+            </AnimatePresence>
             <span
-              className={`truncate text-body ${showUnread ? "font-medium" : "text-muted-foreground"}`}
+              className={`truncate text-body transition-colors ${showUnread ? "font-medium" : "text-muted-foreground"}`}
             >
               {displayTitle}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {/* Pointer-only affordance: revealed on hover, and on keyboard
-                focus anywhere in the row so it is reachable by Tab. Touch has
-                neither, so it stays hidden on a pointer that cannot hover and
-                the compact menu below carries the same action. */}
-            <button
-              type="button"
-              title={actionLabel}
-              aria-label={actionLabel}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAction();
-              }}
-              className="hidden rounded p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:group-hover:inline-flex [@media(hover:hover)]:group-focus-within:inline-flex"
+          {(!settled || (Boolean(issueHref) && Boolean(openContextMenu))) && (
+            <div className="flex shrink-0 items-center gap-1">
+              {/* Pointer-only affordance: revealed on hover, and on keyboard
+                  focus anywhere in the row so it is reachable by Tab. Touch has
+                  neither, so it stays hidden on a pointer that cannot hover and
+                  the compact menu below carries the same action. */}
+              {!settled && (
+                <DeferredTooltip
+                  content={actionLabel}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={actionLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAction();
+                      }}
+                      className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
+                    >
+                      <ActionIcon className="h-3.5 w-3.5" />
+                    </button>
+                  }
+                />
+              )}
+              <InboxRowMenu item={item} view={view} settled={settled} />
+            </div>
+          )}
+        </div>
+        {/* One flat row, so only the texts give up width when the list is
+            narrow. The detail text asks for 80px and grows into whatever is
+            left. It shrinks alongside a waiting label and ahead of "Working",
+            but never below 32px, so the badge can neither squeeze it to nothing
+            nor push the time out (MUL-12021). */}
+        <div className="mt-0.5 flex items-center gap-1.5">
+          <p className="min-w-8 flex-1 shrink-[9999] basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
+            {kept ? (
+              <span data-slot="inbox-kept-label" title={kept}>
+                {kept}
+              </span>
+            ) : (
+              <InboxDetailLabel item={item} />
+            )}
+          </p>
+          {/* Badge only, no hover card (MUL-5189). "An agent is on this"
+              is worth showing while triaging; the card behind it adds only
+              elapsed time, which does not change whether you open the row.
+              The row already carries the ActorAvatar hover card on the
+              left, so a second popup here was mostly noise. */}
+          {item.issue_id && (
+            <IssueAgentActivityIndicator
+              issueId={item.issue_id}
+              hoverCard={false}
+              dedupeActorId={actorType === "agent" ? item.actor_id : undefined}
+            />
+          )}
+          {/* On the detail line rather than the title's, so the title keeps
+              the whole first line to itself. */}
+          {item.issue_status && (
+            // Icon-only, like every other issue row — but a colour is not a
+            // name, and this row has no space for the CustomStatusChip the
+            // board card and list row carry. `title` is that name.
+            <span
+              title={statusLabelOf(item.issue_status)}
+              className="flex shrink-0 items-center"
             >
-              <ActionIcon className="h-3.5 w-3.5" />
-            </button>
-            <InboxRowMenu item={item} view={view} />
-            {item.issue_status && (
               <StatusIcon
                 status={item.issue_status}
                 category={statusCategoryOf(item.issue_status)}
+                color={statusColor}
+                icon={item.issue_status ? statusIconOf(item.issue_status) : null}
                 className="h-3.5 w-3.5 shrink-0"
               />
-            )}
-          </div>
-        </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
-            <InboxDetailLabel item={item} />
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {/* Badge only, no hover card (MUL-5189). "An agent is on this"
-                is worth showing while triaging; the card behind it adds only
-                elapsed time, which does not change whether you open the row.
-                The row already carries the ActorAvatar hover card on the
-                left, so a second popup here was mostly noise. */}
-            {item.issue_id && (
-              <IssueAgentActivityIndicator
-                issueId={item.issue_id}
-                hoverCard={false}
-              />
-            )}
-            <span className={`text-caption ${showUnread ? "text-muted-foreground" : "text-muted-foreground"}`}>
-              {timeAgo(item.created_at)}
             </span>
-          </div>
+          )}
+          <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
+            {timeAgo(item.created_at)}
+          </span>
         </div>
       </div>
     </div>

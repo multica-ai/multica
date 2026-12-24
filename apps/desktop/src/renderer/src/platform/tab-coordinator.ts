@@ -1,5 +1,7 @@
 import type { DataRouter } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
+import { getCurrentSlug } from "@multica/core/platform";
+import { flushWorkspaceCommentDrafts } from "@multica/views/issues/hooks";
 import type {
   ExternalScrollSource,
   ScrollRestorationAdapter,
@@ -14,24 +16,10 @@ import {
 } from "@/stores/tab-store";
 
 /**
- * Tab Coordinator (MUL-4741 Phase 2) — the ONLY writer of the single app
- * router.
- *
- * Architecture: the tab store is the source of truth; the router is a
- * projection of the active session's URL. The Coordinator subscribes to the
- * store and *reconciles* the router to `activeSession.url`, stamping every
- * navigation with a token. All entry points (tab bar clicks, adapter
- * push/replace, shell back/forward, error recovery) mutate the store — none
- * of them touch the router. This makes invariant 1 hold by construction:
- *
- *   - Router location change WITH a pending token   → expected, consume it.
- *   - Router location change WITHOUT a pending token → protocol error →
- *     bounded recovery (re-reconcile toward the session URL, capped).
- *
- * The router's own history is never used: the Coordinator always navigates
- * with `replace`, and per-tab back/forward is a session operation over the
- * session's virtual history stack. A POP therefore can only come from
- * unforeseen code and is handled by the same protocol-error path.
+ * Project the active tab session onto the single app router. Navigation entry
+ * points mutate the store; only this coordinator writes the router, using replace
+ * and a pending token. Untokened location changes trigger bounded reconciliation.
+ * Per-tab virtual history owns back/forward; router POP is a protocol error.
  */
 
 let router: DataRouter | null = null;
@@ -56,7 +44,7 @@ let queryClient: QueryClient | null = null;
  * (opaque origin → `contentWindow.scrollY` throws). Keyed by tab id so each
  * tab's sources are captured only when that tab is outgoing; sources are
  * registered/unregistered by the per-tab view via the adapter's
- * `registerExternalSource` and vanish naturally when the tab's ActiveTabHost
+ * `registerExternalSource` and vanish naturally when the tab's outlet
  * unmounts. We still prune on capture so a tab id is never leaked after its
  * subtree is gone.
  */
@@ -118,8 +106,7 @@ export function registerCoordinatorQueryClient(qc: QueryClient): void {
  * against the memento's `view` map, writes commit through the store — no
  * capture pass, the view pushes at the moment its restorable state changes.
  *
- * The adapter is constructed per ActiveTabHost (memoized on tabId in
- * tab-content.tsx), so `registerExternalSource` records this tab's
+ * The adapter lives in the tab outlet. `registerExternalSource` records its
  * out-of-DOM scroll sources (iframe documents) under that tabId; the
  * Coordinator captures them when this tab is the outgoing one.
  */
@@ -138,6 +125,29 @@ export function createScrollRestorationAdapter(
       if (routeKey === null) return undefined;
       const active = getActiveTab(useTabStore.getState());
       return active?.memento.scroll[scrollMementoKey(routeKey, containerKey)];
+    },
+    registerScrollRoot(containerKey, element) {
+      const routeKey = activeRouteKey();
+      // Peek/preview scrollers opt out of capture by omitting this marker.
+      if (routeKey === null || !element.hasAttribute("data-tab-scroll-root")) {
+        return () => {};
+      }
+      const state = useTabStore.getState();
+      const generation = state.mountGeneration;
+      return () => {
+        const state = useTabStore.getState();
+        // Tab, pathname and reload transitions already captured synchronously.
+        // Their teardown must not overwrite that snapshot with a collapsed
+        // scroller. Query/hash synchronization can leave this element mounted,
+        // so it must keep capturing on a later detach.
+        if (
+          activeRouteKey() !== routeKey ||
+          state.mountGeneration !== generation
+        ) return;
+        state.commitScrollMemento(tabId, routeKey, {
+          [containerKey]: captureElementScrollEntry(element),
+        });
+      };
     },
     getViewState(entryKey) {
       const routeKey = activeRouteKey();
@@ -161,10 +171,6 @@ function currentRouterUrl(r: DataRouter): string {
   return `${pathname}${search ?? ""}${hash ?? ""}`;
 }
 
-function activeSessionUrl(): string | null {
-  return getActiveTab(useTabStore.getState())?.url ?? null;
-}
-
 /**
  * Drive the router to the active session's URL (or park it at "/" when no
  * workspace/session is active — the zero-workspace overlay state). Always
@@ -172,13 +178,16 @@ function activeSessionUrl(): string | null {
  */
 function reconcile(): void {
   const r = getAppRouter();
-  const target = activeSessionUrl() ?? "/";
-  if (currentRouterUrl(r) === target) {
+  const active = getActiveTab(useTabStore.getState());
+  const target = active?.url ?? "/";
+  // Carry both identities in one router commit, even for two tabs on the
+  // same URL. An outgoing page must never read the incoming tab's memento.
+  if (currentRouterUrl(r) === target && r.state.location.state?.tabId === active?.id) {
     recoveryAttempts = 0;
     return;
   }
   pendingTokens++;
-  r.navigate(target, { replace: true });
+  r.navigate(target, { replace: true, state: { tabId: active?.id } });
 }
 
 /**
@@ -189,13 +198,12 @@ function reconcile(): void {
  *
  * Plain scroll containers self-mark with `data-tab-scroll-root` (the
  * attribute value is the container key, "main" when bare). Containers sitting
- * at 0 are simply absent from the result — the store's per-route REPLACE
- * semantics turn that absence into "clear the stale offset".
+ * at 0 on both axes are included, so the store clears exactly those stale
+ * offsets while preserving records for currently unmounted views.
  *
  * External sources (sandboxed iframe documents) are merged in for the
- * outgoing tab ONLY; unlike plain containers they are ALWAYS written,
- * including at top 0, because their entry carries a `contentKey` and a
- * top:0 write with the new key is how a content change replaces a stale
+ * outgoing tab ONLY. Their zero entries are retained because they carry a
+ * `contentKey`: a top:0 write with the new key replaces a stale
  * positive offset rather than resurrecting it.
  */
 function captureScrollEntries(
@@ -207,9 +215,8 @@ function captureScrollEntries(
       "[data-tab-scroll-root]",
     );
     els.forEach((el) => {
-      if (el.scrollTop <= 0) return;
       const key = el.getAttribute("data-tab-scroll-root") || "main";
-      entries[key] = { top: el.scrollTop, height: el.scrollHeight };
+      entries[key] = captureElementScrollEntry(el);
     });
   }
   if (outgoingTabId) {
@@ -222,6 +229,11 @@ function captureScrollEntries(
     }
   }
   return entries;
+}
+
+function captureElementScrollEntry(element: HTMLElement): ScrollRestorationEntry {
+  const { scrollTop: top, scrollLeft: left, scrollHeight: height } = element;
+  return left > 0 ? { top, height, left } : { top, height };
 }
 
 function handleStoreChange(): void {
@@ -245,10 +257,13 @@ function handleStoreChange(): void {
     lastIdentity = identity;
     lastActiveTabId = active?.id ?? null;
     lastActiveUrl = activeUrl;
+    if (outgoingTabId && hostSwitching && getCurrentSlug() !== state.activeWorkspaceSlug) {
+      flushWorkspaceCommentDrafts();
+    }
     if (outgoingTabId && outgoingUrl) {
       const routeKey = splitTabUrl(outgoingUrl).pathname;
-      // Always commit — REPLACE semantics clear entries for containers that
-      // scrolled back to 0; the store skips the write when nothing changed.
+      // Include zero offsets to clear only the mounted containers' records;
+      // unmounted views retain their last capture.
       useTabStore
         .getState()
         .commitScrollMemento(
@@ -257,7 +272,7 @@ function handleStoreChange(): void {
           captureScrollEntries(outgoingTabId),
         );
     }
-    // The outgoing tab's ActiveTabHost is about to unmount; its views'
+    // The outgoing tab's outlet is about to unmount; its views'
     // cleanup will unregister their sources, but a host switch that tears
     // down the whole tree can drop those cleanups without running them.
     // Prune proactively so a future re-mount starts clean and a closed tab
@@ -301,8 +316,9 @@ export function initTabCoordinator(): void {
     // (idempotent double-commit), accept silently; otherwise it's a
     // protocol error — recover toward the session URL, bounded.
     const url = currentRouterUrl(r);
-    const sessionUrl = activeSessionUrl() ?? "/";
-    if (url === sessionUrl) return;
+    const active = getActiveTab(useTabStore.getState());
+    const sessionUrl = active?.url ?? "/";
+    if (url === sessionUrl && r.state.location.state?.tabId === active?.id) return;
     if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
       console.error(
         `[tab-coordinator] giving up recovery after ${MAX_RECOVERY_ATTEMPTS} attempts ` +

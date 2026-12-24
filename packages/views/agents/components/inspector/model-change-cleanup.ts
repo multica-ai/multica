@@ -1,5 +1,8 @@
 import type { RuntimeModel } from "@multica/core/types";
-import { findModelCapabilityEntry } from "./model-capability";
+import {
+  findModelCapabilityEntry,
+  thinkingLevelRequiredForProvider,
+} from "./model-capability";
 
 /**
  * The exact per-model catalog for the agent's runtime, or `null` when it is not
@@ -19,19 +22,26 @@ export type ModelChangeUpdate = {
 /**
  * Builds the single PATCH body for a model change on the settings page.
  *
- * `thinking_level` / `service_tier` are per-model capabilities: keeping a value
- * the new model never advertised leaves an orphan override that the daemon
- * silently drops at execution time, so the settings page would claim a tier
- * that never ran (MUL-5390). Clearing unconditionally is worse though — moving
- * between two models that both support Fast would throw the user's choice away,
- * and clearing while the catalog is unknown would delete a value the daemon
- * would have honoured.
+ * `thinking_level` and catalog service tiers are per-model capabilities:
+ * keeping a value the new model never advertised leaves an orphan override
+ * that the daemon silently drops at execution time, so the settings page would
+ * claim a tier that never ran (MUL-5390). Explicit Standard is the exception:
+ * its advertised capability belongs to the installed Codex CLI. Clearing
+ * unconditionally is worse though — moving between two models that both
+ * support Fast would throw the user's choice away, and clearing while the
+ * catalog is unknown would delete a value the daemon would have honoured.
  *
  * So: clear only what the authoritative catalog says the new model does not
  * support. Unknown catalog, unknown model, or an empty model ("follow the
  * runtime default", which resolves from the daemon host's own config and cannot
  * be checked here) leave the stored values untouched — they stay visible in the
  * inspector so the user can clear them explicitly.
+ *
+ * Providers that require an explicit level (zcode) are the one exception to
+ * "clear and leave empty": an empty level is not a launchable state there, so
+ * the model's advertised `default_level` is what a cleared or never-set value
+ * resolves to, keeping the change runnable without inventing a preference the
+ * catalog did not state.
  *
  * Both clears travel with the model in ONE request: a second follow-up write
  * would leave a window where the agent is persisted with a model/tier
@@ -45,7 +55,14 @@ export function buildModelChangeUpdate(input: {
   catalog: ModelCatalog;
 }): ModelChangeUpdate {
   const update: ModelChangeUpdate = { model: input.model };
-  if (!input.thinkingLevel && !input.serviceTier) return update;
+  const needsThinkingDefault = thinkingLevelRequiredForProvider(input.provider);
+  if (
+    !input.thinkingLevel &&
+    !input.serviceTier &&
+    !needsThinkingDefault
+  ) {
+    return update;
+  }
   if (input.catalog === null || !input.model) return update;
 
   const entry = findModelCapabilityEntry(
@@ -55,14 +72,28 @@ export function buildModelChangeUpdate(input: {
   );
   if (!entry) return update;
 
+  const thinkingDefault = needsThinkingDefault
+    ? entry.thinking?.default_level
+    : undefined;
+
   const supportsThinking = (entry.thinking?.supported_levels ?? []).some(
     (level) => level.value === input.thinkingLevel,
   );
-  if (input.thinkingLevel && !supportsThinking) update.thinking_level = "";
+  if (input.thinkingLevel && !supportsThinking) {
+    update.thinking_level = thinkingDefault ?? "";
+  } else if (!input.thinkingLevel && thinkingDefault) {
+    // No stored level: for providers that require one, the catalog default is
+    // the value "no override" actually resolves to.
+    update.thinking_level = thinkingDefault;
+  }
 
-  const supportsTier = (entry.service_tiers ?? []).some(
-    (tier) => tier.id === input.serviceTier,
-  );
+  const supportsTier =
+    (entry.service_tiers ?? []).some((tier) => tier.id === input.serviceTier) ||
+    (input.serviceTier === "default" &&
+      input.catalog.some(
+        (candidate) =>
+          candidate.supports_explicit_standard_service_tier === true,
+      ));
   if (input.serviceTier && !supportsTier) update.service_tier = "";
 
   return update;

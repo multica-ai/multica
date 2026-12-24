@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, Check, Clock, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, Check, Clock, LoaderCircle } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -97,12 +97,12 @@ export function OnboardingStarterCards({
             <div className="flex h-26 shrink-0 items-center justify-center bg-gradient-to-b from-muted/55 to-transparent">
               {card.vignette}
             </div>
-            <div className="flex min-h-0 flex-1 flex-col items-start px-3.5 pt-3 pb-3.5">
+            <div className="flex min-h-0 flex-1 flex-col items-start p-3">
               <div className="text-body-lg font-medium">{card.title}</div>
               <div className="mt-0.5 text-caption text-muted-foreground">
                 {card.desc}
               </div>
-              <div className="mt-auto flex items-center gap-1 pt-2.5 text-label font-medium text-brand">
+              <div className="mt-auto flex items-center gap-1 pt-3 text-label font-medium text-brand">
                 {t(($) => $.onboarding_cards.cta)}
                 <ArrowUpRight aria-hidden="true" className="size-3.5" />
               </div>
@@ -141,7 +141,7 @@ function MiniCard({
   return (
     <div
       className={cn(
-        "flex flex-col gap-1 rounded-[4px] border border-border bg-card px-1.5 py-1",
+        "flex flex-col gap-1 rounded-xs border border-border bg-card px-1.5 py-1",
         className,
       )}
     >

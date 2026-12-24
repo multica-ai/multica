@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { parseTabSubject } from "@multica/core/paths";
 import { useTabPresentation } from "@multica/views/layout";
@@ -22,6 +22,34 @@ import { SITE_TITLE, formatDocumentTitle } from "./document-title";
  * that wants a different title should teach `resolveTabPresentation` about its
  * subject rather than setting `document.title` behind this component's back.
  */
+/** The last title we wrote, and what the browser reported back for it. */
+type AppliedTitle = { intended: string; readBack: string };
+
+/**
+ * Write `intended` unless the tab already shows it.
+ *
+ * "Already shows it" cannot be `document.title === intended`: browsers
+ * canonicalize the title on read, and not identically — Chromium also folds
+ * control characters such as U+0006 into spaces, which the spec does not ask
+ * for. Comparing against our own prediction of that canonical form means any
+ * character the prediction misses makes every write look like it failed, and
+ * the observer rewrites the title forever, freezing the tab (#9538, #13050).
+ * So we remember what the browser actually read back after our last write and
+ * treat that as "ours"; anything else is an outside write to undo.
+ */
+function applyDocumentTitle(
+  intended: string,
+  applied: { current: AppliedTitle | null },
+) {
+  const current = document.title;
+  if (current === intended) return;
+  const last = applied.current;
+  if (last && last.intended === intended && last.readBack === current) return;
+
+  document.title = intended;
+  applied.current = { intended, readBack: document.title };
+}
+
 export function WorkspaceDocumentTitle() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -38,14 +66,25 @@ export function WorkspaceDocumentTitle() {
   // tab strip needs: a browser tab has no other place to show the product name.
   const documentTitle =
     subject.kind === "unknown" ? SITE_TITLE : formatDocumentTitle(title);
+  const documentTitleRef = useRef(documentTitle);
+  documentTitleRef.current = documentTitle;
 
-  // `url` is a dependency even though `documentTitle` is what we write: an app
-  // router navigation re-renders the target route's metadata and resets
-  // document.title to the root default, so a move between two routes that
-  // happen to share a title (`/inbox` → `/inbox?view=archived`) has to
-  // re-assert it.
+  // Keep one observer for the dashboard lifetime and have it read the latest
+  // intended title from a ref. Recreating an observer per route leaves a window
+  // where a queued callback from the previous issue can restore its stale title.
+  const appliedRef = useRef<AppliedTitle | null>(null);
+
   useEffect(() => {
-    document.title = documentTitle;
+    const observer = new MutationObserver(() =>
+      applyDocumentTitle(documentTitleRef.current, appliedRef),
+    );
+    observer.observe(document.head, { childList: true, subtree: true });
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    applyDocumentTitle(documentTitle, appliedRef);
   }, [documentTitle, url]);
 
   // Leaving the dashboard entirely (logout, workspace switcher, landing) drops

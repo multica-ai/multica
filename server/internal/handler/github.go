@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +26,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -34,11 +38,7 @@ import (
 // point App-authenticated calls at an httptest server without touching GitHub.
 var githubAPIBase = "https://api.github.com"
 
-const (
-	githubReturnToGitHub       = "github"
-	githubReturnToRepositories = "repositories"
-	githubAPIResponseLimit     = 4 << 20
-)
+const githubAPIResponseLimit = 4 << 20
 
 // ── Response shapes ─────────────────────────────────────────────────────────
 
@@ -52,13 +52,16 @@ const (
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID               string  `json:"id"`
-	WorkspaceID      string  `json:"workspace_id"`
-	InstallationID   *int64  `json:"installation_id,omitempty"`
-	AccountLogin     string  `json:"account_login"`
-	AccountType      string  `json:"account_type"`
-	AccountAvatarURL *string `json:"account_avatar_url"`
-	CreatedAt        string  `json:"created_at"`
+	ID                 string   `json:"id"`
+	WorkspaceID        string   `json:"workspace_id"`
+	InstallationID     *int64   `json:"installation_id,omitempty"`
+	AccountLogin       string   `json:"account_login"`
+	AccountType        string   `json:"account_type"`
+	AccountAvatarURL   *string  `json:"account_avatar_url"`
+	CreatedAt          string   `json:"created_at"`
+	ConnectedBy        string   `json:"connected_by,omitempty"`
+	MissingPermissions []string `json:"missing_permissions,omitempty"`
+	PermissionsURL     string   `json:"permissions_url,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -81,6 +84,9 @@ type GitHubPullRequestResponse struct {
 	ClosedAt        *string `json:"closed_at"`
 	PRCreatedAt     string  `json:"pr_created_at"`
 	PRUpdatedAt     string  `json:"pr_updated_at"`
+	// LinkSource explains why the PR is on the issue: "manual", "title",
+	// "branch", or "auto" (an older rule). Only set on the issue PR list.
+	LinkSource string `json:"link_source,omitempty"`
 	// Mergeable state mirrors GitHub's REST `mergeable_state` field, retained
 	// for compatibility. The card now reads the richer GraphQL fields below.
 	MergeableState *string `json:"mergeable_state"`
@@ -138,8 +144,9 @@ type GitHubPullRequestResponse struct {
 }
 
 type GitHubConnectResponse struct {
-	URL        string `json:"url"`
-	Configured bool   `json:"configured"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	URL          string `json:"url"`
+	Configured   bool   `json:"configured"`
 }
 
 type GitHubRepositoryResponse struct {
@@ -154,9 +161,10 @@ type GitHubRepositoryResponse struct {
 }
 
 type GitHubRepositoriesResponse struct {
-	Repositories []GitHubRepositoryResponse `json:"repositories"`
-	TotalCount   int64                      `json:"total_count"`
-	NextPage     *int                       `json:"next_page"`
+	RepositorySelection string                     `json:"repository_selection,omitempty"`
+	Repositories        []GitHubRepositoryResponse `json:"repositories"`
+	TotalCount          int64                      `json:"total_count"`
+	NextPage            *int                       `json:"next_page"`
 }
 
 func githubInstallationToResponse(i db.GithubInstallation) GitHubInstallationResponse {
@@ -219,19 +227,13 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 	}
 }
 
-// prSnapshotStaleThreshold is how old an open PR's last successful fetch may be
-// before the card greys it out as stale. Healthy pipelines refresh open PRs at
-// least every sweep interval (~10m), so crossing 30m means refreshes are not
-// landing (GitHub outage, revoked key) and the shown data is last-known.
-const prSnapshotStaleThreshold = 30 * time.Minute
-
 func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnabled bool) GitHubPullRequestResponse {
 	snapshotAvailable := currentGitHubSnapshotAvailable(
 		snapshotEnabled, p.HeadSha, p.SnapshotHeadSha, p.SnapshotFetchedAt,
 	)
 	stale := false
 	if snapshotAvailable && (p.State == "open" || p.State == "draft") {
-		stale = time.Since(p.SnapshotFetchedAt.Time) > prSnapshotStaleThreshold
+		stale = time.Since(p.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
 	}
 	failedNames := p.FailedCheckNames
 	if failedNames == nil {
@@ -365,14 +367,16 @@ func githubAppSlug() string { return strings.TrimSpace(os.Getenv("GITHUB_APP_SLU
 // configure one value.
 func githubWebhookSecret() string { return strings.TrimSpace(os.Getenv("GITHUB_WEBHOOK_SECRET")) }
 
-// isGitHubConfigured returns true only when BOTH the install slug and the
-// webhook secret are set. The Connect button uses this single flag, so the
-// frontend never offers a flow that the backend would reject.
-func isGitHubConfigured() bool { return githubAppSlug() != "" && githubWebhookSecret() != "" }
+// Connect requires user OAuth and App credentials to prove installation control.
+// Webhook ingestion and existing installations do not depend on this flag.
+func isGitHubConfigured() bool {
+	return githubAppSlug() != "" && githubWebhookSecret() != "" &&
+		githubAppClientID() != "" && githubAppClientSecret() != "" &&
+		isGitHubRepositoryBrowseConfigured()
+}
 
 // isGitHubRepositoryBrowseConfigured is deliberately separate from the
-// install-flow flag. The App slug + webhook secret are enough to connect an
-// installation, but browsing its repositories also requires App JWT
+// install-flow flag. Browsing repositories requires App JWT
 // credentials so the server can mint a short-lived installation token.
 func isGitHubRepositoryBrowseConfigured() bool {
 	return strings.TrimSpace(os.Getenv("GITHUB_APP_ID")) != "" &&
@@ -383,38 +387,45 @@ func isGitHubRepositoryBrowseConfigured() bool {
 // install flow so the setup callback can recover the workspace without
 // trusting query params alone. Format: "<workspaceID>.<nonce>.<sigHex>".
 func signState(workspaceID string) (string, error) {
-	return signStateForReturn(workspaceID, githubReturnToGitHub)
+	return signGitHubState(workspaceID, false)
 }
 
-func signStateForReturn(workspaceID, returnTo string) (string, error) {
+func signGitHubStateWithConnectionID(workspaceID, connectionID string) (string, error) {
 	secret := githubWebhookSecret()
 	if secret == "" {
 		return "", errors.New("github integration is not configured")
 	}
-	if !isAllowedGitHubReturnTo(returnTo) {
-		return "", errors.New("invalid github return target")
+	if workspaceID == "" || connectionID == "" || strings.Contains(connectionID, ".") {
+		return "", errors.New("invalid github state inputs")
+	}
+	payload := workspaceID + "." + connectionID
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func signGitHubState(workspaceID string, desktop bool) (string, error) {
+	if githubWebhookSecret() == "" {
+		return "", errors.New("github integration is not configured")
 	}
 	nonceBytes := make([]byte, 12)
 	if _, err := rand.Read(nonceBytes); err != nil {
 		return "", err
 	}
-	nonce := hex.EncodeToString(nonceBytes)
-	payload := workspaceID + "." + nonce
-	if returnTo != githubReturnToGitHub {
-		payload = workspaceID + "." + returnTo + "." + nonce
+	nonce := strconv.FormatInt(time.Now().Unix(), 10) + "-" + hex.EncodeToString(nonceBytes)
+	// Keep the three-part format readable by installed clients and older servers.
+	if desktop {
+		nonce = "desktop-" + nonce
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	sig := hex.EncodeToString(mac.Sum(nil))
-	return payload + "." + sig, nil
+	return signGitHubStateWithConnectionID(workspaceID, nonce)
 }
 
 func verifyState(token string) (string, bool) {
-	workspaceID, _, ok := verifyStateWithReturn(token)
+	workspaceID, _, ok := verifyGitHubState(token)
 	return workspaceID, ok
 }
 
-func verifyStateWithReturn(token string) (workspaceID, returnTo string, ok bool) {
+func verifyGitHubState(token string) (workspaceID, connectionID string, ok bool) {
 	secret := githubWebhookSecret()
 	if secret == "" {
 		return "", "", false
@@ -423,36 +434,31 @@ func verifyStateWithReturn(token string) (workspaceID, returnTo string, ok bool)
 	if len(parts) != 3 && len(parts) != 4 {
 		return "", "", false
 	}
-	workspaceID = parts[0]
-	returnTo = githubReturnToGitHub
-	nonceIndex := 1
-	if len(parts) == 4 {
-		returnTo = parts[1]
-		nonceIndex = 2
-		if !isAllowedGitHubReturnTo(returnTo) {
-			return "", "", false
-		}
-	}
-	sig := parts[nonceIndex+1]
-	payload := strings.Join(parts[:nonceIndex+1], ".")
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	expected := hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(expected), []byte(sig)) {
+	// Untimed links are rejected below; users must restart Connect after upgrade.
+	if len(parts) == 4 && parts[1] != "github" && parts[1] != "repositories" {
 		return "", "", false
 	}
-	return workspaceID, returnTo, true
-}
-
-func isAllowedGitHubReturnTo(returnTo string) bool {
-	return returnTo == githubReturnToGitHub || returnTo == githubReturnToRepositories
-}
-
-func githubSettingsURL(frontend, returnTo string) string {
-	if !isAllowedGitHubReturnTo(returnTo) {
-		returnTo = githubReturnToGitHub
+	payload := strings.Join(parts[:len(parts)-1], ".")
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(parts[len(parts)-1])) {
+		return "", "", false
 	}
-	return strings.TrimRight(frontend, "/") + "/settings?tab=" + url.QueryEscape(returnTo)
+	connectionID = parts[len(parts)-2]
+	timestamp, _, found := strings.Cut(strings.TrimPrefix(connectionID, "desktop-"), "-")
+	issuedAt, err := strconv.ParseInt(timestamp, 10, 64)
+	if !found || err != nil {
+		return "", "", false
+	}
+	age := time.Since(time.Unix(issuedAt, 0))
+	if age > 15*time.Minute || age < -time.Minute {
+		return "", "", false
+	}
+	return parts[0], parts[len(parts)-2], true
+}
+
+func githubSettingsURL(frontend string) string {
+	return strings.TrimRight(frontend, "/") + "/settings?tab=code"
 }
 
 // GitHubConnect (GET /api/workspaces/{id}/github/connect) returns the URL the
@@ -460,23 +466,50 @@ func githubSettingsURL(frontend, returnTo string) string {
 // repos. The state token binds the resulting setup callback to this workspace.
 func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
-	if _, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id"); !ok {
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
 		return
 	}
 	if !isGitHubConfigured() {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
-	returnTo := strings.TrimSpace(r.URL.Query().Get("return_to"))
-	if returnTo == "" {
-		returnTo = githubReturnToGitHub
+	desktop := r.URL.Query().Get("desktop") == "1"
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+
+	// First-time connection (0 installations bound to this workspace) starts
+	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
+	// directly without hitting GitHub's non-redirecting Configure page; if the
+	// user has no unbound installation yet, the callback redirects straight to
+	// installations/new carrying the exact same connection_id. Explicit
+	// mode=install always goes straight to installations/new (even with 0 bound
+	// installations) so an admin who already has a personal installation can
+	// install the App onto an organization first without binding personal first.
+	// Workspaces that already have an installation default to installations/new
+	// unless mode=existing is explicitly requested.
+	useExistingFlow := mode == "existing"
+	if mode == "" && h.Queries != nil {
+		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {
+			useExistingFlow = true
+		}
 	}
-	if !isAllowedGitHubReturnTo(returnTo) {
-		writeError(w, http.StatusBadRequest, "invalid return target")
+	if useExistingFlow {
+		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to sign state")
+			return
+		}
+		authURL := fmt.Sprintf(
+			"%s/login/oauth/authorize?client_id=%s&state=%s",
+			strings.TrimRight(githubOAuthBase, "/"),
+			url.QueryEscape(githubAppClientID()),
+			url.QueryEscape(state),
+		)
+		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
 		return
 	}
-	slug := githubAppSlug()
-	state, err := signStateForReturn(workspaceID, returnTo)
+	slug := effectiveGitHubAppSlug(r.Context())
+	state, err := signGitHubState(workspaceID, desktop)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
 		return
@@ -486,17 +519,14 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 		url.PathEscape(slug),
 		url.QueryEscape(state),
 	)
-	writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: installURL, Configured: true})
+	writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: installURL, Configured: true, ConnectionID: strings.Split(state, ".")[1]})
 }
 
 // GitHubSetupCallback (GET /api/github/setup) handles the redirect GitHub
 // sends after a user installs (or re-authorizes) the App. We expect
-// ?installation_id=<id>&state=<signed token>. We persist the installation
-// row (workspace ↔ installation_id mapping), then bounce the user back to
-// the new Settings → GitHub tab in the web app (RFC MUL-2414 §4.1). The
-// previous destination was the catch-all Settings page, which after the
-// GitHub-tab split would land users on the default profile tab instead of
-// the place that shows the connection they just completed.
+// ?installation_id=<id>&code=<user authorization code>&state=<signed token>.
+// The state authorizes the workspace; user OAuth proves installation access
+// before a new binding is persisted.
 func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	installationIDStr := q.Get("installation_id")
@@ -505,71 +535,140 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 	if frontend == "" {
 		frontend = "http://localhost:3000"
 	}
-	settingsURL := githubSettingsURL(frontend, githubReturnToGitHub)
+	settingsURL := githubSettingsURL(frontend)
 
 	if state == "" {
 		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
 		return
 	}
-	workspaceID, returnTo, ok := verifyStateWithReturn(state)
-	if !ok {
-		http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+	if userID, _, desktop, ok := verifyGitHubUserIdentityState(state); ok {
+		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
 		return
 	}
-	settingsURL = githubSettingsURL(frontend, returnTo)
-	if installationIDStr == "" {
-		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+	if wsID, connID, ok := verifyGitHubBindExistingState(state); ok {
+		h.handleGitHubBindExistingCallback(w, r, frontend, wsID, connID, q.Get("code"))
 		return
 	}
-	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
-	if err != nil {
-		http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
-		return
+	var workspaceID, connectionID string
+	var installationID int64
+	fromOAuthResume := false
+	if wsID, instID, connID, ok := verifyGitHubInstallOAuthState(state); ok {
+		workspaceID, installationID, connectionID = wsID, instID, connID
+		fromOAuthResume = true
+	} else {
+		var ok bool
+		workspaceID, connectionID, ok = verifyGitHubState(state)
+		if !ok {
+			http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+			return
+		}
+		if installationIDStr == "" {
+			http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+			return
+		}
+		var err error
+		installationID, err = strconv.ParseInt(installationIDStr, 10, 64)
+		if err != nil || installationID <= 0 {
+			http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
+			return
+		}
 	}
 	wsUUID, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		http.Redirect(w, r, settingsURL+"&github_error=bad_workspace", http.StatusFound)
 		return
 	}
-	// Resolve the installation against GitHub's API to capture display info.
-	// If the App auth is not configured we still create the row with the
-	// minimum we know; webhook events will refresh it as soon as one fires.
-	login, accountType, avatar := fetchInstallationAccount(r.Context(), installationID)
-
-	// Best-effort capture of the connecting user (may be nil if the public
-	// callback was hit without a session — e.g. user wasn't logged in to
-	// Multica when they finished the GitHub install). Either way we save
-	// the row so the workspace owner sees the connection on next reload.
-	connectedBy := pgtype.UUID{}
-	if userID := requestUserID(r); userID != "" {
-		if u, err := parseStrictUUID(userID); err == nil {
-			connectedBy = u
+	workspace, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
+	if err != nil {
+		http.Redirect(w, r, settingsURL+"&github_error=bad_workspace", http.StatusFound)
+		return
+	}
+	settingsURL = strings.TrimRight(frontend, "/") + "/" + url.PathEscape(workspace.Slug) + "/settings?tab=code"
+	rows, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID)
+	if err != nil {
+		http.Redirect(w, r, settingsURL+"&github_error=verification_failed", http.StatusFound)
+		return
+	}
+	var inst db.GithubInstallation
+	existing := false
+	for _, row := range rows {
+		if row.InstallationID == installationID {
+			inst, existing = row, true
+			break
 		}
 	}
+	// Repository-selection updates and existing installations being bound to a
+	// second workspace (#12695) or pre-installed before clicking Connect (#6280)
+	// redirect here without an OAuth `code`. When this workspace does not yet
+	// have the binding, transparently step through GitHub user OAuth once to
+	// prove installation control instead of failing with missing_authorization.
+	if !existing {
+		code := strings.TrimSpace(q.Get("code"))
+		if code == "" && !fromOAuthResume && githubAppClientID() != "" && githubAppClientSecret() != "" {
+			oauthState, signErr := signGitHubInstallOAuthState(workspaceID, installationID, connectionID)
+			if signErr == nil {
+				authURL := fmt.Sprintf(
+					"%s/login/oauth/authorize?client_id=%s&state=%s",
+					strings.TrimRight(githubOAuthBase, "/"),
+					url.QueryEscape(githubAppClientID()),
+					url.QueryEscape(oauthState),
+				)
+				http.Redirect(w, r, authURL, http.StatusFound)
+				return
+			}
+		}
+		if err := verifyGitHubInstallationOwnership(r.Context(), code, installationID); err != nil {
+			slog.Warn("github: refused unverified installation bind", "err", err,
+				"workspace_id", workspaceID, "installation_id", installationID)
+			http.Redirect(w, r, settingsURL+"&github_error="+githubOwnershipErrorCode(err), http.StatusFound)
+			return
+		}
+		// Resolve the installation against GitHub's API to capture display info.
+		// If the App auth is not configured we still create the row with the
+		// minimum we know; webhook events will refresh it as soon as one fires.
+		login, accountType, avatar := fetchInstallationAccount(r.Context(), installationID)
 
-	inst, err := h.Queries.CreateGitHubInstallation(r.Context(), db.CreateGitHubInstallationParams{
-		WorkspaceID:      wsUUID,
-		InstallationID:   installationID,
-		AccountLogin:     login,
-		AccountType:      accountType,
-		AccountAvatarUrl: ptrToText(avatar),
-		ConnectedByID:    connectedBy,
-	})
-	if err != nil {
-		slog.Error("github: failed to persist installation", "err", err, "installation_id", installationID)
-		http.Redirect(w, r, settingsURL+"&github_error=persist_failed", http.StatusFound)
-		return
-	}
-	inst, err = h.consumePendingGitHubInstallation(r.Context(), inst)
-	if err != nil {
-		slog.Error("github: failed to apply pending installation metadata", "err", err, "installation_id", installationID)
-		http.Redirect(w, r, settingsURL+"&github_error=persist_failed", http.StatusFound)
-		return
+		// Best-effort capture of the connecting user (may be nil if the public
+		// callback was hit without a session — e.g. user wasn't logged in to
+		// Multica when they finished the GitHub install). Either way we save
+		// the row so the workspace owner sees the connection on next reload.
+		connectedBy := pgtype.UUID{}
+		if userID := requestUserID(r); userID != "" {
+			if u, err := parseStrictUUID(userID); err == nil {
+				connectedBy = u
+			}
+		}
+
+		inst, err = h.Queries.CreateGitHubInstallation(r.Context(), db.CreateGitHubInstallationParams{
+			WorkspaceID:      wsUUID,
+			InstallationID:   installationID,
+			AccountLogin:     login,
+			AccountType:      accountType,
+			AccountAvatarUrl: ptrToText(avatar),
+			ConnectedByID:    connectedBy,
+		})
+		if err != nil {
+			slog.Error("github: failed to persist installation", "err", err, "installation_id", installationID)
+			http.Redirect(w, r, settingsURL+"&github_error=persist_failed", http.StatusFound)
+			return
+		}
+		inst, err = h.consumePendingGitHubInstallation(r.Context(), inst)
+		if err != nil {
+			slog.Error("github: failed to apply pending installation metadata", "err", err, "installation_id", installationID)
+			http.Redirect(w, r, settingsURL+"&github_error=persist_failed", http.StatusFound)
+			return
+		}
 	}
 	h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "system", "", map[string]any{
-		"installation": githubInstallationToBroadcast(inst),
+		"installation":  githubInstallationToBroadcast(inst),
+		"connection_id": connectionID,
 	})
-	http.Redirect(w, r, settingsURL+"&github_connected=1", http.StatusFound)
+	if strings.HasPrefix(connectionID, "desktop-") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><title>GitHub connected</title><body><h1>GitHub connected</h1><p>Return to Multica to confirm your repositories. You can close this tab.</p></body></html>`)
+		return
+	}
+	http.Redirect(w, r, settingsURL+"&github_connected=1&github_installation="+url.QueryEscape(uuidToString(inst.ID)), http.StatusFound)
 }
 
 func (h *Handler) consumePendingGitHubInstallation(ctx context.Context, inst db.GithubInstallation) (db.GithubInstallation, error) {
@@ -717,18 +816,24 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 	member, _ := middleware.MemberFromContext(r.Context())
 	canManage := roleAllowed(member.Role, "owner", "admin")
 
-	rows, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID)
+	rows, err := h.Queries.ListGitHubInstallationsWithConnectedBy(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list installations")
 		return
 	}
 	out := make([]GitHubInstallationResponse, 0, len(rows))
 	for _, row := range rows {
-		resp := githubInstallationToResponse(row)
+		resp := githubInstallationToResponse(row.GithubInstallation)
+		resp.ConnectedBy = row.ConnectedBy
 		if !canManage {
 			resp.InstallationID = nil
 		}
 		out = append(out, resp)
+	}
+	if canManage && len(out) > 0 && isGitHubRepositoryBrowseConfigured() {
+		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), wsUUID); wsErr == nil {
+			h.enrichInstallationsPermissions(r.Context(), workspaceAgentGitIdentityMode(ws.Settings), out)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":                out,
@@ -767,7 +872,7 @@ func (h *Handler) ListGitHubInstallationRepositories(w http.ResponseWriter, r *h
 		return
 	}
 	if !isGitHubRepositoryBrowseConfigured() {
-		writeError(w, http.StatusServiceUnavailable, "github repository browsing is not configured")
+		writeFeatureDisabled(w, "github_repository_browsing_not_configured", "github repository browsing is not configured")
 		return
 	}
 	page, ok := parseGitHubPageParam(w, r, "page", 1, 1, 100000)
@@ -811,20 +916,21 @@ func parseGitHubPageParam(
 	return value, true
 }
 
-func fetchGitHubInstallationRepositories(
-	ctx context.Context,
-	installationID int64,
-	page, perPage int,
-) (GitHubRepositoriesResponse, error) {
+type githubInstallationReadToken struct {
+	Token               string `json:"token"`
+	RepositorySelection string `json:"repository_selection"`
+}
+
+// Restrict proof and repository browsing tokens to metadata access.
+func createGitHubInstallationReadToken(ctx context.Context, client *http.Client, installationID int64) (githubInstallationReadToken, error) {
 	appJWT, err := signGitHubAppJWT(time.Now())
 	if err != nil {
-		return GitHubRepositoriesResponse{}, err
+		return githubInstallationReadToken{}, err
 	}
 	if appJWT == "" {
-		return GitHubRepositoriesResponse{}, errors.New("github App JWT credentials unavailable")
+		return githubInstallationReadToken{}, errors.New("github App JWT credentials unavailable")
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
 	tokenEndpoint := fmt.Sprintf(
 		"%s/app/installations/%d/access_tokens",
 		strings.TrimRight(githubAPIBase, "/"),
@@ -837,27 +943,39 @@ func fetchGitHubInstallationRepositories(
 		strings.NewReader(`{"permissions":{"metadata":"read"}}`),
 	)
 	if err != nil {
-		return GitHubRepositoriesResponse{}, err
+		return githubInstallationReadToken{}, err
 	}
 	setGitHubAPIHeaders(tokenReq, appJWT)
 	tokenReq.Header.Set("Content-Type", "application/json")
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
-		return GitHubRepositoriesResponse{}, fmt.Errorf("create installation token: %w", err)
+		return githubInstallationReadToken{}, fmt.Errorf("create installation token: %w", err)
 	}
 	defer tokenResp.Body.Close()
 	if tokenResp.StatusCode != http.StatusCreated {
 		_, _ = io.Copy(io.Discard, io.LimitReader(tokenResp.Body, githubAPIResponseLimit))
-		return GitHubRepositoriesResponse{}, fmt.Errorf("create installation token: github status %d", tokenResp.StatusCode)
+		return githubInstallationReadToken{}, fmt.Errorf("create installation token: github status %d", tokenResp.StatusCode)
 	}
-	var tokenBody struct {
-		Token string `json:"token"`
-	}
+	var tokenBody githubInstallationReadToken
 	if err := json.NewDecoder(io.LimitReader(tokenResp.Body, githubAPIResponseLimit)).Decode(&tokenBody); err != nil {
-		return GitHubRepositoriesResponse{}, fmt.Errorf("decode installation token: %w", err)
+		return githubInstallationReadToken{}, fmt.Errorf("decode installation token: %w", err)
 	}
 	if tokenBody.Token == "" {
-		return GitHubRepositoriesResponse{}, errors.New("github returned an empty installation token")
+		return githubInstallationReadToken{}, errors.New("github returned an empty installation token")
+	}
+
+	return tokenBody, nil
+}
+
+func fetchGitHubInstallationRepositories(
+	ctx context.Context,
+	installationID int64,
+	page, perPage int,
+) (GitHubRepositoriesResponse, error) {
+	client := &http.Client{Timeout: 15 * time.Second}
+	tokenBody, err := createGitHubInstallationReadToken(ctx, client, installationID)
+	if err != nil {
+		return GitHubRepositoriesResponse{}, err
 	}
 	defer revokeGitHubInstallationToken(client, tokenBody.Token)
 
@@ -898,8 +1016,9 @@ func fetchGitHubInstallationRepositories(
 		return GitHubRepositoriesResponse{}, fmt.Errorf("decode installation repositories: %w", err)
 	}
 	out := GitHubRepositoriesResponse{
-		Repositories: make([]GitHubRepositoryResponse, 0, len(body.Repositories)),
-		TotalCount:   body.TotalCount,
+		RepositorySelection: tokenBody.RepositorySelection,
+		Repositories:        make([]GitHubRepositoryResponse, 0, len(body.Repositories)),
+		TotalCount:          body.TotalCount,
 	}
 	for _, repository := range body.Repositories {
 		out.Repositories = append(out.Repositories, GitHubRepositoryResponse(repository))
@@ -934,6 +1053,254 @@ func revokeGitHubInstallationToken(client *http.Client, token string) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
 }
 
+// ── Qoder repository credentials from the workspace GitHub App ─────────────
+
+// issueQoderRepositoryToken mints a short-lived installation token bound to
+// one repository through a GitHub App installation the workspace connected.
+// It backs the Qoder bridge's credential fallback: repositories covered by
+// the installation need no hand-entered PAT. The caller must supply lowercase
+// owner/repo of the canonical repository URL; a token that comes back scoped
+// to anything else is refused. qoderruntime.ErrGitHubAppNotCovered reports
+// that no bound installation authorizes the repository.
+func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, owner, repo string) (string, int64, error) {
+	return h.issueRepositoryToken(ctx, workspaceID, owner, repo, qoderTokenOptionalPermissions)
+}
+
+// issueRepositoryToken backs issueQoderRepositoryToken and the Managed Bot
+// single-repository path; optional names the permissions passed on when the
+// installation grants them.
+func (h *Handler) issueRepositoryToken(ctx context.Context, workspaceID, owner, repo string, optional map[string]string) (string, int64, error) {
+	ws, err := parseStrictUUID(workspaceID)
+	if err != nil {
+		return "", 0, qoderruntime.ErrGitHubAppNotCovered
+	}
+	appJWT, err := signGitHubAppJWT(time.Now())
+	if err != nil {
+		return "", 0, fmt.Errorf("sign GitHub App JWT: %w", err)
+	}
+	if appJWT == "" {
+		return "", 0, qoderruntime.ErrGitHubAppNotCovered
+	}
+	installations, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, ws)
+	if err != nil {
+		return "", 0, fmt.Errorf("list workspace GitHub installations: %w", err)
+	}
+	for _, installation := range installations {
+		if !strings.EqualFold(installation.AccountLogin, owner) {
+			continue
+		}
+		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo, optional)
+		if err == nil {
+			return token, installation.InstallationID, nil
+		}
+		if errors.Is(err, errGitHubRepositoryNotCovered) {
+			continue
+		}
+		if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+			return "", 0, qoderruntime.ErrGitHubAppPermissions
+		}
+		return "", 0, err
+	}
+	return "", 0, qoderruntime.ErrGitHubAppNotCovered
+}
+
+// errGitHubRepositoryNotCovered marks a 4xx refusal from the access-token
+// endpoint: the installation exists but does not include the repository (for
+// example a selected-repositories installation or a revoked grant).
+var errGitHubRepositoryNotCovered = errors.New("github app installation does not include the repository")
+
+// errGitHubAppPermissionsNotGranted marks GitHub's 422 reply when the token
+// request asks for permissions the installation never granted. That is an
+// operator-actionable configuration gap, not a missing repository.
+var errGitHubAppPermissionsNotGranted = errors.New("github app installation has not granted the requested permissions")
+
+// Repository tokens carry what agent work needs. The core set — clone, push
+// branches, open pull requests — is required. Each caller names an optional
+// set with the highest level it may pass on; a token carries each optional
+// permission at the level the installation grants, capped at that ceiling.
+// Issues write lets agents comment on and close issues; the CI permissions
+// let Managed Bot agents see why their pull request's checks failed, and
+// Actions write also lets them re-run or cancel workflow runs. The Qoder
+// bridge keeps the issues-only set.
+var (
+	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "workflows": "write", "checks": "read", "statuses": "read"}
+)
+
+// installationPermissionsTimeout bounds the installation read so a slow reply
+// still leaves the caller's deadline (the daemon allows 5s for the whole
+// token request) to mint the token itself.
+var installationPermissionsTimeout = 2 * time.Second
+
+// githubPermissionRank orders GitHub permission levels so a granted level can
+// be compared with the level a token asks for.
+func githubPermissionRank(level string) int {
+	switch level {
+	case "read":
+		return 1
+	case "write":
+		return 2
+	case "admin":
+		return 3
+	}
+	return 0
+}
+
+// repositoryTokenPermissionsFor returns the core set plus every permission in
+// optional that the installation grants, at the granted level capped at the
+// ceiling optional names. A nil granted map (the installation could not be
+// read) adds only issues write, as before installations were read, and relies
+// on the not-granted fallback.
+func repositoryTokenPermissionsFor(optional, granted map[string]string) map[string]string {
+	permissions := make(map[string]string, len(repositoryTokenPermissions)+len(optional))
+	for name, level := range repositoryTokenPermissions {
+		permissions[name] = level
+	}
+	for name, ceiling := range optional {
+		if granted == nil {
+			if name == "issues" {
+				permissions[name] = ceiling
+			}
+			continue
+		}
+		switch rank := githubPermissionRank(granted[name]); {
+		case rank >= githubPermissionRank(ceiling):
+			permissions[name] = ceiling
+		case rank > 0:
+			permissions[name] = granted[name]
+		}
+	}
+	return permissions
+}
+
+// fetchInstallationPermissions reads the permissions the installation owner
+// has accepted, via GET /app/installations/{id} with the App JWT.
+func fetchInstallationPermissions(ctx context.Context, appJWT string, installationID int64) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, installationPermissionsTimeout)
+	defer cancel()
+	endpoint := fmt.Sprintf("%s/app/installations/%d", strings.TrimRight(githubAPIBase, "/"), installationID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("read installation: github status %d", res.StatusCode)
+	}
+	var payload struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("decode installation: %w", err)
+	}
+	if payload.Permissions == nil {
+		payload.Permissions = map[string]string{}
+	}
+	return payload.Permissions, nil
+}
+
+// mintWithGrantedPermissions requests a token with the core set plus the
+// optional permissions the installation grants. If the installation cannot be
+// read in time, it asks for the core set plus issues write. When GitHub still
+// refuses the set as ungranted (for example permissions changed in between),
+// it retries once with the core set. A refusal of the core set still surfaces
+// errGitHubAppPermissionsNotGranted.
+func mintWithGrantedPermissions(ctx context.Context, appJWT string, installationID int64, optional map[string]string, mint func(permissions map[string]string) (string, error)) (string, error) {
+	granted, err := fetchInstallationPermissions(ctx, appJWT, installationID)
+	if err != nil {
+		slog.WarnContext(ctx, "github: read installation permissions failed; requesting core permissions with issues write", "error", err)
+		granted = nil
+	}
+	token, err := mint(repositoryTokenPermissionsFor(optional, granted))
+	if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+		return mint(repositoryTokenPermissions)
+	}
+	return token, err
+}
+
+// createRepositoryInstallationToken creates a 1-hour installation access
+// token locked to a single repository with repositoryTokenPermissions, plus
+// the permissions in optional that the installation grants. The request names
+// the repository explicitly, and the response must confirm exactly that
+// repository; anything wider is discarded.
+func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, optional map[string]string) (string, error) {
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
+		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, permissions)
+	})
+}
+
+func requestRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, permissions map[string]string) (string, error) {
+	client := &http.Client{Timeout: 15 * time.Second}
+	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
+	// The repository list is explicit and singular: GitHub refuses a name the
+	// installation cannot access, so the grant can never widen past one repo.
+	body, err := json.Marshal(map[string]any{
+		"repositories": []string{repo},
+		"permissions":  permissions,
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		// The wrapped *url.Error embeds the endpoint (and with it the
+		// admin-only installation id); keep that out of member-visible
+		// task failures and log it instead.
+		slog.WarnContext(ctx, "github: create repository installation token request failed", "error", err)
+		return "", errors.New("cannot reach GitHub to create a repository installation token")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		raw, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
+		if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 408 && res.StatusCode != 429 {
+			// A 422 naming ungranted permissions is a configuration gap the
+			// workspace admin can fix; anything else means the installation
+			// does not cover this repository.
+			var refusal struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(raw, &refusal) == nil && strings.Contains(strings.ToLower(refusal.Message), "permissions requested are not granted") {
+				return "", errGitHubAppPermissionsNotGranted
+			}
+			return "", errGitHubRepositoryNotCovered
+		}
+		return "", fmt.Errorf("create repository installation token: github status %d", res.StatusCode)
+	}
+	var payload struct {
+		Token        string `json:"token"`
+		Repositories []struct {
+			Name  string `json:"name"`
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		} `json:"repositories"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode repository installation token: %w", err)
+	}
+	if payload.Token == "" {
+		return "", errors.New("github returned an empty repository installation token")
+	}
+	// The token must be scoped to exactly the requested repository; a wider
+	// or different scope is a boundary violation and is never handed out.
+	if len(payload.Repositories) != 1 || !strings.EqualFold(payload.Repositories[0].Name, repo) || !strings.EqualFold(payload.Repositories[0].Owner.Login, owner) {
+		return "", fmt.Errorf("repository installation token scope mismatch for %s/%s", owner, repo)
+	}
+	return payload.Token, nil
+}
+
 func (h *Handler) DeleteGitHubInstallation(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -965,6 +1332,12 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	ws, err := h.Queries.GetWorkspace(r.Context(), issue.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
+		return
+	}
+	identifier := fmt.Sprintf("%s-%d", issuePrefixForWorkspace(ws), issue.Number)
 	rows, err := h.Queries.ListPullRequestsByIssue(r.Context(), issue.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
@@ -972,18 +1345,29 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	}
 	out := make([]GitHubPullRequestResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, issuePullRequestRowToResponse(row, h.PRRefresh.Enabled()))
+		// Local gh-synced PRs (installation_id == 0) carry their own snapshots
+		// pushed by local daemons even when no GitHub App is configured.
+		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled() || row.InstallationID == 0)
+		resp.LinkSource = prLinkSource(row.LinkedByType, identifier, row.Title, row.Branch.String)
+		out = append(out, resp)
 		// Page-visit trigger (MUL-5265): if this card's snapshot is missing or
 		// older than the view TTL, kick an async refresh. Non-blocking — the
 		// current (possibly stale) response is returned immediately and the
 		// fresh snapshot arrives via the pull_request:updated realtime event.
-		h.PRRefresh.MaybeEnqueueOnView(
+		// Merged and closed cards show only their state, so viewing them never
+		// spends a refresh (MUL-11316), as with the wakeup triggers.
+		if row.State != "open" && row.State != "draft" {
+			continue
+		}
+		if h.PRRefresh.MaybeEnqueueOnView(
 			row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
 			row.SnapshotFetchedAt.Time,
 			row.SnapshotFetchedAt.Valid &&
 				row.SnapshotHeadSha != "" &&
 				row.SnapshotHeadSha == row.HeadSha,
-		)
+		) {
+			h.Metrics.RecordGitHubPRSnapshotViewRefresh()
+		}
 	}
 	// PRs from token-based providers (Forgejo / Gitea / GitLab) share the same
 	// card list. They live in their own provider-tagged tables, so they merge
@@ -995,12 +1379,92 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	for _, row := range vcsRows {
-		out = append(out, vcsPullRequestRowToResponse(row))
+		resp := vcsPullRequestRowToResponse(row)
+		resp.LinkSource = prLinkSource(row.LinkedByType, identifier, row.Title, row.Branch.String)
+		out = append(out, resp)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].PRCreatedAt > out[j].PRCreatedAt
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"pull_requests": out})
+	// The one auto-complete decision the issue page renders, so the UI never
+	// re-derives the rule on its own.
+	decision, err := h.decidePRAutoComplete(r.Context(), ws, issue, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
+		return
+	}
+	// Informational only: a failed lookup sends null rather than failing the
+	// PR list.
+	var autoLink *prAutoLinkResponse
+	if status, err := h.prAutoLinkStatus(r.Context(), ws); err != nil {
+		slog.Warn("pull requests: auto-link status lookup failed", "err", err, "workspace_id", uuidToString(ws.ID))
+	} else {
+		autoLink = &status
+	}
+	h.Metrics.RecordIssuePullRequestList(len(out) == 0)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pull_requests": out,
+		"auto_complete": prAutoCompleteToResponse(decision),
+		"auto_link":     autoLink,
+	})
+}
+
+// ── Linked PR summaries for issue views ─────────────────────────────────────
+
+// IssuePullRequestSummaryResponse is one issue -> PR link as an issue card,
+// list row or table cell renders it: enough for a state icon, "#number", and
+// a title tooltip. The CI / mergeability snapshot stays on the per-issue list.
+type IssuePullRequestSummaryResponse struct {
+	IssueID   string `json:"issue_id"`
+	ID        string `json:"id"`
+	Provider  string `json:"provider"`
+	RepoOwner string `json:"repo_owner"`
+	RepoName  string `json:"repo_name"`
+	Number    int32  `json:"number"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	HtmlURL   string `json:"html_url"`
+}
+
+// ListIssuePullRequestSummaries returns every linked PR in the workspace,
+// GitHub and self-hosted providers together, newest first. Like child-progress
+// it is one workspace-wide read so board / list / table views never fetch PRs
+// per issue.
+func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.Request) {
+	wsID := h.resolveWorkspaceID(r)
+	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace_id")
+	if !ok {
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, wsID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListIssuePullRequestSummaries(r.Context(), db.ListIssuePullRequestSummariesParams{
+		WorkspaceID:      wsUUID,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
+		return
+	}
+	out := make([]IssuePullRequestSummaryResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, IssuePullRequestSummaryResponse{
+			IssueID:   uuidToString(row.IssueID),
+			ID:        uuidToString(row.ID),
+			Provider:  row.Provider,
+			RepoOwner: row.RepoOwner,
+			RepoName:  row.RepoName,
+			Number:    row.PrNumber,
+			Title:     row.Title,
+			State:     row.State,
+			HtmlURL:   row.HtmlUrl,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pull_requests": out,
+	})
 }
 
 // broadcastPRSnapshotApplied is the ghsnapshot pipeline's onApplied callback:
@@ -1021,7 +1485,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 		linked = append(linked, uuidToString(id))
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(pr.WorkspaceID), "system", "", map[string]any{
-		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled()),
+		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled() || pr.InstallationID == 0),
 		"linked_issue_ids": linked,
 	})
 }
@@ -1033,19 +1497,17 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 // uppercase. Word boundary on the left prevents matching inside email-style
 // strings (e.g. "abc@MUL-1") and the digit anchor on the right rules out
 // version numbers like "v1.2-3".
-var identifierRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]{1,9})-(\d+)\b`)
+var identifierRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]{0,9})-(\d+)\b`)
 
 // closingIdentifierRe extracts identifiers that appear immediately after a
 // GitHub-style closing keyword ("close[sd]?", "fix(e[sd])?", "resolve[sd]?"),
 // optionally separated by a colon and whitespace. Matching is intentionally
-// strict on adjacency — "Fix MUL-1" closes MUL-1, but "Fix login MUL-1"
-// does not. This mirrors GitHub's own closing-keyword grammar and is the
-// gate the webhook uses to decide whether to auto-advance an issue to
-// `done` after a PR merges. References like "Follow up in MUL-2" and bare
-// title prefixes like "MUL-1: ..." link the PR (via identifierRe) but
-// never auto-close.
+// strict on adjacency — "Fix MUL-1" names MUL-1, but "Fix login MUL-1" does
+// not. It is the one way a PR body links an issue; a bare body mention links
+// nothing. Since MUL-7726 the keyword only links: what a merge does is the
+// workspace's choice, not the PR text's.
 var closingIdentifierRe = regexp.MustCompile(
-	`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[:\s]+([a-z][a-z0-9]{1,9})-(\d+)\b`,
+	`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[:\s]+([a-z][a-z0-9]{0,9})-(\d+)\b`,
 )
 
 // HandleGitHubWebhook (POST /api/webhooks/github) is GitHub's destination for
@@ -1062,7 +1524,7 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	if secret == "" {
 		// Refusing to process webhooks at all is safer than treating an
 		// unconfigured deployment as "all signatures valid".
-		writeError(w, http.StatusServiceUnavailable, "github webhooks not configured")
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	sigHeader := r.Header.Get("X-Hub-Signature-256")
@@ -1080,7 +1542,7 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		h.handleInstallationEvent(ctx, body)
 	case "pull_request":
 		h.handlePullRequestEvent(ctx, body)
-	case "check_suite", "check_run", "status":
+	case "check_suite", "check_run", "status", "workflow_run":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
 		// the authoritative snapshot for the PR(s) it concerns.
@@ -1136,6 +1598,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 	}
 	switch p.Action {
 	case "deleted", "suspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		// User removed/suspended the App on GitHub — trust in this
 		// installation_id is gone entirely, so drop every workspace binding.
 		// We DELETE … RETURNING so each broadcast can be scoped to its
@@ -1160,6 +1623,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 			})
 		}
 	case "created", "new_permissions_accepted", "unsuspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		login, accountType, avatar, ok := githubInstallationAccountFromPayload(p)
 		if !ok {
 			slog.Warn("github: installation payload missing account login", "installation_id", p.Installation.ID)
@@ -1284,44 +1748,53 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	// Fanning out means an identifier can resolve in more than one workspace at
 	// once (issue prefixes are not globally unique and issue numbers restart at
 	// 1 per workspace, so two bound workspaces can both own a real "ABC-100").
-	// Settle who — if anyone — may act on a closing keyword BEFORE any workspace
-	// links, and treat that verdict as authoritative for the whole delivery, so
-	// the mirror pass cannot re-derive a different answer. See closeIntentPolicy.
-	closePolicy := h.resolveCloseIntentPolicy(ctx, insts, &p)
+	// Settle who — if anyone — may link each identifier BEFORE any workspace
+	// writes, and treat that verdict as authoritative for the whole delivery.
+	// See prLinkPolicy.
+	linkPolicy := h.resolvePRLinkPolicy(ctx, insts, &p)
 	for _, inst := range insts {
-		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, closePolicy)
+		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
-	// authoritative CI + mergeability snapshot for that head. The webhook is
-	// only the doorbell — its own mergeable/checks payload is not used for
-	// display anymore (MUL-5265).
-	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	// authoritative CI + mergeability snapshot for that head, gated on the PR
+	// having a consumer (an issue link or an active chat checks wakeup) — no
+	// one reads an unconsumed PR's snapshot, so refreshing it is pure
+	// installation quota spend. The webhook is only the doorbell — its own
+	// mergeable/checks payload is not used for display anymore (MUL-5265).
+	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	if p.Action == "closed" && p.PullRequest.Merged {
+		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	}
 }
 
-// closeIntentPolicy decides which (closing identifier, workspace) pairs this
-// delivery is allowed to act on, and is the single authority for that decision:
-// the per-workspace mirror pass consults it instead of re-deriving the answer
-// from its own reads.
+// prLinkPolicy decides which (identifier, workspace) pairs this delivery may
+// link, and is the single authority for that decision: the per-workspace mirror
+// pass consults it instead of re-deriving the answer from its own reads.
 //
-// It is an allowlist, not a denylist, so it fails closed by construction — an
-// identifier we could not positively attribute to exactly one workspace is
-// simply absent, and absence denies. The zero value therefore permits nothing,
-// which is what every indeterminate read returns.
-type closeIntentPolicy struct {
+// A link is a claim that the PR delivers the issue, and a merged link set with
+// a closing keyword completes the issue. So when one installation is bound to
+// several workspaces, an identifier that resolves in more than one of them must
+// not link anywhere — otherwise merging the PR could complete an issue in a
+// workspace that has nothing to do with it (#6804). A member can still link the
+// PR by hand.
+type prLinkPolicy struct {
 	// unrestricted marks the single-binding case: cross-workspace ambiguity is
-	// impossible with one bound workspace, so every closing identifier keeps
-	// its pre-#6804 behavior and the scan does no reads at all.
+	// impossible with one bound workspace, so the scan does no reads at all.
 	unrestricted bool
-	// owner maps a closing identifier to the one workspace proven to resolve
-	// it. Recording the winner (rather than a bare "allowed") also closes the
-	// window between the scan and the mirror pass: if a second workspace grows
-	// a same-numbered issue in between, it is not the recorded owner, so it
-	// still cannot act.
+	// indeterminate means a read failed, so we cannot tell ambiguous from
+	// unique. The mirror pass then leaves links and statuses untouched for this
+	// delivery rather than guessing either way.
+	indeterminate bool
+	// owner maps an identifier to the one auto-linking workspace proven to
+	// resolve it.
 	owner map[string]string
+	// ambiguous lists identifiers that resolved in more than one auto-linking
+	// workspace.
+	ambiguous map[string]bool
 }
 
-// permits reports whether workspaceID may carry close intent for identifier.
-func (c closeIntentPolicy) permits(identifier, workspaceID string) bool {
+// permits reports whether workspaceID may link identifier.
+func (c prLinkPolicy) permits(identifier, workspaceID string) bool {
 	if c.unrestricted {
 		return true
 	}
@@ -1329,60 +1802,46 @@ func (c closeIntentPolicy) permits(identifier, workspaceID string) bool {
 	return ok && owner == workspaceID
 }
 
-// resolveCloseIntentPolicy determines, before any workspace links, which
-// closing identifiers on this PR may advance an issue and in which workspace.
-//
-// Issue prefixes are deliberately not globally unique (#2797) and issue numbers
-// restart at 1 in every workspace, so once #5183 fanned PR webhooks out to every
-// bound workspace, "Closes ABC-100" could resolve to a genuine — but different —
-// issue in each of them. Linking in both is recoverable noise; auto-advancing
-// both to done is not, because it silently rewrites the status of an issue in a
-// workspace that has nothing to do with this PR (#6804).
-//
-// An identifier is allowed only when exactly one bound workspace was *proven*
-// to resolve it. Anything else — two resolvers, or a read we could not complete
-// — leaves it out, so no workspace acts on it. That asymmetry is deliberate:
-// misjudging "unique" as "ambiguous" costs an auto-complete a human can perform,
-// while misjudging "ambiguous" as "unique" silently closes someone else's issue.
-//
-// Only closing identifiers are examined, and only when the installation has more
-// than one binding, so a PR without a closing keyword — or the overwhelmingly
-// common single-workspace installation — does no extra work.
-func (h *Handler) resolveCloseIntentPolicy(ctx context.Context, insts []db.GithubInstallation, p *ghPullRequestPayload) closeIntentPolicy {
+// resolvePRLinkPolicy determines, before any workspace writes, which claimed
+// identifiers on this PR may link, and in which workspace. An identifier is
+// allowed only when exactly one auto-linking bound workspace was proven to
+// resolve it; misjudging "unique" as "ambiguous" costs a link a person can add
+// by hand, while the reverse would move someone else's issue on merge.
+func (h *Handler) resolvePRLinkPolicy(ctx context.Context, insts []db.GithubInstallation, p *ghPullRequestPayload) prLinkPolicy {
 	if len(insts) < 2 {
-		return closeIntentPolicy{unrestricted: true}
+		return prLinkPolicy{unrestricted: true}
 	}
-	idents := extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body)
+	idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
+	policy := prLinkPolicy{owner: map[string]string{}, ambiguous: map[string]bool{}}
 	if len(idents) == 0 {
-		return closeIntentPolicy{}
+		return policy
 	}
 	prNumber := p.PullRequest.Number
 	repo := p.Repository.Owner.Login + "/" + p.Repository.Name
+	indeterminate := func(msg string, args ...any) prLinkPolicy {
+		slog.Warn(msg, append(args, "installation_id", p.Installation.ID, "repo", repo, "pr_number", prNumber)...)
+		return prLinkPolicy{indeterminate: true}
+	}
 
-	// Collect every workspace that resolves each identifier. Any read we cannot
-	// complete abandons the whole event: a workspace we failed to inspect might
-	// be a second resolver, and without ruling that out we cannot call any other
-	// workspace the unique one.
-	resolvers := make(map[string][]string, len(idents))
+	type resolver struct {
+		workspaceID string
+		autoLink    bool
+	}
+	resolvers := make(map[string][]resolver, len(idents))
 	for _, inst := range insts {
 		ws, err := h.Queries.GetWorkspace(ctx, inst.WorkspaceID)
 		if err != nil {
-			slog.Warn("github: cannot load bound workspace, withholding close intent for this delivery",
-				"err", err, "installation_id", p.Installation.ID, "repo", repo, "pr_number", prNumber)
-			return closeIntentPolicy{}
+			return indeterminate("github: cannot load bound workspace, leaving links unchanged for this delivery", "err", err)
 		}
-		// A workspace with auto-link off never writes a link row, so it is not a
-		// competing claimant and must not suppress one that would legitimately
-		// act. A settings blob we cannot parse is not evidence of either, so it
-		// fails closed rather than defaulting to "enabled".
+		// A settings blob we cannot parse is not evidence either way, so it
+		// fails closed.
 		autoLink, err := autoLinkPRsEnabledForWorkspace(ws)
 		if err != nil {
-			slog.Warn("github: cannot read workspace auto-link setting, withholding close intent for this delivery",
-				"err", err, "workspace_id", uuidToString(inst.WorkspaceID),
-				"installation_id", p.Installation.ID, "repo", repo, "pr_number", prNumber)
-			return closeIntentPolicy{}
+			return indeterminate("github: cannot read workspace auto-link setting, leaving links unchanged for this delivery",
+				"err", err, "workspace_id", uuidToString(inst.WorkspaceID))
 		}
-		if !autoLink {
+		// With GitHub off a workspace acts on nothing, so it claims nothing.
+		if !githubFeaturesEnabled(ws) {
 			continue
 		}
 		prefix := issuePrefixForWorkspace(ws)
@@ -1396,41 +1855,44 @@ func (h *Handler) resolveCloseIntentPolicy(ctx context.Context, insts []db.Githu
 				Number:      number,
 			}); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
-					// Proven miss: this workspace has no such issue.
 					continue
 				}
-				slog.Warn("github: cannot resolve identifier in bound workspace, withholding close intent for this delivery",
-					"err", err, "identifier", id, "workspace_id", uuidToString(inst.WorkspaceID),
-					"installation_id", p.Installation.ID, "repo", repo, "pr_number", prNumber)
-				return closeIntentPolicy{}
+				return indeterminate("github: cannot resolve identifier in bound workspace, leaving links unchanged for this delivery",
+					"err", err, "identifier", id, "workspace_id", uuidToString(inst.WorkspaceID))
 			}
-			resolvers[id] = append(resolvers[id], uuidToString(inst.WorkspaceID))
+			resolvers[id] = append(resolvers[id], resolver{workspaceID: uuidToString(inst.WorkspaceID), autoLink: autoLink})
 		}
 	}
-
-	policy := closeIntentPolicy{owner: make(map[string]string, len(resolvers))}
-	for id, wss := range resolvers {
+	for id, all := range resolvers {
+		// A workspace with auto-link off never writes a link row, so it is not
+		// a competing claimant for the link.
+		var wss []string
+		for _, r := range all {
+			if r.autoLink {
+				wss = append(wss, r.workspaceID)
+			}
+		}
+		if len(wss) == 0 {
+			continue
+		}
 		if len(wss) == 1 {
 			policy.owner[id] = wss[0]
 			continue
 		}
-		// The symptom this prevents (an issue advancing to done for no visible
-		// reason) is otherwise untraceable back to GitHub, so leave a breadcrumb
-		// naming the collision an operator has to resolve by changing a prefix.
-		slog.Warn("github: ambiguous closing identifier across bound workspaces, withholding close intent",
-			"identifier", id,
-			"workspaces", len(wss),
-			"installation_id", p.Installation.ID,
-			"repo", repo,
-			"pr_number", prNumber,
-		)
+		policy.ambiguous[id] = true
+		// An issue that never auto-links is otherwise untraceable back to
+		// GitHub, so leave a breadcrumb naming the collision.
+		slog.Warn("github: identifier resolves in several bound workspaces, not auto-linking it",
+			"identifier", id, "workspaces", len(wss),
+			"installation_id", p.Installation.ID, "repo", repo, "pr_number", prNumber)
 	}
 	return policy
 }
 
 // ghCIEventPayload captures the shared shape of the check_suite / check_run /
-// status webhooks — enough to resolve which PR to refresh. These events are
-// pure triggers under Plan C: their payload data is never read for display.
+// status / workflow_run webhooks — enough to resolve which PR to refresh. These
+// events are pure triggers under Plan C: their payload data is never read for
+// display.
 type ghCIEventPayload struct {
 	Installation struct {
 		ID int64 `json:"id"`
@@ -1450,6 +1912,7 @@ type ghCIEventPayload struct {
 		} `json:"pull_requests"`
 	} `json:"check_suite"`
 	CheckRun struct {
+		HeadSHA      string `json:"head_sha"`
 		PullRequests []struct {
 			Number int32 `json:"number"`
 		} `json:"pull_requests"`
@@ -1457,56 +1920,72 @@ type ghCIEventPayload struct {
 			HeadSHA string `json:"head_sha"`
 		} `json:"check_suite"`
 	} `json:"check_run"`
+	WorkflowRun struct {
+		HeadSHA      string `json:"head_sha"`
+		PullRequests []struct {
+			Number int32 `json:"number"`
+		} `json:"pull_requests"`
+	} `json:"workflow_run"`
 }
 
 // triggerPRRefreshFromCIEvent enqueues an API refresh for the PR(s) a
-// check_suite / check_run / status webhook concerns. check_suite/check_run
-// carry the PR numbers directly; status events carry only a commit SHA, so we
-// map it back to the mirrored head_sha to find the PR(s).
+// check_suite / check_run / status / workflow_run webhook concerns. Check and
+// workflow events may carry the PR numbers directly; status events (and check
+// events with an empty pull_requests list) carry a commit SHA, which we map
+// back to the mirrored head_sha to find the PR(s).
+func parseCIEventTargets(body []byte) (installationID int64, owner, repo string, numbers []int32, headSHA string, ok bool) {
+	var p ghCIEventPayload
+	if err := json.Unmarshal(body, &p); err != nil {
+		return 0, "", "", nil, "", false
+	}
+	if p.Installation.ID == 0 || p.Repository.Name == "" {
+		return 0, "", "", nil, "", false
+	}
+	seen := map[int32]struct{}{}
+	add := func(number int32) {
+		if number == 0 {
+			return
+		}
+		if _, dup := seen[number]; dup {
+			return
+		}
+		seen[number] = struct{}{}
+		numbers = append(numbers, number)
+	}
+	for _, pr := range p.CheckSuite.PullRequests {
+		add(pr.Number)
+	}
+	for _, pr := range p.CheckRun.PullRequests {
+		add(pr.Number)
+	}
+	for _, pr := range p.WorkflowRun.PullRequests {
+		add(pr.Number)
+	}
+	headSHA = firstNonEmpty(p.SHA, p.CheckSuite.HeadSHA, p.CheckRun.HeadSHA, p.CheckRun.CheckSuite.HeadSHA, p.WorkflowRun.HeadSHA)
+	return p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, numbers, headSHA, true
+}
+
 func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) {
 	if !h.PRRefresh.Enabled() {
 		return
 	}
-	var p ghCIEventPayload
-	if err := json.Unmarshal(body, &p); err != nil {
+	installationID, owner, repo, numbers, sha, ok := parseCIEventTargets(body)
+	if !ok {
 		return
 	}
-	if p.Installation.ID == 0 || p.Repository.Name == "" {
-		return
-	}
-	owner, repo := p.Repository.Owner.Login, p.Repository.Name
-
-	seen := map[int32]struct{}{}
-	enqueue := func(number int32) {
-		if number == 0 {
-			return
+	if len(numbers) > 0 {
+		for _, number := range numbers {
+			h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 		}
-		if _, ok := seen[number]; ok {
-			return
-		}
-		seen[number] = struct{}{}
-		h.PRRefresh.Enqueue(p.Installation.ID, owner, repo, number)
-	}
-	for _, pr := range p.CheckSuite.PullRequests {
-		enqueue(pr.Number)
-	}
-	for _, pr := range p.CheckRun.PullRequests {
-		enqueue(pr.Number)
-	}
-	if len(seen) > 0 {
 		return
 	}
-	// No PR number in the payload (status event, or a check event whose
+	// No PR number in the payload (status event, or a check/workflow event whose
 	// pull_requests array was empty) — resolve by head SHA.
-	sha := p.SHA
-	if sha == "" {
-		sha = coalesce(p.CheckSuite.HeadSHA, p.CheckRun.CheckSuite.HeadSHA)
-	}
 	if sha == "" {
 		return
 	}
-	numbers, err := h.Queries.ListGitHubPRNumbersByHeadSHA(ctx, db.ListGitHubPRNumbersByHeadSHAParams{
-		InstallationID: p.Installation.ID,
+	resolved, err := h.Queries.ListGitHubPRNumbersByHeadSHA(ctx, db.ListGitHubPRNumbersByHeadSHAParams{
+		InstallationID: installationID,
 		RepoOwner:      owner,
 		RepoName:       repo,
 		HeadSha:        sha,
@@ -1514,26 +1993,43 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 	if err != nil {
 		return
 	}
-	for _, number := range numbers {
-		enqueue(number)
+	for _, number := range resolved {
+		h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // mirrorPullRequestForWorkspace mirrors a pull_request webhook into a single
 // workspace: it upserts the PR row, replays any check_suite events that
 // arrived before the PR was mirrored, auto-links referenced issues (gated by
-// the workspace's github toggles), advances issues on terminal events, and
-// broadcasts the change. Invoked once per workspace bound to the delivering
-// installation.
+// the workspace's github toggles), completes issues on a merge, and broadcasts
+// the change. Invoked once per workspace bound to the delivering installation.
 //
-// closePolicy is the delivery-wide verdict on which closing identifiers this
-// workspace may act on; identifiers it does not permit still link, but never
-// carry close_intent, so they can never advance an issue to done. This function
-// only ever narrows that verdict — it cannot grant close intent the policy
-// withheld.
-func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, closePolicy closeIntentPolicy) {
+// linkPolicy is the delivery-wide verdict on which identifiers this workspace
+// may link; this function only ever narrows it.
+func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) {
 	state := derivePRState(p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.Merged)
 	mergeable, clearMergeable := derivePRMergeableState(p.Action, p.PullRequest.MergeableState, baseRefChanged(p.Changes))
+	// The stored state before this event, so a merge is acted on once — when it
+	// happens — and not again on a later edit/label event of a merged PR (that
+	// would re-complete an issue someone reopened on purpose).
+	prevState := ""
+	if prev, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: wsID,
+		RepoOwner:   p.Repository.Owner.Login,
+		RepoName:    p.Repository.Name,
+		PrNumber:    p.PullRequest.Number,
+	}); err == nil {
+		prevState = prev.State
+	}
 	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
 		WorkspaceID:         wsID,
 		InstallationID:      installationID,
@@ -1557,6 +2053,12 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		Deletions:           p.PullRequest.Deletions,
 		ChangedFiles:        p.PullRequest.ChangedFiles,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A stale redelivery: the stored row is newer, and the newer event
+		// already linked and published. Acting on this one would roll links
+		// and merge detection back.
+		return
+	}
 	if err != nil {
 		slog.Warn("github: upsert pr failed", "err", err)
 		return
@@ -1564,127 +2066,47 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 
 	workspaceID := uuidToString(wsID)
 	resp := githubPullRequestToResponse(pr, h.PRRefresh.Enabled())
-
-	// Auto-link: scan title/body/branch for issue identifiers, look them
-	// up in this workspace, attach the link rows. Idempotent (ON CONFLICT
-	// upserts the close_intent flag — see LinkIssueToPullRequest) so
-	// re-firing the webhook doesn't duplicate.
-	//
-	// RFC MUL-2414 §4.8: the PR mirror upsert above always runs (so re-enabling
-	// GitHub features restores history without backfill), but the link rows
-	// are a "new side-effect" and must be gated by the workspace's auto-link
-	// flag (which itself short-circuits when the master `github_enabled`
-	// switch is off).
 	linkedIssueIDs := make([]string, 0)
-	if h.workspaceAutoLinkPRsEnabled(ctx, wsID) {
-		idents := extractIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
-		// closingIdents is the subset of identifiers that this PR explicitly
-		// declared via a closing keyword ("Closes/Fixes/Resolves MUL-X").
-		// Linking still happens for every mention (idents above), but the
-		// link row's close_intent column — and therefore whether the
-		// auto-advance gate eventually fires — is only set for keyword-
-		// declared identifiers. Bare title prefixes and branch-name
-		// references are link-only.
-		closingIdents := map[string]struct{}{}
-		for _, c := range extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body) {
-			closingIdents[c] = struct{}{}
-		}
-		// qualifyingIdents are the identifiers that genuinely tie this PR to an
-		// issue: a title prefix, a branch-name reference, or a body closing
-		// keyword. Any identifier that is linked but NOT in this set was matched
-		// only by a bare mention in the PR body ("Related MUL-1", "Follow up in
-		// MUL-1"). Those links are still recorded (auto-link stays generous so
-		// close_intent can be tracked across edits) but are flagged
-		// reference_only and hidden from the issue's PR list — a passing mention
-		// should not surface the PR as a working PR for that issue (MUL-3739).
-		qualifyingIdents := map[string]struct{}{}
-		for _, id := range extractIdentifiers(p.PullRequest.Title, p.PullRequest.Head.Ref) {
-			qualifyingIdents[id] = struct{}{}
-		}
-		for c := range closingIdents {
-			qualifyingIdents[c] = struct{}{}
-		}
-		// close_intent should follow the PR title/body while the PR is still
-		// editable before its terminal close event. Once GitHub has delivered
-		// a terminal event, later edit/synchronize webhooks must not rewrite
-		// the merge-time close decision.
-		preserveCloseIntent := p.Action != "closed" && (state == "merged" || state == "closed")
-		prefix := h.getIssuePrefix(ctx, wsID)
-		// reevalIssues collects each issue whose link row we just touched so
-		// we can re-run the auto-advance gate against the persisted aggregate
-		// after every link upsert in this event. Driving the gate off
-		// persisted state (instead of "did *this* webhook declare closing
-		// intent?") is what fixes the multi-PR sibling case: a PR with
-		// `Closes MUL-1` merges first while a link-only sibling is still
-		// open, then the sibling closes later — its webhook has no closing
-		// keyword, but the earlier link row carries close_intent=true, so
-		// MUL-1 still advances.
-		reevalIssues := make([]db.Issue, 0, len(idents))
-		for _, id := range idents {
-			issue, ok := h.lookupIssueByIdentifier(ctx, wsID, prefix, id)
-			if !ok {
-				continue
-			}
-			_, declared := closingIdents[id]
-			if declared && !closePolicy.permits(id, workspaceID) {
-				// The delivery-wide scan did not prove this workspace is the one
-				// this closing keyword refers to, so it does not act on it.
-				// Falling through with declared=false also clears close_intent
-				// on a row a pre-#6804 delivery had already set, so a re-fired
-				// webhook heals the stored decision.
-				declared = false
-			}
-			closeIntent := declared && !preserveCloseIntent
-			_, qualifies := qualifyingIdents[id]
-			referenceOnly := !qualifies
-			if err := h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{
-				IssueID:             issue.ID,
-				PullRequestID:       pr.ID,
-				CloseIntent:         closeIntent,
-				ReferenceOnly:       referenceOnly,
-				PreserveCloseIntent: preserveCloseIntent,
-				LinkedByType:        strToText("system"),
-				LinkedByID:          pgtype.UUID{},
-			}); err != nil {
-				slog.Warn("github: link failed", "err", err)
-				continue
-			}
-			linkedIssueIDs = append(linkedIssueIDs, uuidToString(issue.ID))
-			reevalIssues = append(reevalIssues, issue)
-		}
 
-		// A terminal PR event (`merged` or `closed`) may be the moment the
-		// last in-flight sibling resolves. We re-evaluate every issue we
-		// just linked once both the PR row and the link row are persisted,
-		// so the aggregate query sees the freshest state. We advance the
-		// issue to done when:
-		//   1. the issue isn't already terminal (`done` / `cancelled`);
-		//   2. no linked PR is still `open` / `draft`;
-		//   3. at least one merged linked PR declared close_intent (a
-		//      "Closes/Fixes/Resolves" keyword on its link row).
-		// Rule (3) is what prevents "Follow up in MUL-2" / "Unblocks MUL-3"
-		// references from being treated the same as "Closes MUL-1", and
-		// also prevents an "all closed-without-merge" sequence from
-		// silently auto-closing the issue — if nothing carrying closing
-		// intent was ever delivered, the user should decide manually.
-		if state == "merged" || state == "closed" {
-			for _, issue := range reevalIssues {
-				// A custom terminal status counts as terminal here. (MUL-6243)
-				if s := issuestatus.Effective(ctx, h.Queries, issue.WorkspaceID, issue.Status); s == "done" || s == "cancelled" {
-					continue
-				}
-				// Combined across providers: an issue may also carry a still-open
-				// self-hosted VCS PR, which must block auto-advance here just as
-				// an open GitHub PR blocks it on the VCS webhook path.
-				counts, err := h.Queries.GetIssueCombinedPullRequestCloseAggregate(ctx, issue.ID)
-				if err != nil {
-					slog.Warn("github: count linked pr states failed", "err", err, "issue_id", uuidToString(issue.ID))
-					continue
-				}
-				if counts.OpenCount == 0 && counts.MergedWithCloseIntentCount > 0 {
-					h.advanceIssueToDone(ctx, issue, workspaceID)
-				}
+	// RFC MUL-2414 §4.8: the PR mirror upsert above always runs (so re-enabling
+	// GitHub features restores history without backfill), but links and status
+	// changes are side-effects gated by the master `github_enabled` switch.
+	ws, err := h.Queries.GetWorkspace(ctx, wsID)
+	if err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
+		touched := map[pgtype.UUID]struct{}{}
+		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
+		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
+			linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
+				idents:    idents,
+				permits:   func(id string) bool { return linkPolicy.permits(id, workspaceID) },
+				ambiguous: func(id string) bool { return linkPolicy.ambiguous[id] },
+				link: func(issueID pgtype.UUID) (int64, error) {
+					return h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
+				},
+				unlink: func(issueID pgtype.UUID) (int64, error) {
+					return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
+				},
+				listAuto: func() ([]pgtype.UUID, error) {
+					return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
+				},
+			})
+		}
+		// A merge is a PR event for every issue this PR is linked to, manual
+		// links included.
+		if state == "merged" && prevState != "merged" {
+			issueIDs, err := h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID)
+			if err != nil {
+				slog.Warn("github: list linked issues failed", "err", err)
 			}
+			for _, id := range issueIDs {
+				touched[id] = struct{}{}
+			}
+		}
+		// One status-catalog read per workspace per delivery, however many
+		// issues the PR touches.
+		resolver := issuestatus.NewResolver(wsID)
+		for issueID := range touched {
+			h.maybeAutoCompleteIssue(ctx, wsID, issueID, resolver)
 		}
 	}
 
@@ -1694,6 +2116,93 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+}
+
+// prAutoLinkInput is what reconcileAutoLinks needs from one provider.
+type prAutoLinkInput struct {
+	idents    []string                         // identifiers the PR claims (see prClaimedIdentifiers)
+	permits   func(identifier string) bool     // cross-workspace verdict (always true for VCS)
+	ambiguous func(identifier string) bool     // resolved in several workspaces
+	link      func(pgtype.UUID) (int64, error) // automatic link; 1 when new
+	unlink    func(pgtype.UUID) (int64, error) // drop a link; 1 when removed
+	listAuto  func() ([]pgtype.UUID, error)    // issues currently auto-linked to the PR
+}
+
+// reconcileAutoLinks makes the PR's automatic links match its claims. It
+// returns the issue ids the PR is linked to after the pass, and the issues
+// whose link set changed (a PR event for auto-complete).
+//
+//   - A claimed identifier that resolves here links, unless a person removed
+//     that PR from that issue before.
+//   - An automatic link the PR no longer claims is dropped while the PR is still
+//     open. After merge/close it is kept: a later title edit must not take the
+//     delivered work off the issue.
+//   - An automatic link for an identifier that turned out to be ambiguous
+//     across bound workspaces is always dropped (see prLinkPolicy).
+//
+// Manual links are never touched here.
+func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID pgtype.UUID, state string, in prAutoLinkInput) ([]string, map[pgtype.UUID]struct{}) {
+	touched := map[pgtype.UUID]struct{}{}
+	linked := make([]string, 0)
+	claimed := map[pgtype.UUID]struct{}{}
+	ambiguousIssues := map[pgtype.UUID]struct{}{}
+	prefix := issuePrefixForWorkspace(ws)
+	for _, id := range in.idents {
+		issue, ok := h.lookupIssueByIdentifier(ctx, ws.ID, prefix, id)
+		if !ok {
+			continue
+		}
+		if !in.permits(id) {
+			if in.ambiguous(id) {
+				ambiguousIssues[issue.ID] = struct{}{}
+			}
+			continue
+		}
+		excluded, err := h.Queries.IsPullRequestExcludedFromIssue(ctx, db.IsPullRequestExcludedFromIssueParams{IssueID: issue.ID, PullRequestID: prID})
+		if err != nil {
+			slog.Warn("pr link: exclusion lookup failed", "err", err)
+			continue
+		}
+		if excluded {
+			continue
+		}
+		claimed[issue.ID] = struct{}{}
+		rows, err := in.link(issue.ID)
+		if err != nil {
+			slog.Warn("pr link: link failed", "err", err)
+			continue
+		}
+		linked = append(linked, uuidToString(issue.ID))
+		if rows > 0 {
+			touched[issue.ID] = struct{}{}
+		}
+	}
+
+	terminal := state == "merged" || state == "closed"
+	current, err := in.listAuto()
+	if err != nil {
+		slog.Warn("pr link: list auto links failed", "err", err)
+		return linked, touched
+	}
+	for _, issueID := range current {
+		if _, ok := claimed[issueID]; ok {
+			continue
+		}
+		_, ambiguous := ambiguousIssues[issueID]
+		if terminal && !ambiguous {
+			continue
+		}
+		rows, err := in.unlink(issueID)
+		if err != nil {
+			slog.Warn("pr link: unlink failed", "err", err)
+			continue
+		}
+		if rows > 0 {
+			// Dropping an unmerged PR can leave only merged ones behind.
+			touched[issueID] = struct{}{}
+		}
+	}
+	return linked, touched
 }
 
 // derivePRMergeableState resolves the upsert behaviour for the PR row's
@@ -1778,10 +2287,21 @@ func parseGHTimeRequired(s string) pgtype.Timestamptz {
 // extractIdentifiers pulls every "PREFIX-NUMBER" match across the supplied
 // fields, deduplicating in input order.
 func extractIdentifiers(parts ...string) []string {
+	return extractMatchedIdentifiers(identifierRe, parts...)
+}
+
+// extractClosingIdentifiers pulls every identifier that appears immediately
+// after a closing keyword. Callers pass the title and body only: in a branch
+// name any identifier links already.
+func extractClosingIdentifiers(parts ...string) []string {
+	return extractMatchedIdentifiers(closingIdentifierRe, parts...)
+}
+
+func extractMatchedIdentifiers(re *regexp.Regexp, parts ...string) []string {
 	seen := map[string]struct{}{}
 	out := []string{}
 	for _, src := range parts {
-		for _, m := range identifierRe.FindAllStringSubmatch(src, -1) {
+		for _, m := range re.FindAllStringSubmatch(src, -1) {
 			ident := strings.ToUpper(m[1]) + "-" + m[2]
 			if _, dup := seen[ident]; dup {
 				continue
@@ -1793,27 +2313,17 @@ func extractIdentifiers(parts ...string) []string {
 	return out
 }
 
-// extractClosingIdentifiers pulls every "PREFIX-NUMBER" identifier that
-// appears immediately after a GitHub-style closing keyword in the supplied
-// fields, deduplicating in input order. Identifiers in branch names are
-// intentionally excluded — callers should pass only title and body — because
-// branch names are not natural-language fields and treating "mul-1/fix-login"
-// as a close declaration would silently re-open the bug this gate is meant
-// to fix.
-func extractClosingIdentifiers(parts ...string) []string {
-	seen := map[string]struct{}{}
-	out := []string{}
-	for _, src := range parts {
-		for _, m := range closingIdentifierRe.FindAllStringSubmatch(src, -1) {
-			ident := strings.ToUpper(m[1]) + "-" + m[2]
-			if _, dup := seen[ident]; dup {
-				continue
-			}
-			seen[ident] = struct{}{}
-			out = append(out, ident)
+// prClaimedIdentifiers returns the identifiers a PR claims. The title and
+// branch name link an issue, and so does a closing keyword in the body
+// ("Closes MUL-1"). A bare mention in the body claims nothing.
+func prClaimedIdentifiers(title, body, branch string) []string {
+	idents := extractIdentifiers(title, branch)
+	for _, id := range extractClosingIdentifiers(title, body) {
+		if !slices.Contains(idents, id) {
+			idents = append(idents, id)
 		}
 	}
-	return out
+	return idents
 }
 
 // autoLinkPRsEnabledForWorkspace reports whether the workspace allows the
@@ -1824,8 +2334,8 @@ func extractClosingIdentifiers(parts ...string) []string {
 //
 // An unparseable settings blob is surfaced as an error instead of being folded
 // into the permissive default. Callers deciding whether to write a link row
-// keep taking the default, but the close-intent scan has to tell "auto-link is
-// on" apart from "we could not find out" — see closeIntentPolicy.
+// keep taking the default, but the cross-workspace scan has to tell "auto-link
+// is on" apart from "we could not find out" — see prLinkPolicy.
 func autoLinkPRsEnabledForWorkspace(ws db.Workspace) (bool, error) {
 	if len(ws.Settings) == 0 {
 		return true, nil
@@ -1846,33 +2356,33 @@ func autoLinkPRsEnabledForWorkspace(ws db.Workspace) (bool, error) {
 	return *s.GitHubAutoLinkPRsEnabled, nil
 }
 
-func (h *Handler) workspaceAutoLinkPRsEnabled(ctx context.Context, workspaceID pgtype.UUID) bool {
-	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
-	if err != nil {
+// githubFeaturesEnabled reads the GitHub master switch. Absent means on.
+func githubFeaturesEnabled(ws db.Workspace) bool {
+	if len(ws.Settings) == 0 {
 		return true
 	}
-	enabled, _ := autoLinkPRsEnabledForWorkspace(ws)
-	return enabled
+	var s struct {
+		GitHubEnabled *bool `json:"github_enabled"`
+	}
+	if err := json.Unmarshal(ws.Settings, &s); err != nil {
+		return true
+	}
+	return s.GitHubEnabled == nil || *s.GitHubEnabled
 }
 
 // issueNumberForPrefix returns the issue number encoded in a "PREFIX-NUMBER"
 // identifier, and false when the identifier is malformed or carries a prefix
 // that is not the workspace's. Case-insensitive: branch names are
 // conventionally lowercase while issue prefixes are uppercase.
+//
+// Parsing goes through splitIdentifier, which rejects numbers outside the
+// positive int32 range instead of wrapping them onto a different, real issue.
 func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
-	idx := strings.LastIndex(identifier, "-")
-	if idx < 0 {
+	parts := splitIdentifier(identifier)
+	if parts == nil || !strings.EqualFold(parts.prefix, prefix) {
 		return 0, false
 	}
-	gotPrefix, numStr := identifier[:idx], identifier[idx+1:]
-	if !strings.EqualFold(gotPrefix, prefix) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return 0, false
-	}
-	return int32(n), true
+	return parts.number, true
 }
 
 // lookupIssueByIdentifier looks up an issue in the given workspace by its
@@ -1891,38 +2401,6 @@ func (h *Handler) lookupIssueByIdentifier(ctx context.Context, workspaceID pgtyp
 		return db.Issue{}, false
 	}
 	return issue, true
-}
-
-func (h *Handler) advanceIssueToDone(ctx context.Context, issue db.Issue, workspaceID string) {
-	updated, err := h.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
-		ID:          issue.ID,
-		Status:      "done",
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil {
-		slog.Warn("github: advance issue to done failed", "err", err)
-		return
-	}
-
-	// Fire the platform parent-notification path on the same transition the
-	// HTTP UpdateIssue / BatchUpdateIssues paths use. A merged PR is one of
-	// the most common ways a sub-issue actually reaches `done`, and skipping
-	// it here would leave the parent silent for the dominant completion path.
-	// notifyParentOfChildDone re-checks every guard (prev != done, parent
-	// exists, parent not terminal), so calling it unconditionally is safe.
-	h.notifyParentOfChildDone(ctx, issue, updated)
-
-	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
-	resp := issueToResponse(updated, prefix)
-	h.fillStatusCategory(ctx, updated.WorkspaceID, &resp)
-	h.publish(protocol.EventIssueUpdated, workspaceID, "system", "", map[string]any{
-		"issue":          resp,
-		"status_changed": true,
-		"prev_status":    issue.Status,
-		"creator_type":   issue.CreatorType,
-		"creator_id":     uuidToString(issue.CreatorID),
-		"source":         "github_pr_merged",
-	})
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

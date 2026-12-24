@@ -89,12 +89,7 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if descriptionChanged, _ := payload["description_changed"].(bool); descriptionChanged && issue.Description != nil {
 			newMentions := parseMentions(*issue.Description)
 			if len(newMentions) > 0 {
-				prevMentioned := map[string]bool{}
-				if prevDescription, _ := payload["prev_description"].(*string); prevDescription != nil {
-					for _, m := range parseMentions(*prevDescription) {
-						prevMentioned[m.Type+":"+m.ID] = true
-					}
-				}
+				prevMentioned := previousDescriptionMentions(payload)
 				for _, m := range newMentions {
 					if !prevMentioned[m.Type+":"+m.ID] {
 						addSubscriber(bus, queries, e.WorkspaceID, issue.ID, m.Type, m.ID, "mentioned")
@@ -138,8 +133,33 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			return
 		}
 
+		// Commenter is subscribed before notifications run (notifySubscribers
+		// always excludes e.ActorID). Comment @mentioned members are subscribed
+		// AFTER comment notifications dispatch (in notification_listeners.go)
+		// so existing subscriptions — including delegated and project-level
+		// watchers — receive this comment's new_comment undisturbed while
+		// first-time mentioned members who muted mentions start following from
+		// subsequent comments.
 		addSubscriber(bus, queries, e.WorkspaceID, issueID, authorType, authorID, "commenter")
 	})
+}
+
+// subscribeCommentMentionedMembers auto-subscribes workspace members @mentioned
+// in a comment after that comment's notifications have been dispatched.
+func subscribeCommentMentionedMembers(
+	bus *events.Bus,
+	queries *db.Queries,
+	workspaceID, issueID, authorID string,
+	mentions []mention,
+) {
+	if issueID == "" || len(mentions) == 0 {
+		return
+	}
+	for _, m := range mentions {
+		if m.Type == "member" && m.ID != authorID {
+			addSubscriber(bus, queries, workspaceID, issueID, m.Type, m.ID, "mentioned")
+		}
+	}
 }
 
 // subscribeDelegatedHuman auto-subscribes the accountable human behind an
@@ -151,6 +171,12 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 // ClassifyDirect uses to decide who a derived run is attributed to. That shared
 // rule is the point: the defect being fixed is attribution and notification
 // disagreeing about whose behalf an issue exists on.
+//
+// Attribution answers "whose authority does this run carry", which since MUL-6951
+// is a broader population than "who asked for this work" — an armed autopilot
+// trigger carries its creator's. Visibility follows the narrower one, so the read
+// also walks the chain back to the run that resolved the human and hands the rule
+// that root's label (MUL-7051).
 //
 // Everything is best-effort and logged, never fatal — the issue is already
 // committed and a subscription hiccup must not look like a creation failure.
@@ -169,11 +195,13 @@ func subscribeDelegatedHuman(bus *events.Bus, pool *pgxpool.Pool, queries *db.Qu
 		return
 	}
 
-	// Workspace-scoped so a foreign origin id can never resolve a human from
-	// another tenant (the MUL-4252 guard the comment chain already applies).
-	originTask, err := queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
-		ID:          issue.OriginID,
-		WorkspaceID: parseUUID(workspaceID),
+	// The origin run's human, plus how the chain it belongs to acquired that
+	// human — one walk, workspace-scoped at every hop so a foreign origin id can
+	// never resolve someone from another tenant (the MUL-4252 guard the comment
+	// chain already applies).
+	facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
+		OriginTaskID: issue.OriginID,
+		WorkspaceID:  parseUUID(workspaceID),
 	})
 	if err != nil {
 		// A missing origin task is normal (cancelled/reaped run), not an error
@@ -186,7 +214,8 @@ func subscribeDelegatedHuman(bus *events.Bus, pool *pgxpool.Pool, queries *db.Qu
 	human, reason, ok := attribution.DelegatedSubscriber(attribution.SubscriptionFacts{
 		CreatorType:      issue.CreatorType,
 		OriginType:       issue.OriginType.String,
-		OriginOriginator: originTask.OriginatorUserID,
+		OriginOriginator: facts.OriginatorUserID,
+		OriginRootSource: attribution.Source(facts.RootSource.String),
 	})
 	if !ok {
 		return
@@ -262,24 +291,69 @@ func extractIssueFields(v any) (handler.IssueResponse, bool) {
 	issue := handler.IssueResponse{}
 	issue.ID, _ = m["id"].(string)
 	issue.WorkspaceID, _ = m["workspace_id"].(string)
+	issue.Title, _ = m["title"].(string)
+	issue.Status, _ = m["status"].(string)
 	issue.CreatorType, _ = m["creator_type"].(string)
 	issue.CreatorID, _ = m["creator_id"].(string)
-	issue.AssigneeType, _ = m["assignee_type"].(*string)
-	issue.AssigneeID, _ = m["assignee_id"].(*string)
-	issue.Description, _ = m["description"].(*string)
+	issue.AssigneeType = mapOptionalStringPtr(m, "assignee_type")
+	issue.AssigneeID = mapOptionalStringPtr(m, "assignee_id")
+	issue.Description = mapOptionalStringPtr(m, "description")
+	issue.ProjectID = mapOptionalStringPtr(m, "project_id")
 	if issue.ID == "" || issue.CreatorID == "" {
 		return handler.IssueResponse{}, false
 	}
 	return issue, true
 }
 
+func mapOptionalStringPtr(m map[string]any, key string) *string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return nil
+	}
+	if p, ok := v.(*string); ok {
+		return p
+	}
+	if s, ok := v.(string); ok && s != "" {
+		return &s
+	}
+	return nil
+}
+
 // addSubscriber adds a user as an issue subscriber and publishes a
 // subscriber:added event for real-time frontend sync.
 func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, userType, userID, reason string) {
+	// Filter before UUID parsing: @all uses the non-UUID sentinel "all".
+	if !isAssignmentRecipientType(userType) {
+		return
+	}
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+	userUUID, err := util.ParseUUID(userID)
+	if err != nil {
+		// User-authored markdown can contain syntactically matching but invalid
+		// mention IDs (e.g. hex fragments); ignore them rather than panicking
+		// and aborting subsequent valid mentions in the same comment.
+		return
+	}
+	if userType == "member" && reason == "mentioned" {
+		wsUUID, wsErr := util.ParseUUID(workspaceID)
+		if wsErr != nil {
+			return
+		}
+		if _, err := queries.GetMemberByUserAndWorkspace(context.Background(), db.GetMemberByUserAndWorkspaceParams{
+			UserID:      userUUID,
+			WorkspaceID: wsUUID,
+		}); err != nil {
+			return
+		}
+	}
+
 	affected, err := queries.AddIssueSubscriber(context.Background(), db.AddIssueSubscriberParams{
-		IssueID:  parseUUID(issueID),
+		IssueID:  issueUUID,
 		UserType: userType,
-		UserID:   parseUUID(userID),
+		UserID:   userUUID,
 		Reason:   reason,
 	})
 	if err != nil {

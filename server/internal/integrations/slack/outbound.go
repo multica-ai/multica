@@ -25,14 +25,27 @@ import (
 type outboundQueries interface {
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	TaskHasChannelIngestedMessages(ctx context.Context, taskID pgtype.UUID) (bool, error)
-	GetChannelChatSessionBindingBySession(ctx context.Context, arg db.GetChannelChatSessionBindingBySessionParams) (db.ChannelChatSessionBinding, error)
+	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	SetChatMessageChannelOutboundProvenanceByTask(ctx context.Context, arg db.SetChatMessageChannelOutboundProvenanceByTaskParams) (int64, error)
+	RecordChannelOutboundMessage(ctx context.Context, arg db.RecordChannelOutboundMessageParams) error
 }
 
-// replySender posts one reply. Satisfied by *slackSender, so the outbound path
-// reuses Send's Markdown->mrkdwn conversion, chunking, and threading.
+// replySender posts one plain-mrkdwn reply. Used by OutboundReplier for
+// control and issue acknowledgements that rely on Slack mrkdwn entities.
 type replySender interface {
-	Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error)
+	SendWithMetadata(ctx context.Context, out channel.OutboundMessage, metadata slack.SlackMetadata) (channel.SendResult, error)
+	// SendEphemeral posts a reply only userID can see (chat.postEphemeral),
+	// threaded into out.ThreadID when set. Used for replies that must not be
+	// visible to the rest of a channel, such as the account binding link.
+	SendEphemeral(ctx context.Context, out channel.OutboundMessage, userID string) error
+}
+
+// markdownReplySender posts one agent reply using Block Kit markdown blocks,
+// structural chunking, and threading while keeping plain-text mrkdwn as the
+// notification fallback. Satisfied by *slackSender.
+type markdownReplySender interface {
+	SendMarkdownWithMetadata(ctx context.Context, out channel.OutboundMessage, metadata slack.SlackMetadata) (channel.SendResult, error)
 }
 
 // Outbound delivers an agent's chat reply back to Slack — the outbound half of
@@ -45,7 +58,7 @@ type Outbound struct {
 	q         outboundQueries
 	decrypt   Decrypter
 	logger    *slog.Logger
-	newSender func(creds credentials) replySender
+	newSender func(creds credentials) markdownReplySender
 }
 
 // NewOutbound builds the Slack outbound subscriber over the generated queries
@@ -55,7 +68,7 @@ func NewOutbound(q outboundQueries, decrypt Decrypter, logger *slog.Logger) *Out
 		logger = slog.Default()
 	}
 	o := &Outbound{q: q, decrypt: decrypt, logger: logger}
-	o.newSender = func(c credentials) replySender {
+	o.newSender = func(c credentials) markdownReplySender {
 		// Only the bot token is needed to post; inbound Socket Mode uses the
 		// installation's separate app-level token (see slack_channel.go).
 		return newSlackSender(c, slack.New(c.BotToken), logger)
@@ -85,16 +98,6 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		// Issue / autopilot tasks carry no chat_session.
 		return nil
 	}
-	binding, err := o.q.GetChannelChatSessionBindingBySession(ctx, db.GetChannelChatSessionBindingBySessionParams{
-		ChatSessionID: sessionID,
-		ChannelType:   string(TypeSlack),
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // not a Slack session (Feishu / web-only)
-		}
-		return fmt.Errorf("lookup slack chat binding: %w", err)
-	}
 	content := chatDoneContent(e.Payload)
 	if content == "" {
 		return nil // nothing to say (empty completion)
@@ -111,6 +114,17 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	if !ok {
 		return nil
 	}
+	delivery, err := o.q.GetChannelTaskDelivery(ctx, taskID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // direct Chat or another channel
+		}
+		return fmt.Errorf("lookup slack task delivery: %w", err)
+	}
+	if delivery.ChannelType != string(TypeSlack) {
+		return nil
+	}
+	binding := slackBindingFromTaskDelivery(delivery)
 	task, err := o.q.GetAgentTask(ctx, taskID)
 	if err != nil {
 		return fmt.Errorf("load agent task: %w", err)
@@ -137,14 +151,58 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		return fmt.Errorf("decode slack credentials: %w", err)
 	}
 	channelID, threadTS := outboundTarget(binding)
-	if _, err := o.newSender(creds).Send(ctx, channel.OutboundMessage{
+	result, err := o.newSender(creds).SendMarkdownWithMetadata(ctx, channel.OutboundMessage{
 		ChatID:   channelID,
 		Text:     content,
 		ThreadID: threadTS,
-	}); err != nil {
+	}, outboundMetadata(delivery.BindingID, delivery.RouteRevision, "task_reply"))
+	if err != nil {
 		return fmt.Errorf("post slack reply: %w", err)
 	}
+	messageIDs := result.MessageIDs
+	if len(messageIDs) == 0 && result.MessageID != "" {
+		messageIDs = []string{result.MessageID}
+	}
+	if len(messageIDs) == 0 {
+		return errors.New("post slack reply: provider returned no message id")
+	}
+	rows, err := o.q.SetChatMessageChannelOutboundProvenanceByTask(ctx, db.SetChatMessageChannelOutboundProvenanceByTaskParams{
+		ChannelType:    pgtype.Text{String: string(TypeSlack), Valid: true},
+		InstallationID: binding.InstallationID,
+		ChannelChatID:  pgtype.Text{String: channelID, Valid: true},
+		MessageIds:     messageIDs,
+		TaskID:         taskID,
+	})
+	if err != nil {
+		return fmt.Errorf("record slack reply provenance: %w", err)
+	}
+	if rows != 1 {
+		return fmt.Errorf("record slack reply provenance: updated %d assistant rows, want 1", rows)
+	}
+	for _, messageID := range messageIDs {
+		if err := o.q.RecordChannelOutboundMessage(ctx, db.RecordChannelOutboundMessageParams{
+			OutboundInstallationID: delivery.InstallationID,
+			OutboundChannelType:    delivery.ChannelType,
+			OutboundMessageID:      messageID,
+			OutboundBindingID:      delivery.BindingID,
+			OutboundRouteRevision:  delivery.RouteRevision,
+			OutboundTaskID:         taskID,
+			OutboundKind:           "task_reply",
+		}); err != nil {
+			return fmt.Errorf("record slack outbound message: %w", err)
+		}
+	}
 	return nil
+}
+
+func slackBindingFromTaskDelivery(delivery db.ChannelTaskDelivery) db.ChannelChatSessionBinding {
+	return db.ChannelChatSessionBinding{
+		ID: delivery.BindingID, InstallationID: delivery.InstallationID,
+		ChannelType: delivery.ChannelType, ChannelChatID: delivery.ChannelChatID,
+		ChatType:      delivery.ChatType,
+		LastMessageID: delivery.ChannelMessageID, LastThreadID: delivery.ChannelThreadID,
+		RouteRevision: delivery.RouteRevision, Config: delivery.Config,
+	}
 }
 
 // chatDoneTaskID extracts the task id from the event envelope or the typed/map

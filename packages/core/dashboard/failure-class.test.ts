@@ -18,6 +18,11 @@ describe("failureClassOf", () => {
     // MUL-5370: the run never reached the model provider, so this belongs
     // with the substrate failures an operator fixes by checking the daemon.
     expect(failureClassOf("skill_bundle_unavailable")).toBe("runtime");
+    // #7913: a host filesystem failure during preparation. It has to leave
+    // the agent class, not just get a nicer name — while it lived under
+    // agent_error.* every operator read of "agent problems" counted a full
+    // disk as one.
+    expect(failureClassOf("environment_prepare_failed")).toBe("runtime");
     expect(failureClassOf("agent_error.process_failure")).toBe("agent");
     // MUL-5722: the daemon and the provider are both healthy — codex could
     // not hand its own stored thread back — so this reads as an agent-side
@@ -40,6 +45,10 @@ describe("failureClassOf", () => {
     // reconciling with the headline failure count.
     expect(failureClassOf("agent_error.some_future_reason")).toBe("other");
     expect(failureClassOf("unclassified")).toBe("other");
+  });
+
+  it("counts content-filter blocks as provider failures", () => {
+    expect(failureClassOf("agent_error.provider_content_filter")).toBe("provider");
   });
 
   it("returns a class every FAILURE_CLASSES member can be produced for", () => {

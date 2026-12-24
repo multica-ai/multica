@@ -1,7 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -12,129 +11,159 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Button } from "@multica/ui/components/ui/button";
-import { Textarea } from "@multica/ui/components/ui/textarea";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Spinner } from "@multica/ui/components/ui/spinner";
-import type { IssueAssigneeType, UpdateIssueRequest } from "@multica/core/types";
+import type {
+  BatchUpdateIssuesResponse,
+  IssueAssigneeType,
+  IssueStatus,
+  UpdateIssueRequest,
+} from "@multica/core/types";
 import { useUpdateIssue, useBatchUpdateIssues } from "@multica/core/issues/mutations";
+import { useBatchResultToast } from "../issues/components/batch-result-toast";
+import { errorCode } from "@multica/core/api";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
-import { runtimeListOptions, readRuntimeCliVersion, handoffSupported } from "@multica/core/runtimes";
 import { useShortcut, shortcutMatchesEvent, isPlainShortcut } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { useStatusLabel } from "../issues/utils/status-label";
+import {
+  captureSingleIssueUndoSnapshot,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "../issues/actions/issue-undo";
 import { useT } from "../i18n";
 
-const MAX_HANDOFF_NOTE = 2000;
+// i18next inlines {{name}} / {{status}} into the sentence, but their position
+// varies by language ("{{name}} 会…" vs "Once assigned, {{name}} will…" vs
+// "{{name}}'s leader…"). Fence each one with a sentinel so we can bold just
+// those spans at render time without splitting copy into per-language
+// prefix/suffix keys. Bolding is also what marks a custom status name as a
+// status rather than an ordinary word ("Move this issue to Later.").
+const FENCE = "\u0000";
 
-// i18next inlines {{name}} into the sentence, but the actor's position varies by
-// language ("{{name}} 会…" vs "Once assigned, {{name}} will…" vs "{{name}}'s
-// leader…"). Fence the name with a sentinel so we can bold just that span at
-// render time without splitting copy into per-language prefix/suffix keys.
-const NAME_FENCE = "\u0000";
+const fenced = (value: string) => `${FENCE}${value}${FENCE}`;
 
-function boldName(text: string): ReactNode {
-  const parts = text.split(NAME_FENCE);
-  if (parts.length !== 3) return text;
+function boldFenced(text: string): ReactNode {
+  const parts = text.split(FENCE);
+  // Every fenced span contributes one odd-indexed part; an unfenced string is
+  // a single part and renders as-is.
+  if (parts.length < 3) return text;
   return (
     <>
-      {parts[0]}
-      <span className="font-semibold text-foreground">{parts[1]}</span>
-      {parts[2]}
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="font-semibold text-foreground">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
     </>
   );
 }
 
 interface RunConfirmData {
   issueIds?: string[];
-  // Assign is the only mode: agent/squad assignment is the sole issue write that
-  // needs the pre-trigger confirmation. Batch status changes apply directly now
-  // (MUL-4155), so there is no "status" mode.
-  mode?: "assign";
+  /** Batch assign only: subset of `issueIds` currently in a parked status. */
+  parkedIssueIds?: string[];
+  // The three issue writes that hand work to an agent:
+  // - `assign`: gives active issue(s) (or a batch including parked issues) an
+  //   agent/squad owner.
+  // - `assign-parked`: gives a single parked issue an agent/squad owner and
+  //   offers "Move to Todo & start" vs "Assign in <status>".
+  // - `promote`: moves an already-owned issue out of a parked status, which
+  //   starts the run on its own (RunSourceStatus).
+  mode?: "assign" | "assign-parked" | "promote";
+  /** promote / assign-parked: the target or current parked status KEY. */
+  status?: IssueStatus;
   assigneeType?: IssueAssigneeType;
   assigneeId?: string;
   assigneeName?: string;
+  issueRevision?: number;
+  /** Runs after every write applies; never on dismiss, failure, or a partial batch. */
+  onApplied?: () => void;
 }
 
 /**
- * Assignment confirmation for issues that may start agent runs.
+ * Handoff confirmation for the issue writes that start agent runs.
  *
- * The rule is "dialog = you are confirming an assignment", NOT "you are
+ * The rule is "dialog = you are handing this to an agent", NOT "you are
  * confirming N runs" (MUL-5010). It therefore does no pre-flight prediction:
- * opening it fires no request, so the note box and buttons are usable on the
- * first frame. Previously it called POST /api/issues/preview-trigger on open
- * and blocked the whole dialog behind a "检查中…" spinner; because that query is
- * keyed per issue id with staleTime 0, every new issue was a guaranteed cache
- * miss and the wait was unavoidable.
+ * opening it fires no request, so the buttons are usable on the first frame.
+ * Previously it called POST /api/issues/preview-trigger on open and blocked the
+ * whole dialog behind a "检查中…" spinner; because that query is keyed per issue
+ * id with staleTime 0, every new issue was a guaranteed cache miss and the wait
+ * was unavoidable.
  *
- * Completion is silent: the assignee change and any run it starts surface
- * through the issue's normal assignee / run-status updates, so the confirm adds
- * no result toast. Whether a run starts stays the server's existing decision at
- * write time. Dismissing the dialog (X / Esc / click-outside) cancels without
- * any write. Shared by single assign (1 id) and batch assign (N ids).
+ * Completion is silent: the assignee/status change and any run it starts
+ * surface through the issue's normal updates, so the confirm adds no result
+ * toast; only a batch the server applied partially warns with the real count.
+ * Whether a run starts stays the server's existing decision at write
+ * time. Dismissing the dialog (X / Esc / click-outside) cancels without any
+ * write. Shared by single assign (1 id), batch assign (N ids), and the
+ * single-issue promotion out of backlog.
  */
 export function RunConfirmModal({
+  open = true,
   onClose,
+  onOpenChangeComplete,
   data,
 }: {
+  open?: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   data: Record<string, unknown> | null;
 }) {
   const { t } = useT("modals");
+  const { t: tIssues } = useT("issues");
   const { getActorName } = useActorName();
   const sendShortcut = useShortcut("send");
   const d = (data ?? {}) as RunConfirmData;
   const issueIds = d.issueIds ?? [];
+  const parkedIdSet = new Set(d.parkedIssueIds ?? []);
+  const parkedIds = issueIds.filter((id) => parkedIdSet.has(id));
+  const activeIds = issueIds.filter((id) => !parkedIdSet.has(id));
 
-  const [note, setNote] = useState("");
   // Which footer action is in flight, so only the clicked button shows a
-  // spinner (the request runs an agent on the server for note assigns, so it is
-  // not instant — the disabled-only state read as frozen).
+  // spinner (the write is not instant — the disabled-only state read as frozen).
   const [pendingAction, setPendingAction] = useState<"go" | "suppress" | null>(null);
+  const [promoteParkedBatch, setPromoteParkedBatch] = useState(true);
   const submitting = pendingAction !== null;
 
+  useEffect(() => {
+    if (open) setPromoteParkedBatch(true);
+  }, [open, data]);
+
+  const qc = useOptionalQueryClient();
   const updateIssue = useUpdateIssue();
   const batchUpdate = useBatchUpdateIssues();
+  const { report: reportBatch } = useBatchResultToast();
 
-  // Handoff-support verdict, resolved entirely from warm client caches
-  // (useWorkspacePresencePrefetch keeps agents / squads / runtimes hot), so the
-  // note box settles on the first frame with no round-trip — the same shape as
-  // the quick-create version gate. An agent assignee targets its own runtime; a
-  // squad targets its leader's, which the squad list gives us directly, so both
-  // are knowable locally. `null` means "cannot tell" (assignee not in cache
-  // yet, or no runtime bound) and leaves the box enabled: the note is a soft
-  // gate, and a spurious warning is worse than a note an old daemon drops.
   const wsId = useWorkspaceId();
-  const { data: agents = [] } = useQuery({ ...agentListOptions(wsId), enabled: !!wsId });
-  const { data: runtimes = [] } = useQuery({ ...runtimeListOptions(wsId), enabled: !!wsId });
-  const { data: squads = [] } = useQuery({ ...squadListOptions(wsId), enabled: !!wsId });
-  const localHandoff = useMemo<boolean | null>(() => {
-    if (!d.assigneeId) return null;
-    let agentId: string | undefined;
-    if (d.assigneeType === "agent") {
-      agentId = d.assigneeId;
-    } else if (d.assigneeType === "squad") {
-      // A squad run is executed by its leader, so the leader's runtime is the
-      // one that has to render the note.
-      agentId = squads.find((s) => s.id === d.assigneeId)?.leader_id;
-    }
-    if (!agentId) return null;
-    const agent = agents.find((a) => a.id === agentId);
-    if (!agent?.runtime_id) return null;
-    const runtime = runtimes.find((r) => r.id === agent.runtime_id);
-    if (!runtime) return null;
-    return handoffSupported(readRuntimeCliVersion(runtime.metadata));
-  }, [d.assigneeType, d.assigneeId, agents, runtimes, squads]);
+  // Built-ins resolve through i18n, custom statuses through the catalog, so the
+  // promotion headline reads the same way the picker the user just used does.
+  const statusLabel = useStatusLabel(wsId);
 
-  // Soft gate: an old runtime can't render the note. Disable the box but let
-  // the assignment proceed (MUL-3375 §6.3).
-  const noteDisabled = localHandoff === false;
+  // A promotion carries the status and nothing else: the owner is already on
+  // the issue, and re-sending the same assignee would turn a status write into
+  // an assignee write on the server's side of the trigger predicate.
+  const isPromote = d.mode === "promote" && !!d.status;
+  const isAssignParked = d.mode === "assign-parked" && !!d.status;
+  const isBatchAllParked = !isPromote && !isAssignParked && issueIds.length > 1 && parkedIds.length === issueIds.length;
+  const isBatchMixedParked =
+    !isPromote && !isAssignParked && issueIds.length > 1 && parkedIds.length > 0 && activeIds.length > 0;
 
   const applyTo = (extra: Partial<UpdateIssueRequest>) => {
-    const base: UpdateIssueRequest = {
-      assignee_type: d.assigneeType ?? null,
-      assignee_id: d.assigneeId ?? null,
-    };
+    const base: UpdateIssueRequest = isPromote
+      ? { status: d.status }
+      : {
+          assignee_type: d.assigneeType ?? null,
+          assignee_id: d.assigneeId ?? null,
+        };
     return { ...base, ...extra };
   };
 
@@ -147,23 +176,93 @@ export function RunConfirmModal({
   const submit = async (suppressRun: boolean) => {
     if (issueIds.length === 0 || submitting) return;
     setPendingAction(suppressRun ? "suppress" : "go");
-    const payload = applyTo({
-      ...(suppressRun ? { suppress_run: true } : {}),
-      ...(!suppressRun && !noteDisabled && note.trim() ? { handoff_note: note.trim() } : {}),
-    });
     try {
       // Completion is silent, exactly as before: the assignee and any run show
       // up through the issue's normal assignee / run-status updates, so there is
       // no result toast to add here. Whether a run started is the server's
       // existing decision at write time, not something this dialog reports.
       if (issueIds.length === 1) {
-        await updateIssue.mutateAsync({ id: issueIds[0]!, ...payload });
+        const payload = isAssignParked
+          ? applyTo(suppressRun ? { suppress_run: true } : { status: "todo" })
+          : applyTo(suppressRun ? { suppress_run: true } : {});
+        const undoSnapshot = captureSingleIssueUndoSnapshot(
+          qc,
+          wsId,
+          issueIds[0]!,
+          payload,
+        );
+        await updateIssue.mutateAsync({
+          id: issueIds[0]!,
+          ...payload,
+        });
+        if (qc && undoSnapshot) {
+          const undoMessageForKind = (kind: IssueUndoKind) => {
+            switch (kind) {
+              case "status":
+                return tIssues(($) => $.undo.status_updated);
+              case "assignee":
+                return tIssues(($) => $.undo.assignee_updated);
+              default:
+                return tIssues(($) => $.undo.issue_updated);
+            }
+          };
+          pushSingleIssueUndo({
+            qc,
+            wsId,
+            snapshot: undoSnapshot,
+            message: undoMessageForKind(undoSnapshot.kind),
+            undoLabel: tIssues(($) => $.undo.action),
+            undoFailedMessage: tIssues(($) => $.undo.failed),
+          });
+        }
+      } else if (isBatchAllParked) {
+        const payload = applyTo(suppressRun ? { suppress_run: true } : { status: "todo" });
+        const response = await batchUpdate.mutateAsync({ ids: issueIds, updates: payload });
+        if (!reportBatch(response, issueIds.length, { successMessage: null })) {
+          onClose();
+          return;
+        }
+      } else if (isBatchMixedParked && !suppressRun) {
+        const [activeRes, parkedRes] = await Promise.all([
+          batchUpdate.mutateAsync({ ids: activeIds, updates: applyTo({}) }),
+          batchUpdate.mutateAsync({
+            ids: parkedIds,
+            updates: applyTo(promoteParkedBatch ? { status: "todo" } : { suppress_run: true }),
+          }),
+        ]);
+        const merged: BatchUpdateIssuesResponse = {
+          updated: activeRes.updated + parkedRes.updated,
+          unconfirmed: activeRes.unconfirmed || parkedRes.unconfirmed ? true : undefined,
+          results:
+            activeRes.results && parkedRes.results
+              ? [...activeRes.results, ...parkedRes.results]
+              : undefined,
+        };
+        if (!reportBatch(merged, issueIds.length, { successMessage: null })) {
+          onClose();
+          return;
+        }
       } else {
-        await batchUpdate.mutateAsync({ ids: issueIds, updates: payload });
+        const payload = applyTo(suppressRun ? { suppress_run: true } : {});
+        const response = await batchUpdate.mutateAsync({ ids: issueIds, updates: payload });
+        // A partial batch still closes (the applied writes are real), but it
+        // names the skipped issues and skips onApplied so the caller keeps
+        // its selection for a retry.
+        if (!reportBatch(response, issueIds.length, { successMessage: null })) {
+          onClose();
+          return;
+        }
       }
+      d.onApplied?.();
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : t(($) => $.run_confirm.toast_failed));
+      toast.error(
+        errorCode(err) === "revision_conflict"
+          ? tIssues(($) => $.revision.conflict)
+          : err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.run_confirm.toast_failed),
+      );
       setPendingAction(null);
     }
   };
@@ -172,11 +271,10 @@ export function RunConfirmModal({
    * The configured `send` chord confirms the assignment, the same chord that
    * creates from the issue composer (MUL-5694).
    *
-   * Bound on the dialog, not on the note box, because the chord means "run the
-   * primary action" no matter which control has focus — and the note box is
-   * not always where focus is. An old runtime disables it, which hands initial
-   * focus to the footer instead, and that is precisely where the keycap on the
-   * confirm button would otherwise be advertising a dead key.
+   * Bound on the dialog, not on a single control, because the chord means "run
+   * the primary action" no matter which control has focus — and with only the
+   * footer left to focus, that is precisely where the keycap on the confirm
+   * button would otherwise be advertising a dead key.
    */
   const onDialogKeyDown = (e: React.KeyboardEvent) => {
     // A held chord submits once, and the Enter that commits an IME
@@ -197,60 +295,105 @@ export function RunConfirmModal({
     void submit(false);
   };
 
-  // States the action, not a prediction: the assignment is certain, the run is
-  // conditional, so the copy names no run count.
-  const headline: ReactNode = boldName(
-    issueIds.length > 1
-      ? t(($) => $.run_confirm.assign_batch, {
-          name: `${NAME_FENCE}${assigneeName}${NAME_FENCE}`,
-          count: issueIds.length,
+  const parkedStatusName = statusLabel(d.status ?? "");
+  const title = isPromote
+    ? t(($) => $.run_confirm.title_promote)
+    : isAssignParked
+      ? t(($) => $.run_confirm.title_assign_parked, { status: parkedStatusName })
+      : isBatchAllParked
+        ? t(($) => $.run_confirm.title_assign_batch_parked)
+        : t(($) => $.run_confirm.title_assign);
+
+  const headline: ReactNode = boldFenced(
+    isPromote
+      ? t(($) => $.run_confirm.promote_single, {
+          name: fenced(assigneeName),
+          status: fenced(parkedStatusName),
         })
-      : t(($) => $.run_confirm.assign_single, {
-          name: `${NAME_FENCE}${assigneeName}${NAME_FENCE}`,
-        }),
+      : isAssignParked
+        ? t(($) => $.run_confirm.assign_parked_single, {
+            name: fenced(assigneeName),
+            status: fenced(parkedStatusName),
+          })
+        : isBatchAllParked
+          ? t(($) => $.run_confirm.assign_batch_all_parked, {
+              name: fenced(assigneeName),
+              count: issueIds.length,
+            })
+          : isBatchMixedParked
+            ? t(($) => $.run_confirm.assign_batch_mixed, {
+                name: fenced(assigneeName),
+                count: issueIds.length,
+                parkedCount: parkedIds.length,
+              })
+            : issueIds.length > 1
+              ? t(($) => $.run_confirm.assign_batch, {
+                  name: fenced(assigneeName),
+                  count: issueIds.length,
+                })
+              : t(($) => $.run_confirm.assign_single, { name: fenced(assigneeName) }),
   );
 
+  const secondaryLabel = isAssignParked
+    ? t(($) => $.run_confirm.keep_parked, { status: parkedStatusName })
+    : isBatchAllParked
+      ? t(($) => $.run_confirm.keep_batch_parked)
+      : t(($) => $.run_confirm.dont_start);
+
+  const primaryLabel = isPromote
+    ? t(($) => $.run_confirm.confirm_promote)
+    : isAssignParked || isBatchAllParked
+      ? t(($) => $.run_confirm.move_todo_and_start)
+      : isBatchMixedParked && promoteParkedBatch
+        ? t(($) => $.run_confirm.confirm_assign_and_move)
+        : t(($) => $.run_confirm.confirm_assign);
+
   return (
-    <Dialog open onOpenChange={(v) => { if (!v && !submitting) onClose(); }}>
-      <DialogContent onKeyDown={onDialogKeyDown}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => { if (!v && !submitting) onClose(); }}
+      onOpenChangeComplete={onOpenChangeComplete}
+    >
+      {/* Wider than the primitive's sm:max-w-sm: the two actions are long
+          phrases, not "Cancel"/"Save". In French they measure ~435px with the
+          send-shortcut keycaps against the 352px the default leaves, so the
+          dialog's overflow-auto showed a horizontal scrollbar. */}
+      <DialogContent className="sm:max-w-lg" onKeyDown={onDialogKeyDown}>
         <DialogHeader>
-          <DialogTitle>{t(($) => $.run_confirm.title_assign)}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{headline}</DialogDescription>
         </DialogHeader>
 
-        {/* Always mounted and always usable on the first frame — nothing about
-            this box depends on a server answer. */}
-        <div className="grid gap-1.5">
-          <label className="text-body font-medium" htmlFor="handoff-note">
-            {t(($) => $.run_confirm.note_label)}
+        {isBatchMixedParked && (
+          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-surface-border bg-muted/30 px-3 py-2 text-body text-foreground select-none">
+            <Checkbox
+              checked={promoteParkedBatch}
+              disabled={submitting}
+              onCheckedChange={(checked) => setPromoteParkedBatch(Boolean(checked))}
+            />
+            <span>
+              {t(($) => $.run_confirm.promote_batch_parked_checkbox, {
+                parkedCount: parkedIds.length,
+              })}
+            </span>
           </label>
-          <Textarea
-            id="handoff-note"
-            value={note}
-            maxLength={MAX_HANDOFF_NOTE}
-            disabled={submitting || noteDisabled}
-            placeholder={t(($) => $.run_confirm.note_placeholder)}
-            onChange={(e) => setNote(e.target.value)}
-            rows={3}
-          />
-          {noteDisabled ? (
-            <p className="text-caption text-muted-foreground">{t(($) => $.run_confirm.note_unsupported)}</p>
-          ) : null}
-        </div>
+        )}
 
         {/* The only spinner left is on the button the user just pressed, and it
             reflects the write in flight — never a pre-flight check. */}
-        <DialogFooter>
+        {/* flex-wrap keeps a longer translation, or a larger text size, from
+            bringing the scrollbar back: the actions stack instead. */}
+        <DialogFooter className="sm:flex-wrap">
           <Button type="button" variant="outline" disabled={submitting} onClick={() => submit(true)}>
-            {pendingAction === "suppress" ? <Spinner className="size-4" /> : t(($) => $.run_confirm.dont_start)}
+            {pendingAction === "suppress" ? <Spinner className="size-4" /> : secondaryLabel}
           </Button>
           <Button type="button" disabled={submitting} onClick={() => submit(false)}>
             {pendingAction === "go" ? (
               <Spinner className="size-4" />
             ) : (
               <>
-                {t(($) => $.run_confirm.confirm_assign)}
-                {/* Decorative: the accessible name stays "Confirm assignment",
+                {primaryLabel}
+                {/* Decorative: the accessible name stays the button's own copy,
                     not "Confirm assignment Command Enter". Absent when `send`
                     is unbound. */}
                 {sendShortcut ? (
@@ -258,7 +401,6 @@ export function RunConfirmModal({
                     shortcut={sendShortcut}
                     decorative
                     className="ml-1"
-                    keyClassName="border-background/30 bg-background/15 text-primary-foreground shadow-none"
                   />
                 ) : null}
               </>

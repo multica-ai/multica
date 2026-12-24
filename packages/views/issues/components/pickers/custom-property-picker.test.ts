@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import type { IssueProperty } from "@multica/core/types";
 import { isCustomPropertyReadOnly } from "./custom-property-picker";
@@ -48,5 +49,10 @@ describe("isCustomPropertyReadOnly", () => {
     const multi = property({ type: "multi_actor" });
     expect(isCustomPropertyReadOnly(multi, [MEMBER, AGENT])).toBe(false);
     expect(isCustomPropertyReadOnly(multi, [AGENT])).toBe(false);
+  });
+
+  it("keeps multi_text and multi_url editable", () => {
+    expect(isCustomPropertyReadOnly(property({ type: "multi_text" }), ["alpha"])).toBe(false);
+    expect(isCustomPropertyReadOnly(property({ type: "multi_url" }), undefined)).toBe(false);
   });
 });

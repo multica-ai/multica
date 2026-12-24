@@ -1,6 +1,9 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   aggregateAgentFailures,
+  aggregateSquadDashboardRows,
+  aggregateSquadFailures,
   anonymizeUnresolvedAgentRows,
   UNRESOLVED_AGENTS_ROW_ID,
   aggregateAgentTokens,
@@ -16,12 +19,15 @@ import {
   computeDailyTotals,
   computeFailureTotals,
   DELETED_AGENTS_ROW_ID,
+  DELETED_SQUADS_ROW_ID,
   formatDuration,
   hasRateSample,
   isSyntheticAgentRow,
+  isSyntheticSquadRow,
   mergeAgentDashboardRows,
   RESTRICTED_AGENTS_ROW_ID,
   sortAgentFailures,
+  sortSquadFailures,
 } from "./utils";
 
 describe("aggregateDailyCost", () => {
@@ -197,6 +203,9 @@ describe("mergeAgentDashboardRows", () => {
     expect(merged).toHaveLength(1);
     expect(merged[0]!.taskCount).toBe(1);
     expect(merged[0]!.seconds).toBe(600);
+    expect(merged[0]!.unreportedTaskCount).toBe(0);
+    expect(merged[0]!.hasReportedUsage).toBe(true);
+    expect(merged[0]!.hasUsageTotals).toBe(true);
   });
 
   it("falls back to token count when no run-time row exists (in-flight task)", () => {
@@ -214,15 +223,90 @@ describe("mergeAgentDashboardRows", () => {
   it("includes agents that have run-time but no tokens", () => {
     // Task errored before reporting any usage — run-time row exists but
     // there's no corresponding token row. Agent must still appear on the
-    // list with zeroed-out token columns.
+    // list with unavailable token columns.
     const merged = mergeAgentDashboardRows(
       [],
-      [{ agent_id: "agent-c", total_seconds: 30, task_count: 1, failed_count: 1, cancelled_count: 0 }],
+      [
+        {
+          agent_id: "agent-c",
+          total_seconds: 30,
+          task_count: 1,
+          metered_task_count: 0,
+          failed_count: 1,
+          cancelled_count: 0,
+        },
+      ],
     );
     expect(merged).toHaveLength(1);
     expect(merged[0]!.tokens).toBe(0);
     expect(merged[0]!.cost).toBe(0);
     expect(merged[0]!.taskCount).toBe(1);
+    expect(merged[0]!.unreportedTaskCount).toBe(1);
+    expect(merged[0]!.hasReportedUsage).toBe(false);
+    expect(merged[0]!.hasUsageTotals).toBe(false);
+  });
+
+  it("does not invent unreported runs for an old server", () => {
+    const merged = mergeAgentDashboardRows(
+      [],
+      [
+        {
+          agent_id: "agent-old-server",
+          total_seconds: 30,
+          task_count: 1,
+          failed_count: 1,
+          cancelled_count: 0,
+        },
+      ],
+    );
+    expect(merged[0]).toMatchObject({
+      unreportedTaskCount: 0,
+      hasReportedUsage: false,
+      hasUsageTotals: false,
+    });
+  });
+
+  it("separates real-time usage coverage from delayed aggregate totals", () => {
+    const merged = mergeAgentDashboardRows(
+      [],
+      [
+        {
+          agent_id: "agent-reported",
+          total_seconds: 60,
+          task_count: 2,
+          metered_task_count: 2,
+          failed_count: 0,
+          cancelled_count: 0,
+        },
+      ],
+    );
+    expect(merged[0]).toMatchObject({
+      unreportedTaskCount: 0,
+      hasReportedUsage: true,
+      hasUsageTotals: false,
+    });
+  });
+
+  it("keeps the exact partial-coverage count from a current server", () => {
+    const merged = mergeAgentDashboardRows(
+      [{ agentId: "agent-d", tokens: 100, cost: 0.5, taskCount: 1 }],
+      [
+        {
+          agent_id: "agent-d",
+          total_seconds: 90,
+          task_count: 3,
+          metered_task_count: 1,
+          failed_count: 0,
+          cancelled_count: 0,
+        },
+      ],
+    );
+    expect(merged[0]).toMatchObject({
+      taskCount: 3,
+      unreportedTaskCount: 2,
+      hasReportedUsage: true,
+      hasUsageTotals: true,
+    });
   });
 
   it("sorts by cost desc with run-time as a tiebreaker", () => {
@@ -241,13 +325,25 @@ describe("mergeAgentDashboardRows", () => {
 });
 
 describe("bucketUnknownAgentRows", () => {
-  const live = { agentId: "live", tokens: 100, cost: 1, seconds: 10, taskCount: 1 };
+  const live = {
+    agentId: "live",
+    tokens: 100,
+    cost: 1,
+    seconds: 10,
+    taskCount: 1,
+    unreportedTaskCount: 0,
+    hasReportedUsage: true,
+    hasUsageTotals: true,
+  };
   const archived = {
     agentId: "archived",
     tokens: 80,
     cost: 0.8,
     seconds: 8,
     taskCount: 2,
+    unreportedTaskCount: 0,
+    hasReportedUsage: true,
+    hasUsageTotals: true,
   };
   const deletedA = {
     agentId: "deleted-a",
@@ -255,6 +351,9 @@ describe("bucketUnknownAgentRows", () => {
     cost: 0.5,
     seconds: 5,
     taskCount: 1,
+    unreportedTaskCount: 0,
+    hasReportedUsage: true,
+    hasUsageTotals: true,
   };
   const deletedB = {
     agentId: "deleted-b",
@@ -262,6 +361,9 @@ describe("bucketUnknownAgentRows", () => {
     cost: 0.25,
     seconds: 3,
     taskCount: 4,
+    unreportedTaskCount: 0,
+    hasReportedUsage: true,
+    hasUsageTotals: true,
   };
 
   it("folds every hard-deleted agent into one aggregated bucket row", () => {
@@ -279,6 +381,8 @@ describe("bucketUnknownAgentRows", () => {
     // `agent`, so deleted agents contribute nothing to those columns.
     expect(bucket.seconds).toBe(0);
     expect(bucket.taskCount).toBe(0);
+    expect(bucket.hasReportedUsage).toBe(true);
+    expect(bucket.hasUsageTotals).toBe(true);
   });
 
   it("keeps the bucket total reconciled with the top-line spend", () => {
@@ -307,6 +411,34 @@ describe("bucketUnknownAgentRows", () => {
     ]);
   });
 
+  it("keeps incomplete coverage through a cross-query deletion race", () => {
+    const deletedBeforeAgentListResolved = {
+      agentId: "just-deleted",
+      tokens: 0,
+      cost: 0,
+      seconds: 90,
+      taskCount: 3,
+      unreportedTaskCount: 2,
+      hasReportedUsage: true,
+      hasUsageTotals: false,
+    };
+    const out = bucketUnknownAgentRows(
+      [deletedA, deletedBeforeAgentListResolved],
+      new Set(),
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      agentId: DELETED_AGENTS_ROW_ID,
+      unreportedTaskCount: 2,
+      hasReportedUsage: true,
+      hasUsageTotals: true,
+    });
+    // The existing deleted-agent contract still hides Time / Tasks because
+    // the normal run-time query excludes agents deleted before it executes.
+    expect(out[0]!.seconds).toBe(0);
+    expect(out[0]!.taskCount).toBe(0);
+  });
+
   it("adds no bucket row when every agent is known", () => {
     const out = bucketUnknownAgentRows([live, archived], new Set(["live", "archived"]));
     expect(out.map((r) => r.agentId)).toEqual(["live", "archived"]);
@@ -328,6 +460,9 @@ describe("bucketUnknownAgentRows", () => {
       cost: 0.7,
       seconds: 42,
       taskCount: 3,
+      unreportedTaskCount: 1,
+      hasReportedUsage: true,
+      hasUsageTotals: true,
     };
     const out = bucketUnknownAgentRows(
       [live, restricted, deletedA],
@@ -783,5 +918,129 @@ describe("anonymizeUnresolvedAgentRows", () => {
     const known = new Set(["visible", "private-a", "private-b"]);
     // Same reference, not just equal — nothing needed rewriting.
     expect(anonymizeUnresolvedAgentRows(rows, known)).toBe(rows);
+  });
+});
+
+describe("aggregateSquadDashboardRows", () => {
+  it("groups leader + delegated member usage under each squad and leaves standalone runs out", () => {
+    const rows = aggregateSquadDashboardRows(
+      [
+        {
+          squad_id: "squad-jsquad",
+          agent_id: "xeon",
+          provider: "claude",
+          model: "claude-sonnet-4-6",
+          input_tokens: 1_000_000,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          task_count: 2,
+        },
+        {
+          squad_id: "squad-jsquad",
+          agent_id: "emacs",
+          provider: "claude",
+          model: "claude-sonnet-4-6",
+          input_tokens: 2_000_000,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          task_count: 3,
+        },
+        {
+          squad_id: "",
+          agent_id: "emacs",
+          provider: "claude",
+          model: "claude-sonnet-4-6",
+          input_tokens: 500_000,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          task_count: 1,
+        },
+      ],
+      [
+        { squad_id: "squad-jsquad", agent_id: "xeon", total_seconds: 120, task_count: 2, failed_count: 0, cancelled_count: 0 },
+        { squad_id: "squad-jsquad", agent_id: "emacs", total_seconds: 300, task_count: 3, failed_count: 1, cancelled_count: 0 },
+        { squad_id: "", agent_id: "emacs", total_seconds: 60, task_count: 1, failed_count: 0, cancelled_count: 0 },
+      ],
+      new Set(["xeon", "emacs"]),
+      new Set(["squad-jsquad"]),
+    );
+
+    expect(rows.map((r) => r.squadId)).toEqual(["squad-jsquad"]);
+    const jsquad = rows[0]!;
+    expect(jsquad.tokens).toBe(3_000_000);
+    expect(jsquad.cost).toBeCloseTo(9, 2);
+    expect(jsquad.seconds).toBe(420);
+    expect(jsquad.taskCount).toBe(5);
+    expect(jsquad.members.map((m) => m.agentId)).toEqual(["emacs", "xeon"]);
+  });
+
+  it("returns no rows when every run is standalone", () => {
+    const rows = aggregateSquadDashboardRows(
+      [
+        {
+          squad_id: "",
+          agent_id: "emacs",
+          provider: "claude",
+          model: "claude-sonnet-4-6",
+          input_tokens: 500_000,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          task_count: 1,
+        },
+      ],
+      [
+        { squad_id: "", agent_id: "emacs", total_seconds: 60, task_count: 1, failed_count: 0, cancelled_count: 0 },
+      ],
+      new Set(["emacs"]),
+      new Set(["squad-jsquad"]),
+    );
+
+    expect(rows).toEqual([]);
+  });
+
+  it("buckets unknown/deleted squad IDs and unknown agents cleanly", () => {
+    const rows = aggregateSquadDashboardRows(
+      [],
+      [
+        { squad_id: "gone-squad", agent_id: "gone-agent", total_seconds: 180, task_count: 2, failed_count: 0, cancelled_count: 0 },
+      ],
+      new Set(["xeon"]),
+      new Set(["squad-jsquad"]),
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.squadId).toBe(DELETED_SQUADS_ROW_ID);
+    expect(isSyntheticSquadRow(rows[0]!.squadId)).toBe(true);
+    expect(rows[0]!.members.map((m) => m.agentId)).toEqual([DELETED_AGENTS_ROW_ID]);
+  });
+});
+
+describe("aggregateSquadFailures & sortSquadFailures", () => {
+  it("computes per-squad error rates and demotes small-sample squads on rate sort", () => {
+    const rows = aggregateSquadFailures(
+      [
+        { squad_id: "squad-a", agent_id: "a1", failure_reason: "", task_count: 16 },
+        { squad_id: "squad-a", agent_id: "a1", failure_reason: "timeout", task_count: 4 },
+        { squad_id: "squad-b", agent_id: "a2", failure_reason: "timeout", task_count: 2 },
+        { squad_id: "", agent_id: "a3", failure_reason: "", task_count: 10 },
+        { squad_id: "", agent_id: "a3", failure_reason: "agent_error.provider_auth_or_access", task_count: 5 },
+      ],
+      new Set(["squad-a", "squad-b"]),
+    );
+
+    // Standalone runs (squad_id "") are not a squad and stay out of the list.
+    expect(sortSquadFailures(rows, "failed").map((r) => r.squadId)).toEqual([
+      "squad-a",
+      "squad-b",
+    ]);
+    // squad-b is 100% failed but only 2 runs (< MIN_RATE_SAMPLE=10), so demoted below squad-a (20%).
+    expect(sortSquadFailures(rows, "rate").map((r) => r.squadId)).toEqual([
+      "squad-a",
+      "squad-b",
+    ]);
   });
 });

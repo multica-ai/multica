@@ -36,7 +36,7 @@ func TestClassifyTask(t *testing.T) {
 }
 
 // TestTaskKindHasIssueContext pins the predicate that gates Project
-// Context / Issue Metadata / Sub-issue Creation in the slim dispatcher.
+// Context / Sub-issue Creation in the slim dispatcher.
 func TestTaskKindHasIssueContext(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -68,11 +68,76 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 		AgentID:          "eve-1",
 	})
 
-	if !strings.Contains(out, "- `multica issue get <id> --output json` — full issue.\n") {
+	if !strings.Contains(out, "- `multica issue get <id> --compact --output json` — issue detail; add `--fields <list>` (e.g. id,title,status,description) to read only some fields.\n") {
 		t.Errorf("brief is missing the `issue get` one-liner\n---\n%s", out)
 	}
 	if strings.Contains(out, "Get full issue details.") {
 		t.Errorf("brief still carries the retired legacy `issue get` description\n---\n%s", out)
+	}
+}
+
+// TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command,
+// the Docs SSOT boundary in ## Output, and the mention://doc form reach the
+// brief only when the claim says the server serves Docs, so an older server
+// with Docs off never points agents at it.
+func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
+	t.Parallel()
+
+	for _, enabled := range []bool{false, true} {
+		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", DocsEnabled: enabled})
+		for _, line := range []string{
+			"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
+			"mention://doc/<doc-id>",
+			"Workspace Docs are the shared knowledge base (SSOT)",
+			"Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one",
+			"Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.",
+		} {
+			if got := strings.Contains(out, line); got != enabled {
+				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
+			}
+		}
+		// The creation rule lives once, under ## Output; the command line only
+		// points at it, so a second copy is drift waiting to happen.
+		if enabled {
+			if n := strings.Count(out, "Only run `multica doc create`"); n != 1 {
+				t.Errorf("Docs creation rule appears %d times, want 1\n---\n%s", n, out)
+			}
+		}
+		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
+			t.Errorf("DocsEnabled=%v: issue Docs boundary points at the comment = %v\n---\n%s", enabled, got, out)
+		}
+		// MUL-10694: long deliverables stay in the comment body, where they
+		// can be annotated and searched, not in a `.md` attachment.
+		if strings.Contains(out, "<name>.md") {
+			t.Errorf("DocsEnabled=%v: issue brief routes long output to a Markdown attachment\n---\n%s", enabled, out)
+		}
+	}
+
+	// Run-only autopilot Output is text-only: its Docs boundary must stay
+	// present without pointing the agent at an issue comment.
+	apOut := buildMetaSkillContent("claude", TaskContextForEnv{AutopilotRunID: "run-1", DocsEnabled: true})
+	if !strings.Contains(apOut, "Workspace Docs are the shared knowledge base (SSOT)") {
+		t.Errorf("run-only autopilot brief missing Docs SSOT boundary\n---\n%s", apOut)
+	}
+	if strings.Contains(apOut, "on the issue instead") {
+		t.Errorf("run-only autopilot brief must not suggest issue delivery\n---\n%s", apOut)
+	}
+
+	// The `multica doc` command line points at the Output rule, so every kind
+	// that lists the command must carry the rule, pointing at its own surface.
+	for name, tc := range map[string]struct {
+		ctx  TaskContextForEnv
+		hint string
+	}{
+		"chat":        {TaskContextForEnv{ChatSessionID: "c-1", DocsEnabled: true}, "deliver those in your reply in this chat instead"},
+		"doc-comment": {TaskContextForEnv{DocID: "doc-1", DocsEnabled: true}, "deliver those in your reply in this discussion instead"},
+	} {
+		out := buildMetaSkillContent("claude", tc.ctx)
+		for _, want := range []string{"Workspace Docs are the shared knowledge base (SSOT)", tc.hint} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s brief missing %q\n---\n%s", name, want, out)
+			}
+		}
 	}
 }
 
@@ -129,38 +194,45 @@ func TestBuildMetaSkillContentSlimKindMatrix(t *testing.T) {
 		kindIssue: true, kindAutopilotRunOnly: true,
 		kindQuickCreate: true, kindChat: true,
 	}
+	nonQuickCreateKinds := map[taskKind]bool{
+		kindIssue: true, kindAutopilotRunOnly: true, kindChat: true,
+	}
 	issueKinds := map[taskKind]bool{kindIssue: true}
 	checks := []sectionCheck{
 		{"# Multica Agent Runtime", allKinds},
-		{"## Background Task Safety", allKinds},
-		{"## Agent Identity", allKinds},
+		{"## Background Task Safety", nonQuickCreateKinds},
+		{"## Agent Identity", nonQuickCreateKinds},
 		{"## Available Commands", allKinds},
 		{"## Issue Body Formatting", allKinds},
 		{"### Workflow", allKinds},
 		{"## Important: Always Use the `multica` CLI", allKinds},
 		{"## Output", allKinds},
 		{"## Comment Formatting", issueKinds},
-		{"## Repositories", map[taskKind]bool{
-			kindIssue: true, kindAutopilotRunOnly: true, kindChat: true,
-		}},
-		{"## Issue Metadata", issueKinds},
+		{"## Repositories", nonQuickCreateKinds},
+		{"## Project Context", nonQuickCreateKinds},
 		{"## Instruction Precedence", issueKinds},
 		{"## Sub-issue Creation", issueKinds},
-		// Quick-create included: it used to be skipped here and carry its own
-		// copy in issue_context.md, which nothing read. One index, one place.
-		{"## Skills", allKinds},
+		// Quick-create skips execution-time skills (MUL-11485); all other kinds
+		// use the brief as their single skill index (MUL-6984).
+		{"## Skills", nonQuickCreateKinds},
 		{"## Mentions", issueKinds},
 		{"## Attachments", issueKinds},
 	}
 
 	fixtures := map[taskKind]TaskContextForEnv{
 		kindChat: {ChatSessionID: "c-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindQuickCreate: {QuickCreatePrompt: "p", AgentName: "Eve", AgentID: "eve-1",
+			AgentInstructions: "Squad Operating Protocol", WorkspaceContext: "ws ctx",
+			RequestingUserName: "Alice", RequestingUserProfileDescription: "CEO",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindAutopilotRunOnly: {AutopilotRunID: "r-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindIssue: {IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 	}
 
@@ -213,6 +285,64 @@ func TestBriefOwnsAutopilotIssueCommandsGuard(t *testing.T) {
 	}
 }
 
+// TestQuickCreateBriefOwnsRunAndOutputRules pins the brief as the single
+// statement of how a quick-create run executes and what it prints (MUL-6984).
+//
+// The same five rules used to be written three times — the brief's Workflow
+// section, the brief's ## Output section, and the per-turn prompt's "Output
+// format" block — with two of the three copies in this very file. The brief is
+// the copy that survives, because its own contract is that these guardrails
+// hold "even if the user message is missing"; the per-turn message now renders
+// only the field VALUES the modal picked.
+func TestQuickCreateBriefOwnsRunAndOutputRules(t *testing.T) {
+	t.Parallel()
+
+	out := buildMetaSkillContent("claude", TaskContextForEnv{
+		QuickCreatePrompt: "create an issue about flaky tests",
+		AgentName:         "Eve", AgentID: "eve-1",
+	})
+
+	for _, want := range []string{
+		// exactly one create, no retry — a retry would duplicate the issue
+		"Run exactly one `" + multicaCLICommand() + " issue create --output json` invocation",
+		"Do not retry for any reason",
+		// no issue to query, transition, or comment on
+		"Do NOT call `multica issue get`, `multica issue status`, or `multica issue comment add`",
+		// the success line, and the reason it must not be scraped or
+		// prefix-guessed: workspaces set their own issue prefix, so a
+		// successful create must not read as failed
+		"`identifier` (preferred) or `id` (fallback)",
+		"Created <identifier-or-id>: <title>",
+		"never assume a workspace issue prefix such as `MUL-`",
+		// failure path
+		"exit with that error as the only output",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("quick-create brief missing rule %q\n---\n%s", want, out)
+		}
+	}
+
+	// ## Output states where the output goes and how a FILE is delivered; the
+	// rules themselves are stated once, above. A second copy here is what this
+	// change removed.
+	outputIdx := strings.Index(out, "## Output")
+	if outputIdx < 0 {
+		t.Fatalf("quick-create brief has no ## Output section\n---\n%s", out)
+	}
+	outputSection := out[outputIdx:]
+	if !strings.Contains(outputSection, "**Delivering files here:**") {
+		t.Errorf("## Output lost the file-delivery channel\n---\n%s", outputSection)
+	}
+	for _, banned := range []string{
+		"Created <identifier-or-id>: <title>",
+		"Do NOT call `multica issue comment add`",
+	} {
+		if strings.Contains(outputSection, banned) {
+			t.Errorf("## Output restates workflow rule %q\n---\n%s", banned, outputSection)
+		}
+	}
+}
+
 // TestSlimQuickCreateAvailableCommands locks the minimal-variant content
 // for quick-create's Available Commands: `issue create` present, every
 // other Core command absent (the hard guardrails forbid the call).
@@ -239,9 +369,6 @@ func TestSlimQuickCreateAvailableCommands(t *testing.T) {
 		"multica issue update <id>",
 		"multica issue status <id> <status>",
 		"multica issue comment add <issue-id>",
-		"multica issue metadata list <issue-id>",
-		"multica issue metadata set <issue-id>",
-		"multica issue metadata delete <issue-id>",
 		"multica issue children <id>",
 		"multica repo checkout <url>",
 		"### Squad maintenance",
@@ -250,6 +377,30 @@ func TestSlimQuickCreateAvailableCommands(t *testing.T) {
 		if strings.Contains(out, banned) {
 			t.Errorf("quick_create slim Available Commands should NOT advertise %q (hard guardrails forbid the call)", banned)
 		}
+	}
+}
+
+func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
+	t.Parallel()
+	for name, ctx := range map[string]TaskContextForEnv{
+		"comment":    {IssueID: "i", TriggerCommentID: "c"},
+		"assignment": {IssueID: "i"},
+		"autopilot":  {AutopilotRunID: "r"},
+		"chat":       {ChatSessionID: "c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agy := buildMetaSkillContent("antigravity", ctx)
+			if !strings.Contains(agy, "yield the model subturn while waiting") ||
+				strings.Contains(agy, "whatever a tool response promises") || strings.Contains(agy, "Never background-and-yield") {
+				t.Fatal("Antigravity model-subturn contract missing or contradicted")
+			}
+			for _, provider := range []string{"claude", "codex", "codebuddy", "hermes"} {
+				other := buildMetaSkillContent(provider, ctx)
+				if !strings.Contains(other, "Never background-and-yield") || strings.Contains(other, "yield the model subturn") {
+					t.Fatalf("%s inherited Antigravity's exception", provider)
+				}
+			}
+		})
 	}
 }
 
@@ -294,11 +445,15 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 		"ONE foreground blocking call (`gh pr checks <pr> --watch`)",
 		"persistent service handoff",
 		"running service itself is the requested deliverable",
-		"durable logs",
-		"cleanup handle such as PID/profile",
+		"stops every process it started",
+		"`multica env start <name>`",
 		"verify readiness",
 		"URL, logs, and stop instructions",
-		"survival as best-effort, not guaranteed",
+		"service stops when the run ends",
+		"Never terminate `multica` or `multica.exe` by executable name",
+		"exact child PID you started",
+		"`multica daemon status --output json`",
+		"never kill it if it is the reported daemon PID",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("slim Background Task Safety missing hardened pin %q\n---\n%s", want, out)

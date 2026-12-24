@@ -1,19 +1,22 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Download, Loader2 } from "lucide-react";
+import { ArrowRight, Download, Loader2 } from "@multica/ui/icons";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { cn } from "@multica/ui/lib/utils";
 import type { AgentRuntime } from "@multica/core/types";
-import { runtimeDisplayLabel } from "@multica/core/runtimes";
+import {
+  runtimeDisplayLabel,
+  useDaemonSetupCommands,
+} from "@multica/core/runtimes";
 import {
   StepFooter,
   StepHeading,
@@ -22,6 +25,7 @@ import {
   MikaRuntimeChoice,
   type MikaRuntimeSelection,
 } from "../../runtimes/components/mika-runtime-choice";
+import { countRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { useRuntimePicker } from "../components/use-runtime-picker";
 import { useT } from "../../i18n";
 
@@ -73,6 +77,7 @@ export function StepPlatformFork({
 
   const [dialog, setDialog] = useState<DialogState>(null);
   const [connecting, setConnecting] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [model, setModel] = useState("");
 
   const picker = useRuntimePicker(wsId, wsSlug);
@@ -98,6 +103,16 @@ export function StepPlatformFork({
       setDialog(null);
     } finally {
       setConnecting(false);
+    }
+  };
+
+  const handleSkip = async () => {
+    if (skipping) return;
+    setSkipping(true);
+    try {
+      await onNext(null);
+    } finally {
+      setSkipping(false);
     }
   };
 
@@ -141,13 +156,16 @@ export function StepPlatformFork({
         <Button
           variant="ghost"
           className="w-full"
-          onClick={() => onNext(null)}
+          disabled={skipping}
+          onClick={handleSkip}
         >
+          {skipping && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
           {t(($) => $.step_runtime.skip)}
         </Button>
       </StepFooter>
 
     <CliInstallDialog
+      workspaceSlug={wsSlug}
       open={dialog === "cli"}
       onClose={() => setDialog(null)}
       onConnect={handleCliConnect}
@@ -171,9 +189,7 @@ export function StepPlatformFork({
   );
 }
 
-// ------------------------------------------------------------
 // Fork cards
-// ------------------------------------------------------------
 
 function ForkPrimary({ onClick }: { onClick: () => void }) {
   const { t } = useT("onboarding");
@@ -182,8 +198,8 @@ function ForkPrimary({ onClick }: { onClick: () => void }) {
       type="button"
       onClick={onClick}
       className={cn(
-        "group flex items-center justify-between gap-4 rounded-xl bg-foreground px-6 py-5 text-left text-background transition-transform",
-        "hover:-translate-y-0.5",
+        "group flex items-center justify-between gap-4 rounded-xl bg-foreground px-6 py-5 text-left text-background transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+        "hover:-translate-y-0.5 motion-reduce:hover:translate-y-0",
       )}
     >
       <div className="min-w-0">
@@ -197,7 +213,7 @@ function ForkPrimary({ onClick }: { onClick: () => void }) {
       </div>
       <span
         aria-hidden
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-background/10 px-4 py-2 text-label font-medium transition-colors group-hover:bg-background/20"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-background/10 px-4 py-2 text-label font-medium transition-colors group-hover:bg-background/20"
       >
         {t(($) => $.step_platform.download_button)}
         <ArrowRight className="h-3.5 w-3.5" />
@@ -256,9 +272,7 @@ function ForkAlt({
   );
 }
 
-// ------------------------------------------------------------
 // CLI install dialog
-// ------------------------------------------------------------
 
 /**
  * Modal dialog for the CLI install path. Contains the real install
@@ -268,6 +282,7 @@ function ForkAlt({
  * closes the dialog and fires the parent's `onConnect`.
  */
 function CliInstallDialog({
+  workspaceSlug,
   open,
   onClose,
   onConnect,
@@ -280,6 +295,7 @@ function CliInstallDialog({
   connecting,
   cliInstructions,
 }: {
+  workspaceSlug?: string;
   open: boolean;
   onClose: () => void;
   onConnect: () => void | Promise<void>;
@@ -295,39 +311,39 @@ function CliInstallDialog({
   const { t } = useT("onboarding");
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? null : onClose())}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[560px]">
+      <DialogContent className="flex max-h-[85%] flex-col sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>{t(($) => $.step_platform.cli_dialog_title)}</DialogTitle>
-          <DialogDescription>
-            {t(($) => $.step_platform.cli_dialog_description)}
-          </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-2">
           {cliInstructions}
 
-          {hasRuntimes ? (
-            <>
-              <div className="flex items-center gap-2 pt-1 text-body">
-                <div className="h-2 w-2 rounded-full bg-success" />
-                <span className="font-medium">
-                  {t(($) => $.step_platform.runtimes_connected, { count: runtimes.length })}
-                </span>
-              </div>
-              {/* Cap the runtime list at ~4 rows visible, scroll the rest.
-                  Keeps the commands above always reachable even when
-                  a user has many machines registered. */}
-              <MikaRuntimeChoice
-                layout="list"
-                runtimes={runtimes}
-                value={choice}
-                onChange={onChoiceChange}
-                disabled={connecting}
-              />
-            </>
-          ) : (
-            <CliWaitingStatus dialogOpen={open} />
-          )}
+          <AnimatedHeight className="shrink-0" contentClassName="flex flex-col gap-4">
+            {hasRuntimes ? (
+              <>
+                <div className="flex items-center gap-2 pt-1 text-body">
+                  <div className="h-2 w-2 rounded-full bg-success" />
+                  <span className="font-medium">
+                    {t(($) => $.step_platform.runtimes_connected, { count: countRuntimeMachines(runtimes) })}
+                  </span>
+                </div>
+                {/* Cap the runtime list at ~4 rows visible, scroll the rest.
+                    Keeps the commands above always reachable even when
+                    a user has many machines registered. */}
+                <MikaRuntimeChoice
+                  workspaceSlug={workspaceSlug}
+                  layout="list"
+                  runtimes={runtimes}
+                  value={choice}
+                  onChange={onChoiceChange}
+                  disabled={connecting}
+                />
+              </>
+            ) : (
+              <CliWaitingStatus dialogOpen={open} />
+            )}
+          </AnimatedHeight>
         </div>
 
         <DialogFooter className="flex items-center justify-between gap-3 sm:justify-between">
@@ -347,7 +363,7 @@ function CliInstallDialog({
               {t(($) => $.common.cancel)}
             </Button>
             <Button disabled={!canConnect || connecting} onClick={onConnect}>
-              {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {connecting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
               {t(($) => $.step_runtime.continue)}
               <ArrowRight className="h-4 w-4" />
             </Button>
@@ -391,10 +407,11 @@ function formatElapsed(seconds: number) {
  */
 function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
   const { t } = useT("onboarding");
+  const commands = useDaemonSetupCommands();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
-    if (!dialogOpen) {
+    if (!dialogOpen || commands.status !== "ready") {
       setElapsed(0);
       return;
     }
@@ -402,7 +419,9 @@ function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
       setElapsed((e) => e + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [dialogOpen]);
+  }, [dialogOpen, commands.status]);
+
+  if (commands.status !== "ready") return null;
 
   // Stage thresholds are rough — `multica setup` typical flow is
   //   ~1s save config → browser-tab auth (user-driven, 5–30s) →
@@ -429,7 +448,7 @@ function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
             this is the visual confirmation that "we're listening". */}
         <span
           aria-hidden
-          className="inline-block size-2 shrink-0 rounded-full bg-success animate-pulse"
+          className="inline-block size-2 shrink-0 rounded-full bg-success animate-pulse motion-reduce:animate-none"
         />
         <span className="font-medium text-foreground">
           {t(($) => $.step_platform.live_listening)}
@@ -446,21 +465,21 @@ function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
         {stage === "normal" && (
           <>
             {t(($) => $.step_platform.stage_normal_prefix)}
-            <span className="font-mono">{"multica setup"}</span>
+            <span className="font-mono break-all">{commands.setupCmd}</span>
             {t(($) => $.step_platform.stage_normal_suffix)}
           </>
         )}
         {stage === "midway" && (
           <>
             {t(($) => $.step_platform.stage_midway_prefix)}
-            <span className="font-mono">{"multica setup"}</span>
+            <span className="font-mono break-all">{commands.setupCmd}</span>
             {t(($) => $.step_platform.stage_midway_suffix)}
           </>
         )}
         {stage === "slow" && (
           <>
             {t(($) => $.step_platform.stage_slow_prefix)}
-            <span className="font-mono">{"multica setup"}</span>
+            <span className="font-mono break-all">{commands.setupCmd}</span>
             {t(($) => $.step_platform.stage_slow_suffix)}
           </>
         )}

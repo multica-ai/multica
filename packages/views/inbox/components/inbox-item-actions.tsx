@@ -1,12 +1,13 @@
 "use client";
 
-import { Archive, ArchiveRestore, Check, CircleDot, ExternalLink } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, Check, CheckCircle2, CircleDot, ExternalLink, Trash2 } from "@multica/ui/icons";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import type { RowActionItem } from "../../common/row-actions-menu";
 import { useIntentNavigate } from "../../navigation";
 import { useT } from "../../i18n";
 import type { InboxView } from "./inbox-view";
+import { inboxIssueRef } from "./inbox-display";
 
 /** Row-level actions the menus invoke, all keyed by inbox item id. */
 export interface InboxRowActions {
@@ -17,6 +18,19 @@ export interface InboxRowActions {
    * reversal-of-the-current-view the row's inline button performs.
    */
   onAction: (id: string) => void;
+  onDelete: (id: string) => void;
+  /**
+   * Mark as done & archive, offered in the main list on non-terminal issue rows
+   * when the viewer can edit issues.
+   */
+  onMarkDone?: (id: string) => void;
+  canMarkDone?: (item: InboxItem) => boolean;
+  /**
+   * Unsubscribe & archive, offered in the main list on rows `canUnsubscribe`
+   * accepts (issues that are not the viewer's own).
+   */
+  onUnsubscribeArchive?: (id: string) => void;
+  canUnsubscribe?: (item: InboxItem) => boolean;
 }
 
 /**
@@ -33,6 +47,7 @@ export function useInboxItemActions(
   item: InboxItem,
   view: InboxView,
   actions: InboxRowActions | null,
+  options?: { settled?: boolean },
 ): RowActionItem[][] {
   const { t } = useT("inbox");
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
@@ -43,7 +58,7 @@ export function useInboxItemActions(
 
   const issueHref =
     slug && item.issue_id
-      ? paths.workspace(slug).issueDetail(item.issue_id)
+      ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
       : null;
   const isArchivedView = view === "archived";
 
@@ -61,6 +76,13 @@ export function useInboxItemActions(
         onSelect: () => intentNavigate(issueHref, "foreground-tab"),
       },
     ]);
+  }
+
+  // A settled row is kept in place only while its open issue stays selected
+  // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")
+  // while hiding non-applicable live notification actions.
+  if (options?.settled) {
+    return groups;
   }
 
   // The read toggle is main-view only. Archived rows deliberately render as
@@ -86,6 +108,16 @@ export function useInboxItemActions(
   }
 
   groups.push([
+    ...(!isArchivedView && actions.onMarkDone && actions.canMarkDone?.(item)
+      ? [
+          {
+            key: "mark-done-archive",
+            label: t(($) => $.context_menu.mark_done_archive),
+            icon: <CheckCircle2 className="h-4 w-4 text-success" />,
+            onSelect: () => actions.onMarkDone?.(item.id),
+          },
+        ]
+      : []),
     {
       key: "archive-toggle",
       label: isArchivedView
@@ -97,6 +129,26 @@ export function useInboxItemActions(
         <Archive className="h-4 w-4" />
       ),
       onSelect: () => actions.onAction(item.id),
+    },
+    ...(!isArchivedView && actions.onUnsubscribeArchive && actions.canUnsubscribe?.(item)
+      ? [
+          {
+            key: "unsubscribe-archive",
+            label: t(($) => $.context_menu.unsubscribe_archive),
+            icon: <BellOff className="h-4 w-4" />,
+            onSelect: () => actions.onUnsubscribeArchive?.(item.id),
+          },
+        ]
+      : []),
+  ]);
+
+  groups.push([
+    {
+      key: "delete",
+      label: t(($) => $.context_menu.delete),
+      icon: <Trash2 className="h-4 w-4" />,
+      danger: true,
+      onSelect: () => actions.onDelete(item.id),
     },
   ]);
 

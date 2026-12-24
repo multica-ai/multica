@@ -3,12 +3,20 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import type { UpdateIssueRequest } from "@multica/core/types";
+import { useWorkspaceId } from "@multica/core/hooks";
 import {
   useBatchDeleteIssues,
   useBatchUpdateIssues,
   useUpdateIssue,
 } from "@multica/core/issues/mutations";
+import { errorCode } from "@multica/core/api";
 import { useModalStore } from "@multica/core/modals";
+import {
+  captureSingleIssueUndoSnapshot,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "../actions/issue-undo";
 import {
   type IssueSurfaceActions,
   type IssueSurfaceMutationOptions,
@@ -22,6 +30,7 @@ export type MoveIssueUpdates = Pick<
   | "assignee_type"
   | "assignee_id"
   | "position"
+  | "stop_previous_assignee_runs"
   | "parent_issue_id"
   | "project_id"
 > & {
@@ -45,9 +54,32 @@ export function useIssueSurfaceActions({
   createDefaults: IssueCreateDefaults;
 }): IssueSurfaceActionController {
   const { t } = useT("projects");
+  const { t: tIssues } = useT("issues");
+  const qc = useOptionalQueryClient();
+  const wsId = useWorkspaceId();
   const updateIssueMutation = useUpdateIssue();
   const batchUpdateMutation = useBatchUpdateIssues();
   const batchDeleteMutation = useBatchDeleteIssues();
+
+  const undoMessageForKind = useCallback(
+    (kind: IssueUndoKind): string => {
+      switch (kind) {
+        case "status":
+          return tIssues(($) => $.undo.status_updated);
+        case "assignee":
+          return tIssues(($) => $.undo.assignee_updated);
+        case "priority":
+          return tIssues(($) => $.undo.priority_updated);
+        case "project":
+          return tIssues(($) => $.undo.project_updated);
+        case "move":
+          return tIssues(($) => $.undo.issue_moved);
+        default:
+          return tIssues(($) => $.undo.issue_updated);
+      }
+    },
+    [tIssues],
+  );
 
   const updateIssue = useCallback(
     (
@@ -55,24 +87,53 @@ export function useIssueSurfaceActions({
       updates: Partial<UpdateIssueRequest>,
       options?: IssueSurfaceMutationOptions,
     ) => {
-      updateIssueMutation.mutate(
-        { id: issueId, ...updates },
-        {
-          onSuccess: () => options?.onSuccess?.(),
-          onError: (err) => {
-            toast.error(
-              err instanceof Error && err.message
-                ? err.message
-                : (options?.errorMessage ??
-                    t(($) => $.detail.toast_move_issue_failed)),
-            );
-            options?.onError?.(err);
-          },
-          onSettled: () => options?.onSettled?.(),
-        },
+      const undoSnapshot = captureSingleIssueUndoSnapshot(
+        qc,
+        wsId,
+        issueId,
+        updates,
       );
+      const undoMessage = undoSnapshot ? undoMessageForKind(undoSnapshot.kind) : null;
+      const undoLabel = tIssues(($) => $.undo.action);
+      const undoFailed = tIssues(($) => $.undo.failed);
+
+      // Keep UI callbacks observer-scoped; undo registration and error feedback
+      // attach to the request promise so they survive caller unmount.
+      void updateIssueMutation
+        .mutateAsync(
+          { id: issueId, ...updates },
+          {
+            onSuccess: (issue) => options?.onSuccess?.(issue),
+            onError: (err) => options?.onError?.(err),
+            onSettled: () => options?.onSettled?.(),
+          },
+        )
+        .then(
+          () => {
+            if (qc && undoSnapshot && undoMessage) {
+              pushSingleIssueUndo({
+                qc,
+                wsId,
+                snapshot: undoSnapshot,
+                message: undoMessage,
+                undoLabel,
+                undoFailedMessage: undoFailed,
+              });
+            }
+          },
+          (err: unknown) => {
+            toast.error(
+              errorCode(err) === "revision_conflict"
+                ? tIssues(($) => $.revision.conflict)
+                : err instanceof Error && err.message
+                  ? err.message
+                  : (options?.errorMessage ??
+                      t(($) => $.detail.toast_move_issue_failed)),
+            );
+          },
+        );
     },
-    [t, updateIssueMutation],
+    [qc, t, tIssues, undoMessageForKind, updateIssueMutation, wsId],
   );
 
   const moveIssue = useCallback(
@@ -82,25 +143,51 @@ export function useIssueSurfaceActions({
       onSettled?: () => void,
     ) => {
       const { before_id, after_id, ...optimisticUpdates } = updates;
-      updateIssueMutation.mutate(
-        {
-          id: issueId,
-          ...optimisticUpdates,
-          move_intent: { before_id, after_id },
-        },
-        {
-          onError: (err) => {
+      const undoSnapshot = captureSingleIssueUndoSnapshot(
+        qc,
+        wsId,
+        issueId,
+        optimisticUpdates,
+        { isMove: true },
+      );
+      const undoMessage = tIssues(($) => $.undo.issue_moved);
+      const undoLabel = tIssues(($) => $.undo.action);
+      const undoFailed = tIssues(($) => $.undo.failed);
+
+      void updateIssueMutation
+        .mutateAsync(
+          {
+            id: issueId,
+            ...optimisticUpdates,
+            move_intent: { before_id, after_id },
+          },
+          { onSettled },
+        )
+        .then(
+          () => {
+            if (qc && undoSnapshot) {
+              pushSingleIssueUndo({
+                qc,
+                wsId,
+                snapshot: undoSnapshot,
+                message: undoMessage,
+                undoLabel,
+                undoFailedMessage: undoFailed,
+              });
+            }
+          },
+          (err: unknown) => {
             toast.error(
-              err instanceof Error && err.message
-                ? err.message
-                : t(($) => $.detail.toast_move_issue_failed),
+              errorCode(err) === "revision_conflict"
+                ? tIssues(($) => $.revision.conflict)
+                : err instanceof Error && err.message
+                  ? err.message
+                  : t(($) => $.detail.toast_move_issue_failed),
             );
           },
-          onSettled,
-        },
-      );
+        );
     },
-    [t, updateIssueMutation],
+    [qc, t, tIssues, updateIssueMutation, wsId],
   );
 
   const openCreateIssue = useCallback(
@@ -125,9 +212,8 @@ export function useIssueSurfaceActions({
           errorMessage: t(($) => $.detail.toast_move_issue_failed),
           ...options,
         }),
-      batchUpdate: async (issueIds, updates) => {
-        await batchUpdateMutation.mutateAsync({ ids: issueIds, updates });
-      },
+      batchUpdate: (issueIds, updates, ops) =>
+        batchUpdateMutation.mutateAsync({ ids: issueIds, updates, ...ops }),
       batchDelete: async (issueIds) => {
         await batchDeleteMutation.mutateAsync(issueIds);
       },
