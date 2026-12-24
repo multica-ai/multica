@@ -1340,10 +1340,11 @@ func (h *Handler) notifyTwoFactor(user db.User, event service.TwoFactorEvent, re
 }
 
 // notifyRecoveryCodeUsed tells the account's owner that one of their recovery
-// codes was just spent, and how many are left of the set it belonged to:
-// periodID is the period the code was accepted in. When the account has left
-// that period (it was reset meanwhile), the codes it has now are not what the
-// notice is about, and the notice gives no count.
+// codes was just spent, and how many the account has left. periodID is the
+// period the code was accepted in: when the account has left it (it was reset
+// meanwhile), the codes it has now belong to another period and the notice
+// gives no count. Codes that were replaced within the period are counted as
+// they stand, since that is what the account has.
 func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User, periodID pgtype.UUID) {
 	left := -1
 	unused, err := h.Queries.CountUnusedUserRecoveryCodesInPeriod(ctx, db.CountUnusedUserRecoveryCodesInPeriodParams{

@@ -841,11 +841,11 @@ func TestSecondFactorWritesNameWhatTheFactorWasCheckedAgainst(t *testing.T) {
 	}
 }
 
-// The notice for a used recovery code says how many are left of the set the
-// code belonged to. Here the code is accepted, and the account is reset and
-// set up again before the notice is written: the codes the account has by
-// then are another set, so the notice gives no count, and the change the code
-// was for is refused.
+// The notice for a used recovery code says how many the account has left in
+// the period the code was accepted in. Here the code is accepted, and the
+// account is reset and set up again before the notice is written: the codes
+// the account has by then are another period's, so the notice gives no count,
+// and the change the code was for is refused.
 func TestRecoveryCodeNoticeDoesNotCountAnotherPeriodsCodes(t *testing.T) {
 	enableTwoFactor(t)
 	enablePasskeys(t)
