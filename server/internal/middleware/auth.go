@@ -20,6 +20,22 @@ import (
 
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
+// TouchPersonalAccessToken refreshes a PAT's last_used_at and, when the
+// request has a known client address, last_used_ip, off the request path.
+// Callers invoke it only on a PAT cache miss, so steady use costs no write;
+// the address update itself writes only when the address changed.
+func TouchPersonalAccessToken(ctx context.Context, queries *db.Queries, id pgtype.UUID) {
+	addr := ClientIPFromContext(ctx)
+	go func() {
+		bg := context.Background()
+		_ = queries.UpdatePersonalAccessTokenLastUsed(bg, id)
+		if addr.IsValid() {
+			a := addr.Unmap()
+			_ = queries.UpdatePersonalAccessTokenLastUsedIP(bg, db.UpdatePersonalAccessTokenLastUsedIPParams{ID: id, LastUsedIp: &a})
+		}
+	}()
+}
+
 // rejectDeniedUser writes the response and returns true when the
 // authenticated user's account has been deleted, is temporarily disabled, or
 // is outside ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
@@ -379,8 +395,8 @@ func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, pat
 	patCache.SetEntry(r.Context(), hash, entry, auth.TTLForExpiry(time.Now(), expiresAt))
 
 	// Cache miss = TTL expired (or first use after revoke / process restart).
-	// Refresh last_used_at; subsequent hits within the TTL window skip this write.
-	go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
+	// Refresh last_used_at/ip; subsequent hits within the TTL window skip this write.
+	TouchPersonalAccessToken(r.Context(), queries, pat.ID)
 
 	return PATAuth{
 		UserID:      userID,

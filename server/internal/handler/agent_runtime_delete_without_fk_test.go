@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -396,7 +397,7 @@ func testWorkspaceDeleteCleansUpAgents(t *testing.T, e *fkFreeEnv) {
 	agents := ids(`SELECT id::text FROM agent WHERE workspace_id = $1`)
 	tasks := ids(`SELECT t.id::text FROM agent_task_queue t JOIN agent a ON a.id = t.agent_id WHERE a.workspace_id = $1`)
 
-	if err := e.h.deleteWorkspaceData(t.Context(), parseUUID(ws), e.userID); err != nil {
+	if err := e.h.deleteWorkspaceData(t.Context(), parseUUID(ws), e.userID, securityaudit.Event{}); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 	for _, check := range []struct {

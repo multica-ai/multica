@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 )
@@ -25,10 +27,32 @@ type RequestMeta struct {
 	ClientIP netip.Addr
 	// PeerIP is the TCP peer that connected to this server.
 	PeerIP netip.Addr
+	// UserAgent is the caller's User-Agent, trimmed to a bounded length. It
+	// describes the client; it is not authenticated.
+	UserAgent string
 
 	mu        sync.Mutex
 	principal Principal
 	hasAuth   bool
+	// workspaceID is the workspace whose membership the server verified for
+	// this request, set by SetMemberContext. Empty when no membership check
+	// passed.
+	workspaceID string
+}
+
+// VerifiedWorkspaceID returns the workspace whose membership check this
+// request passed, or "" when none did. Unlike the X-Workspace-ID header, it
+// cannot name a workspace the caller does not belong to.
+func (m *RequestMeta) VerifiedWorkspaceID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.workspaceID
+}
+
+func (m *RequestMeta) setVerifiedWorkspace(id string) {
+	m.mu.Lock()
+	m.workspaceID = id
+	m.mu.Unlock()
 }
 
 // Principal returns the credential recorded for this request, if any.
@@ -53,10 +77,30 @@ func RequestMetadata(trusted []netip.Prefix) func(http.Handler) http.Handler {
 		withID := ServerRequestID(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			client, peer := ResolveClientIP(r, trusted)
-			meta := &RequestMeta{ClientIP: client, PeerIP: peer}
+			meta := &RequestMeta{
+				ClientIP:  client,
+				PeerIP:    peer,
+				UserAgent: ClampHeader(r.UserAgent(), maxUserAgentLen),
+			}
 			withID.ServeHTTP(w, r.WithContext(WithRequestMeta(r.Context(), meta)))
 		})
 	}
+}
+
+const maxUserAgentLen = 512
+
+// ClampHeader bounds a client-supplied header value before it is kept for
+// logs and audit records.
+func ClampHeader(v string, limit int) string {
+	v = strings.TrimSpace(v)
+	if len(v) <= limit {
+		return v
+	}
+	v = v[:limit]
+	for !utf8.ValidString(v) && len(v) > 0 {
+		v = v[:len(v)-1]
+	}
+	return v
 }
 
 // ServerRequestID assigns a request ID the server generated. A client-sent

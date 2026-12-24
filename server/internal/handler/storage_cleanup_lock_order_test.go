@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -78,7 +79,7 @@ func TestStorageCleanupExpiryDuringWorkspaceDeletion(t *testing.T) {
 			pgtype.Timestamptz{Time: time.Now().UTC().Add(-storageCleanupPreviewTTL), Valid: true})
 	}
 	h.TxStarter = starter
-	if err := h.deleteWorkspaceData(ctx, parseUUID(doomed.workspaceID), testUserID); err != nil {
+	if err := h.deleteWorkspaceData(ctx, parseUUID(doomed.workspaceID), testUserID, securityaudit.Event{}); err != nil {
 		t.Fatalf("workspace deletion: %v", err)
 	}
 	if starter.afterFirst != nil {

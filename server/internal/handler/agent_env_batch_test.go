@@ -181,11 +181,11 @@ func TestBatchUpdateAgentEnv_MergesOwnedAndSkipsOthers(t *testing.T) {
 
 	var actorID, details string
 	if err := testPool.QueryRow(ctx, `
-		SELECT actor_id::text, details::text FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
-		ORDER BY created_at DESC LIMIT 1
+		SELECT actor_id::text, details::text FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.updated' AND target_id = $2
+		ORDER BY occurred_at DESC LIMIT 1
 	`, testWorkspaceID, ownedID).Scan(&actorID, &details); err != nil {
-		t.Fatalf("expected agent_env_updated activity row: %v", err)
+		t.Fatalf("expected agent.env.updated audit row: %v", err)
 	}
 	if actorID != ownerUserID {
 		t.Errorf("audit actor_id = %s; want %s", actorID, ownerUserID)
@@ -199,8 +199,8 @@ func TestBatchUpdateAgentEnv_MergesOwnedAndSkipsOthers(t *testing.T) {
 
 	var foreignAudits int
 	if err := testPool.QueryRow(ctx, `
-		SELECT count(*) FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
+		SELECT count(*) FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.updated' AND target_id = $2
 	`, testWorkspaceID, foreignID).Scan(&foreignAudits); err != nil {
 		t.Fatalf("count foreign audits: %v", err)
 	}
@@ -244,11 +244,11 @@ func TestBatchUpdateAgentEnv_WorkspaceAdminReachesAnyAgent(t *testing.T) {
 	// preserved_keys.
 	var details string
 	if err := testPool.QueryRow(context.Background(), `
-		SELECT details::text FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
-		ORDER BY created_at DESC LIMIT 1
+		SELECT details::text FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.updated' AND target_id = $2
+		ORDER BY occurred_at DESC LIMIT 1
 	`, testWorkspaceID, agentID).Scan(&details); err != nil {
-		t.Fatalf("expected agent_env_updated activity row: %v", err)
+		t.Fatalf("expected agent.env.updated audit row: %v", err)
 	}
 	var audit map[string]any
 	if err := json.Unmarshal([]byte(details), &audit); err != nil {

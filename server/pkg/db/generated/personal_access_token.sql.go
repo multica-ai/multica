@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -14,7 +15,7 @@ import (
 const createPersonalAccessToken = `-- name: CreatePersonalAccessToken :one
 INSERT INTO personal_access_token (user_id, name, token_hash, token_prefix, expires_at, scopes, workspace_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id
+RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, last_used_ip
 `
 
 type CreatePersonalAccessTokenParams struct {
@@ -50,6 +51,7 @@ func (q *Queries) CreatePersonalAccessToken(ctx context.Context, arg CreatePerso
 		&i.CreatedAt,
 		&i.Scopes,
 		&i.WorkspaceID,
+		&i.LastUsedIp,
 	)
 	return i, err
 }
@@ -90,7 +92,7 @@ func (q *Queries) ExtendPersonalAccessTokenExpiry(ctx context.Context, arg Exten
 }
 
 const getPersonalAccessTokenByHash = `-- name: GetPersonalAccessTokenByHash :one
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, last_used_ip FROM personal_access_token
 WHERE token_hash = $1
   AND revoked = FALSE
   AND (expires_at IS NULL OR expires_at > now())
@@ -111,12 +113,13 @@ func (q *Queries) GetPersonalAccessTokenByHash(ctx context.Context, tokenHash st
 		&i.CreatedAt,
 		&i.Scopes,
 		&i.WorkspaceID,
+		&i.LastUsedIp,
 	)
 	return i, err
 }
 
 const listPersonalAccessTokensByUser = `-- name: ListPersonalAccessTokensByUser :many
-SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id FROM personal_access_token
+SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked, created_at, scopes, workspace_id, last_used_ip FROM personal_access_token
 WHERE user_id = $1
   AND revoked = FALSE
 ORDER BY created_at DESC
@@ -143,6 +146,7 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID pgt
 			&i.CreatedAt,
 			&i.Scopes,
 			&i.WorkspaceID,
+			&i.LastUsedIp,
 		); err != nil {
 			return nil, err
 		}
@@ -181,5 +185,23 @@ WHERE id = $1
 
 func (q *Queries) UpdatePersonalAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, updatePersonalAccessTokenLastUsed, id)
+	return err
+}
+
+const updatePersonalAccessTokenLastUsedIP = `-- name: UpdatePersonalAccessTokenLastUsedIP :exec
+UPDATE personal_access_token
+SET last_used_ip = $1
+WHERE id = $2
+  AND last_used_ip IS DISTINCT FROM $1
+`
+
+type UpdatePersonalAccessTokenLastUsedIPParams struct {
+	LastUsedIp *netip.Addr `json:"last_used_ip"`
+	ID         pgtype.UUID `json:"id"`
+}
+
+// Written only when the address changes, so steady use costs no write.
+func (q *Queries) UpdatePersonalAccessTokenLastUsedIP(ctx context.Context, arg UpdatePersonalAccessTokenLastUsedIPParams) error {
+	_, err := q.db.Exec(ctx, updatePersonalAccessTokenLastUsedIP, arg.LastUsedIp, arg.ID)
 	return err
 }

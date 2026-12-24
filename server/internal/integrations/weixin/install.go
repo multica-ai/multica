@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -321,10 +323,36 @@ func (s *InstallService) complete(ctx context.Context, session db.WeixinLoginSes
 	if err := q.ResetWeixinAccountState(ctx, db.ResetWeixinAccountStateParams{InstallationID: inst.ID, BotID: result.BotID, UserID: result.UserID}); err != nil {
 		return err
 	}
+	if err := recordInstallAudit(ctx, q, session, inst, result); err != nil {
+		return err
+	}
 	if _, err := q.UpdateWeixinLoginSession(ctx, db.UpdateWeixinLoginSessionParams{ID: session.ID, LeaseToken: session.LeaseToken, Status: "confirmed", StateEncrypted: []byte{}, InstallationID: inst.ID}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// recordInstallAudit writes the connection and the initiator's own account
+// binding to the security audit trail, in the install transaction.
+func recordInstallAudit(ctx context.Context, q *db.Queries, session db.WeixinLoginSession, inst db.ChannelInstallation, result qrStatus) error {
+	if err := securityaudit.Record(ctx, q, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    session.WorkspaceID,
+		InstallationID: inst.ID,
+		AgentID:        session.AgentID,
+		Platform:       string(TypeWeixin),
+		InstallerID:    session.InitiatorUserID,
+		Details:        map[string]any{"bot_id": result.BotID},
+	})); err != nil {
+		return err
+	}
+	return securityaudit.Record(ctx, q, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    session.WorkspaceID,
+		InstallationID: inst.ID,
+		Platform:       string(TypeWeixin),
+		ExternalUserID: result.UserID,
+		UserID:         session.InitiatorUserID,
+		Details:        map[string]any{"via": "install"},
+	}))
 }
 
 func (s *InstallService) conflict(ctx context.Context, q *db.Queries, member db.Member, requestedWorkspace, ownerWorkspace, agentID pgtype.UUID) error {

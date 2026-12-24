@@ -47,6 +47,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
@@ -229,6 +230,9 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	// SecurityObserver tracks the addresses members use, for the security
+	// audit trail's new-address events.
+	SecurityObserver       *securityaudit.Observer
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
 	Queries                *db.Queries
@@ -584,6 +588,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	taskSvc.QuickActions = llmClient
 	taskSvc.RollingSummary = llmClient
 	h := &Handler{
+		SecurityObserver:             securityaudit.NewObserver(queries),
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
 		DB:                           executor,
@@ -1168,6 +1173,7 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 		return db.Member{}, false
 	}
 
+	middleware.MarkWorkspaceVerified(r.Context(), workspaceID)
 	return member, true
 }
 

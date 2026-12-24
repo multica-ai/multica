@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -318,6 +320,23 @@ func (s *InstallationService) Upsert(ctx context.Context, p InstallationParams) 
 			return Installation{}, s.botOwnerConflictErr(ctx, p.WorkspaceID, p.BotID)
 		}
 		return Installation{}, fmt.Errorf("wecom: upsert installation: %w", err)
+	}
+	// Both the manual form and the scan worker land here, so this is the one
+	// place every WeCom bot connection is audited. The installer is the actor:
+	// the scan worker runs outside the member's request.
+	if err := securityaudit.Record(ctx, qtx.Queries, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    p.WorkspaceID,
+		InstallationID: row.ID,
+		AgentID:        p.AgentID,
+		Platform:       channelTypeWecom,
+		BotName:        displayName,
+		InstallerID:    p.InstallerUserID,
+		Details: map[string]any{
+			"bot_id":    p.BotID,
+			"reinstall": carried.ID.Valid,
+		},
+	})); err != nil {
+		return Installation{}, fmt.Errorf("wecom: record install audit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Installation{}, fmt.Errorf("wecom: commit install tx: %w", err)

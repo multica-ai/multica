@@ -13,6 +13,10 @@ const (
 	workspaceDeleteDetach workspaceDeleteAction = "detach"
 	workspaceDeleteKeep   workspaceDeleteAction = "keep"
 	workspaceDeleteSettle workspaceDeleteAction = "settle"
+	// workspaceDeleteRetain tables keep the deleted workspace's rows on
+	// purpose, until their own retention removes them (the security audit
+	// trail must outlive what it describes).
+	workspaceDeleteRetain workspaceDeleteAction = "retain"
 )
 
 // workspaceDeletionManifest is the schema coverage contract for workspace
@@ -159,6 +163,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"quick_action":                       workspaceDelete,
 	"runtime_profile":                    workspaceDelete,
 	"schema_migrations":                  workspaceDeleteKeep,
+	"security_audit_event":               workspaceDeleteRetain, // Kept until the audit retention job removes it.
+	"security_audit_policy":              workspaceDeleteKeep,   // Deployment-wide retention setting, not workspace-owned.
+	"security_seen_ip":                   workspaceDelete,
 	"search_index_change":                workspaceDelete,
 	"search_index_prune_mark":            workspaceDeleteKeep,
 	"secret_finding":                     workspaceDelete,
@@ -296,7 +303,7 @@ WHERE table_schema = 'public'
 			if hasWorkspaceID {
 				t.Errorf("KEEP table %s gained workspace_id; classify its teardown behavior", table)
 			}
-		case workspaceDeleteDetach, workspaceDeleteSettle:
+		case workspaceDeleteDetach, workspaceDeleteSettle, workspaceDeleteRetain:
 			if !hasWorkspaceID {
 				t.Errorf("%s table %s lost workspace_id; update its teardown selector", action, table)
 			}

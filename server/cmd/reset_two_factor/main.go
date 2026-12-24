@@ -27,7 +27,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/twofactor"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -99,6 +101,17 @@ func reset(ctx context.Context, pool *pgxpool.Pool, email string) (bool, error) 
 	wasEnabled, err := twofactor.Remove(ctx, q, user.ID)
 	if err != nil {
 		return false, fmt.Errorf("remove two-step verification: %w", err)
+	}
+	if wasEnabled {
+		if err := securityaudit.Record(ctx, q, securityaudit.Event{
+			ActorType:  securityaudit.ActorSystem,
+			Action:     securityaudit.ActionTwoFactorDisabled,
+			TargetType: "user",
+			TargetID:   util.UUIDToString(user.ID),
+			Details:    map[string]any{"reason": "operator_reset"},
+		}); err != nil {
+			return false, fmt.Errorf("record the reset: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit: %w", err)

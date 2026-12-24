@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -171,6 +172,7 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, patAuditEvent(securityaudit.ActionPATCreated, pat))
 	writeJSON(w, http.StatusCreated, CreatePATResponse{
 		PersonalAccessTokenResponse: patToResponse(pat, wsByID),
 		Token:                       rawToken,
@@ -344,6 +346,17 @@ func (h *Handler) RevokePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	// Read the active row first for the audit record: the revoke returns only
+	// the hash and also matches an already revoked row, which must not be
+	// audited again.
+	var revoked *db.PersonalAccessToken
+	pats, listErr := h.Queries.ListPersonalAccessTokensByUser(r.Context(), parseUUID(userID))
+	for i := range pats {
+		if pats[i].ID == idUUID {
+			revoked = &pats[i]
+			break
+		}
+	}
 	hash, err := h.Queries.RevokePersonalAccessToken(r.Context(), db.RevokePersonalAccessTokenParams{
 		ID:     idUUID,
 		UserID: parseUUID(userID),
@@ -353,6 +366,18 @@ func (h *Handler) RevokePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		// Drop the cache entry immediately so the revocation takes effect
 		// before the TTL would otherwise expire the cached lookup.
 		h.PATCache.Invalidate(r.Context(), hash)
+		switch {
+		case revoked != nil:
+			securityaudit.RecordBestEffort(r.Context(), h.Queries, patAuditEvent(securityaudit.ActionPATRevoked, *revoked))
+		case listErr != nil:
+			// The token's state is unknown; record the revocation without
+			// its metadata rather than drop it.
+			securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+				Action:     securityaudit.ActionPATRevoked,
+				TargetType: "personal_access_token",
+				TargetID:   uuidToString(idUUID),
+			})
+		}
 	case errors.Is(err, pgx.ErrNoRows):
 		// Token doesn't exist or doesn't belong to this user. Preserve the
 		// pre-existing idempotent 204 behavior — no cache entry to clear.
@@ -362,4 +387,28 @@ func (h *Handler) RevokePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// patAuditEvent describes a personal access token for the audit trail: its
+// prefix and metadata, never the token. A workspace-bound token is recorded
+// in that workspace.
+func patAuditEvent(action string, pat db.PersonalAccessToken) securityaudit.Event {
+	details := map[string]any{
+		"token_prefix": pat.TokenPrefix,
+		"name":         pat.Name,
+		"scopes":       auth.EffectivePATScopes(pat.Scopes),
+		"expires_at":   timestampToPtr(pat.ExpiresAt),
+	}
+	ev := securityaudit.Event{
+		Action:      action,
+		TargetType:  "personal_access_token",
+		TargetID:    uuidToString(pat.ID),
+		TargetLabel: pat.Name,
+		Details:     details,
+	}
+	if pat.WorkspaceID.Valid {
+		ev.WorkspaceID = uuidToString(pat.WorkspaceID)
+		details["workspace_id"] = ev.WorkspaceID
+	}
+	return ev
 }

@@ -17,6 +17,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -259,6 +260,16 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	guestAdmission.admitted(r.Context())
+	// The invitation is created on two paths, one without a transaction, so
+	// its audit row is written once both have committed.
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+		WorkspaceID: uuidToString(inv.WorkspaceID),
+		Action:      securityaudit.ActionInvitationCreated,
+		TargetType:  auditTargetInvitation,
+		TargetID:    uuidToString(inv.ID),
+		TargetLabel: inv.InviteeEmail,
+		Details:     invitationAuditDetails(inv),
+	})
 	slog.Info("invitation created", append(logger.RequestAttrs(r), "invitation_id", uuidToString(inv.ID), "workspace_id", workspaceID, "email", email, "role", role)...)
 
 	resp := invitationToResponse(inv)
@@ -392,6 +403,17 @@ func (h *Handler) RevokeInvitation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to revoke invitation")
 			return
 		}
+	}
+	if err := securityaudit.Record(r.Context(), qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(inv.WorkspaceID),
+		Action:      securityaudit.ActionInvitationRevoked,
+		TargetType:  auditTargetInvitation,
+		TargetID:    uuidToString(inv.ID),
+		TargetLabel: inv.InviteeEmail,
+		Details:     invitationAuditDetails(inv),
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to revoke invitation")
+		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke invitation")
@@ -686,6 +708,21 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to accept invitation")
 			return
 		}
+	}
+	acceptDetails := invitationAuditDetails(accepted)
+	acceptDetails["member_id"] = uuidToString(member.ID)
+	acceptDetails["user_id"] = uuidToString(user.ID)
+	acceptDetails["inviter_id"] = uuidToString(accepted.InviterID)
+	if err := securityaudit.Record(r.Context(), qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(accepted.WorkspaceID),
+		Action:      securityaudit.ActionInvitationAccepted,
+		TargetType:  auditTargetInvitation,
+		TargetID:    uuidToString(accepted.ID),
+		TargetLabel: accepted.InviteeEmail,
+		Details:     acceptDetails,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to accept invitation")
+		return
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {

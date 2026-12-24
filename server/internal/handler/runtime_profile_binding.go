@@ -76,6 +76,9 @@ func (h *Handler) bindRuntimeProfileMachine(ctx context.Context, params db.Updat
 		if err := service.DeleteAgentRuntime(ctx, qtx, id); err != nil {
 			return result, err
 		}
+		if err := recordRuntimeDeleted(ctx, qtx, rt, "runtime_profile_machine_change", &teardown); err != nil {
+			return result, err
+		}
 		result.removed = append(result.removed, rt)
 		result.teardowns = append(result.teardowns, teardown)
 	}

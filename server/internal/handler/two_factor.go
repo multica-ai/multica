@@ -675,10 +675,10 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 
 	if len(codes) > 0 {
 		slog.Info("two-step verification enabled", append(logger.RequestAttrs(r), "user_id", userID, "method", twoFactorMethodTOTP)...)
-		h.notifyTwoFactor(user, service.TwoFactorEnabled, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorEnabled, 0)
 	} else {
 		slog.Info("two-step verification authenticator added", append(logger.RequestAttrs(r), "user_id", userID)...)
-		h.notifyTwoFactor(user, service.TwoFactorAuthenticatorAdded, 0)
+		h.notifyTwoFactor(r.Context(), user, service.TwoFactorAuthenticatorAdded, 0)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
@@ -1119,7 +1119,7 @@ func (h *Handler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request
 	}
 
 	slog.Info("two-step verification recovery codes regenerated", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
-	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodesRenewed, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorRecoveryCodesRenewed, 0)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
 }
@@ -1142,7 +1142,7 @@ func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("two-step verification disabled", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
-	h.notifyTwoFactor(user, service.TwoFactorDisabled, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorDisabled, 0)
 
 	status, err := h.twoFactorStatus(r.Context(), user.ID)
 	if err != nil {
@@ -1213,7 +1213,7 @@ func (h *Handler) RemoveTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("two-step verification authenticator removed", append(logger.RequestAttrs(r), "user_id", userID)...)
-	h.notifyTwoFactor(user, service.TwoFactorAuthenticatorRemoved, 0)
+	h.notifyTwoFactor(r.Context(), user, service.TwoFactorAuthenticatorRemoved, 0)
 	h.writeTwoFactorStatus(w, r, user.ID)
 }
 
@@ -1327,7 +1327,11 @@ func (h *Handler) removeTwoFactor(ctx context.Context, userID pgtype.UUID, seen 
 // notifyTwoFactor emails the account owner about a change. It never fails the
 // request: the change already happened, and the notice is how the owner hears
 // about one they did not make.
-func (h *Handler) notifyTwoFactor(user db.User, event service.TwoFactorEvent, recoveryCodesLeft int) {
+//
+// Every change goes through here, so this is also where it enters the
+// security audit trail.
+func (h *Handler) notifyTwoFactor(ctx context.Context, user db.User, event service.TwoFactorEvent, recoveryCodesLeft int) {
+	h.auditTwoFactorChange(ctx, user, event)
 	if err := h.EmailService.SendTwoFactorNotice(service.TwoFactorNoticeEmail{
 		To:                user.Email,
 		Language:          user.Language.String,
@@ -1356,7 +1360,7 @@ func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User, peri
 	case !isNotFound(err):
 		slog.Warn("failed to count recovery codes", "error", err)
 	}
-	h.notifyTwoFactor(user, service.TwoFactorRecoveryCodeUsed, left)
+	h.notifyTwoFactor(ctx, user, service.TwoFactorRecoveryCodeUsed, left)
 }
 
 // requireSecondFactorForLogin is called by every sign-in once its first
@@ -1490,6 +1494,7 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !auth.IsEmailAccessAllowed(user.Email) {
+		h.auditLoginFailedForUser(r, user, firstFactorLoginMethod(pending.FirstFactor), loginFailureEmailNotAllowed)
 		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
 		return
 	}
@@ -1508,6 +1513,7 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		writeLoginChallengeExpired(w)
 		return
 	default:
+		h.auditLoginFailedForUser(r, user, firstFactorLoginMethod(pending.FirstFactor), loginFailureSecondFactor)
 		writeSecondFactorFailure(w, result)
 		return
 	}
@@ -1522,7 +1528,7 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if !h.writeSession(w, r, user) {
+	if !h.writeSession(w, r, user, firstFactorLoginMethod(pending.FirstFactor), map[string]any{"second_factor": req.Method}) {
 		return
 	}
 	slog.Info("user logged in with second factor", append(logger.RequestAttrs(r),
@@ -1532,10 +1538,13 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 // writeSession answers a sign-in that has passed everything it needed with
 // the account's session: the token, the auth cookies and the signed-in user.
 // When the session cannot be issued it answers with the error instead and
-// returns false.
-func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
+// returns false. Either way the sign-in is audited as method, with details.
+func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User, method string, details map[string]any) bool {
 	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailedForUser(r, user, method, reason)
+		}
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return false
@@ -1552,6 +1561,7 @@ func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.U
 			http.SetCookie(w, cookie)
 		}
 	}
+	h.auditLoginSucceeded(r, user, method, details)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token: tokenString,

@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -134,6 +135,12 @@ func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+		Action:     securityaudit.ActionCLILoginCodeCreated,
+		TargetType: "user",
+		TargetID:   userID,
+		Details:    map[string]any{"expires_in_seconds": int(cliLoginCodeTTL.Seconds())},
+	})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, CreateCLILoginCodeResponse{
 		Code:      code,
@@ -153,6 +160,7 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	code := normalizeCLILoginCode(req.Code)
 	challenge, ok := pkceS256ChallengeFromVerifier(req.CodeVerifier)
 	if !ok || !isCLILoginCodeShape(code) {
+		h.auditLoginFailed(r, "", loginMethodCLICode, loginFailureInvalidCode)
 		writeError(w, http.StatusBadRequest, invalidCLILoginCodeMessage)
 		return
 	}
@@ -163,6 +171,7 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if isNotFound(err) {
+			h.auditLoginFailed(r, "", loginMethodCLICode, loginFailureInvalidCode)
 			writeError(w, http.StatusBadRequest, invalidCLILoginCodeMessage)
 			return
 		}
@@ -174,6 +183,7 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	user, err := h.Queries.GetUser(r.Context(), userUUID)
 	if err != nil {
 		if isNotFound(err) {
+			h.auditLoginFailed(r, "", loginMethodCLICode, loginFailureUserNotFound)
 			writeError(w, http.StatusBadRequest, invalidCLILoginCodeMessage)
 			return
 		}
@@ -183,12 +193,16 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	// The same gate as every other sign-in: an email taken off the access
 	// allowlist after the code was minted cannot finish the login.
 	if !auth.IsEmailAccessAllowed(user.Email) {
+		h.auditLoginFailedForUser(r, user, loginMethodCLICode, loginFailureEmailNotAllowed)
 		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
 		return
 	}
 
 	tokenString, err := h.issueJWT(user, auth.SessionClientCLICode)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailedForUser(r, user, loginMethodCLICode, reason)
+		}
 		switch {
 		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
@@ -201,6 +215,7 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.auditLoginSucceeded(r, user, loginMethodCLICode, nil)
 	slog.Info("user logged in via cli login code", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID))...)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, LoginResponse{

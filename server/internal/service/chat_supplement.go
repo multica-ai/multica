@@ -100,6 +100,9 @@ func createReauthorizedChatSupplementTaskTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("requeue chat supplement for target agent: %w", err)
 	}
+	if err := recordAgentInvoked(ctx, q, next, auditOriginChatSupplement); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	next, err = q.SetChatTaskInputOwnerSelf(ctx, next.ID)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -286,6 +289,9 @@ func requeueChatTaskSupplementsWithService(
 			})
 			if err != nil {
 				return out, fmt.Errorf("requeue chat supplement: %w", err)
+			}
+			if err := recordAgentInvoked(ctx, q, next, auditOriginChatSupplement); err != nil {
+				return out, err
 			}
 			next, err = q.SetChatTaskInputOwnerSelf(ctx, next.ID)
 			if err != nil {

@@ -130,7 +130,10 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("agent or workspace is gone")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return recordAgentInvoked(ctx, qtx, task, auditOriginDocComment)
 	})
 	if err != nil {
 		return db.AgentTaskQueue{}, false, err

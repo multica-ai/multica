@@ -45,6 +45,9 @@ func (s *TaskService) createWorkflowSquadHandoffTask(ctx context.Context, issue 
 		if err != nil {
 			return err
 		}
+		if err = recordAgentInvoked(ctx, q, task, auditOriginSquadHandoff); err != nil {
+			return err
+		}
 		return q.AcknowledgeIssueBlockerRelease(ctx, task.ID)
 	})
 	return task, err

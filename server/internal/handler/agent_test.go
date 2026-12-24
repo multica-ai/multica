@@ -1235,12 +1235,12 @@ func TestGetAgentEnv_OwnerSucceedsAndAudits(t *testing.T) {
 	// Audit row must exist; keys but not values must be recorded.
 	var revealedKeysJSON string
 	if err := testPool.QueryRow(ctx, `
-		SELECT details::text FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_revealed'
-		  AND details->>'agent_id' = $2
-		ORDER BY created_at DESC LIMIT 1
+		SELECT details::text FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.revealed'
+		  AND target_id = $2
+		ORDER BY occurred_at DESC LIMIT 1
 	`, testWorkspaceID, agentID).Scan(&revealedKeysJSON); err != nil {
-		t.Fatalf("no agent_env_revealed activity row found: %v", err)
+		t.Fatalf("no agent.env.revealed audit row found: %v", err)
 	}
 	if !strings.Contains(revealedKeysJSON, `"KEY_ONE"`) || !strings.Contains(revealedKeysJSON, `"KEY_TWO"`) {
 		t.Errorf("expected revealed_keys to contain KEY_ONE and KEY_TWO, got: %s", revealedKeysJSON)
@@ -1395,11 +1395,11 @@ func TestUpdateAgentEnv_PreservesSentinelValues(t *testing.T) {
 	// output.
 	var details string
 	if err := testPool.QueryRow(ctx, `
-		SELECT details::text FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
-		ORDER BY created_at DESC LIMIT 1
+		SELECT details::text FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.updated' AND target_id = $2
+		ORDER BY occurred_at DESC LIMIT 1
 	`, testWorkspaceID, agentID).Scan(&details); err != nil {
-		t.Fatalf("expected agent_env_updated activity row: %v", err)
+		t.Fatalf("expected agent.env.updated audit row: %v", err)
 	}
 	var auditFields struct {
 		AddedKeys     []string `json:"added_keys"`

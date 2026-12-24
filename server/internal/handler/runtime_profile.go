@@ -689,6 +689,19 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to clean up runtime instances")
 		return
 	}
+	for _, deleted := range deletedRuntimes {
+		if err := recordRuntimeDeleted(r.Context(), qtx, db.AgentRuntime{
+			ID:          deleted.ID,
+			WorkspaceID: deleted.WorkspaceID,
+			OwnerID:     deleted.OwnerID,
+			DaemonID:    deleted.DaemonID,
+			Provider:    deleted.Provider,
+			ProfileID:   profileUUID,
+		}, "runtime_profile_delete", nil); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to clean up runtime instances")
+			return
+		}
+	}
 	if !profileMissing {
 		if err := qtx.DeleteRuntimeProfile(r.Context(), db.DeleteRuntimeProfileParams{
 			ID:          profileUUID,

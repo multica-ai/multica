@@ -54,7 +54,7 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if err != nil {
 		return err
 	}
-	task, err := s.Queries.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
+	taskParams := db.CreateWakeupTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agent.ID,
 		RuntimeID:            agent.RuntimeID,
@@ -69,6 +69,14 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 		TriggerEvidenceRefID: requestID,
 		RuntimeMcpOverlay:    overlay.Overlay,
 		RuntimeConnectedApps: overlay.ConnectedApps,
+	}
+	var task db.AgentTaskQueue
+	err = s.runInTx(ctx, func(q *db.Queries) error {
+		var createErr error
+		if task, createErr = q.CreateWakeupTask(ctx, taskParams); createErr != nil {
+			return createErr
+		}
+		return recordAgentInvoked(ctx, q, task, auditOriginAppDecision)
 	})
 	if err != nil {
 		return fmt.Errorf("create decision run: %w", err)

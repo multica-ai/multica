@@ -9,6 +9,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 )
 
 type RegistryOptions struct {
@@ -51,6 +52,8 @@ func NewRegistry(opts RegistryOptions) *Registry {
 
 	businessMetrics := NewBusinessMetrics()
 	reg.MustRegister(businessMetrics.Collectors()...)
+
+	reg.MustRegister(securityaudit.Collectors()...)
 
 	channelMedia := NewChannelMediaReconcilerMetrics()
 	reg.MustRegister(channelMedia.Collectors()...)

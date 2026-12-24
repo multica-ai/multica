@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -765,6 +767,15 @@ func (s *RegistrationService) finishSuccess(ctx context.Context, sess *registrat
 		return
 	}
 
+	// This runs in the background poller, outside the member's request, so
+	// the initiator recorded on the session is named as the actor.
+	if err := s.recordInstallAudit(ctx, qtx, sess, inst, res, region); err != nil {
+		s.cfg.Logger.Error("lark registration: security audit",
+			"session_id", sess.id, "err", err)
+		s.markError(sess, RegistrationReasonInternalError, err.Error())
+		return
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		s.cfg.Logger.Error("lark registration: commit",
 			"session_id", sess.id, "err", err)
@@ -781,6 +792,32 @@ func (s *RegistrationService) finishSuccess(ctx context.Context, sess *registrat
 		"workspace_id", uuidString(sess.workspaceID),
 		"agent_id", uuidString(sess.agentID),
 		"installation_id", uuidString(inst.ID))
+}
+
+// recordInstallAudit writes the bot installation and the installer's own
+// account binding to the security audit trail, in the install transaction.
+func (s *RegistrationService) recordInstallAudit(ctx context.Context, qtx *ChannelStore, sess *registrationSession, inst Installation, res *PollResult, region Region) error {
+	if err := securityaudit.Record(ctx, qtx.Queries, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    sess.workspaceID,
+		InstallationID: inst.ID,
+		AgentID:        sess.agentID,
+		Platform:       channelTypeFeishu,
+		InstallerID:    sess.initiatorID,
+		Details: map[string]any{
+			"app_id": res.ClientID,
+			"region": string(region),
+		},
+	})); err != nil {
+		return err
+	}
+	return securityaudit.Record(ctx, qtx.Queries, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    sess.workspaceID,
+		InstallationID: inst.ID,
+		Platform:       channelTypeFeishu,
+		ExternalUserID: string(res.OpenID),
+		UserID:         sess.initiatorID,
+		Details:        map[string]any{"via": "install"},
+	}))
 }
 
 // liveOwnerConflictMessage builds the user-facing copy for a rebind refused

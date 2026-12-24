@@ -33,6 +33,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -688,7 +689,9 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		if s.revokeGrantFamily(r.Context(), row.GrantID) {
+			s.auditGrantRevoked(r.Context(), row.GrantID, securityaudit.ActorSystem, "refresh_token_reuse")
+		}
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has been revoked or rotated")
 		return
 	}
@@ -709,7 +712,9 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 		WorkspaceID: row.WorkspaceID,
 	})
 	if err != nil || member.Role == "guest" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		if s.revokeGrantFamily(r.Context(), row.GrantID) {
+			s.auditGrantRevoked(r.Context(), row.GrantID, securityaudit.ActorSystem, "workspace_access_lost")
+		}
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "workspace access is no longer valid")
 		return
 	}
@@ -720,7 +725,9 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		if s.revokeGrantFamily(r.Context(), row.GrantID) {
+			s.auditGrantRevoked(r.Context(), row.GrantID, securityaudit.ActorSystem, "refresh_token_reuse")
+		}
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has already been rotated")
 		return
 	}
@@ -779,7 +786,9 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if row.TokenType == "refresh" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		if s.revokeGrantFamily(r.Context(), row.GrantID) {
+			s.auditGrantRevoked(r.Context(), row.GrantID, securityaudit.ActorMember, "client_revocation")
+		}
 	} else {
 		_, _ = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash)
 	}
@@ -873,6 +882,7 @@ func (s *Service) HandleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	if err := s.queries.RevokeMCPOAuthTokensByGrant(r.Context(), revokedID); err != nil {
 		slog.ErrorContext(r.Context(), "mcpoauth: revoke tokens by grant failed", "grant_id", util.UUIDToString(revokedID), "error", err)
 	}
+	s.auditGrantRevoked(r.Context(), revokedID, "", "user_revocation")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -897,6 +907,11 @@ func (s *Service) issueInitialGrantAndTokens(ctx context.Context, client db.McpO
 			Resource:    resource,
 		})
 		if err != nil {
+			return err
+		}
+		// The grant and its audit row commit together. The token request is
+		// made by the client, so the consenting user is named explicitly.
+		if err := securityaudit.Record(ctx, q, grantAuditEvent(securityaudit.ActionMCPOAuthGranted, grant, securityaudit.ActorMember, "")); err != nil {
 			return err
 		}
 		if _, err := q.CreateMCPOAuthToken(ctx, db.CreateMCPOAuthTokenParams{
@@ -1015,12 +1030,74 @@ func (s *Service) rotateRefreshToken(ctx context.Context, row db.GetMCPOAuthToke
 	return newAccess, newRefresh, false, nil
 }
 
-func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) {
+// revokeGrantFamily revokes a grant and every token issued under it. It
+// reports whether the grant was still active, so a grant revoked twice is
+// audited once.
+func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) bool {
 	if s.queries == nil || !grantID.Valid {
-		return
+		return false
+	}
+	active := false
+	if g, err := s.queries.GetMCPOAuthGrantByID(ctx, grantID); err == nil {
+		active = !g.RevokedAt.Valid
 	}
 	_ = s.queries.RevokeMCPOAuthGrantByID(ctx, grantID)
 	_ = s.queries.RevokeMCPOAuthTokensByGrant(ctx, grantID)
+	return active
+}
+
+// auditGrantRevoked records the revocation of grantID. actorType "" means
+// the authenticated requester revoked it; ActorMember attributes it to the
+// grant's user (a client revoking on their behalf); ActorSystem marks an
+// automatic revocation.
+func (s *Service) auditGrantRevoked(ctx context.Context, grantID pgtype.UUID, actorType, reason string) {
+	grant, err := s.queries.GetMCPOAuthGrantByID(ctx, grantID)
+	if err != nil {
+		securityaudit.RecordBestEffort(ctx, s.queries, securityaudit.Event{
+			ActorType:  actorType,
+			Action:     securityaudit.ActionMCPOAuthRevoked,
+			TargetType: "mcp_oauth_grant",
+			TargetID:   util.UUIDToString(grantID),
+			Details:    map[string]any{"reason": reason},
+		})
+		return
+	}
+	securityaudit.RecordBestEffort(ctx, s.queries, grantAuditEvent(securityaudit.ActionMCPOAuthRevoked, grant, actorType, reason))
+}
+
+// grantAuditEvent describes an MCP OAuth grant for the audit trail: client,
+// scopes and a grant ID prefix, never a token. Grants are workspace-bound.
+func grantAuditEvent(action string, grant db.McpOauthGrant, actorType, reason string) securityaudit.Event {
+	grantID := util.UUIDToString(grant.ID)
+	details := map[string]any{
+		"client_id":       grant.ClientID,
+		"client_name":     grant.ClientName,
+		"scopes":          grant.Scopes,
+		"grant_id_prefix": grantIDPrefix(grantID),
+	}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	ev := securityaudit.Event{
+		WorkspaceID: util.UUIDToString(grant.WorkspaceID),
+		ActorType:   actorType,
+		Action:      action,
+		TargetType:  "mcp_oauth_grant",
+		TargetID:    grantID,
+		TargetLabel: grant.ClientName,
+		Details:     details,
+	}
+	if actorType == securityaudit.ActorMember {
+		ev.ActorID = util.UUIDToString(grant.UserID)
+	}
+	return ev
+}
+
+func grantIDPrefix(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 func (s *Service) authenticateClient(w http.ResponseWriter, ctx context.Context, clientID, clientSecret string) (db.McpOauthClient, bool) {

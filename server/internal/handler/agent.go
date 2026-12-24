@@ -29,6 +29,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -2806,6 +2807,19 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			pendingMovedTo = runtime.ID
+			// The binding decides which machine receives the agent's
+			// credentials, so the audit row commits with it.
+			runtimeDetails := map[string]any{"new_runtime_id": uuidToString(runtime.ID)}
+			putAuditUUID(runtimeDetails, "old_runtime_id", locked.RuntimeID)
+			putAuditString(runtimeDetails, "new_provider", runtime.Provider)
+			putAuditUUID(runtimeDetails, "new_runtime_owner_id", runtime.OwnerID)
+			if runtime.DaemonID.Valid {
+				putAuditString(runtimeDetails, "new_daemon_id", runtime.DaemonID.String)
+			}
+			if err := securityaudit.Record(r.Context(), updateQueries, agentAuditEvent(locked, securityaudit.ActionAgentRuntimeChanged, runtimeDetails)); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update agent")
+				return
+			}
 		}
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
@@ -2825,6 +2839,18 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update agent")
 		return
 	}
+
+	if shouldClearMcpConfig {
+		updated, err = updateQueries.ClearAgentMcpConfig(r.Context(), updated.ID)
+		if err != nil {
+			slog.Warn("clear agent mcp_config failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+			writeError(w, http.StatusInternalServerError, "failed to clear mcp_config")
+			return
+		}
+	}
+	// With a runtime switch the update runs in bindingTx, and its visibility
+	// and MCP audit rows commit with it.
+	h.recordAgentConfigAudit(r, updateQueries, existing, updated, hasMcpConfig, shouldClearMcpConfig, rawMcpConfig)
 
 	if bindingTx != nil {
 		if err := bindingTx.Commit(r.Context()); err != nil {
@@ -2846,15 +2872,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 
 	// Nullable runtime overrides: null/empty in the request means explicitly
 	// clear the field. COALESCE in UpdateAgent cannot set a column to NULL, so
-	// mcp_config, thinking_level, and service_tier use dedicated clear queries.
-	if shouldClearMcpConfig {
-		updated, err = h.Queries.ClearAgentMcpConfig(r.Context(), updated.ID)
-		if err != nil {
-			slog.Warn("clear agent mcp_config failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-			writeError(w, http.StatusInternalServerError, "failed to clear mcp_config")
-			return
-		}
-	}
+	// thinking_level and service_tier use dedicated clear queries (mcp_config
+	// is cleared above, with the update).
 	if shouldClearThinkingLevel {
 		updated, err = h.Queries.ClearAgentThinkingLevel(r.Context(), updated.ID)
 		if err != nil {
@@ -3191,6 +3210,7 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to archive agent")
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, agentAuditEvent(archived, securityaudit.ActionAgentArchived, nil))
 
 	// Cancel all pending/active tasks for this agent. The cancel and its
 	// delegated-failure settlement commit together — a settlement issued after
@@ -3240,6 +3260,7 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to restore agent")
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, agentAuditEvent(restored, securityaudit.ActionAgentRestored, nil))
 
 	wsID := uuidToString(restored.WorkspaceID)
 	slog.Info("agent restored", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", wsID)...)

@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -338,23 +338,21 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 
 	// Same audit shape as the single-agent PUT (keys only, never values),
 	// plus `batch` so a reader can tell the two entry points apart.
-	details, _ := json.Marshal(map[string]any{
-		"agent_id":       uuidToString(locked.ID),
-		"agent_name":     locked.Name,
-		"added_keys":     result.Added,
-		"removed_keys":   result.Removed,
-		"changed_keys":   result.Overwritten,
-		"preserved_keys": []string{},
-		"batch":          true,
-	})
-	if _, err := qtx.CreateActivity(ctx, db.CreateActivityParams{
-		ID:          dbid.NewV7(),
-		WorkspaceID: locked.WorkspaceID,
-		IssueID:     pgtype.UUID{},
-		ActorType:   pgtype.Text{String: "member", Valid: true},
-		ActorID:     parseUUID(uuidToString(member.UserID)),
-		Action:      agentEnvActivityUpdated,
-		Details:     details,
+	if err := securityaudit.Record(ctx, qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(locked.WorkspaceID),
+		ActorType:   securityaudit.ActorMember,
+		ActorID:     uuidToString(member.UserID),
+		Action:      securityaudit.ActionAgentEnvUpdated,
+		TargetType:  "agent",
+		TargetID:    uuidToString(locked.ID),
+		TargetLabel: locked.Name,
+		Details: map[string]any{
+			"added_keys":     result.Added,
+			"removed_keys":   result.Removed,
+			"changed_keys":   result.Overwritten,
+			"preserved_keys": []string{},
+			"batch":          true,
+		},
 	}); err != nil {
 		return fail("audit write failed; rolled back", err)
 	}

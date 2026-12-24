@@ -96,6 +96,10 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 			return
 		}
+		if err := recordRuntimeDeleted(r.Context(), qtx, db.AgentRuntime{ID: runtimeID, WorkspaceID: ws}, "qoder_disconnect", &teardown); err != nil {
+			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
+			return
+		}
 		teardowns = append(teardowns, teardown)
 	}
 	tag, err := tx.Exec(r.Context(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1 AND journal_encrypted=''`, ws)

@@ -120,11 +120,11 @@ func TestAgentEnv_AgentOwnerMemberCanRevealAndUpdate(t *testing.T) {
 	// workspace owner — and must never carry the value itself.
 	var actorID, details string
 	if err := testPool.QueryRow(ctx, `
-		SELECT actor_id::text, details::text FROM activity_log
-		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
-		ORDER BY created_at DESC LIMIT 1
+		SELECT actor_id::text, details::text FROM security_audit_event
+		WHERE workspace_id = $1 AND action = 'agent.env.updated' AND target_id = $2
+		ORDER BY occurred_at DESC LIMIT 1
 	`, testWorkspaceID, agentID).Scan(&actorID, &details); err != nil {
-		t.Fatalf("expected agent_env_updated activity row: %v", err)
+		t.Fatalf("expected agent.env.updated audit row: %v", err)
 	}
 	if actorID != ownerUserID {
 		t.Errorf("audit actor_id = %s; want the acting agent owner %s", actorID, ownerUserID)

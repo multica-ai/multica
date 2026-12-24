@@ -1629,6 +1629,14 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}
+	via := "runtime_delete"
+	if hasLiveProfile {
+		via = "profile_instance_retire"
+	}
+	if err := recordRuntimeDeleted(r.Context(), qtx, locked, via, &teardown); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
@@ -1836,6 +1844,10 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	// Finally delete the runtime row itself.
 	if err := service.DeleteAgentRuntime(r.Context(), qtx, rt.ID); err != nil {
 		slog.Error("runtime delete failed", "runtime_id", uuidToString(rt.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
+		return
+	}
+	if err := recordRuntimeDeleted(r.Context(), qtx, rt, "unbind_agents_and_delete", &teardown); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}

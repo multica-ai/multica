@@ -105,6 +105,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create chat wakeup task: %w", err)
 	}
+	if err := recordAgentInvoked(ctx, qtx, task, auditOriginChatWakeup); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	if deliver {
 		if err := qtx.CopyChannelTaskDelivery(ctx, db.CopyChannelTaskDeliveryParams{
 			ChildTaskID: task.ID, ParentTaskID: w.SourceTaskID,
@@ -227,6 +230,13 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	})
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create automated chat task: %w", err)
+	}
+	origin := auditOriginChatWakeup
+	if params.AutopilotRunID.Valid {
+		origin = auditOriginAutopilot
+	}
+	if err := recordAgentInvoked(ctx, qtx, task, origin); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	task, err = qtx.SetChatTaskInputOwnerSelf(ctx, task.ID)
 	if err != nil {
