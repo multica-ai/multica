@@ -154,6 +154,10 @@ export function scrollToTimelineComment({
   };
   const findComment = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
   const findAnchor = () => (selector ? container.querySelector<HTMLElement>(selector) : findComment());
+  // The first range request is visible on a slow deep link. Ask for the
+  // final alignment immediately, then refine it against the measured reply.
+  // A restored reading offset is relative to the top of its row.
+  const rowAlign = offset === undefined ? align : "start";
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();
@@ -177,7 +181,7 @@ export function scrollToTimelineComment({
       const current = findAnchor();
       if (!current || current.dataset.virtualThreadMounted === "false") {
         if (++frames >= 30) { finish(); return; }
-        if (!current && !findComment()) virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
+        if (!current && !findComment()) virtualizer?.scrollIntoView({ index, align: rowAlign, done: queueLanding });
         queueLanding();
         return;
       }
@@ -200,10 +204,16 @@ export function scrollToTimelineComment({
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(land);
   };
-  if (!selector || !(findAnchor() ?? findComment())) {
-    virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
-  }
-  // Reply bodies can resize the thread before Virtuoso calls done.
-  queueLanding();
+  // A newly mounted virtualizer still has no spacers during the commit.
+  // Request the range in the first landing frame, once it has a viewport.
+  rafId = requestAnimationFrame(() => {
+    if (cancelled) return;
+    if (!selector || !(findAnchor() ?? findComment())) {
+      virtualizer?.scrollIntoView({ index, align: rowAlign, done: queueLanding });
+    }
+    // An already visible range can call done synchronously. Keep one loop.
+    cancelAnimationFrame(rafId);
+    land();
+  });
   return stop;
 }

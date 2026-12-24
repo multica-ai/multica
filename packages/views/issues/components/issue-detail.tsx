@@ -690,6 +690,9 @@ function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
   );
 }
 
+// Measure nearby anchors with their preceding rows in the first viewport.
+// For a distant anchor only seed one row to establish the virtual spacers.
+const LANDING_SEED_ROWS = 6;
 /** Rows Virtuoso keeps mounted beyond the viewport, in px each way. */
 const TIMELINE_OVERSCAN = { top: 800, bottom: 800 };
 /** Upper bound on a deep link holding the overscan back (see landingOverscanStep). */
@@ -5686,6 +5689,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       ref={virtuosoRef}
                       customScrollParent={scrollContainerEl}
                       data={items}
+                      initialItemCount={
+                        pendingHighlight && targetIdx >= 0
+                          ? targetIdx < LANDING_SEED_ROWS ? targetIdx + 1 : 1
+                          : 0
+                      }
                       heightEstimates={timelineHeightEstimates}
                       increaseViewportBy={timelineOverscan}
                       totalListHeightChanged={handleTimelineHeightChange}
