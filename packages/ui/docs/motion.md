@@ -63,7 +63,7 @@ Moving issues on the board, in the list, and between swimlanes.
 Reordering rows in the 1.0 sidebar, which move in place without an overlay.
 
 - `useSortableRow` glides the released row from the pointer to its slot, 150ms, `UI_EASE_OUT`. Reduced motion skips the glide.
-- `useHeldOrder` shows the dropped order in the same commit as the drop. An optimistic Query write renders a task later, and until then every row would jump back to its old place.
+- `useHeldOrder` shows the dropped order in the same commit as the drop. An optimistic Query write renders a task later, and until then every row would jump back to its old place. Pass it the write's promise, so a failed write gives the saved order back.
 
 ### Content switch
 

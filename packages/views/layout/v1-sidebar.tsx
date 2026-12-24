@@ -633,10 +633,10 @@ function V1CustomizeSidebarPopover({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   anchorRef: RefObject<HTMLDivElement | null>;
-  prefs: V1WorkspaceSidebarPrefs & { loaded: boolean };
+  prefs: V1WorkspaceSidebarPrefs;
   onSetTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) => void;
   onSetSectionVisible: (section: V1SidebarSectionKey, visible: boolean) => void;
-  onReorderSections: (ordered: V1SidebarSectionKey[]) => void;
+  onReorderSections: (ordered: V1SidebarSectionKey[]) => Promise<void>;
   onResetLayout: () => void;
 }) {
   const { t } = useT("layout");
@@ -644,7 +644,7 @@ function V1CustomizeSidebarPopover({
   const hiddenSet = useMemo(() => new Set(prefs.hiddenSections), [prefs.hiddenSections]);
   const isDefault = isV1SidebarLayoutDefault(prefs);
   const savedSections = useMemo(() => availableV1Sections(prefs.sectionOrder), [prefs.sectionOrder]);
-  const { ids: sections, hold: holdSections } = useHeldOrder(savedSections, prefs.loaded);
+  const { ids: sections, hold: holdSections } = useHeldOrder(savedSections);
   const fixedEntries = [
     { key: "inbox", icon: Inbox, label: t(($) => $.nav.inbox) },
     { key: "chat", icon: MessageSquare, label: t(($) => $.nav.chat) },
@@ -680,8 +680,7 @@ function V1CustomizeSidebarPopover({
       const newIndex = sections.indexOf(over.id as V1SidebarSectionKey);
       if (oldIndex === -1 || newIndex === -1) return;
       const next = arrayMove(sections, oldIndex, newIndex);
-      holdSections(next);
-      onReorderSections(next);
+      holdSections(next, onReorderSections(next));
     },
     [holdSections, onReorderSections, sections],
   );
@@ -1065,13 +1064,13 @@ function V1WorkspaceSidebarContent({
   );
 
   const savedAgentKeys = useMemo(() => savedAgents.map((entry) => entry.key), [savedAgents]);
-  const { ids: visibleAgentKeys, hold: holdAgents } = useHeldOrder(savedAgentKeys, prefs.loaded);
+  const { ids: visibleAgentKeys, hold: holdAgents } = useHeldOrder(savedAgentKeys);
   const visibleAgents = useMemo(
     () => inOrder(savedAgents, visibleAgentKeys, (entry) => entry.key),
     [savedAgents, visibleAgentKeys],
   );
   const savedProjectIds = useMemo(() => savedProjects.map((entry) => entry.project.id), [savedProjects]);
-  const { ids: visibleProjectIds, hold: holdProjects } = useHeldOrder(savedProjectIds, prefs.loaded);
+  const { ids: visibleProjectIds, hold: holdProjects } = useHeldOrder(savedProjectIds);
   const visibleProjects = useMemo(
     () => inOrder(savedProjects, visibleProjectIds, (entry) => entry.project.id),
     [savedProjects, visibleProjectIds],
@@ -1086,10 +1085,7 @@ function V1WorkspaceSidebarContent({
     [guest, sidebarViews.items],
   );
   const savedIssueViewIds = useMemo(() => savedIssueViews.map((item) => item.id), [savedIssueViews]);
-  const { ids: customIssueViewIds, hold: holdIssueViews } = useHeldOrder(
-    savedIssueViewIds,
-    sidebarViews.ready,
-  );
+  const { ids: customIssueViewIds, hold: holdIssueViews } = useHeldOrder(savedIssueViewIds);
   const customIssueViews = useMemo(
     () => inOrder(savedIssueViews, customIssueViewIds, (item) => item.id),
     [savedIssueViews, customIssueViewIds],
@@ -1116,8 +1112,7 @@ function V1WorkspaceSidebarContent({
       const newIndex = visibleAgentKeys.indexOf(over.id as V1AgentEntryKey);
       if (oldIndex === -1 || newIndex === -1) return;
       const next = arrayMove(visibleAgentKeys, oldIndex, newIndex);
-      holdAgents(next);
-      v1Actions.reorderAgents(next);
+      holdAgents(next, v1Actions.reorderAgents(next));
     },
     [holdAgents, releaseClickGuard, v1Actions, visibleAgentKeys, wsId],
   );
@@ -1133,8 +1128,7 @@ function V1WorkspaceSidebarContent({
       const newIndex = visibleProjectIds.indexOf(String(over.id));
       if (oldIndex === -1 || newIndex === -1) return;
       const next = arrayMove(visibleProjectIds, oldIndex, newIndex);
-      holdProjects(next);
-      v1Actions.reorderProjects(next);
+      holdProjects(next, v1Actions.reorderProjects(next));
     },
     [holdProjects, releaseClickGuard, v1Actions, visibleProjectIds, wsId],
   );
@@ -1149,8 +1143,7 @@ function V1WorkspaceSidebarContent({
       const newIndex = customIssueViewIds.indexOf(String(over.id));
       if (oldIndex === -1 || newIndex === -1) return;
       const next = arrayMove(customIssueViewIds, oldIndex, newIndex);
-      holdIssueViews(next);
-      sidebarViews.reorder(next);
+      holdIssueViews(next, sidebarViews.reorder(next));
     },
     [holdIssueViews, releaseClickGuard, sidebarViews, customIssueViewIds],
   );

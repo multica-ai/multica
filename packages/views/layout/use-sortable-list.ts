@@ -11,13 +11,14 @@ import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
  * dnd-kit clears its transforms in the commit that handles the drop, while an
  * optimistic Query write reaches its observers a task later. Rendering the
  * saved order in between puts every row back in its old place for a few
- * frames. Call `hold` in `onDragEnd`, next to the write, so both land together.
+ * frames. Call `hold` in `onDragEnd` with the write, so both land together.
  *
- * Any change to `ids` drops the held order, so a rollback or a change from
- * another device wins. Pass `canSave: false` while a write would be ignored:
- * nothing would arrive to replace the held order.
+ * Any change to `ids` drops the held order, so a change from another device
+ * wins. So does the write settling: a write that is ignored, or that fails
+ * before its optimistic order renders, never changes `ids`. A write only
+ * releases its own order, not that of a later drop.
  */
-export function useHeldOrder<Id extends string>(ids: Id[], canSave: boolean) {
+export function useHeldOrder<Id extends string>(ids: Id[]) {
   const [held, setHeld] = useState<{ over: string; ids: Id[] } | null>(null);
   const saved = ids.join("\n");
   const current = held?.over === saved ? held : null;
@@ -25,10 +26,12 @@ export function useHeldOrder<Id extends string>(ids: Id[], canSave: boolean) {
   return {
     ids: current?.ids ?? ids,
     hold: useCallback(
-      (next: Id[]) => {
-        if (canSave) setHeld({ over: saved, ids: next });
+      (next: Id[], write: Promise<void>) => {
+        const order = { over: saved, ids: next };
+        setHeld(order);
+        void write.then(() => setHeld((latest) => (latest === order ? null : latest)));
       },
-      [canSave, saved],
+      [saved],
     ),
   };
 }
