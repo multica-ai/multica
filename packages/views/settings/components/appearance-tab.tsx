@@ -201,14 +201,11 @@ function ColorSection() {
     label: themeLabelFor(manifest),
   }));
 
-  const option = (manifest: Theme, author?: string) => (
+  const option = (manifest: Theme) => (
     <SelectItem key={manifest.id} value={manifest.id}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <ThemeSwatch theme={manifest} mode={appliedMode} />
         <span className="truncate">{themeLabelFor(manifest)}</span>
-        {author ? (
-          <span className="ml-auto shrink-0 pl-3 text-caption text-muted-foreground">{author}</span>
-        ) : null}
       </span>
     </SelectItem>
   );
@@ -265,7 +262,7 @@ function ColorSection() {
                     <SelectSeparator />
                     <SelectGroup>
                       <SelectLabel>{t(($) => $.appearance.theme.installed)}</SelectLabel>
-                      {imported.map((manifest) => option(manifest, manifest.author))}
+                      {imported.map((manifest) => option(manifest))}
                     </SelectGroup>
                   </>
                 ) : null}
@@ -274,7 +271,7 @@ function ColorSection() {
                     <SelectSeparator />
                     <SelectGroup>
                       <SelectLabel>{t(($) => $.appearance.theme.folder)}</SelectLabel>
-                      {fromFolder.map((manifest) => option(manifest, folders[manifest.id]))}
+                      {fromFolder.map((manifest) => option(manifest))}
                     </SelectGroup>
                   </>
                 ) : null}

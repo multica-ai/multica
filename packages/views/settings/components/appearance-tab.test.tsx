@@ -139,7 +139,7 @@ describe("AppearanceTab", () => {
     expect(await screen.findByText("Built in")).toBeInTheDocument();
     expect(screen.getByText("Installed")).toBeInTheDocument();
     const options = await screen.findAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Default", "GitHubSomeone"]);
+    expect(options.map((o) => o.textContent)).toEqual(["Default", "GitHub"]);
     expect(options[1]!.querySelector("[data-theme-swatch]")).toHaveAttribute("data-swatch-mode", "dark");
     await user.click(options[1]!);
 
@@ -478,6 +478,8 @@ describe("AppearanceTab", () => {
 
       await user.click(themeSelect());
       expect(await screen.findByText("Themes folder")).toBeInTheDocument();
+      const options = await screen.findAllByRole("option");
+      expect(options.map((o) => o.textContent)).toEqual(["Default", "Paper"]);
       await user.keyboard("{Escape}");
 
       await user.click(screen.getByRole("button", { name: "Open themes folder" }));
