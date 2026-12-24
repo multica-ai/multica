@@ -67,7 +67,6 @@ export function ChatVirtualList<T extends Row>({
   const estimateSize = (index: number) => {
     const item = data[index - first];
     if (!item) return index < first ? 80 : INSET;
-    if (anchor?.key === item.key) return anchor.size;
     return item.message?.role === "user" ? 55 : 180;
   };
 
@@ -91,12 +90,17 @@ export function ChatVirtualList<T extends Row>({
     // latch alone decides when to pin, even during selection or a touch.
     anchorTo: "end",
     scrollEndThreshold: -1,
+    // Restore the same geometry on both sides of the reading line. Otherwise
+    // remeasuring several tall replies above it can clamp the initial scroll.
+    initialMeasurementsCache: anchor?.rows,
     initialOffset: () => {
       if (anchor) {
+        const sizes = new Map(anchor.rows.map(({ key, size }) => [key, size]));
         let offset = INSET;
         for (let i = 0; i < count; i++) {
-          if (getItemKey(i) === anchor.key) return offset + anchor.offset;
-          offset += estimateSize(i);
+          const key = getItemKey(i);
+          if (key === anchor.key) return offset + anchor.offset;
+          offset += sizes.get(key) ?? estimateSize(i);
         }
       }
       return initialPosition?.scrollTop ?? 0;
@@ -124,7 +128,9 @@ export function ChatVirtualList<T extends Row>({
     readingAnchor: () => {
       const row = list.getVirtualItemForOffset(scroller.scrollTop);
       if (!row || typeof row.key !== "string") return;
-      return { key: row.key, size: row.size, offset: scroller.scrollTop - row.start };
+      // getVirtualItems reuses the current window. Never scan or copy the
+      // entire transcript on a scroll frame.
+      return { key: row.key, offset: scroller.scrollTop - row.start, rows: list.getVirtualItems() };
     },
   }), [scroller, first, list]);
 

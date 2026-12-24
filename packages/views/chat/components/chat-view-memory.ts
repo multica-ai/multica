@@ -1,3 +1,5 @@
+import type { VirtualItem } from "@tanstack/react-virtual";
+
 /**
  * Bounded per-session UI memory for Chat conversations.
  *
@@ -15,8 +17,8 @@
 export interface ChatSessionScrollState {
   atEnd: boolean;
   scrollTop: number;
-  /** Keep the same row after a remount, even if preceding heights were estimates. */
-  anchor?: { key: string; offset: number; size: number };
+  /** The reading line and its rendered window, bounded by viewport and overscan. */
+  anchor?: { key: string; offset: number; rows: VirtualItem[] };
 }
 
 interface SessionMemoryEntry {

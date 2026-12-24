@@ -545,3 +545,43 @@ test("reading history stays under the wheel while a reply grows, including after
   await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
     .toBeLessThanOrEqual(1);
 });
+
+for (const distance of [144, 395, 900, 1240]) {
+  test(`switching back to a long chat preserves the reading line ${distance}px from the end`, async ({ context, page, baseURL }) => {
+    const { backend } = await open(context, page, baseURL, `/perf/chat?session=${chatId(LONG_CHAT)}`);
+    const marker = page.getByText(endMarker(LONG_CHAT));
+    await expect(marker).toBeVisible();
+    await settle(backend, 500);
+
+    const list = page.locator("[data-tab-scroll-root]").filter({ has: marker });
+    // The scroll height includes estimates outside the rendered window. Check
+    // the actual reply under the reader and the position within that reply.
+    const read = () => list.evaluate((el) => {
+      const view = el.getBoundingClientRect();
+      const center = document.elementFromPoint(view.x + view.width / 2, view.y + view.height / 2);
+      const row = center?.closest("[data-index]");
+      if (!row || !el.contains(row)) throw new Error("No message at the reading line");
+      return {
+        index: row.getAttribute("data-index"),
+        y: row.getBoundingClientRect().top - view.top,
+        fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight,
+      };
+    });
+
+    const box = (await list.boundingBox())!;
+    await page.mouse.move(box.x + 12, box.y + 100);
+    await page.mouse.wheel(0, -distance);
+    await settle(backend, 400);
+    const before = await read();
+    expect(Math.abs(before.fromEnd - distance)).toBeLessThanOrEqual(1);
+
+    await switchTo(page, 1, endMarker(1), "click", "main");
+    await page.getByText(title(LONG_CHAT), { exact: true }).last().click();
+    await expect(marker).toBeVisible();
+    await settle(backend, 850);
+    const after = await read();
+    expect(after.index).toBe(before.index);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.fromEnd - before.fromEnd)).toBeLessThanOrEqual(1);
+  });
+}
