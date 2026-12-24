@@ -35,8 +35,8 @@ const state = vi.hoisted(() => ({
   markDoneArchive: vi.fn(),
   unsubscribeArchive: vi.fn(),
   isGuest: false,
-  markRead: vi.fn(() => Promise.resolve()),
-  markUnread: vi.fn(() => Promise.resolve()),
+  markRead: vi.fn<(id: string) => Promise<InboxItem>>(),
+  markUnread: vi.fn<(id: string) => Promise<InboxItem>>(),
   snooze: vi.fn(() => Promise.resolve()),
   unsnooze: vi.fn(() => Promise.resolve()),
   snoozeIssue: vi.fn(() => Promise.resolve({ issue_id: "issue-1", item_id: "n-new", snoozed_until: "", count: 1, created: true })),
@@ -46,23 +46,22 @@ const state = vi.hoisted(() => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.isGuest }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "member-1" } }),
-}));
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "member-1" } };
+  return { useAuthStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) };
+});
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
 });
-// Archive runs through the real mutation, so the tests see React Query drop
-// per-call callbacks when the next issue's page replaces the header.
+// Archive and read-state writes use the real mutations, so the tests see
+// React Query drop per-call callbacks when navigation replaces the header.
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
   useMarkDoneArchiveInbox: () => ({ mutate: state.markDoneArchive }),
   undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
-  useMarkInboxRead: () => ({ mutateAsync: state.markRead }),
-  useMarkInboxUnread: () => ({ mutateAsync: state.markUnread }),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
   useUnsnoozeInbox: () => ({ mutateAsync: state.unsnooze }),
   useSnoozeInboxIssue: () => ({ mutateAsync: state.snoozeIssue }),
@@ -147,6 +146,8 @@ function setup({
     getShareableUrl: (path) => path,
   };
   setApiInstance({
+    markInboxRead: state.markRead,
+    markInboxUnread: state.markUnread,
     archiveInbox: state.archiveInbox,
     unarchiveInbox: state.unarchiveInbox,
     listInbox: async () => rows,
@@ -210,10 +211,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.isGuest = false;
   state.archiveInbox.mockImplementation(async (id: string) => item({ id, archived: true }));
+  state.markRead.mockImplementation(async (id: string) => item({ id, read: true }));
+  state.markUnread.mockImplementation(async (id: string) => item({ id, read: false }));
   useInboxSelectionStore.setState({
     heldRows: {},
     leftRowKeyByWorkspace: {},
     lastClearedByWorkspace: {},
+    manualUnreadIdByWorkspace: {},
   });
   useInboxFilterStore.getState().clearFilters("ws");
 });
@@ -224,6 +228,23 @@ afterEach(() => {
 });
 
 describe("IssueInboxBar", () => {
+  it.each([
+    { read: true, action: "Mark as unread", method: "markUnread" as const },
+    { read: false, action: "Mark as read", method: "markRead" as const },
+  ])("reports $action failure after the header unmounts", async ({ read, action, method }) => {
+    let reject!: (error: Error) => void;
+    state[method].mockImplementation(() => new Promise<InboxItem>((_resolve, fail) => { reject = fail; }));
+    const nav = setup({ rows: [{ ...ROWS[0]!, read }, ROWS[1]!] });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${action}`) }));
+    await waitFor(() => expect(state[method]).toHaveBeenCalledWith("n-1"));
+    nav.leave();
+    expect(nav.qc.isMutating()).toBe(1);
+    await act(async () => reject(new Error("Read state could not be saved")));
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Read state could not be saved");
+    expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
+  });
+
   it("keeps the last row on a later side-effect archive after snooze fails", async () => {
     state.snooze.mockRejectedValueOnce(new Error("snooze failed"));
     const nav = setup({ rows: [ROWS[0]!] });
@@ -381,21 +402,21 @@ describe("IssueInboxBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByText("Notification")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Mark as unread/ }));
-    expect(state.markUnread).toHaveBeenCalledWith("n-1");
+    await waitFor(() => expect(state.markUnread).toHaveBeenCalledWith("n-1"));
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBe("n-1");
     cleanup();
 
     setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as read/ }));
-    expect(state.markRead).toHaveBeenCalledWith("n-1");
+    await waitFor(() => expect(state.markRead).toHaveBeenCalledWith("n-1"));
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
   });
 
   it("clears the manual-unread guard and reports error if mark-unread rejects after the dropdown closes", async () => {
     let rejectUnread!: (err: Error) => void;
     state.markUnread.mockImplementationOnce(
-      () => new Promise<void>((_, reject) => { rejectUnread = reject; }),
+      () => new Promise<InboxItem>((_, reject) => { rejectUnread = reject; }),
     );
     useInboxSelectionStore.setState({ manualUnreadIdByWorkspace: {} });
     setup();
@@ -413,7 +434,7 @@ describe("IssueInboxBar", () => {
   it("reports error if mark-read rejects after the dropdown closes", async () => {
     let rejectRead!: (err: Error) => void;
     state.markRead.mockImplementationOnce(
-      () => new Promise<void>((_, reject) => { rejectRead = reject; }),
+      () => new Promise<InboxItem>((_, reject) => { rejectRead = reject; }),
     );
     setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
 
