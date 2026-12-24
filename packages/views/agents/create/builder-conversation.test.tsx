@@ -10,17 +10,17 @@ import enChat from "../../locales/en/chat.json";
 import enModals from "../../locales/en/modals.json";
 import { BuilderConversation } from "./builder-conversation";
 
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("../../chat/components/chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (index: number, item: unknown) => React.ReactNode;
   }) => (
     <div>
       {data.map((item, idx) => (
-        <div key={idx}>{itemContent(idx, item)}</div>
+        <div key={item.key}>{itemContent(idx, item)}</div>
       ))}
     </div>
   ),
