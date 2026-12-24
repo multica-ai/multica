@@ -918,12 +918,15 @@ func (h *Handler) verifySecondFactor(ctx context.Context, user db.User, proof Se
 			LockoutThreshold: threshold,
 			LockoutSeconds:   duration.Seconds(),
 			UserID:           userID,
+			PeriodID:         state.PeriodID,
 		}); err != nil {
 			slog.Warn("failed to record second factor failure", "error", err)
 		}
 		return secondFactorResult{outcome: secondFactorRejected}, nil
 	}
-	if err := h.Queries.ResetSecondFactorFailures(ctx, userID); err != nil {
+	if err := h.Queries.ResetSecondFactorFailures(ctx, db.ResetSecondFactorFailuresParams{
+		UserID: userID, PeriodID: state.PeriodID,
+	}); err != nil {
 		slog.Warn("failed to reset second factor failures", "error", err)
 	}
 	if proof.Method == twoFactorMethodRecoveryCode {
@@ -975,7 +978,9 @@ func (h *Handler) acceptTOTP(ctx context.Context, userID pgtype.UUID, code strin
 	if err != nil || !matched {
 		return false, err
 	}
-	advanced, err := h.Queries.AdvanceUserTOTPStep(ctx, db.AdvanceUserTOTPStepParams{Step: step, UserID: userID})
+	advanced, err := h.Queries.AdvanceUserTOTPStep(ctx, db.AdvanceUserTOTPStepParams{
+		Step: step, UserID: userID, SecretSealed: row.SecretSealed,
+	})
 	if err != nil {
 		return false, err
 	}

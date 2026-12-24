@@ -32,6 +32,10 @@ WHERE user_id = $1;
 -- Counts one failed second-factor attempt and locks the account's second
 -- factor once the count reaches the threshold. A lock that has already run
 -- out starts the count again from one, like RecordVerificationCodeFailure.
+--
+-- period_id is the period the attempt was checked in. An attempt that
+-- outlived it, because the account was reset and set up again meanwhile, is
+-- not counted against the new one.
 UPDATE user_two_factor
 SET consecutive_failures = CASE
         WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
@@ -45,14 +49,18 @@ SET consecutive_failures = CASE
         ELSE NULL
     END,
     updated_at = now()
-WHERE user_id = sqlc.arg(user_id);
+WHERE user_id = sqlc.arg(user_id)
+  AND period_id = sqlc.arg(period_id);
 
 -- name: ResetSecondFactorFailures :exec
+-- Clears the count after an accepted factor, in the period the factor was
+-- checked in and no other.
 UPDATE user_two_factor
 SET consecutive_failures = 0,
     locked_until = NULL,
     updated_at = now()
-WHERE user_id = $1
+WHERE user_id = sqlc.arg(user_id)
+  AND period_id = sqlc.arg(period_id)
   AND (consecutive_failures <> 0 OR locked_until IS NOT NULL);
 
 -- name: GetUserTOTP :one
@@ -84,10 +92,14 @@ WHERE user_id = sqlc.arg(user_id)
 -- name: AdvanceUserTOTPStep :execrows
 -- Accepts a code for step only when no code for that step or a later one was
 -- accepted before, so each code works once even under concurrent requests.
+-- Matching secret_sealed makes it a no-op when the authenticator app was
+-- replaced since the code was checked: a code counts for the secret it
+-- matched and no other.
 UPDATE user_totp
 SET last_used_step = sqlc.arg(step)
 WHERE user_id = sqlc.arg(user_id)
   AND confirmed_at IS NOT NULL
+  AND secret_sealed = sqlc.arg(secret_sealed)
   AND last_used_step < sqlc.arg(step);
 
 -- name: DeleteUserTOTP :exec

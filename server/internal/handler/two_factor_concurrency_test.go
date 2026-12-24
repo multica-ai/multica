@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/twofactor"
@@ -489,6 +490,9 @@ func wantOnlyThePeriod(t *testing.T, userID string, period startedPeriod) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_two_factor WHERE user_id = $1 AND period_id = $2`, userID, period.id); n != 1 {
 		t.Errorf("the period started meanwhile is gone or was replaced")
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_two_factor WHERE user_id = $1 AND consecutive_failures = 0 AND locked_until IS NULL`, userID); n != 1 {
+		t.Errorf("the period started meanwhile has failed attempts counted against it, want none: nothing was tried in it")
+	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_recovery_code WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, userID, period.recoveryCodeHash); n != 1 {
 		t.Errorf("the recovery code of the period started meanwhile is gone or was used")
 	}
@@ -707,5 +711,121 @@ func TestChangeIsRefusedOnceTheAccountWasResetAndSetUpAgain(t *testing.T) {
 			}
 			wantOnlyThePeriod(t, userID, period)
 		})
+	}
+}
+
+// A refused second factor is counted in the period it was checked in. Here
+// the request's recovery code went with a reset, and the account was set up
+// again before the request found out: it is answered as a wrong code, and
+// the new period loses none of its attempts to it.
+func TestRefusedFactorIsNotCountedOnceTheAccountWasResetAndSetUpAgain(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	_, registered := enrollPasskey(t, userID, email)
+
+	// The reset and the new setup are made and not yet committed. The request
+	// still reads the period it was sent in, and its recovery code waits on
+	// the row the reset deleted.
+	holder := holdTwoFactorLock(t, userID)
+	holder.resetTwoFactor(t, userID)
+	period := holder.setUpAgain(t, userID)
+	var requests parkedRequests
+	done := requests.start(func() *testutil.Response {
+		return testutil.Call(t, testHandler.RegenerateRecoveryCodes,
+			sessionRequest(userID, http.MethodPost, "/api/me/two-factor/recovery-codes", recoveryCodeProof(registered.RecoveryCodes[0])))
+	})
+	requests.waitUntilParked(t, holder, 1, "RedeemUserRecoveryCode")
+	holder.release(t)
+
+	wantTwoFactorError(t, <-done, http.StatusBadRequest, twoFactorInvalidCode)
+	wantOnlyThePeriod(t, userID, period)
+}
+
+// What a request writes while it checks a factor names what it read: the
+// period for the count of failed attempts, the secret for an authenticator
+// code. Named for the account as it was before a reset, those writes change
+// nothing on the account as it is after one; named for the account as it is,
+// they apply.
+func TestSecondFactorWritesNameWhatTheFactorWasCheckedAgainst(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	outbox := captureAccountEmails(t)
+	userID, _ := newTwoFactorUser(t)
+	enrollTwoFactor(t, outbox, userID)
+	ctx := t.Context()
+	q := testHandler.Queries
+	id := parseUUID(userID)
+
+	before, err := q.GetUserTwoFactor(ctx, id)
+	if err != nil {
+		t.Fatalf("GetUserTwoFactor: %v", err)
+	}
+	appBefore, err := q.GetUserTOTP(ctx, id)
+	if err != nil {
+		t.Fatalf("GetUserTOTP: %v", err)
+	}
+	holder := holdTwoFactorLock(t, userID)
+	holder.resetTwoFactor(t, userID)
+	period := holder.setUpAgain(t, userID)
+	holder.release(t)
+
+	failures := func() int {
+		t.Helper()
+		return dbfx.Count(t, `SELECT consecutive_failures FROM user_two_factor WHERE user_id = $1`, userID)
+	}
+	recordFailure := func(periodID pgtype.UUID) {
+		t.Helper()
+		if err := q.RecordSecondFactorFailure(ctx, db.RecordSecondFactorFailureParams{
+			LockoutThreshold: 100, LockoutSeconds: 900, UserID: id, PeriodID: periodID,
+		}); err != nil {
+			t.Fatalf("RecordSecondFactorFailure: %v", err)
+		}
+	}
+	resetFailures := func(periodID pgtype.UUID) {
+		t.Helper()
+		if err := q.ResetSecondFactorFailures(ctx, db.ResetSecondFactorFailuresParams{UserID: id, PeriodID: periodID}); err != nil {
+			t.Fatalf("ResetSecondFactorFailures: %v", err)
+		}
+	}
+	advance := func(sealed []byte, step int64) int64 {
+		t.Helper()
+		n, err := q.AdvanceUserTOTPStep(ctx, db.AdvanceUserTOTPStepParams{Step: step, UserID: id, SecretSealed: sealed})
+		if err != nil {
+			t.Fatalf("AdvanceUserTOTPStep: %v", err)
+		}
+		return n
+	}
+	now := parseUUID(period.id)
+	// Later than any step a real code has.
+	const step = int64(1) << 40
+
+	recordFailure(now)
+	recordFailure(now)
+	if n := failures(); n != 2 {
+		t.Fatalf("failed attempts counted = %d, want the 2 made in this period", n)
+	}
+	recordFailure(before.PeriodID)
+	if n := failures(); n != 2 {
+		t.Errorf("failed attempts counted = %d, want 2: the third was made before the reset", n)
+	}
+	resetFailures(before.PeriodID)
+	if n := failures(); n != 2 {
+		t.Errorf("failed attempts counted = %d, want 2: the factor accepted before the reset does not clear them", n)
+	}
+	if n := advance(appBefore.SecretSealed, step); n != 0 {
+		t.Errorf("a code checked against the authenticator app of before the reset was accepted on the one set up after it")
+	}
+
+	if n := advance(period.totpSealed, step); n != 1 {
+		t.Errorf("a code checked against the account's authenticator app was not accepted")
+	}
+	if n := advance(period.totpSealed, step); n != 0 {
+		t.Errorf("the same code was accepted twice")
+	}
+	resetFailures(now)
+	if n := failures(); n != 0 {
+		t.Errorf("failed attempts counted = %d, want none after a factor was accepted in this period", n)
 	}
 }

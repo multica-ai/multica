@@ -16,18 +16,23 @@ UPDATE user_totp
 SET last_used_step = $1
 WHERE user_id = $2
   AND confirmed_at IS NOT NULL
+  AND secret_sealed = $3
   AND last_used_step < $1
 `
 
 type AdvanceUserTOTPStepParams struct {
-	Step   int64       `json:"step"`
-	UserID pgtype.UUID `json:"user_id"`
+	Step         int64       `json:"step"`
+	UserID       pgtype.UUID `json:"user_id"`
+	SecretSealed []byte      `json:"secret_sealed"`
 }
 
 // Accepts a code for step only when no code for that step or a later one was
 // accepted before, so each code works once even under concurrent requests.
+// Matching secret_sealed makes it a no-op when the authenticator app was
+// replaced since the code was checked: a code counts for the secret it
+// matched and no other.
 func (q *Queries) AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPStepParams) (int64, error) {
-	result, err := q.db.Exec(ctx, advanceUserTOTPStep, arg.Step, arg.UserID)
+	result, err := q.db.Exec(ctx, advanceUserTOTPStep, arg.Step, arg.UserID, arg.SecretSealed)
 	if err != nil {
 		return 0, err
 	}
@@ -548,19 +553,30 @@ SET consecutive_failures = CASE
     END,
     updated_at = now()
 WHERE user_id = $3
+  AND period_id = $4
 `
 
 type RecordSecondFactorFailureParams struct {
 	LockoutThreshold int32       `json:"lockout_threshold"`
 	LockoutSeconds   float64     `json:"lockout_seconds"`
 	UserID           pgtype.UUID `json:"user_id"`
+	PeriodID         pgtype.UUID `json:"period_id"`
 }
 
 // Counts one failed second-factor attempt and locks the account's second
 // factor once the count reaches the threshold. A lock that has already run
 // out starts the count again from one, like RecordVerificationCodeFailure.
+//
+// period_id is the period the attempt was checked in. An attempt that
+// outlived it, because the account was reset and set up again meanwhile, is
+// not counted against the new one.
 func (q *Queries) RecordSecondFactorFailure(ctx context.Context, arg RecordSecondFactorFailureParams) error {
-	_, err := q.db.Exec(ctx, recordSecondFactorFailure, arg.LockoutThreshold, arg.LockoutSeconds, arg.UserID)
+	_, err := q.db.Exec(ctx, recordSecondFactorFailure,
+		arg.LockoutThreshold,
+		arg.LockoutSeconds,
+		arg.UserID,
+		arg.PeriodID,
+	)
 	return err
 }
 
@@ -668,11 +684,19 @@ SET consecutive_failures = 0,
     locked_until = NULL,
     updated_at = now()
 WHERE user_id = $1
+  AND period_id = $2
   AND (consecutive_failures <> 0 OR locked_until IS NOT NULL)
 `
 
-func (q *Queries) ResetSecondFactorFailures(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, resetSecondFactorFailures, userID)
+type ResetSecondFactorFailuresParams struct {
+	UserID   pgtype.UUID `json:"user_id"`
+	PeriodID pgtype.UUID `json:"period_id"`
+}
+
+// Clears the count after an accepted factor, in the period the factor was
+// checked in and no other.
+func (q *Queries) ResetSecondFactorFailures(ctx context.Context, arg ResetSecondFactorFailuresParams) error {
+	_, err := q.db.Exec(ctx, resetSecondFactorFailures, arg.UserID, arg.PeriodID)
 	return err
 }
 
