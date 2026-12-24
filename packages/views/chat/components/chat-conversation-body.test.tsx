@@ -117,7 +117,6 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     hasOrderedFollowUps: false,
     showSkeleton: false,
     hasMessages: true,
-    firstItemIndex: 0,
     hasOlderMessages: false,
     isFetchingOlderMessages: false,
     fetchOlderMessages: vi.fn(),

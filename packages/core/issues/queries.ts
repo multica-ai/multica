@@ -7,6 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { cacheIssueLabels } from "../labels/queries";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
   Issue,
@@ -580,7 +581,11 @@ export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
     // Bind every attempt to the key's workspace rather than the ambient one.
-    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
+    queryFn: async ({ client }) => {
+      const issue = await api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined);
+      cacheIssueLabels(client, wsId, issue);
+      return issue;
+    },
   });
 }
 
@@ -640,15 +645,18 @@ export function childIssueProgressOptions(wsId: string) {
   });
 }
 
-/** Both sides of an issue's duplicate relation: its original and its duplicates. */
+/**
+ * Both sides of an issue's duplicate relation: its original and its duplicates.
+ *
+ * Remounts reuse the cache. Realtime events refresh it when a mark moves
+ * (onIssueDuplicateMarkChanged) or a listed issue is renamed, changes status or
+ * is deleted (relation-refresh.ts); reconnects and workspace switches
+ * invalidate it with every other issue query.
+ */
 export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.duplicates(wsId, id),
     queryFn: () => api.listIssueDuplicates(id),
-    // Same reason as childIssuesOptions: a mark written while this workspace
-    // is not the active realtime subscription would otherwise leave the
-    // Infinity-stale snapshot wrong when the issue is opened again.
-    refetchOnMount: "always",
   });
 }
 
@@ -656,28 +664,10 @@ export function childIssuesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.children(wsId, id),
     queryFn: () => api.listChildIssues(id).then((r) => r.issues),
-    // Child creation can happen while this workspace is not the active
-    // realtime subscription (for example, an agent creates it while a
-    // desktop tab is showing another workspace). The global Infinity
-    // staleTime would otherwise reuse an incomplete children snapshot when
-    // the parent is opened again, with no later event guaranteed to heal it.
-    // Force a refetch on the first active observer, and fall back to `true`
-    // (refetch only when invalidated/errored) when a secondary surface such as
-    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
-    // redundant refetch and `isFetching` flash on fresh data while still
-    // recovering after a failed refresh or outdated mark (MUL-11438).
-    refetchOnMount: (query) => {
-      const activeObservers = query.observers.filter((observer) => {
-        const enabled = observer.options.enabled;
-        return typeof enabled === "function"
-          ? enabled(query) !== false
-          : enabled !== false;
-      }).length;
-      return activeObservers <= 1 ? "always" : true;
-    },
-    // Pinned rather than inherited: readers take `isStale` to mean a realtime
-    // event marked the list outdated (see outdated-child-lists.ts), which
-    // holds only while nothing goes stale by age.
+    // Pinned rather than inherited: opening an issue refetches this list only
+    // once an event, a reconnect or a workspace switch invalidated it, and
+    // readers take `isStale` to mean the same (see outdated-child-lists.ts).
+    // Both hold only while nothing goes stale by age.
     staleTime: Infinity,
   });
 }
@@ -784,7 +774,13 @@ export function issueTimelineOptions(issueId: string) {
  * through the identifier-keyed entry (`useCanonicalIssue`).
  */
 export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string): Promise<Issue> {
-  const issue = await qc.fetchQuery(issueDetailOptions(wsId, ref));
+  const issue = await qc.fetchQuery({
+    ...issueDetailOptions(wsId, ref),
+    // Realtime events patch only the UUID entry. An identifier entry that
+    // outlived it may be outdated and must not be copied back under the UUID.
+    staleTime: ({ state }) =>
+      state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
+  });
   if (issue.id !== ref) {
     qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
   }

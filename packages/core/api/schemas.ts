@@ -4070,11 +4070,12 @@ export const EMPTY_ISSUE_UNREAD_PAGE: { items: IssueUnread[]; next_cursor: strin
   next_cursor: null,
 };
 
-// Reading one issue's notifications (`/api/inbox/issues/{id}/read` POST).
-// `count` is how many rows the write read; the client refreshes its inbox
-// caches only when it is above zero. A body without a usable count cannot say
-// that nothing changed, so the client treats it as unknown and refreshes.
-export const IssueInboxReadSchema = z
+// Reading one notification (`/api/inbox/{id}/read` POST) or one issue's
+// notifications (`/api/inbox/issues/{id}/read` POST). `count` is how many rows
+// the write read; zero lets the client skip refreshing its inbox caches. A body
+// without a usable count cannot say that nothing changed, so the client treats
+// it as unknown and refreshes.
+export const InboxReadSchema = z
   .object({
     count: z.number().int().nonnegative(),
   })
