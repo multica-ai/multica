@@ -85,6 +85,12 @@ import (
 // off, and turning it on, also delete the setups still in progress, so one
 // that was stored cannot be finished in another period either.
 //
+// Checking a factor writes too, outside the lock: the count of failed
+// attempts, the step of an accepted authenticator code, the recovery code or
+// passkey that was used. Each of those writes names what the factor was
+// checked against (the period, the secret, the row itself), so it changes
+// nothing once that is gone.
+//
 // A method counts only where it works. An authenticator app whose secret
 // this server cannot open, because the key that sealed it is missing or was
 // replaced, stays on the account and is shown in settings, but it is not
