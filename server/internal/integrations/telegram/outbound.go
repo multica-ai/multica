@@ -320,6 +320,10 @@ const (
 	// The failure notice runs on the synchronous event bus, so its retries are
 	// tighter than the answer's: latency here delays realtime fanout.
 	maxNoticeEditAttempts = 2
+	// unreachableRetryDelay spaces attempts while Telegram cannot be reached.
+	// They have no limit, like the wait after a 429: nothing else can be sent
+	// to the chat either until the connection is back.
+	unreachableRetryDelay = 5 * time.Second
 )
 
 // streamPlaceholder is the first frame's text while the first tokens arrive.
@@ -750,13 +754,28 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 	return true, time.Time{}
 }
 
-// noteEditFailure applies the 429-mandated backoff to the stream and returns
-// when it ends; other failures are logged and the stream simply stops editing
-// (the final content still lands via EventChatDone).
+// holdChat pauses the chat after a request that certainly had no effect, because
+// Telegram refused it with a 429 or was never reached, and returns when the same
+// request can be made again.
+func (o *Outbound) holdChat(schedule *chatSchedule, err error) (time.Time, bool) {
+	wait, ok := retryAfter(err)
+	if !ok {
+		if !isUnsent(err) {
+			return time.Time{}, false
+		}
+		wait = unreachableRetryDelay
+		o.logger.Warn("telegram outbound: Telegram cannot be reached; will try again", "retry_in", wait, "error", err)
+	}
+	till := o.now().Add(wait)
+	schedule.setBackoffTill(till)
+	return till, true
+}
+
+// noteEditFailure returns when the stream can be pushed again if the chat has
+// to wait; other failures are logged and the stream simply stops editing (the
+// final content still lands via EventChatDone).
 func (o *Outbound) noteEditFailure(schedule *chatSchedule, err error) time.Time {
-	if wait, ok := retryAfter(err); ok {
-		till := o.now().Add(wait)
-		schedule.setBackoffTill(till)
+	if till, ok := o.holdChat(schedule, err); ok {
 		return till
 	}
 	o.logger.Warn("telegram outbound: stream edit failed", "error", err)
@@ -1206,9 +1225,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 		params.RichMessage = &inputRichMessage{HTML: part.html}
 	}
 	err := api.EditMessageText(ctx, params)
-	if retry, ok := retryAfter(err); ok {
-		retryAt := o.now().Add(retry)
-		schedule.setBackoffTill(retryAt)
+	if retryAt, ok := o.holdChat(schedule, err); ok {
 		return terminalRequestResult{retryAt: retryAt}
 	}
 	switch {
@@ -1291,9 +1308,7 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 		o.settleDelivery(ctx, reply.lease, "send_result_unknown")
 		return terminalRequestResult{done: true, err: fmt.Errorf("send final chunk: outcome unknown: %w", err)}
 	}
-	if retry, ok := retryAfter(err); ok {
-		retryAt := o.now().Add(retry)
-		schedule.setBackoffTill(retryAt)
+	if retryAt, ok := o.holdChat(schedule, err); ok {
 		return terminalRequestResult{retryAt: retryAt}
 	}
 	if err != nil && !reply.plainTextFallback && isFormatRejected(err) {
@@ -1397,9 +1412,7 @@ func (o *Outbound) deliverFailureNotice(ctx context.Context, reply *terminalRepl
 		o.settleDelivery(ctx, lease, "send_result_unknown")
 		return terminalRequestResult{done: true, err: fmt.Errorf("failure notice: outcome unknown: %w", sendErr)}
 	}
-	if retry, ok := retryAfter(sendErr); ok {
-		retryAt := o.now().Add(retry)
-		schedule.setBackoffTill(retryAt)
+	if retryAt, ok := o.holdChat(schedule, sendErr); ok {
 		return terminalRequestResult{retryAt: retryAt}
 	}
 	schedule.lastEdit = o.now()
@@ -1418,9 +1431,7 @@ func (o *Outbound) editNoticeOntoPlaceholder(ctx context.Context, api *botAPI, r
 	err := api.EditMessageText(ctx, editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: messageID, Text: taskFailedText,
 	})
-	if retry, ok := retryAfter(err); ok {
-		retryAt := o.now().Add(retry)
-		schedule.setBackoffTill(retryAt)
+	if retryAt, ok := o.holdChat(schedule, err); ok {
 		return terminalRequestResult{retryAt: retryAt}
 	}
 	switch {

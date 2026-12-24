@@ -9,9 +9,11 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptrace"
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,11 +46,20 @@ var ErrConflict = errors.New("telegram: bot is already being polled by another i
 type requestError struct {
 	method string
 	cause  error
+	// unsent: no connection was made, so Telegram never saw the request.
+	unsent bool
 }
 
 func (e *requestError) Error() string { return fmt.Sprintf("telegram: %s request failed", e.method) }
 
 func (e *requestError) Unwrap() error { return e.cause }
+
+// isUnsent reports a request that certainly never reached Telegram. A
+// connection lost after it was made is not one: the request may have arrived.
+func isUnsent(err error) bool {
+	var re *requestError
+	return errors.As(err, &re) && re.unsent
+}
 
 // apiError is a non-OK Bot API response.
 type apiError struct {
@@ -127,9 +138,16 @@ func (a *botAPI) call(ctx context.Context, method string, params any, out any) e
 
 // do performs one prepared Bot API request and decodes the envelope.
 func (a *botAPI) do(req *http.Request, method string, out any) error {
+	var unsent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		// The transport moves a POST to another connection only when the one it
+		// had never took the request.
+		GetConn: func(string) { unsent.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { unsent.Store(false) },
+	}))
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return &requestError{method: method, cause: err}
+		return &requestError{method: method, cause: err, unsent: unsent.Load()}
 	}
 	defer resp.Body.Close()
 	var env envelope
