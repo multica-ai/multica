@@ -226,6 +226,65 @@ describe("useMarkInboxRead", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(listCache(queryClient).map((i) => i.read)).toEqual([true, false]);
   });
+
+  describe("refetching after the write (MUL-12111)", () => {
+    const refreshed = () => ({
+      list: queryClient.getQueryState(inboxKeys.list(WORKSPACE_ID))?.isInvalidated,
+      summary: queryClient.getQueryState(inboxKeys.unreadSummary())?.isInvalidated,
+    });
+
+    async function markRead(cachedRead: boolean, response: () => Promise<{ count: number | null }>) {
+      setApiInstance({ markInboxRead: vi.fn(response) } as unknown as ApiClient);
+      queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+        item({ read: cachedRead, archived: false }),
+      ]);
+      queryClient.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), []);
+      const { result } = renderHook(() => useMarkInboxRead(), { wrapper: createWrapper(queryClient) });
+      result.current.mutate("inbox-1");
+      await waitFor(() => expect(result.current.isIdle || result.current.isPending).toBe(false));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    }
+
+    it("skips the refetch when neither the caches nor the server changed", async () => {
+      await markRead(true, async () => ({ count: 0 }));
+      expect(refreshed()).toEqual({ list: false, summary: false });
+    });
+
+    it.each([
+      ["the server read rows the caches show as read", true, async () => ({ count: 1 })],
+      ["the response has no count", true, async () => ({ count: null })],
+      ["the request failed", true, async () => Promise.reject(new Error("offline"))],
+      ["the caches showed an unread row the server had already read", false, async () => ({ count: 0 })],
+    ])("refetches when %s", async (_name, cachedRead, response) => {
+      await markRead(cachedRead, response);
+      expect(refreshed()).toEqual({ list: true, summary: true });
+    });
+
+    it("keeps a refresh that was already pending when it skips its own", async () => {
+      // One request on the wire and one unmounted page marked for its next
+      // visit. Nothing fetches either again after a zero count.
+      const archivedKey = inboxKeys.archived(WORKSPACE_ID);
+      queryClient.setQueryData<InboxItem[]>(archivedKey, [item({ id: "archived", read: true })]);
+      await queryClient.invalidateQueries({ queryKey: archivedKey, refetchType: "none" });
+      let respond!: (rows: InboxItem[]) => void;
+      queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+        item({ read: true, archived: false }),
+      ]);
+      const listRequest = queryClient.fetchQuery({
+        queryKey: inboxKeys.list(WORKSPACE_ID),
+        queryFn: () => new Promise<InboxItem[]>((resolve) => { respond = resolve; }),
+      });
+      listRequest.catch(() => {});
+      setApiInstance({ markInboxRead: vi.fn(async () => ({ count: 0 })) } as unknown as ApiClient);
+
+      const { result } = renderHook(() => useMarkInboxRead(), { wrapper: createWrapper(queryClient) });
+      await act(() => result.current.mutateAsync("inbox-1"));
+      respond([item({ id: "new", issue_id: "issue-2", archived: false })]);
+
+      await waitFor(() => expect(listCache(queryClient).map((i) => i.id)).toEqual(["new"]));
+      expect(queryClient.getQueryState(archivedKey)?.isInvalidated).toBe(true);
+    });
+  });
 });
 
 describe("useMarkInboxUnread", () => {
