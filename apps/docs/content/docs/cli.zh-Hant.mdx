@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` 只返回頂層評論，每條附帶回複數和最近活動時間。
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
+- 使用 `--summary` 或 `--compact` 時，JSON 會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
@@ -259,6 +260,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 在終端裡以成員身份建立時需要 `--agent-id`；AI 代理在自己的執行中建立時預設喚醒它自己。
+
+## 搜尋目前的對話 [#chat-history]
+
+AI 代理只能在聊天執行期間讀取目前的對話，包括 Multica 內的私人聊天。`chat history` 列出最近的訊息。在 Slack 中，它會列出頂層訊息，用 `chat thread [id]` 即可展開一個討論串。
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` 搜尋 Multica 儲存的目前對話訊息。從 `matches` 複製一筆結果的 `id`，傳給 `--around` 即可依時間順序查看前後文。`--window` 指定前後各取幾則訊息，預設各 4 則，最多各 10 則。`--around` 和 `--before` 不能同時使用。
 
 ## 聊天喚醒 [#chat-wakeups]
 
@@ -458,6 +470,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 讀取儲存的檢視，列出檢視裡的任務 |
 | `doc` | 搜尋、讀取和編輯知識庫中的文件和資料夾；在文件討論裡回覆；查看和還原歷史版本 |
 | `agent`、`skill`、`squad` | 管理 AI 代理、skill 和小隊 |
+| `chat` | [搜尋目前的對話](#chat-history) |
 | `autopilot` | 管理自動化、觸發器和執行歷史 |
 | `workspace` | 建立、檢視、切換工作區和邀請成員 |
 | `repo` | 管理工作區倉庫，並把倉庫檢出到本機 |
@@ -469,8 +482,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`、`login`、`setup` | 登入、檢視認證狀態和初始化連線 |
 | `config` | 檢視或修改當前 CLI profile 的本地配置 |
 | `update`、`version` | 更新 CLI 或檢視版本 |
-
-`multica chat` 讀取的是**AI 代理當前正在處理的外部聊天會話**，主要供聊天整合中的 AI 代理使用，不能用來瀏覽任意工作區對話。
 
 ## ID 和輸出格式
 
@@ -604,7 +615,9 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `briefs <squad>` | 查看每個 AI 代理成員實際收到的小隊內容；需要有管理該小隊的權限 | `--agent`（名稱或 ID） |
 | | `member list/add/set-role/remove` | 管理小隊成員 | |
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
-| `chat` | `history`、`thread [id]` | 讀取 AI 代理當前正在處理的外部聊天會話 | `--limit`、`--before` |
+| `chat` | `history` | 讀取目前對話的最新訊息 | `--limit`、`--before`、`--around`、`--window` |
+| | `thread [id]` | 讀取目前 Slack 頻道中的討論串 | `--limit`、`--before` |
+| | `search <query>` | [搜尋目前對話中已儲存的訊息](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |

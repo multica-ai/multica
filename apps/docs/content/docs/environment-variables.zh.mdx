@@ -269,7 +269,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 兼容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 兼容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 请求未指定模型时使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 单次调用的重试上限；`0` 表示禁用重试，`1`–`5` 表示最多重试 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每个请求的传输重试次数（`0`–`5`）。设为 `0` 时仍可在调整参数后重新发送请求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每个请求中附带 `chat_template_kwargs: {"enable_thinking": false}`，供支持该字段的网关关闭模型思考 |
 
 `MULTICA_LLM_MAX_RETRIES` 是重试策略的唯一配置源。不设置时使用默认的 2 次；设为 `0` 表示关闭传输重试；设为 1–5 表示最多重试这么多次。它是上限而不是配额：只有可重试的失败才会消耗它，请求成功或调用方自身的超时都会让调用提前结束。其它取值（负数、非数字、大于 5）会让服务启动失败，不会被静默纠正。上限是一个延迟预算：退避从 0.5s 开始翻倍，上限 8s，更大的预算会超出调用方自身的超时，把可重试的失败变成超时失败。重试覆盖连接失败以及 HTTP 408、409、429 和 5xx；其余 4xx 直接返回。有一个例外不占用这个预算：后续提问建议请求收到 HTTP 400，且指明上游不支持某个参数时（`max_completion_tokens`、`reasoning_effort`，或模型只接受默认值的 `temperature`），服务端会调整该参数后重发，每次调用最多两次。设为 `0` 时同样如此。服务启动时会以 `llm retry policy` 打印生效策略，其中不包含任何凭据。
