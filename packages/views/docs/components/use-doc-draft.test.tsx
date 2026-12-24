@@ -577,21 +577,28 @@ describe("a save sent as the page closed", () => {
 
   describe("with another edit typed while it was in flight", () => {
     // Types `content` while "First edit" is being saved, then loses the page
-    // without ever seeing the answer.
-    async function leave(content: string) {
-      vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+    // without ever seeing the answer. Safari fails the request first (`failed`).
+    async function leave(content: string, failed = false) {
+      let fail = (_: unknown) => {};
+      vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
       const view = open(doc);
       act(() => view.result.current.change({ content: "First edit" }));
       await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
       act(() => view.result.current.change({ content }));
+      if (failed) await act(async () => fail(new TypeError("Load failed")));
       act(() => view.result.current.saveOnLeave());
       expect(api.updateDoc).toHaveBeenCalledTimes(1);
       view.unmount();
       vi.mocked(api.updateDoc).mockClear();
     }
 
-    it.each(["Second edit", doc.content])("saves it (%s) on the next open, without a conflict", async (content) => {
-      await leave(content);
+    it.each([
+      ["Second edit", false],
+      [doc.content, false],
+      ["Second edit", true],
+      [doc.content, true],
+    ])("saves it (%s, request failed: %s) on the next open, without a conflict", async (content, failed) => {
+      await leave(content, failed);
       const view = open({ ...doc, content: "First edit", revision: 2 });
       expect(view.result.current.draft.content).toBe(content);
       await act(async () => { await vi.advanceTimersByTimeAsync(1600); });

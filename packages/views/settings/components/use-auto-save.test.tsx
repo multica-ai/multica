@@ -306,6 +306,44 @@ describe("useAutoSave reverted drafts", () => {
     expect(hook.onSave.mock.calls).toEqual([["B"], ["A"]]);
   });
 
+  // Safari fails the request before `pagehide`, although the server may have it.
+  it.each(["A", "C"])("sends the latest edit (%s) when the save in flight failed just before", async (latest) => {
+    const hook = setup();
+    hook.edit(latest);
+    await act(async () => hook.first.reject(new TypeError("Load failed")));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(hook.onSave.mock.calls).toEqual([["B"], [latest]]);
+  });
+
+  it("sends a save in flight again, as one that outlives the page", () => {
+    const hook = setup();
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(hook.onSave.mock.calls).toEqual([["B"], ["B"]]);
+  });
+
+  it("does not repeat a refused save on a close", async () => {
+    const hook = setup();
+    await act(async () => hook.first.reject(new Error("Save rejected")));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(hook.onSave.mock.calls).toEqual([["B"]]);
+  });
+
+  it.each(["everything is saved", "saving is turned off"])("sends nothing on a close once %s", async (state) => {
+    const hook = setup();
+    if (state === "everything is saved") await act(async () => hook.first.resolve());
+    else hook.rerender({ value: "C", enabled: false, savedValue: "A" });
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(hook.onSave.mock.calls).toEqual([["B"]]);
+  });
+
   it.each(["A", "C"])(
     "ends with the latest edit (%s) when the back/forward cache restores the page",
     async (latest) => {

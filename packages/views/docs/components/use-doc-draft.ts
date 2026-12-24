@@ -39,6 +39,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
   /** The limit and length the server gave for a save refused as too long. */
   const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
+  /** The last save sent. Unless `status` is "saved", it is still unconfirmed. */
   const sentRef = useRef<DocDraft["sent"]>(undefined);
   const alive = useRef(true);
   const ownerId = useRef(useAuthStore.getState().user?.id).current;
@@ -195,11 +196,11 @@ export function useDocDraft(doc: Doc, enabled = true) {
       void save();
       return;
     }
-    // An edit behind a save in flight needs the revision that save returns, and
+    // An edit behind an unconfirmed save needs the revision that save returns, and
     // a closing page never gets it. Keep what was sent with the draft, so the
     // next open can tell it from a change by someone else.
     const current = useDocDraftStore.getState().draft.entries[key];
-    if (saving.current && current && inScope())
+    if (sentRef.current && current && inScope())
       setDocDraft(key, { ...current, sent: sentRef.current });
   };
   useEffect(() => {

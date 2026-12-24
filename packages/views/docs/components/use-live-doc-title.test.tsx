@@ -83,14 +83,42 @@ it("saves a title typed just before the page is reloaded, once", async () => {
   expect(api.updateDoc).toHaveBeenCalledOnce();
 });
 
-it("undoes a save in flight when the page is reloaded right after a revert", async () => {
-  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+// Safari fails the request before `pagehide`, although the server may have it.
+it.each(["in flight", "failed just before"])("undoes a save %s when the page is reloaded right after a revert", async (state) => {
+  let fail = (_: unknown) => {};
+  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
   const view = mount({ doc, enabled: true });
   act(() => view.result.current.change("Renamed"));
   await act(async () => { await vi.advanceTimersByTimeAsync(800); });
   act(() => view.result.current.change(doc.title));
+  if (state !== "in flight") await act(async () => fail(new TypeError("Load failed")));
   act(() => { window.dispatchEvent(new Event("pagehide")); });
   expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(["Renamed", doc.title]);
+});
+
+it.each(["saved", "refused"])("sends nothing on a reload once the title was %s", async (state) => {
+  if (state === "refused") vi.mocked(api.updateDoc).mockRejectedValueOnce(new Error("refused"));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["reload", "pagehide", "in flight", 2],
+  ["reload", "pagehide", "failed", 2],
+  ["back", "popstate", "in flight", 1],
+  ["back", "popstate", "failed", 2],
+])("on a %s (%s), sends a title whose save is %s %i times in all", async (_how, event, state, times) => {
+  let fail = (_: unknown) => {};
+  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  if (state === "failed") await act(async () => fail(new TypeError("Load failed")));
+  act(() => { window.dispatchEvent(new Event(event)); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(Array(times).fill("Renamed"));
 });
 
 it("saves at once when the field loses focus", async () => {

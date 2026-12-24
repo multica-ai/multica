@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSaveOnLeave } from "../../common/use-save-on-leave";
+import { isUnanswered, useSaveOnLeave } from "../../common/use-save-on-leave";
 import type { SettingsSaveStatus } from "./settings-layout";
 
 interface UseAutoSaveOptions<T> {
@@ -40,6 +40,7 @@ export function useAutoSave<T>({
   const mountedRef = useRef(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingRef = useRef(false);
+  const unansweredRef = useRef(false);
   const queuedRef = useRef<{ value: T } | null>(null);
   const latestValueRef = useRef(value);
   const persistedRef = useRef(savedValue);
@@ -62,7 +63,7 @@ export function useAutoSave<T>({
     persistedRef.current = savedValue;
   }
 
-  const runSave = useCallback(async (next: T) => {
+  const runSave = useCallback(async (next: T, evenIfSaved = false) => {
     if (!enabledRef.current) {
       return;
     }
@@ -71,16 +72,19 @@ export function useAutoSave<T>({
       return;
     }
 
-    if (isEqualRef.current(next, persistedRef.current)) return;
+    if (!evenIfSaved && isEqualRef.current(next, persistedRef.current)) return;
 
     savingRef.current = true;
+    unansweredRef.current = true;
     let succeeded = false;
     if (mountedRef.current) setStatus("saving");
     try {
       await onSaveRef.current(next);
       persistedRef.current = next;
+      unansweredRef.current = false;
       succeeded = true;
     } catch (error) {
+      unansweredRef.current = isUnanswered(error);
       if (mountedRef.current) setStatus("error");
       onErrorRef.current?.(error);
     } finally {
@@ -156,14 +160,18 @@ export function useAutoSave<T>({
     };
   }, []);
 
-  // The debounce dies with the page.
+  // The debounce dies with the page, and so does a save still on its way.
   useSaveOnLeave((event) => {
-    if (!timerRef.current && !queuedRef.current) return;
+    if (!enabledRef.current) return;
+    if (!timerRef.current && !queuedRef.current && !unansweredRef.current) return;
     const inFlight = savingRef.current;
-    flush();
-    // Behind a save in flight, the edit is only queued, and a closing page never
-    // sees that save settle: send it now as well. If the back/forward cache
-    // brings the page back, the queue sends it once more, so it ends up last.
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    // The server may have the unanswered save, so undoing it has to be sent too.
+    void runSave(latestValueRef.current, unansweredRef.current);
+    // Behind a save in flight that only queues it, and a closing page never sees
+    // that save settle: send it now as well. If the back/forward cache brings the
+    // page back, the queue sends it once more, so it ends up last.
     if (inFlight && event.type === "pagehide") {
       void onSaveRef.current(latestValueRef.current).catch(() => {});
     }

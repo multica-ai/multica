@@ -3,6 +3,12 @@
 import { useEffect, useRef } from "react";
 
 /**
+ * A save that got no answer: the network is down, or the page is closing, which
+ * Safari tells the request before it tells the page. The server may have it.
+ */
+export const isUnanswered = (error: unknown) => error instanceof TypeError;
+
+/**
  * Runs `save` when the page a field is on goes away: closed, reloaded, or left
  * with the browser's back and forward buttons. A field that saves on blur needs
  * it, because a reload and a back do not blur the field first.
