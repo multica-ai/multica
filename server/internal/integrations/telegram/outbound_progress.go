@@ -390,29 +390,24 @@ func (o *Outbound) takeStream(e events.Event) *streamRemnant {
 		return nil
 	}
 	key := util.UUIDToString(taskID)
-	var remnant *streamRemnant
 	o.mu.Lock()
-	if st := o.streams[key]; st != nil {
-		// A request already on its way to Telegram finds this when it lands.
-		st.ended = true
-		remnant = o.remnantLocked(st)
-	}
-	o.mu.Unlock()
-	o.clearStreamKey(key)
-	return remnant
-}
-
-// remnantLocked keeps the accumulated prose without steps, including text
-// waiting for its edit slot. The caller holds o.mu.
-func (o *Outbound) remnantLocked(st *streamState) *streamRemnant {
-	if st.messageID == 0 || st.target == nil {
+	defer o.mu.Unlock()
+	st := o.streams[key]
+	o.clearStreamKeyLocked(key)
+	if st == nil || st.target == nil {
 		return nil
 	}
+	// Only the worker that closes the turn should tidy the reply. Keep its
+	// text even if Telegram has yet to return the first message ID.
 	st.steps.lines = nil
-	return &streamRemnant{
+	remnant := &streamRemnant{
 		chatID: st.chatID, messageID: st.messageID, installationID: st.target.installationID,
 		body: st.render(o.now()),
 	}
+	if st.messageID == 0 {
+		st.pendingCleanup = remnant
+	}
+	return remnant
 }
 
 // recoverStreamRemnant uses the shared delivery and persisted transcript when
@@ -423,16 +418,31 @@ func (o *Outbound) recoverStreamRemnant(ctx context.Context, target *replyTarget
 	if err != nil {
 		return nil, fmt.Errorf("load telegram reply for cleanup: %w", err)
 	}
-	messageID := (&deliveryLease{row: row}).messageID()
 	if row.Phase != deliveryPhaseSettled || row.SettledReason != reason ||
-		turn.depth < row.AttemptDepth || row.ChunksSent != 0 || messageID == 0 {
+		turn.depth < row.AttemptDepth || row.ChunksSent != 0 {
+		return nil, nil
+	}
+	var localID int64
+	if local != nil {
+		o.mu.Lock()
+		localID = local.messageID
+		o.mu.Unlock()
+	}
+	messageID := (&deliveryLease{row: row}).messageID()
+	// Telegram can acknowledge a send even if recording its ID fails.
+	// Only use that acknowledgement for the very same attempt.
+	if row.SendState == deliverySendInFlight && row.MessageID == "" &&
+		row.TaskID == target.taskID && row.AttemptDepth == turn.depth {
+		messageID = localID
+	}
+	if messageID == 0 {
 		return nil, nil
 	}
 	fragments, err := o.q.ListTaskReplyFragments(ctx, row.TaskID)
 	if err != nil {
 		return nil, fmt.Errorf("load telegram reply text for cleanup: %w", err)
 	}
-	if len(fragments) == 0 && local != nil && local.messageID == messageID {
+	if len(fragments) == 0 && localID == messageID {
 		return local, nil
 	}
 	var text streamState

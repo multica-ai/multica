@@ -108,6 +108,8 @@ When a reply that addresses the Bot quotes a message carrying a photo or file, t
 
 The Bot streams text by posting and editing a Telegram message, quotes the triggering message, preserves forum topics, and splits long replies under Telegram's message limit. While the agent works, the same message lists its current steps, such as running a command or reading a file, with the time elapsed. A private chat shows what each step is working on; a group shows only the kind of work. Set `MULTICA_TELEGRAM_TOOL_PROGRESS` to `off`, `summary` or `detail` to change this. When the agent has **Restrict tool details** enabled, Telegram strips tool arguments even in private chats or with `detail`, showing only the kind of work.
 
+If you cancel a run, the Bot removes the progress steps and keeps as much of the reply text as fits in that message. If there is no reply text to keep, the Bot deletes the message.
+
 Photos, files, video, voice, and audio messages reach the agent as attachments on the same conversation, with the caption as the message text, and files the agent produces are sent back into the chat after its reply. Both directions need object storage on the server (see the self-hosting section below).
 
 <Accordions type="multiple">
