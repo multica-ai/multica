@@ -32,7 +32,11 @@ import (
 //
 // The binding prompt carries the redeem link.
 const (
-	msgAgentOffline     = "⚠️ The agent is offline right now. Your message was received and will be handled once it's back online."
+	msgAgentOffline = "⚠️ The agent is offline right now. Your message was received and will be handled once it's back online."
+	// msgAgentWaiting answers a message whose run is queued. Past tense, and no
+	// promise to run it: the runtime may be back by now, and a queued run
+	// expires if the runtime stays away too long.
+	msgAgentWaiting     = "⚠️ Your message was queued while the agent was offline. It may expire if the agent stays offline."
 	msgAgentArchived    = "⚠️ This agent has been archived and can't respond. Please contact your workspace admin."
 	msgUnsupportedType  = "Sorry, I can't handle this kind of message yet. Please send text."
 	msgMediaUnavailable = "⚠️ I couldn't fetch that file from Telegram, so the agent won't see it. Bots can only download files up to 20 MB."
