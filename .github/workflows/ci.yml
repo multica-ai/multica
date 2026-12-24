@@ -284,12 +284,11 @@ jobs:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
-  # Split views across three runners. Most of the suite's cost is per file
-  # (a fresh jsdom and module graph for each of ~830 files), so it divides
-  # across runners almost linearly; with two shards it was the frontend's
-  # long pole at 6-10 minutes depending on the runner's CPU. GitHub reports
-  # the matrix job's combined result, so the aggregate gate can continue
-  # depending on this one job ID.
+  # Split views across five runners. Even with vmThreads slashing per-file
+  # jsdom/import overhead, keeping ~175 files per runner avoids V8 VM-context
+  # GC pressure and keeps full runs (~2-2.5m) faster than frontend-build and e2e.
+  # GitHub reports the matrix job's combined result, so the aggregate gate can
+  # continue depending on this one job ID.
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
@@ -299,11 +298,15 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 3
+            total: 5
           - index: 2
-            total: 3
+            total: 5
           - index: 3
-            total: 3
+            total: 5
+          - index: 4
+            total: 5
+          - index: 5
+            total: 5
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
@@ -1226,13 +1229,19 @@ jobs:
         # the failed cleanup keeps .task_lock (without it the directory reads
         # as a pre-lock leftover and stops being reclaimable on liveness), and
         # the next cycle removes the directory once the handle closes.
+        #
+        # Codex MCP logins (MUL-11909): runs share an agent's login through a
+        # hard-linked file and a linked lock directory, which is a junction on
+        # a host without symlink rights. Only Windows proves that a correct
+        # junction is recognized and kept while other runs use it.
         run: |
           $run = @(
-            '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir)'
+            '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir|TestPrepareLocalWorktreeThroughJunction$)'
             '^TestWindowsOpenclawShim'
             '^TestCursorManaged'
             '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
             '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
+            '^Test(CodexMcp|PrepareCodexMcpLogin)'
           ) -join '|'
           go test ./internal/daemon/execenv -v -run $run -count=1 -timeout=10m
 
@@ -1260,12 +1269,16 @@ jobs:
         # was refused as "not owned by the active task" and every follow-up
         # silently lost its workdir. The internal/util step covers the strict
         # resolver itself; the ubuntu backend job covers the symlink shapes.
+        #
+        # Codex MCP login command (MUL-11909): users paste it into their own
+        # PowerShell session, so a real host proves CODEX_HOME is restored.
         run: |
           $run = @(
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
             '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$'
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
-            '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot)$'
+            '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
+            '^TestCodexMcpLogin'
           ) -join '|'
           go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 
@@ -1394,11 +1407,14 @@ jobs:
         #
         # Long repository URLs and the legacy cache upgrade.
         #
+        # Locale variables whose names Windows matches without regard to case.
+        #
         # Exact names keep unrelated package tests out of this Windows check.
         run: |
           $run = @(
             '^(TestIsolatedCheckoutIsCommittableOnWindows|TestIsolatedCheckoutAcrossVolumesOnWindows)$'
             '^(TestCheckoutLongRepoURL|TestMigrateUnusedLegacyCache|TestMigrationDoesNotOverwriteExistingDestination|TestMigrationKeepsLockedWorktree|TestMigrationFailureKeepsUsableLegacyCache|TestMigrationFailureRespectsCancellation|TestCreateWorktreeFailureDoesNotLeakBranch)$'
+            '^TestGitEnvForcesCMessagesOnly$'
           ) -join '|'
           go test ./internal/daemon/repocache -v -run $run -count=1 -timeout=10m
 

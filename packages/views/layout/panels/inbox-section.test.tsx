@@ -17,6 +17,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { inboxKeys, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { dismissInboxUndo, hasInboxUndo } from "../../inbox/components/inbox-undo-toast";
 import { PanelBody } from "../panel-nav";
 import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
@@ -24,7 +25,7 @@ const state = vi.hoisted(() => ({
   unread: 0,
   compact: false,
   archive: vi.fn(),
-  unarchive: vi.fn(() => Promise.resolve()),
+  unarchive: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
   unsubscribeArchive: vi.fn(),
   markAllRead: vi.fn(),
   archiveAll: vi.fn(),
@@ -44,7 +45,11 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
-  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+  return {
+    ...actual,
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+    useWorkspaceSlug: () => "acme",
+  };
 });
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -429,12 +434,19 @@ describe("InboxSection", () => {
     await waitFor(() => expect(card()).toBeNull());
 
     // Pressed before the hover delay ran out: the card stays shut.
-    fireEvent.mouseLeave(trigger);
-    fireEvent.pointerLeave(trigger);
-    fireEvent.mouseEnter(trigger);
-    fireEvent.pointerDown(trigger);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(card()).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.mouseLeave(trigger);
+      fireEvent.pointerLeave(trigger);
+      fireEvent.mouseEnter(trigger);
+      fireEvent.pointerDown(trigger);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(card()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Leaving the row lets the next hover show it again.
     fireEvent.mouseLeave(trigger);
@@ -773,7 +785,42 @@ describe("InboxSection", () => {
       kind: "batch_archived",
       count: 1,
       itemIds: ["n1"],
+      href: "/acme/inbox?issue=issue-a",
     });
+  });
+
+  it("refocuses the undone row only when archiving from the sidebar took the open row", async () => {
+    const initial = [
+      item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
+      item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
+    ];
+    apiMock.listInbox.mockResolvedValue(initial);
+    const { nav } = renderSection(initial, "issue-a");
+
+    try {
+      // 1. Archive non-open row B -> Undo (Z) must NOT yank focus off A.
+      const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
+      fireEvent.click(archiveButtons[1]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(state.unarchive).toHaveBeenCalledWith("n2"));
+      expect(nav.push).not.toHaveBeenCalled();
+
+      // 2. Archive open row A -> advances to B -> Undo (Z) refocuses A.
+      fireEvent.click(archiveButtons[0]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a"));
+      expect(state.unarchive).toHaveBeenCalledWith("n1");
+    } finally {
+      dismissInboxUndo();
+    }
   });
 
   it("keeps a bulk archive that spares the open row from moving it", async () => {
@@ -947,6 +994,23 @@ describe("InboxSection", () => {
     expect(state.unarchive).toHaveBeenCalledWith("a1");
   });
 
+  it("keeps the open archived question when the sidebar restores nothing", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-x", title: "Closed", type: "agent_question", archived: true }),
+        item({ id: "a2", issue_id: "issue-y", title: "Next", archived: true }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    state.unarchive.mockResolvedValueOnce({ archived: true, count: 0 });
+    const { nav } = renderSection([], null, "/acme/inbox?view=archived&issue=issue-x");
+    const [button] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
+    await act(async () => { fireEvent.click(button!); });
+    expect(state.unarchive).toHaveBeenCalledWith("a1");
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
   it("lands again on every click of an archived row, and moves the page on when the open one is restored", async () => {
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [
@@ -967,7 +1031,9 @@ describe("InboxSection", () => {
 
     const [restoreOpen] = screen.getAllByRole("button", { name: "Move back to Inbox" });
     fireEvent.click(restoreOpen!);
-    expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y");
+    // The open row stays until the server confirms.
+    expect(nav.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y"));
     expect(state.unarchive).toHaveBeenCalledWith("a1");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-x");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["ws-1"]).toMatchObject({
@@ -1469,5 +1535,13 @@ describe("InboxSection kept open row while an agent works", () => {
     expect(
       await screen.findByText("Leo Park is working · Leaves the Inbox when you move on"),
     ).toBeInTheDocument();
+
+    // Settled sidebar row still offers Open in new tab on right-click while hiding live actions.
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Mark as unread" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

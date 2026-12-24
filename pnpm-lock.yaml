@@ -30,6 +30,9 @@ catalogs:
     '@hocuspocus/provider':
       specifier: ^4.9.0
       version: 4.9.0
+    '@simplewebauthn/browser':
+      specifier: ^14.2.0
+      version: 14.2.0
     '@tailwindcss/postcss':
       specifier: ^4
       version: 4.2.2
@@ -1273,6 +1276,9 @@ importers:
       '@multica/ui':
         specifier: workspace:*
         version: link:../ui
+      '@simplewebauthn/browser':
+        specifier: 'catalog:'
+        version: 14.2.0
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.96.2(react@19.2.3)
@@ -1366,6 +1372,9 @@ importers:
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
+      github-slugger:
+        specifier: 2.0.0
+        version: 2.0.0
       hast-util-to-html:
         specifier: ^9.0.5
         version: 9.0.5
@@ -4973,6 +4982,9 @@ packages:
       '@babel/runtime': '*'
       react: '*'
       react-native: '*'
+
+  '@simplewebauthn/browser@14.2.0':
+    resolution: {integrity: sha512-NQlI3PqGBCJ6HN/VdEltGWr4fqPawbDftgULgMJKd9H84rcJ/I7u11zXjCz7hBHf3/RlhOhXIeuPJo7jbJhu7w==}
 
   '@sinclair/typebox@0.27.10':
     resolution: {integrity: sha512-MTBk/3jGLNB2tVxv6uLlFh1iu64iYOQ2PbdOSK3NW8JZsmlaOh2q6sdtKowBhfw8QFLmYNzTW4/oK4uATIi6ZA==}
@@ -16040,6 +16052,8 @@ snapshots:
       react: 19.2.3
       react-native: 0.86.3(@babel/core@7.29.0)(@react-native/metro-config@0.86.3(@babel/core@7.29.0))(@types/react@19.2.14)(react@19.2.3)
       tslib: 2.8.1
+
+  '@simplewebauthn/browser@14.2.0': {}
 
   '@sinclair/typebox@0.27.10': {}
 

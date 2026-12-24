@@ -26,7 +26,14 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			askQuestionStep4Line,
 			"belongs on a card",
 			"A posted question IS your reply for that thread",
+			// A multi-thread run must not end at the first card (MUL-11802).
+			"in a run that answers several threads, once every thread has its reply in the listed order",
 			"it replaces the `blocked` route",
+			// The proposal and its card stay one comment (MUL-12055).
+			"via `--attachment`, never in a separate comment before it",
+			// An unanswered question is the agent's call, never an approval (MUL-12056).
+			"People may leave questions unanswered",
+			"that is not approval",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)
@@ -47,6 +54,40 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 		for _, gone := range []string{"safe and reversible default", "a question interrupts someone", "use it only as"} {
 			if strings.Contains(brief, gone) {
 				t.Errorf("%s: brief still discourages questions with %q", provider, gone)
+			}
+		}
+	}
+}
+
+// `## Output` closes the brief, so a file rule there that names only the
+// comment command overrides the question section and splits the proposal from
+// its card again (MUL-12055). Read the assembled brief, not the section alone.
+func TestBriefOutputDeliversFilesOnTheCardToo(t *testing.T) {
+	t.Parallel()
+	const commentOnly = "pass `--attachment <path>` to `multica issue comment add`"
+	fileLine := func(brief string) string {
+		_, output, _ := strings.Cut(brief, "\n## Output\n")
+		_, line, _ := strings.Cut(output, "**Delivering files here:**")
+		line, _, _ = strings.Cut(line, "\n")
+		return line
+	}
+	for _, provider := range []string{"claude", "codex"} {
+		for _, leader := range []bool{false, true} {
+			ctx := TaskContextForEnv{IssueID: "11111111-2222-3333-4444-555555555555", AgentID: "agent-1", AgentName: "Eve", IsSquadLeader: leader}
+			if line := fileLine(buildMetaSkillContent(provider, ctx)); !strings.Contains(line, commentOnly) {
+				t.Errorf("%s leader=%v: without questions, Output must send files with the comment, got %q", provider, leader, line)
+			}
+
+			ctx.AgentQuestionsEnabled = true
+			brief := buildMetaSkillContent(provider, ctx)
+			line := fileLine(brief)
+			for _, want := range []string{"`--attachment <path>`", "`multica issue comment add` for a comment", "`multica issue question ask` for a question card"} {
+				if !strings.Contains(line, want) {
+					t.Errorf("%s leader=%v: Output file line missing %q, got %q", provider, leader, want, line)
+				}
+			}
+			if strings.Contains(brief, commentOnly) {
+				t.Errorf("%s leader=%v: brief still limits files to the comment command", provider, leader)
 			}
 		}
 	}

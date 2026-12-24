@@ -1,5 +1,7 @@
 import {
+  InfiniteQueryObserver,
   infiniteQueryOptions,
+  QueryObserver,
   queryOptions,
   useQuery,
   useQueryClient,
@@ -305,11 +307,25 @@ export function chatWakeupsOptions(sessionId: string) {
 
 /**
  * How many trailing assistant turns' task timelines to warm after prefetching
- * a session's newest message page. Keeps the visible tail from expanding
- * asynchronously when `AssistantMessage` upgrades from plain text to its
- * collapsible `TimelineView`, while capping cache entries for MUL-6396.
+ * a session's newest message page: about as many as a desktop viewport shows.
+ * Keeps the visible tail from expanding asynchronously when `AssistantMessage`
+ * upgrades from plain text to its collapsible `TimelineView`, while capping
+ * cache entries for MUL-6396.
  */
-const PREFETCH_TAIL_TASK_LIMIT = 2;
+const PREFETCH_TAIL_TASK_LIMIT = 4;
+
+/** The newest settled replies' task ids in a cached session, newest first. */
+function cachedTailTaskIds(qc: QueryClient, sessionId: string): string[] {
+  const newestMessages =
+    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
+      ?.pages?.[0]?.messages ?? [];
+  const taskIds = new Set<string>();
+  for (let i = newestMessages.length - 1; i >= 0 && taskIds.size < PREFETCH_TAIL_TASK_LIMIT; i--) {
+    const m = newestMessages[i];
+    if (m?.role === "assistant" && isTaskMessageTaskId(m.task_id)) taskIds.add(m.task_id);
+  }
+  return [...taskIds];
+}
 
 /**
  * Warms a chat session's conversation queries in parallel so archiving and
@@ -328,23 +344,31 @@ export async function prefetchChatSession(
     qc.prefetchQuery(pendingChatTaskOptions(sessionId)),
     qc.prefetchQuery(chatWakeupsOptions(sessionId)),
   ]);
+  await Promise.all(
+    cachedTailTaskIds(qc, sessionId).map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))),
+  );
+}
 
-  const newestMessages =
-    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
-      ?.pages?.[0]?.messages ?? [];
-  const tailTaskIds: string[] = [];
-  const seen = new Set<string>();
-  for (let i = newestMessages.length - 1; i >= 0 && tailTaskIds.length < PREFETCH_TAIL_TASK_LIMIT; i--) {
-    const m = newestMessages[i];
-    if (!m || m.role !== "assistant" || !isTaskMessageTaskId(m.task_id) || seen.has(m.task_id)) {
-      continue;
-    }
-    seen.add(m.task_id);
-    tailTaskIds.push(m.task_id);
-  }
-  if (tailTaskIds.length > 0) {
-    await Promise.all(tailTaskIds.map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))));
-  }
+/**
+ * Keeps a loaded session's queries from being garbage-collected until the
+ * returned function is called. The observers are disabled, so realtime writes
+ * still land in the cache, but an event or a reconnect only marks it stale: the
+ * refetch waits until the session is opened.
+ */
+export function holdChatSession(qc: QueryClient, sessionId: string): () => void {
+  const enabled = false;
+  const observers = [
+    new InfiniteQueryObserver(qc, { ...chatMessagesPageOptions(sessionId), enabled }),
+    new QueryObserver(qc, { ...pendingChatTaskOptions(sessionId), enabled }),
+    new QueryObserver(qc, { ...chatWakeupsOptions(sessionId), enabled }),
+    // Loaded timelines only: an empty entry would pass isTaskMessageTimelineHeld,
+    // and a late frame written into it would read as the whole transcript.
+    ...cachedTailTaskIds(qc, sessionId)
+      .filter((taskId) => qc.getQueryData(chatKeys.taskMessages(taskId)) !== undefined)
+      .map((taskId) => new QueryObserver(qc, { ...taskMessagesOptions(taskId), enabled })),
+  ];
+  const releases = observers.map((observer) => observer.subscribe(() => {}));
+  return () => releases.forEach((release) => release());
 }
 
 export function myChatWakeupsOptions(wsId: string) {

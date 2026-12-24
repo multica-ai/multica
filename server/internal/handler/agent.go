@@ -477,6 +477,7 @@ type AgentTaskResponse struct {
 	LeaderRoleResolved    bool                     `json:"leader_role_resolved,omitempty"`    // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
 	DocsEnabled           bool                     `json:"docs_enabled,omitempty"`            // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
 	AgentQuestionsEnabled bool                     `json:"agent_questions_enabled,omitempty"` // always true: the agent can ask a structured question with `multica issue question ask` (MUL-7067). The daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
+	ReplyActionsEnabled   bool                     `json:"reply_actions_enabled,omitempty"`   // always true: the agent can attach built-in one-click actions via `multica issue comment add --action` (MUL-11939). Mirror field: internal/daemon/types.go, same JSON name
 	Agent                 *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
@@ -1338,7 +1339,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				names = append(names, guestAgentView(h.agentToResponse(a)))
 			}
 		}
-		writeJSON(w, http.StatusOK, names)
+		writeAgentList(w, r, names)
 		return
 	}
 	runtimeAvailabilityByID, err := h.loadAgentRuntimeAvailability(r.Context(), agents, workspaceID, userID, member.Role, time.Now())
@@ -1433,7 +1434,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, resp)
 	}
 
-	writeJSON(w, http.StatusOK, visible)
+	writeAgentList(w, r, visible)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -3340,8 +3341,8 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	// it reads the replica when one is configured; the access checks above and
 	// the redaction below still read primary. A lagging replica can show a run's
 	// previous state until the next task event refetches it.
-	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTasksRow, error) {
 			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
 				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
 				PageLimit: int32(limit + 1),
@@ -3356,10 +3357,19 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nextCursor := ""
-	if len(tasks) > limit {
-		tasks = tasks[:limit]
-		last := tasks[len(tasks)-1]
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
 		nextCursor = transcriptCursor(last.CreatedAt.Time, last.ID)
+	}
+	// Run history does not return a run's final output: the query leaves result
+	// unread, so every row answers "result": null. One issue's runs, read
+	// through ListTasksByIssue, still carry it.
+	tasks := make([]db.AgentTaskQueue, len(rows))
+	for i, row := range rows {
+		// The conversion compiles only while the query names every column of
+		// the table, so a new column cannot silently go missing from history.
+		tasks[i] = db.AgentTaskQueue(row)
 	}
 	resp := make([]AgentTaskResponse, len(tasks))
 	var taskIDs []pgtype.UUID

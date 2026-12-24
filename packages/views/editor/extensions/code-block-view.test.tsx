@@ -366,4 +366,56 @@ describe("CodeBlockView — other languages", () => {
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
     expect(document.querySelector("pre code")?.textContent).toBe("const x = 1;");
   });
+
+  it.each([true, false])("keeps the editing selection and gates the copied indicator on %s", async (copied) => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    onTestFinished(() => {
+      document.getSelection()?.removeAllRanges();
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+      if (execCommandDescriptor) {
+        Object.defineProperty(document, "execCommand", execCommandDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "execCommand");
+      }
+    });
+
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const focus = HTMLTextAreaElement.prototype.focus;
+    vi.spyOn(HTMLTextAreaElement.prototype, "focus").mockImplementation(function (this: HTMLTextAreaElement) {
+      focus.call(this);
+      document.getSelection()?.removeAllRanges();
+    });
+    const payloads: string[] = [];
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn(() => {
+        payloads.push((document.activeElement as HTMLTextAreaElement).value);
+        return copied;
+      }),
+    });
+
+    await mount(codeBlock("text", "synthetic editable text"));
+    const button = await screen.findByRole("button", { name: "Copy code" });
+    const editorEl = document.querySelector<HTMLElement>(".tiptap")!;
+    const text = document.createTreeWalker(document.querySelector("code")!, NodeFilter.SHOW_TEXT).nextNode()!;
+    act(() => {
+      editorEl.focus();
+      button.focus();
+      document.getSelection()!.setBaseAndExtent(text, 12, text, 2);
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(payloads).toEqual(["synthetic editable text"]));
+    await waitFor(() => expect(document.querySelector(".icon-check") !== null).toBe(copied));
+    const selection = document.getSelection()!;
+    expect(selection.anchorNode).toBe(text);
+    expect(selection.anchorOffset).toBe(12);
+    expect(selection.focusOffset).toBe(2);
+    expect(document.activeElement).toBe(button);
+    expect(document.querySelector("textarea")).toBeNull();
+  });
 });

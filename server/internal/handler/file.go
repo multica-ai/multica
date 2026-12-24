@@ -1727,8 +1727,8 @@ const attachmentOwnerLockAttempts = 3
 // which is the issue -> comment -> child order LockIssueForDelete,
 // UpdateComment, LockLiveComment and CreateComment all take. Locking the
 // attachment row and then touching its issue is the opposite order, and closes
-// a deadlock cycle with issue teardown: teardown holds the issue and reaches
-// the same attachment through the issue_id cascade.
+// a deadlock cycle with issue teardown: teardown holds the issue and then
+// deletes the same attachment by issue_id (DeleteIssueDependents).
 //
 // The row is re-read under those locks, so a link that committed while this
 // waited is seen before the write; an attachment that gained an owner is
@@ -1760,7 +1760,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	if att.IssueID.Valid {
-		// A missing issue is not an error here: its cascade took the attachment
+		// A missing issue is not an error here: its delete took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
 		if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{
 			ID:          att.IssueID,

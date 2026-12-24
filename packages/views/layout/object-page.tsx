@@ -10,7 +10,8 @@ import {
 } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronRight, PanelRight, type IconComponent } from "@multica/ui/icons";
+import { ChevronRight, type IconComponent } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -137,11 +138,13 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
                 label={t(($) => $.object_page.toggle_panel)}
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
-                variant={open ? "secondary" : "ghost"}
-                className={open ? undefined : "text-muted-foreground"}
+                variant="ghost"
+                aria-expanded={open}
+                data-sidebar-open={open ? "true" : "false"}
+                className={open ? "text-foreground" : "text-muted-foreground"}
                 onClick={toggle}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={open} />
               </IconButton>
             ) : null}
           </>
@@ -408,7 +411,7 @@ export function ObjectSectionEmpty({
       data-mc="empty-state"
       data-variant="section"
       className={cn(
-        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input py-2.5 pr-2.5 pl-3.5 text-muted-foreground",
+        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input px-3 py-2 text-muted-foreground",
         className,
       )}
     >

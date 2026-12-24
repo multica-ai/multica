@@ -1,7 +1,21 @@
 "use client";
 
-import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { spaceForPath, type AppSpaceId } from "@multica/core/paths";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  spaceForPath,
+  useCurrentWorkspace,
+  type AppSpaceId,
+} from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { useNavigation } from "../navigation";
 
@@ -20,6 +34,10 @@ const PEEK_CLOSE_DELAY_MS = 200;
 
 interface AppShellContextValue {
   space: AppSpaceId | null;
+  /** True when the active workspace runs the Multica 1.0 single-sidebar shell. */
+  v1Enabled: boolean;
+  /** True when the active workspace has `multica_v1` enabled (even if the user opted into classic layout). */
+  workspaceV1: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
   hasPanel: boolean;
   /**
@@ -50,9 +68,29 @@ interface AppShellContextValue {
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
+const V1DocsTreeVisibleContext = createContext(false);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function V1DocsTreeGuestProbe({
+  onVisibleChange,
+}: {
+  onVisibleChange: (visible: boolean) => void;
+}) {
+  const workspace = useCurrentWorkspace();
+  const guest = useIsGuest(workspace?.id);
+  const visible = Boolean(workspace) && !guest;
+  useIsomorphicLayoutEffect(() => {
+    onVisibleChange(visible);
+  }, [onVisibleChange, visible]);
+  return null;
+}
 
 export function AppShellProvider({
   renderedPathname,
+  v1Enabled = false,
+  workspaceV1 = v1Enabled,
   children,
 }: {
   /**
@@ -62,13 +100,15 @@ export function AppShellProvider({
    * space's layout.
    */
   renderedPathname?: string | null;
+  v1Enabled?: boolean;
+  workspaceV1?: boolean;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
   const sidebar = useSidebarSafe();
-  const navSpace = spaceForPath(pathname);
+  const navSpace = spaceForPath(pathname ?? "");
   const space = renderedPathname ? spaceForPath(renderedPathname) : navSpace;
-  const workspaceSlug = pathname.split("/").filter(Boolean)[0] ?? "";
+  const workspaceSlug = (pathname ?? "").split("/").filter(Boolean)[0] ?? "";
   const search = searchParams?.toString() ?? "";
   // Keyed by `${workspaceSlug}/${space}`. The fragment is left out so a
   // comment deep link is not replayed on every return to the space.
@@ -143,19 +183,21 @@ export function AppShellProvider({
   // One toggle for the whole nav: whatever the current space shows decides
   // the direction, and the panel and every list column follow it together.
   const toggleNav = useCallback(() => {
-    if (isCompact || !setSidebarOpen) {
+    if (v1Enabled || isCompact || !setSidebarOpen) {
       toggleSidebar?.();
       return;
     }
     const collapse = usesListColumn ? !listCollapsed : sidebarOpen;
     setSidebarOpen(!collapse);
     setListCollapsed(collapse);
-  }, [isCompact, listCollapsed, setSidebarOpen, sidebarOpen, toggleSidebar, usesListColumn]);
-  const navCollapsed = !isCompact && (usesListColumn ? listCollapsed : !sidebarOpen);
+  }, [v1Enabled, isCompact, listCollapsed, setSidebarOpen, sidebarOpen, toggleSidebar, usesListColumn]);
+  const navCollapsed = !isCompact && (v1Enabled ? !sidebarOpen : usesListColumn ? listCollapsed : !sidebarOpen);
 
   const value = useMemo<AppShellContextValue>(
     () => ({
       space,
+      v1Enabled,
+      workspaceV1,
       hasPanel,
       listCollapsed,
       setListCollapsed,
@@ -170,6 +212,8 @@ export function AppShellProvider({
     }),
     [
       space,
+      v1Enabled,
+      workspaceV1,
       hasPanel,
       listCollapsed,
       toggleNav,
@@ -183,12 +227,36 @@ export function AppShellProvider({
     ],
   );
 
-  return <AppShellContext.Provider value={value}>{children}</AppShellContext.Provider>;
+  const docsTreeCandidate =
+    v1Enabled && space === "docs" && !isCompact && Boolean(workspaceSlug);
+  const [docsTreeAllowed, setDocsTreeAllowed] = useState(false);
+  const docsTreeVisible = docsTreeCandidate && docsTreeAllowed;
+
+  return (
+    <AppShellContext.Provider value={value}>
+      {docsTreeCandidate && (
+        <V1DocsTreeGuestProbe onVisibleChange={setDocsTreeAllowed} />
+      )}
+      <V1DocsTreeVisibleContext.Provider value={docsTreeVisible}>
+        {children}
+      </V1DocsTreeVisibleContext.Provider>
+    </AppShellContext.Provider>
+  );
 }
 
 /** Null outside the dashboard shell (standalone pages, isolated tests). */
 export function useAppShell(): AppShellContextValue | null {
   return use(AppShellContext);
+}
+
+/**
+ * True when the Multica 1.0 shell is showing the docked Docs tree column
+ * beside the current Docs page (`> 900px`, non-guest, on `/docs*`).
+ * Returns false outside a `v1Enabled` AppShellProvider without touching
+ * sidebar or auth contexts so standalone Docs views/tests stay decoupled.
+ */
+export function useV1DocsTreeVisible(): boolean {
+  return use(V1DocsTreeVisibleContext);
 }
 
 /**

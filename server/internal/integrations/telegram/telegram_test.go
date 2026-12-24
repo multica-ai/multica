@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -547,26 +548,78 @@ func TestChunkMessageCountsUTF16Units(t *testing.T) {
 	}
 }
 
-func TestSenderFallsBackOnlyForHTMLParseErrors(t *testing.T) {
-	var calls int
+func TestSenderFallsBackOnlyWhenFormattingIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		description string
+		fallsBack   bool
+	}{
+		{"Bad Request: RICH_MESSAGE_HTML_INVALID", true},
+		{"Bad Request: rich message must be non-empty", true},
+		{"Bad Request: can't parse entities", true},
+		{"Bad Request: can't parse rich message JSON object", true},
+		{"Bad Request: not enough rights to send the rich message to the chat", false},
+		{"Bad Request: message thread not found", false},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			var methods []string
+			var bodies []map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				methods = append(methods, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+				bodies = append(bodies, body)
+				w.Header().Set("Content-Type", "application/json")
+				if len(methods) == 1 {
+					_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":%q}`, tc.description)
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":7,"chat":{"id":42,"type":"private"}}}`))
+			}))
+			defer srv.Close()
+
+			const text = "| a |\n|---|\n| **1** |"
+			s := newSender(newBotAPI(srv.URL, "123:secret", srv.Client()), testLogger())
+			result, err := s.Send(context.Background(), channel.OutboundMessage{ChatID: "42", Text: text})
+			if !tc.fallsBack {
+				if err == nil || len(methods) != 1 {
+					t.Fatalf("err=%v methods=%v, want the error after one request", err, methods)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(methods, ",") != "sendRichMessage,sendMessage" || bodies[1]["text"] != text || result.MessageID != "42:7" {
+				t.Fatalf("methods=%v second body=%v result=%+v", methods, bodies[1], result)
+			}
+		})
+	}
+}
+
+// A part longer than Telegram reads as HTML goes out as it was written.
+func TestSenderSendsTooLongHTMLAsPlainText(t *testing.T) {
+	text := "|" + strings.Repeat("&", 150) + strings.Repeat("|", 21) + "\n" + strings.Repeat("|-", 21) + "|\n" +
+		strings.Repeat("|"+strings.Repeat("&", 153)+"|\n", 21)
+	if n := len(formatHTML(text)); n <= maxRichBytes {
+		t.Fatalf("%d bytes of HTML, want more than %d", n, maxRichBytes)
+	}
+	var methods []string
+	var sent any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		methods = append(methods, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		sent = body["text"]
 		w.Header().Set("Content-Type", "application/json")
-		if calls == 1 {
-			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities"}`))
-			return
-		}
 		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":7,"chat":{"id":42,"type":"private"}}}`))
 	}))
 	defer srv.Close()
-
 	s := newSender(newBotAPI(srv.URL, "123:secret", srv.Client()), testLogger())
-	result, err := s.Send(context.Background(), channel.OutboundMessage{ChatID: "42", Text: "literal <tag>"})
-	if err != nil {
+	if _, err := s.Send(context.Background(), channel.OutboundMessage{ChatID: "42", Text: text}); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || result.MessageID != "42:7" {
-		t.Fatalf("calls=%d result=%+v", calls, result)
+	if !slices.Equal(methods, []string{"sendMessage"}) || sent != text {
+		t.Errorf("methods = %v, text = %.80v, want the text in one sendMessage", methods, sent)
 	}
 }
 

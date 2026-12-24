@@ -157,6 +157,10 @@ running task to finish, then restarts into the new binary. A running task is
 never interrupted; if the daemon is busy the restart is deferred to the next
 check, and `multica daemon status` shows why it's still on the old version.
 
+On Linux the daemon replaces itself in place and keeps its process ID, so your
+own systemd unit, wrapper script or container keeps running the new version
+whatever its restart policy is.
+
 This is separate from the GitHub self-update poller: disabling that does not stop
 the daemon from following a binary you installed yourself. To turn it off:
 
@@ -710,6 +714,10 @@ multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
 `repo add` and `repo remove` accept multiple URLs as arguments or repeated
 `--url` flags. Description and sparse-checkout options apply to one URL at a time.
 
+When another checkout holds the repository, `repo checkout` retries for up to
+five minutes. If it times out with `the repository was busy with another checkout`,
+wait for the other checkout to finish and retry in the same directory.
+
 If `repo checkout` reports that the path is already in use, keep the existing
 files and retry from a different directory inside the task's working directory.
 A new checkout pinned with `--ref` to a full commit ID can skip fetching if
@@ -737,13 +745,15 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
+`issue list` does not return descriptions: each JSON row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get <id>`.
+
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 
 Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. The server projects the page when it supports the `fields` parameter (and skips reading the description column when it is not requested), and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, in which `description` is `null`. The server projects the page when it supports the `fields` parameter, and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -835,7 +845,7 @@ directory if needed and prints the saved path. **A successful download replaces
 a file of the same name.** The CLI rejects partial HTTP responses, downloads
 over 100 MiB and mismatches with a reported `size_bytes` before writing.
 
-Use `--attachment` on `issue create`, `issue update` or `issue comment add`
+Use `--attachment` on `issue create`, `issue update`, `issue comment add`, or `issue question ask`
 for issue files. `multica attachment upload <path>` attaches a file to a chat reply.
 
 ### Delete Issue
@@ -907,6 +917,10 @@ description or attachment changes. Moving the issue to any other status removes 
 # context windows tight.
 multica issue comment list <issue-id>
 
+# Find question cards still awaiting an answer (question_open: true), including
+# cards posted as replies. --full also covers cards in resolved threads.
+multica issue comment list <issue-id> --full --summary --output json --compact
+
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
 multica issue comment list <issue-id> --thread <comment-id>
@@ -946,8 +960,12 @@ multica issue comment add <issue-id> --content "Looks good, merging now"
 # Reply to a specific comment
 multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 
+# Offer two independent buttons below a comment (agent runs only)
+multica issue comment add <issue-id> --content-file result.md --action status=done --action resolve
+
 # Ask for a decision from an agent run triggered by a comment
-multica issue question ask <issue-id> --parent <comment-id> --file questions.json
+multica issue question ask <issue-id> --parent <comment-id> --file questions.json \
+    --content-file proposal.md --attachment ./mockup.png
 
 # Add the comment to an agent's running turn instead of queueing a
 # follow-up run (--steer is repeatable; --steer-active picks every running
@@ -959,7 +977,8 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # Supply an explicit idempotency key so retrying after a timeout or lost
 # connection returns the already-saved comment instead of posting twice.
 # Inside an agent run, the CLI derives this key automatically from the run,
-# issue, parent, content, steer flags, and attachments.
+# issue, parent, content, steer flags, resolved reply actions, and attachment
+# paths and contents.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
 # Pin or unpin a comment and check pinned_comments in the JSON response
@@ -971,10 +990,25 @@ multica issue comment unpin <comment-id>
 multica issue comment delete <comment-id>
 ```
 
+An agent run can attach up to three distinct buttons with `--action`.
+Use `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`,
+`priority=<urgent|high|medium|low|none>`, or `resolve`. Posting the comment
+only offers the actions. A member clicks a button to apply that change.
+Use a question card when the agent needs an answer to continue.
+
 `multica issue question ask --help` shows the JSON format for a question
 card. In a comment-triggered run, use the triggering comment as `--parent`.
-Keep the file in the working directory. The card is the agent's reply for
-that turn. A person's answer starts the agent's next run.
+Keep the files in the working directory. Use `--content-file` for text above
+the card and repeat `--attachment` for each file. To place the screenshot
+in the proposal, include `![Mockup](./mockup.png)` in `proposal.md` using
+the same path. The card is the agent's reply for that thread. Finish any
+other threads before ending the turn. A person's answer starts the next run.
+
+In `issue comment list` JSON, `--summary` and `--compact` each omit the
+structured `question` and `question_answer` objects. On the original card,
+`question_open: true` means it still needs an answer. A closed card has
+`question_answered_at` and either `question_answer_comment_id` for the
+answer or `question_dismissed: true` if someone closed it without answering.
 
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
@@ -1489,6 +1523,10 @@ multica squad member add <squad-id> --member-id <agent-or-member-id> --type agen
 multica squad member set-role <squad-id> --member-id <agent-or-member-id> --role "Owns backend and migrations"
 multica squad member remove <squad-id> --member-id <agent-or-member-id>
 
+# Export a portable squad blueprint (choose one format)
+multica squad export <squad-id> --out ./delivery.squad
+multica squad export <squad-id> --dir ./delivery
+
 # Preview the squad context each agent member receives (requires squad manage permission)
 multica squad briefs <squad-id>
 multica squad briefs <squad-id> --agent <agent-name-or-id>
@@ -1499,6 +1537,8 @@ multica squad activity <issue-id> action --reason "Delegated implementation to F
 # Archive a squad (transfers active issues, autopilots, and workflow steps to the former leader)
 multica squad delete <squad-id>
 ```
+
+`squad export` writes a ZIP archive (`<slug>.squad` by default) or unpacks it into a directory with `--dir`. The package contains a `SQUAD.md` manifest and omits runtime bindings, managed environment variables, MCP configuration, and member emails. Review prompts, bundled skill files, and source URLs before sharing. Repeat `--exclude-member` or `--exclude-skill` to leave items out.
 
 Member type flags default to `agent`; pass `--type member` to `squad member add` / `remove`, or `--member-type member` to `squad member set-role`, for a human member.
 
@@ -1571,7 +1611,8 @@ multica doc history <doc-id>
 multica doc history <doc-id> --version 3 --output content
 multica doc restore <doc-id> --version 3 --base-revision <revision>
 
-# Read discussions and reply in an existing thread
+# For a discussion about the whole document, the root comment shows - under QUOTE.
+# Reply using the ID of the first comment or any reply in that discussion.
 multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
 multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
 

@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Bot } from "@multica/ui/icons";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -15,18 +16,19 @@ import {
 } from "@multica/ui/components/ui/select";
 import { useT } from "../../i18n";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
-import { SettingsRow } from "./settings-layout";
+import { SettingsInsetBlock, SettingsRow } from "./settings-layout";
 
 const LAST_USED_AGENT = "last-used";
 
 /**
  * The agent Ask Multica starts a new chat with. Unset, a new chat goes to the
- * agent last chatted with. Stored on this device per workspace, like the
- * chat's other selections.
+ * agent last chatted with. Stored on this device per workspace.
  */
-export function QuickChatAgentRow() {
+export function QuickChatAgentRow({ inset = false }: { inset?: boolean } = {}) {
   const { t } = useT("settings");
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
   const user = useAuthStore((s) => s.user);
   const enabled = useChatStore((s) => s.floatingChatEnabled);
   const agentId = useChatStore((s) => s.quickChatAgentId);
@@ -44,32 +46,58 @@ export function QuickChatAgentRow() {
     ],
     [agents, user?.id, role, t],
   );
-  // An agent that was archived or is no longer open to this member is not a
-  // choice any more; the row then reads as unset, which is how chat treats it.
   const value = options.some((option) => option.value === agentId) ? agentId! : LAST_USED_AGENT;
   const label = t(($) => $.chat.ask_agent_label);
 
+  const selectControl = (
+    <Select
+      items={options}
+      value={value}
+      disabled={!enabled}
+      onValueChange={(next) => {
+        if (next) setAgentId(next === LAST_USED_AGENT ? null : next);
+      }}
+    >
+      <SelectTrigger size="sm" className={inset ? "w-44 bg-surface" : "w-full"} aria-label={label}>
+        <SelectValue>{options.find((option) => option.value === value)?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end">
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  if (inset) {
+    return (
+      <SettingsInsetBlock className={!enabled ? "opacity-55" : undefined}>
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="grid size-7.5 shrink-0 place-items-center rounded-lg border border-surface-border bg-surface text-foreground shadow-surface"
+          >
+            <Bot className="size-3.5" />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-label font-medium leading-5 text-foreground">
+              {label}
+            </div>
+            <div className="truncate text-caption leading-4 text-muted-foreground">
+              {t(($) => $.layout.scope.workspace_only, { name: workspaceName })}
+            </div>
+          </div>
+        </div>
+        <div className="shrink-0">{selectControl}</div>
+      </SettingsInsetBlock>
+    );
+  }
+
   return (
     <SettingsRow label={label} description={t(($) => $.chat.ask_agent_hint)} size="select">
-      <Select
-        items={options}
-        value={value}
-        disabled={!enabled}
-        onValueChange={(next) => {
-          if (next) setAgentId(next === LAST_USED_AGENT ? null : next);
-        }}
-      >
-        <SelectTrigger size="sm" className="w-full" aria-label={label}>
-          <SelectValue>{options.find((option) => option.value === value)?.label}</SelectValue>
-        </SelectTrigger>
-        <SelectContent align="end">
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {selectControl}
     </SettingsRow>
   );
 }

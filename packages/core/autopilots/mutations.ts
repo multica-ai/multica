@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { autopilotKeys } from "./queries";
+import { autopilotKeys, autopilotRunsOptions } from "./queries";
 import { useWorkspaceId } from "../hooks";
 import type {
   CreateAutopilotRequest,
@@ -96,8 +96,22 @@ export function useTriggerAutopilot() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: (id: string) => api.triggerAutopilot(id),
-    onSettled: (_data, _err, id) => {
+    mutationFn: ({ id, idempotencyKey }: { id: string; idempotencyKey?: string }) =>
+      api.triggerAutopilot(id, idempotencyKey),
+    // The run is known even if reading the history again fails.
+    onSuccess: (run, { id }) => {
+      if (!run.id) return;
+      qc.setQueryData(autopilotRunsOptions(wsId, id).queryKey, (history) => {
+        if (!history) return history;
+        const others = history.runs.filter((other) => other.id !== run.id);
+        return {
+          ...history,
+          runs: [run, ...others],
+          total: history.total + 1 - (history.runs.length - others.length),
+        };
+      });
+    },
+    onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.runs(wsId, id) });
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, id) });
     },
@@ -136,6 +150,8 @@ export function useCreateAutopilotTrigger() {
       api.createAutopilotTrigger(autopilotId, data),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }
@@ -148,6 +164,8 @@ export function useUpdateAutopilotTrigger() {
       api.updateAutopilotTrigger(autopilotId, triggerId, data),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }
@@ -160,6 +178,8 @@ export function useDeleteAutopilotTrigger() {
       api.deleteAutopilotTrigger(autopilotId, triggerId),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }

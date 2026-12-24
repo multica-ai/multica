@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -593,9 +594,8 @@ export function AttachmentPreviewModal({
     if (open && !inline && !hidden) panelRef.current?.focus({ preventScroll: true });
   }, [open, inline, hidden]);
 
-  useEffect(() => {
-    if (!open || hidden) return;
-    const handler = (e: KeyboardEvent) => {
+  const handleKey = useCallback(
+    (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       // The conversation and its editor stay interactive beside a preview.
       if (inline && e.target instanceof Element) {
@@ -644,10 +644,45 @@ export function AttachmentPreviewModal({
         e.preventDefault();
         onNext();
       }
+    },
+    [onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline],
+  );
+
+  useEffect(() => {
+    if (!open || hidden) return;
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [open, hidden, handleKey]);
+
+  // Focus can also fall back to the body (a click on non-focusable content,
+  // a control that disables itself). That Escape never passes the panel, and
+  // the dialog's `document` listener runs before ours, so the top fullscreen
+  // viewer claims it in the capture phase. Keys aimed at a real element are
+  // left alone so inner controls still handle them first.
+  useEffect(() => {
+    if (!open || hidden || inline) return;
+    const claimBodyEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (e.target !== document.body && e.target !== document.documentElement) return;
+      const layers = document.querySelectorAll('[data-preview-fullscreen]:not([aria-hidden="true"])');
+      if (layers[layers.length - 1] !== panelRef.current) return;
+      handleKey(e);
+      if (e.defaultPrevented) e.stopPropagation();
     };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [open, onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline, hidden]);
+    document.addEventListener("keydown", claimBodyEscape, true);
+    return () => document.removeEventListener("keydown", claimBodyEscape, true);
+  }, [open, hidden, inline, handleKey]);
+
+  // The viewer is the top layer, so an Escape it handles must end here. It is
+  // often opened from inside a dialog (an attachment in the create-issue
+  // editor): that dialog dismisses on Escape both from its React `onKeyDown`
+  // and from a `document` listener registered before ours, so without this
+  // one press would close the dialog, and the viewer with it.
+  const handlePanelKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.defaultPrevented) return;
+    handleKey(e.nativeEvent);
+    if (e.nativeEvent.defaultPrevented) e.stopPropagation();
+  };
 
   const kind = state.kind;
 
@@ -727,6 +762,7 @@ export function AttachmentPreviewModal({
           aria-modal={inline ? undefined : true}
           aria-keyshortcuts={dockShortcuts || undefined}
           aria-label={state.filename}
+          onKeyDown={handlePanelKeyDown}
           inert={hidden}
           aria-hidden={hidden || undefined}
           style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
@@ -1188,7 +1224,7 @@ function PreviewPanel({
             files={files}
           />
         ) : (
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
                 <ArrowLeft className="size-4" />

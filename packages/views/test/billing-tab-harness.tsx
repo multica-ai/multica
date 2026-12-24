@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   previewPlanChange: (vi.fn() as Mock),
   changePlan: (vi.fn() as Mock),
   checkPlanChange: (vi.fn() as Mock),
+  keepCurrentPlan: (vi.fn() as Mock),
   startTrial: (vi.fn() as Mock),
   capturePricingViewed: (vi.fn() as Mock),
   changePlanPending: false,
@@ -45,6 +46,8 @@ const mocks = vi.hoisted(() => ({
   summaryPending: false,
   summaryFetching: false,
   summaryError: false,
+  // A failed background refresh: the error comes with the last good summary.
+  summaryErrorKeepsData: false,
   summaryMalformed: false,
   purchasePending: false,
   usagePending: false,
@@ -91,11 +94,13 @@ const mocks = vi.hoisted(() => ({
       purchaseSeats: false,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
+    scheduledPlanChange: null as WorkspaceSubscriptionSummary["scheduledPlanChange"],
     trial: null as WorkspaceSubscriptionSummary["trial"],
   } as WorkspaceSubscriptionSummary,
   usage: {
@@ -152,6 +157,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
   useReconcileWorkspaceSubscriptionSeats: () => ({
     mutateAsync: mocks.checkPlanChange,
+    isPending: false,
+  }),
+  useCancelScheduledWorkspacePlanChange: () => ({
+    mutateAsync: mocks.keepCurrentPlan,
     isPending: false,
   }),
   useStartWorkspaceTrial: () => ({
@@ -335,6 +344,7 @@ export function resetBillingTabTestState(): void {
   mocks.summaryPending = false;
   mocks.summaryFetching = false;
   mocks.summaryError = false;
+  mocks.summaryErrorKeepsData = false;
   mocks.summaryMalformed = false;
   mocks.purchasePending = false;
   mocks.usagePending = false;
@@ -368,11 +378,13 @@ export function resetBillingTabTestState(): void {
       purchaseSeats: false,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: null,
   });
   Object.assign(mocks.usage, {
@@ -405,6 +417,9 @@ export function resetBillingTabTestState(): void {
       return { data: mocks.members, isPending: false, isError: false };
     }
     if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "invitations") {
+      if ((options as { enabled?: boolean }).enabled === false) {
+        return { data: undefined, isPending: false, isError: false };
+      }
       return { data: mocks.invitations, isPending: false, isError: false };
     }
     if (queryKey?.[queryKey.length - 1] === "limit") {
@@ -421,7 +436,7 @@ export function resetBillingTabTestState(): void {
     }
     if (queryKey?.[queryKey.length - 1] === "summary") {
       return {
-        data: mocks.summaryError
+        data: mocks.summaryError && !mocks.summaryErrorKeepsData
           ? undefined
           : mocks.summaryMalformed
             ? null

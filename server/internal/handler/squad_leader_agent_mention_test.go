@@ -12,7 +12,7 @@ func assignMentionFixtureSquad(t *testing.T, f supplementFixture) string {
 	t.Helper()
 	squadID := dbfx.Squad(t, "Explicit leader mention", f.agentID)
 	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE issue_id = $1`, f.issueID)
 	return squadID
 }
@@ -39,7 +39,7 @@ func TestLeaderAgentMentionPreservesSelfTriggerRules(t *testing.T) {
 			issueID := f.issueID
 			if mode == "cross-issue-leader" {
 				issueID = dbfx.Issue(t, "Cross-issue leader handoff", testutil.Cols{"assignee_type": "squad", "assignee_id": squadID})
-				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			}
 			body := map[string]any{"content": agentMention("Leader", f.agentID) + " next step"}
 			if issueID == f.issueID {

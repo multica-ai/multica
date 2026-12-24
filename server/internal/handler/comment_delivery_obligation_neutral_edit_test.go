@@ -36,7 +36,7 @@ func TestCommentDeliveryObligationSurvivesRoutingNeutralMutation(t *testing.T) {
 					t.Fatalf("input was not accepted for deferred delivery: %+v", accepted.TriggerOutcomes)
 				}
 				dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 				if delivered {
 					dbfx.Task(t, agentID, testutil.Cols{
 						"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": accepted.ID,

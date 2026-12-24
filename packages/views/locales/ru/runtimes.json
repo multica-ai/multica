@@ -288,7 +288,9 @@
     "running_chip_few": "· {{count}} выполняется",
     "running_chip_many": "· {{count}} выполняется",
     "queued_chip_few": "· {{count}} в очереди",
-    "queued_chip_many": "· {{count}} в очереди"
+    "queued_chip_many": "· {{count}} в очереди",
+    "registration_error_title": "Не удалось зарегистрировать пользовательскую среду выполнения",
+    "registration_error_hint": "Убедитесь, что команда установлена и доступна в PATH, который использует демон этой машины, затем перезапустите демон. Если сама команда указана неверно, администратор рабочего пространства может исправить её в пользовательской среде выполнения."
   },
   "detail_page": {
     "not_found_title": "Среда выполнения не найдена",
@@ -740,7 +742,6 @@
     "reset_since": "Сброшен после последнего отчёта",
     "verdict_ahead": "Опережение темпа на {{pct}}% · закончится примерно через {{duration}}",
     "verdict_on_pace": "При текущем темпе хватит до сброса",
-    "verdict_limited": "Возобновится после сброса",
     "credits": "Кредиты",
     "credits_balance": "Осталось {{balance}}",
     "credits_unlimited": "Без ограничений",
@@ -753,15 +754,17 @@
     "remaining": "Осталось {{pct}}%",
     "remaining_short": "Ост. {{pct}}%",
     "reset_short": "Сброшено",
-    "bar_trigger": "Лимиты",
-    "bar_aria": "Оставшаяся квота сред",
-    "bar_provider_remaining": "{{provider}} ост. {{pct}}%",
-    "bar_provider_limited": "{{provider}} исчерпан",
     "tab_my_online": "Мои в сети",
     "tab_others": "Другие",
     "group_my_offline": "Мои не в сети",
     "group_shared": "Доступные команде",
     "empty_my_online": "Нет личных сред в сети",
-    "manage_runtimes": "Управление средами"
+    "manage_runtimes": "Управление средами",
+    "rail_trigger": "Квота сред",
+    "online_count": "{{count}} в сети",
+    "short_session_hours": "{{hours}} ч",
+    "partial_limit": "Частичный лимит",
+    "synced_ago": "Синхр. {{ago}}",
+    "verdict_ahead_short": "Быстрый расход · хватит на ~{{duration}}"
   }
 }

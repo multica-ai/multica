@@ -1,11 +1,20 @@
 import type { ReactNode } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
 import { configStore } from "@multica/core/config";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { renderWithI18n } from "../test/i18n";
 import { AccountMenu } from "./account-menu";
+import { AppShellProvider } from "./app-shell-context";
+
+const language = vi.hoisted(() => ({
+  persist: vi.fn(),
+  updateMe: vi.fn(),
+  setUser: vi.fn(),
+}));
 
 const theme = vi.hoisted(() => ({ current: "light", setTheme: vi.fn() }));
 
@@ -17,7 +26,7 @@ vi.mock("@multica/ui/components/common/theme-provider", () => ({
   }),
 }));
 vi.mock("@multica/core/auth", () => {
-  const state = { user: { id: "user-1", name: "Jiayuan", email: "jiayuan@example.com", avatar_url: null } };
+  const state = { setUser: language.setUser, user: { id: "user-1", name: "Jiayuan", email: "jiayuan@example.com", avatar_url: null } };
   return {
     useAuthStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), {
       getState: () => state,
@@ -34,18 +43,23 @@ vi.mock("../navigation", () => ({
       {children}
     </a>
   ),
+  useNavigation: () => ({
+    pathname: "/acme/issues",
+    searchParams: new URLSearchParams(),
+  }),
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
 });
 vi.mock("../auth", () => ({ useLogout: () => vi.fn() }));
-vi.mock("../common/use-language-switch", () => ({
-  useLanguageSwitch: () => ({
-    currentLocale: "en",
-    options: [{ value: "en", label: "English" }],
-    changeLanguage: vi.fn(),
-  }),
+vi.mock("@multica/core/i18n/react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/i18n/react")>(),
+  useLocaleAdapter: () => language,
+}));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: { updateMe: language.updateMe },
 }));
 
 function openThemeMenu() {
@@ -55,15 +69,21 @@ function openThemeMenu() {
 }
 
 beforeEach(() => {
+  language.persist.mockClear();
+  language.setUser.mockClear();
+  language.updateMe.mockReset();
   theme.current = "light";
   useAppearanceStore.setState(DEFAULT_APPEARANCE);
   useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
   configStore.getState().setThemeStoreEnabled(true);
   useModalStore.getState().close();
+  useV1LayoutOverrideStore.setState({ classicByUserId: {} });
 });
 
 afterEach(() => {
   theme.setTheme.mockReset();
+  document.documentElement.lang = "en";
+  vi.restoreAllMocks();
 });
 
 describe("AccountMenu theme submenu", () => {
@@ -146,5 +166,105 @@ describe("AccountMenu theme submenu", () => {
       "href",
       "/acme/settings?tab=appearance",
     );
+  });
+});
+
+describe("AccountMenu language submenu", () => {
+  async function select(name: string, trigger = /Language/) {
+    fireEvent.click(screen.getByRole("menuitem", { name: trigger }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+  }
+
+  it("switches in place, keeps focus and clears the scenery after one pass", async () => {
+    renderWithI18n(<AccountMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    await select("日本語");
+    const trigger = await screen.findByRole("menuitem", { name: /言語/ });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveTextContent("日本語");
+    expect(document.documentElement.lang).toBe("ja-JP");
+    expect(language.persist).toHaveBeenCalledWith("ja");
+    expect(language.setUser).toHaveBeenCalledWith(expect.objectContaining({ language: "ja" }));
+    const scene = document.querySelector(".language-scene");
+    expect(scene).toHaveAttribute("aria-hidden", "true");
+    // React uses the prefixed event when jsdom lacks AnimationEvent.
+    fireEvent(scene!.querySelector(".trip-far")!, new Event(
+      "AnimationEvent" in window ? "animationend" : "webkitAnimationEnd", { bubbles: true },
+    ));
+    await waitFor(() => expect(scene).not.toBeInTheDocument());
+    expect(trigger).toBeInTheDocument();
+  });
+
+  it("keeps rapid changes responsive and saves them in selection order", async () => {
+    let finish!: () => void;
+    language.updateMe.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    renderWithI18n(<AccountMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    await select("日本語");
+    await screen.findByRole("menuitem", { name: /言語/ });
+    await select("English", /言語/);
+    expect(await screen.findByRole("menuitem", { name: /Language/ })).toHaveTextContent("English");
+    expect(language.updateMe).toHaveBeenCalledExactlyOnceWith({ language: "ja" });
+    finish();
+    await waitFor(() => expect(language.updateMe).toHaveBeenLastCalledWith({ language: "en" }));
+    expect(language.setUser).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ language: "en" }));
+  });
+
+  it("skips the scene under Reduce motion and keeps a failed sync local", async () => {
+    useAppearanceStore.setState({ reduceMotion: true });
+    language.updateMe.mockRejectedValueOnce(new Error("offline"));
+    const warning = vi.spyOn(toast, "warning").mockReturnValue("warning");
+    renderWithI18n(<AccountMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    await select("简体中文");
+    await screen.findByRole("menuitem", { name: /语言/ });
+    expect(document.documentElement.lang).toBe("zh-CN");
+    expect(document.querySelector(".language-scene")).toBeNull();
+    expect(language.persist).toHaveBeenCalledWith("zh-Hans");
+    expect(language.setUser).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledOnce();
+  });
+});
+
+describe("AccountMenu v1 layout toggle", () => {
+  it("hides the layout toggle when multica_v1 is not enabled on the workspace", () => {
+    renderWithI18n(
+      <AppShellProvider v1Enabled={false} workspaceV1={false}>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    expect(screen.queryByRole("menuitem", { name: /Switch to classic layout/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Switch to new layout/ })).not.toBeInTheDocument();
+  });
+
+  it("shows 'Switch to classic layout' in v1 mode and toggles the local override for the current user", () => {
+    renderWithI18n(
+      <AppShellProvider v1Enabled workspaceV1>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    const item = screen.getByRole("menuitem", { name: "Switch to classic layout" });
+    fireEvent.click(item);
+
+    expect(useV1LayoutOverrideStore.getState().classicByUserId).toEqual({ "user-1": true });
+  });
+
+  it("shows 'Switch to new layout' when the user opted into classic layout and toggles back", () => {
+    useV1LayoutOverrideStore.setState({ classicByUserId: { "user-1": true } });
+    renderWithI18n(
+      <AppShellProvider v1Enabled={false} workspaceV1>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    const item = screen.getByRole("menuitem", { name: "Switch to new layout" });
+    fireEvent.click(item);
+
+    expect(useV1LayoutOverrideStore.getState().classicByUserId).toEqual({});
   });
 });

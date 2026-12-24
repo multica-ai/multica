@@ -109,7 +109,21 @@
       "context_overflow": "这次对话超出了模型的上下文长度。请新开一个对话继续。",
       "runtime_missing_executable": "无法在这台设备上运行智能体的 CLI。确认已正确安装并且在 PATH 中，然后重试。",
       "runtime_version_unsupported": "智能体的 CLI 版本过低。升级后重试。",
-      "fallback": "出了点问题，智能体未能完成回复。请重试。"
+      "fallback": "出了点问题，智能体未能完成回复。请重试。",
+      "runtime_reconnect_timeout": "智能体离线时间过长，未能自动重连。等它恢复在线后再试。",
+      "local_directory_error": "运行智能体的机器无法访问该项目关联的本地文件夹。查看下方报错处理后再试。",
+      "queued_expired": "请求在队列中等待超时，未被领取执行。请重新发起。",
+      "iteration_limit": "智能体达到单轮步骤上限而停止，可以继续追问或让它从当前进度接着做。",
+      "api_invalid_request": "模型服务拒绝了本次对话的请求内容，同一会话内重试无法恢复。请新开对话继续。",
+      "codex_resume_oversized": "当前会话状态过大，无法继续恢复。请新开一个对话继续。",
+      "provider_server_error": "模型服务暂时返回了服务端错误，稍后重试即可。",
+      "process_failure": "智能体进程在完成前意外退出，请重试。",
+      "empty_or_unparseable_output": "智能体返回了空结果或无法解析的输出，请重试。",
+      "agent_timeout": "智能体运行达到最大时长而停止。可以重试，或把需求拆得更小一些。",
+      "missing_config": "该智能体或运行时缺少必要的配置项或 API Key，请在智能体设置中补全后再试。",
+      "model_not_found_or_unavailable": "所选模型在当前运行环境中未识别或不可用，请更换可用模型后再试。",
+      "cleanup_unconfirmed": "无法确认上一次智能体进程已完全停止，已中止本次运行以避免重复副作用。请先在运行机器上确认旧进程已退出后再继续。",
+      "cleanup_blocked": "上一次运行的进程可能仍在运行，本次运行已被拦截启动。请先确认旧进程已停止后再试。"
     },
     "tools_other": "{{count}} 个工具",
     "tool_result_named": "{{tool}} 结果：",
@@ -142,7 +156,56 @@
       "step_search_code": "搜索代码 \"{{query}}\"",
       "step_run_command": "运行 {{command}}",
       "step_edit_target": "编辑 {{target}}"
-    }
+    },
+    "hide_details": "收起详情",
+    "raw_error_heading": "原始报错信息",
+    "elapsed_meta": "耗时 {{elapsed}}",
+    "stopped_label": "已停止回复",
+    "open_agent_settings": "检查智能体设置",
+    "start_new_chat": "新开对话",
+    "retry_report": "重新汇报",
+    "retry_checkin": "重新巡检",
+    "failure_title": {
+      "agent_error": "智能体运行出错",
+      "timeout": "处理超时",
+      "codex_semantic_inactivity": "长时间无响应",
+      "runtime_offline": "智能体离线",
+      "runtime_reconnect_timeout": "重连超时",
+      "runtime_access_denied": "无权访问私有运行时",
+      "runtime_access_revoked": "运行时访问已撤销",
+      "runtime_recovery": "智能体中途重启",
+      "manual": "已停止回复",
+      "skill_bundle_unavailable": "skill 下载失败",
+      "runtime_cli_timeout": "本地 CLI 响应超时",
+      "environment_prepare_failed": "运行环境准备失败",
+      "local_directory_missing": "项目本地文件夹不存在",
+      "local_directory_error": "本地文件夹不可用",
+      "queued_expired": "排队等待超时",
+      "iteration_limit": "已达单轮步骤上限",
+      "api_invalid_request": "请求内容被拒绝",
+      "codex_resume_oversized": "会话状态过大",
+      "provider_network": "与模型服务的连接中断",
+      "provider_content_filter": "触发内容安全过滤",
+      "provider_auth_or_access": "模型凭据或权限失效",
+      "provider_quota_limit": "模型账号额度已用尽",
+      "provider_capacity_or_rate_limit": "模型服务繁忙或触发限流",
+      "provider_server_error": "模型服务暂时异常",
+      "process_failure": "智能体进程意外退出",
+      "empty_or_unparseable_output": "智能体输出异常",
+      "agent_timeout": "运行时间超限",
+      "context_overflow": "对话已超出模型上下文上限",
+      "missing_config": "缺少必要配置",
+      "model_not_found_or_unavailable": "模型配置不可用",
+      "runtime_missing_executable": "未找到智能体 CLI",
+      "runtime_version_unsupported": "智能体 CLI 版本过低",
+      "fallback": "未能完成回复",
+      "cleanup_unconfirmed": "旧进程可能仍在运行",
+      "cleanup_blocked": "等待旧进程停止"
+    },
+    "retry_fresh_context": "在全新上下文中重试",
+    "project_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会在保留项目上下文的前提下开启新的模型会话继续。",
+    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。",
+    "context_compacted_notice": "已整理早期上下文"
   },
   "session_history": {
     "untitled": "无标题",
@@ -273,7 +336,7 @@
   },
   "list": {
     "typing": "正在输入...",
-    "failed": "发送失败",
+    "failed": "回复失败",
     "you_prefix": "你：",
     "no_messages": "还没有消息",
     "no_response_preview": "无文字回复",
@@ -287,7 +350,9 @@
     "archived_title": "已归档",
     "row_actions_aria": "聊天操作",
     "wakeup_preview": "回来汇报",
-    "wakeup_active": "等待回来汇报"
+    "wakeup_active": "等待回来汇报",
+    "stopped": "已停止回复",
+    "failed_reason": "回复失败 · {{reason}}"
   },
   "header": {
     "agent_settings": "智能体设置",
@@ -329,7 +394,8 @@
       "fired": "已汇报",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能运行"
+      "failed": "未能运行",
+      "silent_dismissed": "已静默消音"
     },
     "report": {
       "waiting": "等待汇报",
@@ -356,6 +422,13 @@
     },
     "queue_label": "唤醒：{{title}}",
     "queue_fallback": "唤醒"
+  },
+  "quote": {
+    "reply": "引用回复",
+    "clear": "移除引用",
+    "you": "你",
+    "unavailable": "原消息已不可用",
+    "send_failed_toast": "你引用的消息已不可用，移除引用后即可发送。"
   },
   "minimap": {
     "aria_label": "对话大纲",

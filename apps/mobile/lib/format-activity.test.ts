@@ -151,6 +151,8 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       .toBe("第 1 阶段的 2 个子任务已全部结束，已通知 Jiayuan");
     expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, outcome: "none" }), actor))
       .toBe("子任务已结束");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a1", outcome: "none", reason: "project_access_blocked" }), actor))
+      .toBe("子任务已结束，因无项目访问权限未唤醒 Lambda");
     expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: { id: "w-blk", kind: "event", condition: { type: "blockers_done" } }, note: "ok" }), actor))
       .toBe("当等待的任务结束时");
 

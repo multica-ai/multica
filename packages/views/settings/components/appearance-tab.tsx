@@ -152,6 +152,7 @@ export function AppearanceTab() {
     <SettingsTab
       title={t(($) => $.page.tabs.appearance)}
       scope="device"
+      showScopeBadge
       actions={
         <Button
           variant="ghost"
@@ -202,7 +203,7 @@ function ColorSection() {
 
   const option = (manifest: Theme, author?: string) => (
     <SelectItem key={manifest.id} value={manifest.id}>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      <span className="flex min-w-0 flex-1 items-center gap-2">
         <ThemeSwatch theme={manifest} mode={appliedMode} />
         <span className="truncate">{themeLabelFor(manifest)}</span>
         {author ? (
@@ -654,7 +655,7 @@ function ThemeOptionRow({
       return (
         <SettingsRow label={label} description={description}>
           {swatches ? (
-            <div role="radiogroup" aria-label={label} className="flex items-center gap-2.5">
+            <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
                 <ColorSwatch
                   key={choice.value}
@@ -950,9 +951,6 @@ function ContentTextSection() {
       anchor="content-text"
     >
       <SettingsCard>
-        <div className="rich-text-editor bg-page-canvas px-4 py-3.5 text-body" data-appearance-content-sample="">
-          <p>{t(($) => $.appearance.content_text.sample)}</p>
-        </div>
         <SettingsRow label={t(($) => $.appearance.latin_font.title)} anchor="content-latin-font" size="select">
           <LatinFontSelect value={contentFont} follow onChange={(next) => set({ contentFont: next as UiFont })} />
         </SettingsRow>

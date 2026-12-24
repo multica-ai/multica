@@ -99,18 +99,21 @@ export function ProjectWorkbenchLeadPicker({
         <PopoverTrigger
           disabled={disabled}
           data-testid="activate-project-workbench-btn"
+          aria-label={t(($) => $.workbench.adopt_trigger)}
+          title={t(($) => $.workbench.adopt_trigger)}
           render={
-            <Button variant="outline" size="sm" className="h-7 gap-1.5 text-caption">
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-caption sm:px-2.5">
               <MessageSquarePlus className="size-3.5 text-muted-foreground" />
-              <span>{t(($) => $.workbench.adopt_trigger)}</span>
+              <span className="hidden sm:inline">{t(($) => $.workbench.adopt_trigger)}</span>
             </Button>
           }
         />
         <PopoverContent
           align="end"
           sideOffset={6}
+          collisionPadding={12}
           data-testid="adopt-project-workbench-popover"
-          className="w-[360px] gap-0 overflow-hidden p-0"
+          className="w-[min(360px,calc(100vw-24px))] gap-0 overflow-hidden p-0"
         >
           <div className="p-4 space-y-3.5">
             <div className="text-label font-semibold text-foreground">
@@ -141,7 +144,7 @@ export function ProjectWorkbenchLeadPicker({
                     data-testid="adopt-select-agent-row"
                     aria-expanded={adoptDropdownOpen}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
+                      "flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
                       adoptDropdownOpen && "border-foreground/25 bg-surface-hover",
                     )}
                   >
@@ -313,7 +316,7 @@ export function ProjectWorkbenchLeadPicker({
         )}
         <ChevronDown className="size-3 text-faint-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[320px] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[min(320px,calc(100vw-24px))] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
         <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
           {t(($) => $.workbench.lead_swap_hint)}
         </div>

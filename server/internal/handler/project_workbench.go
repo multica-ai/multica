@@ -57,9 +57,16 @@ func (h *Handler) fillProjectChatOwner(ctx context.Context, resp *ProjectRespons
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	owner := uuidToString(rows[0].CreatorID)
-	if owner != "" {
-		resp.ChatSessionOwnerID = &owner
+	applyProjectChatBinding(resp, rows[0])
+}
+
+func applyProjectChatBinding(resp *ProjectResponse, session db.ListChatSessionCreatorsRow) {
+	resp.ChatSessionOwnerID = uuidToPtr(session.CreatorID)
+	// A channel lead change did not authorize handing over the owner's private
+	// history. Offer the existing owner-only activation picker until the owner
+	// confirms a lead. Keep the stored session for the normal swap transaction.
+	if resp.LeadAgentID != nil && *resp.LeadAgentID != uuidToString(session.AgentID) {
+		resp.ChatSessionID = nil
 	}
 }
 
@@ -77,19 +84,16 @@ func (h *Handler) fillProjectChatOwners(ctx context.Context, resps []ProjectResp
 	if err != nil {
 		return
 	}
-	ownerBySession := make(map[string]string, len(rows))
+	bySession := make(map[string]db.ListChatSessionCreatorsRow, len(rows))
 	for _, row := range rows {
-		if owner := uuidToString(row.CreatorID); owner != "" {
-			ownerBySession[uuidToString(row.ID)] = owner
-		}
+		bySession[uuidToString(row.ID)] = row
 	}
 	for i := range resps {
 		if resps[i].ChatSessionID == nil {
 			continue
 		}
-		if owner, ok := ownerBySession[*resps[i].ChatSessionID]; ok {
-			o := owner
-			resps[i].ChatSessionOwnerID = &o
+		if session, ok := bySession[*resps[i].ChatSessionID]; ok {
+			applyProjectChatBinding(&resps[i], session)
 		}
 	}
 }
@@ -468,10 +472,12 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 			} else {
 				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, inputTaskID)
 			}
-			if err := service.SettleTerminalTaskState(ctx, qtx, cancelled); err != nil {
-				return out, fmt.Errorf("settle cancelled swap task: %w", err)
-			}
 			out.CancelledTasks = append(out.CancelledTasks, cancelled)
+		}
+		if len(out.CancelledTasks) > 0 {
+			if err := service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, out.CancelledTasks...); err != nil {
+				return out, fmt.Errorf("settle cancelled swap tasks: %w", err)
+			}
 		}
 
 		noticeText := fmt.Sprintf("Switched Lead Agent to %s. Chat history and Overview remain intact.", agent.Name)
@@ -732,7 +738,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
-	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Method == http.MethodPost)
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, status)
@@ -747,6 +753,85 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 	default:
 		slog.Error("project check-in failed", "project_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "project check-in failed")
+	}
+}
+
+// CompactProjectChatResponse is returned by POST /api/projects/{id}/chat/compact.
+type CompactProjectChatResponse struct {
+	Compacted      bool                 `json:"compacted"`
+	AlreadyCompact bool                 `json:"already_compact"`
+	SummaryUpdated bool                 `json:"summary_updated"`
+	NoticeMessage  *ChatMessageResponse `json:"notice_message,omitempty"`
+}
+
+// CompactProjectChat lets the project chat owner manually fold earlier settled
+// conversation into the rolling summary and rotate to a fresh underlying model
+// session without breaking the visible chat timeline (MUL-11913).
+func (h *Handler) CompactProjectChat(w http.ResponseWriter, r *http.Request) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	ws, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	user, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: ws})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
+		return
+	}
+	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid {
+		writeErrorCode(w, http.StatusConflict, "chat_unavailable", "project chat is not active")
+		return
+	}
+	session, err := h.Queries.GetChatSession(r.Context(), project.ChatSessionID)
+	if err != nil || session.WorkspaceID != ws || !session.IsProjectMain || session.Status != "active" {
+		writeErrorCode(w, http.StatusConflict, "chat_unavailable", "project chat is not active")
+		return
+	}
+	if session.CreatorID != user {
+		writeErrorCode(w, http.StatusForbidden, "chat_forbidden", "only the project chat owner can organize context")
+		return
+	}
+
+	res, err := h.TaskService.CompactProjectChat(r.Context(), session.ID)
+	switch {
+	case err == nil:
+		resp := CompactProjectChatResponse{
+			Compacted:      res.Compacted,
+			AlreadyCompact: res.AlreadyCompact,
+			SummaryUpdated: res.SummaryUpdated,
+		}
+		if res.NoticeMessage != nil {
+			msgResp := chatMessageToResponse(*res.NoticeMessage, nil)
+			resp.NoticeMessage = &msgResp
+		}
+		writeJSON(w, http.StatusOK, resp)
+	case errors.Is(err, service.ErrProjectChatBusy):
+		writeErrorCode(w, http.StatusConflict, "chat_busy", err.Error())
+	case errors.Is(err, service.ErrProjectChatUnavailable):
+		writeErrorCode(w, http.StatusConflict, "chat_unavailable", err.Error())
+	case errors.Is(err, service.ErrProjectChatSummaryIncomplete):
+		writeErrorCode(w, http.StatusServiceUnavailable, "summary_incomplete", err.Error())
+	default:
+		slog.Error("project chat compact failed", "project_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to organize project chat context")
 	}
 }
 
@@ -784,24 +869,49 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 }
 
 const (
-	projectLeadHandoffMessageLimit = 12
-	projectLeadHandoffMaxChars     = 6000
+	projectLeadHandoffMessageLimit       = 12
+	projectLeadHandoffMaxChars           = 6000
+	projectLeadHandoffMsgMaxRunes        = 800
+	projectLeadRollingRecentMessageLimit = 6
+	projectLeadRollingRecentMaxChars     = 12500
+	projectLeadRollingRecentMsgMaxRunes  = 2000
+	projectIsolatedCheckinMsgMaxRunes    = 1500
 )
 
-// buildProjectLeadHandoffPrefix builds a compact chronological digest of recent
-// visible messages in a Project main chat when the active Lead Agent has no
-// provider session to resume (e.g. immediately after hot-swapping Lead Agents).
+// buildProjectLeadHandoffPrefix builds the cold-start continuity context for a
+// Project main chat whenever the claiming turn starts a fresh provider session
+// (automatic idle rollover, manual context compaction, context-overflow
+// recovery, Lead Agent hot-swap, or isolated Project check-in).
+//
+// When a platform rolling summary exists, it combines:
+//  1. the rolling summary (earlier decisions & constraints), and
+//  2. the latest settled turns verbatim with generous per-message budget.
+//
+// Otherwise it falls back cleanly to a compact chronological digest of recent
+// visible messages.
 func (h *Handler) buildProjectLeadHandoffPrefix(
 	ctx context.Context,
-	chatSessionID pgtype.UUID,
+	cs db.ChatSession,
 	excludeIDs []pgtype.UUID,
 ) string {
+	rollingSummary := strings.TrimSpace(cs.RollingSummary.String)
+	hasRollingSummary := cs.RollingSummary.Valid && rollingSummary != ""
+
+	msgLimit := projectLeadHandoffMessageLimit
+	perMsgMax := projectLeadHandoffMsgMaxRunes
+	recentMaxChars := projectLeadHandoffMaxChars
+	if hasRollingSummary {
+		msgLimit = projectLeadRollingRecentMessageLimit
+		perMsgMax = projectLeadRollingRecentMsgMaxRunes
+		recentMaxChars = projectLeadRollingRecentMaxChars
+	}
+
 	rows, err := h.Queries.ListRecentChatMessagesForHandoff(ctx, db.ListRecentChatMessagesForHandoffParams{
-		ChatSessionID: chatSessionID,
-		Limit:         projectLeadHandoffMessageLimit + int32(len(excludeIDs)),
+		ChatSessionID: cs.ID,
+		Limit:         int32(msgLimit + len(excludeIDs) + 6),
 	})
-	if err != nil || len(rows) == 0 {
-		return ""
+	if err != nil {
+		rows = nil
 	}
 	excluded := make(map[string]struct{}, len(excludeIDs))
 	for _, id := range excludeIDs {
@@ -809,47 +919,114 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 			excluded[uuidToString(id)] = struct{}{}
 		}
 	}
-	filtered := make([]db.ListRecentChatMessagesForHandoffRow, 0, len(rows))
+	filtered := make([]db.ListRecentChatMessagesForHandoffRow, 0, msgLimit)
 	for _, row := range rows {
 		if _, skip := excluded[uuidToString(row.ID)]; skip {
 			continue
 		}
-		if strings.TrimSpace(row.Content) == "" {
+		trimmed := strings.TrimSpace(row.Content)
+		if trimmed == "" {
+			continue
+		}
+		if row.MessageKind == protocol.ChatMessageKindProjectNotice && trimmed == protocol.ChatContextCompactedNoticeText {
 			continue
 		}
 		filtered = append(filtered, row)
-		if len(filtered) >= projectLeadHandoffMessageLimit {
+		if len(filtered) >= msgLimit {
 			break
 		}
 	}
-	if len(filtered) == 0 {
+	if !hasRollingSummary && len(filtered) == 0 {
 		return ""
 	}
-	// Rows came newest-first; reverse to chronological order.
-	for i, j := 0, len(filtered)-1; i < j; i, j = i+1, j-1 {
-		filtered[i], filtered[j] = filtered[j], filtered[i]
-	}
 
-	var b strings.Builder
-	b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
-	totalRunes := utf8.RuneCountInString(b.String())
+	// Build candidate lines newest-first so character budgets always preserve
+	// the latest turns (the immediate follow-up context) rather than keeping
+	// older turns and dropping the most recent ones (MUL-11913 review #1).
+	selectedLines := make([]string, 0, len(filtered))
+	totalRunes := 0
 	for _, row := range filtered {
 		label := "User"
 		if row.MessageKind == protocol.ChatMessageKindProjectNotice {
 			label = "System"
 		} else if row.Role == "assistant" {
-			label = "Previous Lead"
+			label = "Lead Agent"
+			if !hasRollingSummary {
+				label = "Previous Lead"
+			}
 		}
-		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), 800)
+		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), perMsgMax)
 		line := fmt.Sprintf("- %s: %s\n", label, snippet)
 		lineRunes := utf8.RuneCountInString(line)
-		if totalRunes+lineRunes > projectLeadHandoffMaxChars {
+		if len(selectedLines) > 0 && totalRunes+lineRunes > recentMaxChars {
 			break
 		}
-		b.WriteString(line)
+		selectedLines = append(selectedLines, line)
 		totalRunes += lineRunes
 	}
-	b.WriteString("[End Handoff Context]")
+	// Reverse selected lines to chronological order.
+	for i, j := 0, len(selectedLines)-1; i < j; i, j = i+1, j-1 {
+		selectedLines[i], selectedLines[j] = selectedLines[j], selectedLines[i]
+	}
+
+	var b strings.Builder
+	if hasRollingSummary {
+		b.WriteString("[Project Conversation Rolling Summary — earlier decisions and context]\n")
+		b.WriteString(rollingSummary)
+		b.WriteString("\n[Note: Full earlier messages remain stored in this session. If you need an exact detail omitted from this summary, search them with `multica chat search \"<keywords>\"` and inspect surrounding turns with `multica chat history --around <message_id>`.]\n[End Rolling Summary]")
+		if len(selectedLines) > 0 {
+			b.WriteString("\n\n")
+		}
+	}
+	if len(selectedLines) > 0 {
+		if hasRollingSummary {
+			b.WriteString("[Recent Conversation — latest turns verbatim]\n")
+		} else {
+			b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
+		}
+		for _, line := range selectedLines {
+			b.WriteString(line)
+		}
+		if hasRollingSummary {
+			b.WriteString("[End Recent Conversation]")
+		} else {
+			b.WriteString("[End Handoff Context]")
+		}
+	}
+	return b.String()
+}
+
+// buildProjectIsolatedCheckinPrefix returns a concise digest of any visible
+// check-in briefs posted by isolated check-in runs since the Lead Agent's last
+// main-session turn, so resuming the warm provider session never misses an
+// actionable brief the user saw and may now be replying to (MUL-11913).
+func (h *Handler) buildProjectIsolatedCheckinPrefix(
+	ctx context.Context,
+	chatSessionID pgtype.UUID,
+	agentID pgtype.UUID,
+) string {
+	rows, err := h.Queries.ListIsolatedCheckinMessagesSinceLastMainTask(ctx, db.ListIsolatedCheckinMessagesSinceLastMainTaskParams{
+		ChatSessionID: chatSessionID,
+		AgentID:       agentID,
+	})
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Recent Project Check-in Updates — posted to the user since your last turn]\n")
+	wrote := false
+	for _, row := range rows {
+		trimmed := strings.TrimSpace(row.Content)
+		if trimmed == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "- Lead (Check-in): %s\n", truncateRunesWithEllipsis(trimmed, projectIsolatedCheckinMsgMaxRunes))
+		wrote = true
+	}
+	if !wrote {
+		return ""
+	}
+	b.WriteString("[End Check-in Updates]")
 	return b.String()
 }
 

@@ -60,6 +60,7 @@ import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
+import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
@@ -501,7 +502,7 @@ export function AppRail({
       data-slot="app-rail"
       data-mc="app-rail"
       className={cn(
-        "no-scrollbar flex h-full shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[18px] pb-2.5",
+        "no-scrollbar flex h-full shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[18px] pb-3",
         showLabels ? "w-14" : "w-12",
         className,
       )}
@@ -551,6 +552,12 @@ export function AppRail({
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
         {footerSlot}
+        {!guest && wsId && (
+          <RuntimeQuotaStatus
+            wsId={wsId}
+            tooltipDelay={showLabels ? undefined : 0}
+          />
+        )}
         <HelpLauncher />
         <TooltipHint
           label={t(($) => $.nav.settings)}

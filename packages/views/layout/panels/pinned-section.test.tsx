@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
-import type { PinnedItem } from "@multica/core/types";
+import type { IssueUnread, IssueWaitingSummaryRow, PinnedItem } from "@multica/core/types";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
@@ -20,9 +20,13 @@ vi.mock("../../issues/actions/use-issue-actions", () => ({ useIssueActions: () =
 const state = vi.hoisted(() => ({
   pins: [] as PinnedItem[],
   detail: { isPending: false, isError: false, data: null as unknown, error: null as unknown },
+  unread: [] as IssueUnread[],
+  waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
 }));
 
+vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent A" }) }));
+vi.mock("../../common/use-viewing-timezone", () => ({ useViewingTimezone: () => "UTC" }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
@@ -53,8 +57,10 @@ vi.mock("@multica/core/issue-views/queries", () => ({
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+  useQuery: ({ queryKey, select }: { queryKey: readonly unknown[]; select?: (rows: unknown[]) => unknown }) => {
     if (queryKey[0] === "pins") return { data: state.pins };
+    if (queryKey[0] === "issue-unread") return { data: select?.(state.unread) };
+    if (queryKey[0] === "issue-waiting-summaries") return { data: select?.(state.waiting) };
     if (queryKey[0] === "issue" || queryKey[0] === "project") return state.detail;
     return { isPending: true, isError: false, data: undefined, error: null };
   },
@@ -71,12 +77,20 @@ const pin = (n: number): PinnedItem => ({
 });
 
 let activePinnedRoute = false;
-function Harness({ pathname, currentIssueId = null }: { pathname: string; currentIssueId?: string | null }) {
+function Harness({
+  pathname,
+  currentIssueId = null,
+  variant = "panel",
+}: {
+  pathname: string;
+  currentIssueId?: string | null;
+  variant?: "panel" | "v1";
+}) {
   const pins = usePanelPins("ws-1", "user-1", pathname, currentIssueId);
   activePinnedRoute = pins.isActivePinnedRoute;
   return (
     <IssueContextMenuProvider variant="sidebar">
-      <PinnedSection pins={pins} wsId="ws-1" />
+      <PinnedSection pins={pins} wsId="ws-1" variant={variant} />
     </IssueContextMenuProvider>
   );
 }
@@ -84,6 +98,8 @@ function Harness({ pathname, currentIssueId = null }: { pathname: string; curren
 beforeEach(() => {
   state.pins = [pin(1)];
   state.detail = { isPending: false, isError: false, data: null, error: null };
+  state.unread = [];
+  state.waiting = [];
   state.deletePin.mockReset();
   activePinnedRoute = false;
   useSidebarTreeStore.setState({ pinnedCollapsed: false });
@@ -115,6 +131,38 @@ describe("PinnedSection", () => {
     expect(row).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText("MUL-123 Keep this pin")).toBeNull();
     expect(activePinnedRoute).toBe(true);
+  });
+
+  it("shows an unread result next to what the pinned issue waits for", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    state.waiting = [
+      {
+        issue_id: "issue-1",
+        id: "w-1",
+        agent_id: "agent-1",
+        agent_name: "Agent A",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        condition: { type: "pull_request", event: "checks_finished" },
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        waiting_source: "self",
+      } as unknown as IssueWaitingSummaryRow,
+    ];
+    state.unread = [
+      { issue_id: "issue-1", outcome: "manual", agent_id: null, task_id: null, created_at: new Date().toISOString(), comment_id: null },
+    ];
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    const row = (await screen.findByText("Keep this pin")).closest("a")!;
+    const [waiting, unread, ...rest] = within(row).getAllByRole("img");
+    expect(waiting?.querySelector("svg")).not.toBeNull();
+    expect(unread?.querySelector(".bg-brand")).not.toBeNull();
+    expect(rest).toEqual([]);
   });
 
   it("opens the sidebar issue menu when a pinned issue is right-clicked", async () => {
@@ -236,5 +284,62 @@ describe("PinnedSection", () => {
     state.pins = [];
     const { container } = renderWithI18n(<Harness pathname="/acme/issues" />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders the V1 section header, chevron, and settings trigger when variant='v1'", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    const { container } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Keep this pin");
+
+    const section = container.querySelector("[data-pinned-section]");
+    expect(section?.className).toContain("group/section");
+    expect(screen.getByRole("region", { name: "Pinned" })).toBe(section);
+
+    const heading = screen.getByRole("heading", { level: 3, name: "Pinned" });
+    const toggleBtn = screen.getByRole("button", { name: "Pinned" });
+    expect(heading).toContainElement(toggleBtn);
+    expect(toggleBtn.className).toContain("text-faint-foreground");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("icon-chevron-right");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+
+    const settingsBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(heading).not.toContainElement(settingsBtn);
+    expect(settingsBtn.className).toContain("text-faint-foreground");
+    expect(settingsBtn.className).toContain("hover:bg-sidebar-accent");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).not.toContain("size-3.5");
+
+    fireEvent.click(toggleBtn);
+    expect(useSidebarTreeStore.getState().pinnedCollapsed).toBe(true);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).toContainElement(toggleBtn);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).not.toContainElement(settingsBtn);
+    await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
+  });
+
+  it("wraps pinned issue and project icons in a uniform 16px slot in variant='v1'", async () => {
+    state.pins = [pin(1)];
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Pinned issue", status: "todo" },
+      error: null,
+    };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const issueIconSlot = (await screen.findByText("Pinned issue")).closest("a")!.previousElementSibling;
+    expect(issueIconSlot?.className).toContain("size-4");
+    unmount();
+
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const projectIconSlot = (await screen.findByText("Rocket launch")).closest("a")!.previousElementSibling;
+    expect(projectIconSlot?.className).toContain("size-4");
+    expect(projectIconSlot).toHaveTextContent("🚀");
+    expect(projectIconSlot?.firstElementChild?.className).toContain("size-3.5");
   });
 });

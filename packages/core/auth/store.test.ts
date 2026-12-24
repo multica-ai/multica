@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api/client";
+import { ApiError, type ApiClient } from "../api/client";
 import type { StorageAdapter, User } from "../types";
+import { twoFactorChallengeFromError } from "../two-factor/errors";
 import { createAuthStore } from "./store";
 
 const fakeUser: User = {
@@ -218,5 +219,193 @@ describe("authStore", () => {
 
     expect(store.getState().status).toBe("authenticated");
     expect(store.getState().expired).toBe(false);
+  });
+
+  describe("two-step verification", () => {
+    const required = new ApiError("two-step verification required", 403, "", {
+      code: "two_factor_required",
+      challenge: "challenge-1",
+      methods: ["totp", "recovery_code"],
+      expires_in: 600,
+    });
+
+    it.each([
+      ["an email code", (store: ReturnType<typeof createAuthStore>) => store.getState().verifyCode("alice@example.com", "123456")],
+      ["Google", (store: ReturnType<typeof createAuthStore>) => store.getState().loginWithGoogle("oauth-code", "https://app.example.test/auth/callback")],
+    ])("signs nobody in when %s is answered with a challenge, and hands the challenge on", async (_name, login) => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        verifyCode: vi.fn().mockRejectedValue(required),
+        googleLogin: vi.fn().mockRejectedValue(required),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated" });
+
+      const err = await login(store).catch((e: unknown) => e);
+
+      expect(twoFactorChallengeFromError(err)).toEqual({
+        challenge: "challenge-1",
+        methods: ["totp", "recovery_code"],
+        expiresIn: 600,
+      });
+      expect(store.getState().user).toBeNull();
+      expect(store.getState().status).toBe("unauthenticated");
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(api.setToken).not.toHaveBeenCalled();
+      expect(onLogin).not.toHaveBeenCalled();
+    });
+
+    it("finishes the second step like a first-step sign-in in token mode", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        verifyTwoFactorLogin: vi.fn().mockResolvedValue({ token: "jwt-2fa", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated", expired: true });
+
+      const user = await store.getState().completeTwoFactor("challenge-1", { method: "totp", code: "123456" });
+
+      expect(api.verifyTwoFactorLogin).toHaveBeenCalledWith({
+        challenge: "challenge-1",
+        method: "totp",
+        code: "123456",
+      });
+      expect(user).toBe(fakeUser);
+      expect(storage.snapshot().multica_token).toBe("jwt-2fa");
+      expect(api.setToken).toHaveBeenCalledWith("jwt-2fa");
+      expect(onLogin).toHaveBeenCalledOnce();
+      expect(store.getState()).toMatchObject({
+        user: fakeUser,
+        status: "authenticated",
+        isLoading: false,
+        expired: false,
+      });
+    });
+
+    it("answers the challenge with a passkey the same way", async () => {
+      const api = {
+        setToken: vi.fn(),
+        verifyTwoFactorLogin: vi.fn().mockResolvedValue({ token: "jwt-2fa", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage: makeStorage() });
+      const credential = { id: "credential-1", type: "public-key" };
+
+      await store
+        .getState()
+        .completeTwoFactor("challenge-1", { method: "passkey", ceremony: "ceremony-1", credential });
+
+      expect(api.verifyTwoFactorLogin).toHaveBeenCalledWith({
+        challenge: "challenge-1",
+        method: "passkey",
+        ceremony: "ceremony-1",
+        credential,
+      });
+      expect(store.getState().status).toBe("authenticated");
+    });
+
+    it("keeps the token out of storage in cookie mode", async () => {
+      const storage = makeStorage();
+      const api = {
+        setToken: vi.fn(),
+        verifyTwoFactorLogin: vi.fn().mockResolvedValue({ token: "jwt-2fa", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, cookieAuth: true });
+
+      await store.getState().completeTwoFactor("challenge-1", { method: "recovery_code", code: "AAAA-BBBB-CCCC-DDDD" });
+
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(api.setToken).not.toHaveBeenCalled();
+      expect(store.getState().status).toBe("authenticated");
+    });
+
+    it("stays signed out when the second step is refused", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        verifyTwoFactorLogin: vi
+          .fn()
+          .mockRejectedValue(new ApiError("invalid code", 400, "", { code: "invalid_code" })),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated" });
+
+      await expect(store.getState().completeTwoFactor("challenge-1", { method: "totp", code: "000000" })).rejects.toBeInstanceOf(
+        ApiError,
+      );
+
+      expect(store.getState().user).toBeNull();
+      expect(store.getState().status).toBe("unauthenticated");
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(onLogin).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("signing in with a passkey alone", () => {
+    const answer = { ceremony: "ceremony-1", credential: { id: "credential-1", type: "public-key" } };
+
+    it("starts the session from the passkey's answer, like any other sign-in", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi.fn().mockResolvedValue({ token: "jwt-passkey", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated", expired: true });
+
+      const user = await store.getState().loginWithPasskey(answer);
+
+      expect(api.completePasskeyLogin).toHaveBeenCalledWith(answer);
+      expect(user).toBe(fakeUser);
+      expect(storage.snapshot().multica_token).toBe("jwt-passkey");
+      expect(api.setToken).toHaveBeenCalledWith("jwt-passkey");
+      expect(onLogin).toHaveBeenCalledOnce();
+      expect(store.getState()).toMatchObject({
+        user: fakeUser,
+        status: "authenticated",
+        isLoading: false,
+        expired: false,
+      });
+    });
+
+    it("keeps the token out of storage in cookie mode", async () => {
+      const storage = makeStorage();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi.fn().mockResolvedValue({ token: "jwt-passkey", user: fakeUser }),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, cookieAuth: true });
+
+      await store.getState().loginWithPasskey(answer);
+
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(api.setToken).not.toHaveBeenCalled();
+      expect(store.getState().status).toBe("authenticated");
+    });
+
+    it("stays signed out when the passkey is refused", async () => {
+      const storage = makeStorage();
+      const onLogin = vi.fn();
+      const api = {
+        setToken: vi.fn(),
+        completePasskeyLogin: vi
+          .fn()
+          .mockRejectedValue(new ApiError("passkey failed", 400, "", { code: "passkey_failed" })),
+      } as unknown as ApiClient;
+      const store = createAuthStore({ api, storage, onLogin });
+      store.setState({ isLoading: false, status: "unauthenticated" });
+
+      await expect(store.getState().loginWithPasskey(answer)).rejects.toBeInstanceOf(ApiError);
+
+      expect(store.getState().user).toBeNull();
+      expect(store.getState().status).toBe("unauthenticated");
+      expect(storage.snapshot().multica_token).toBeUndefined();
+      expect(onLogin).not.toHaveBeenCalled();
+    });
   });
 });

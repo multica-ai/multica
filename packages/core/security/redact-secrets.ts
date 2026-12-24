@@ -34,8 +34,11 @@ const patterns: { re: RegExp; replacement: string }[] = [
   { re: /\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: "[REDACTED JWT]" },
   // Bearer tokens
   { re: /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, replacement: "Bearer [REDACTED]" },
-  // Connection strings with embedded passwords
-  { re: /(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?:\/\/[^:\s]+:[^@\s]+@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
+  // Connection strings with embedded passwords, with or without a user name, as
+  // the server matches them. Keep the two halves of the password disjoint (up to
+  // the first "/", then from it): overlapping, they backtrack for seconds on a
+  // long line.
+  { re: /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:/\s]*:(?:[^@/\s]+(?:\/[^@?#\s]*)?|\/[^@?#\s]*)@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
   // npm access tokens (npm_ + 36 letters and digits). npm_* environment
   // variable names such as npm_config_registry are left alone. Runs after the
   // connection-string rule and keeps short JSON control escapes, as the server does.

@@ -93,13 +93,25 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	if err != nil {
 		return out, ChatDeleteStepError{"failed to cancel chat session tasks", err}
 	}
-	if err := SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+	if err := SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, cancelled...); err != nil {
 		return out, ChatDeleteStepError{"failed to settle terminal task state", err}
 	}
 
 	out.ReactionTargets, err = CaptureChannelReactionTargets(ctx, qtx, cancelled)
 	if err != nil {
 		return out, ChatDeleteStepError{"failed to capture channel reaction targets", err}
+	}
+
+	// chat_session_id is cleared when the tasks detach below, so the run rows
+	// cannot be traced back to this chat afterwards. Queue every session the
+	// chat ever used (not only the active runs cancelled above) while the link
+	// still exists.
+	qoderSessions, err := qtx.ListQoderSessionIDsByChatSession(ctx, session.ID)
+	if err != nil {
+		return out, ChatDeleteStepError{"failed to list Qoder sessions", err}
+	}
+	if err := EnqueueQoderSessionCleanup(ctx, qtx, session.WorkspaceID, "chat_delete", qoderSessions); err != nil {
+		return out, ChatDeleteStepError{"failed to queue Qoder session cleanup", err}
 	}
 
 	// The session's runs outlive it with chat_session_id cleared, and that
@@ -200,6 +212,9 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	// shared agent keeps its labels.
 	if err := qtx.DeleteBuilderAgentLabelAssignments(ctx, session.AgentID); err != nil {
 		return out, ChatDeleteStepError{"failed to remove chat session agent label assignments", err}
+	}
+	if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, cancelled...); err != nil {
+		return out, ChatDeleteStepError{"failed to settle terminal autopilot runs", err}
 	}
 	return out, nil
 }

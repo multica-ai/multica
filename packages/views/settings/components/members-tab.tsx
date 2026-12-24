@@ -112,6 +112,7 @@ import { api, errorCode } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
 import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
+  SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
   SettingsReadOnlyNotice,
   SettingsTab,
@@ -1370,14 +1371,14 @@ export function MembersTab() {
           nav takes a share of the window. The toolbar wraps instead of
           squeezing the tabs and search into one row. */}
       <section className="@container/members space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <SettingsViewTabs
             label={t(($) => $.page.tabs.members)}
             items={views}
             value={activeView}
             onChange={setView}
           />
-          <div className="ml-auto flex w-full min-w-0 flex-wrap items-center justify-end gap-3 @lg/members:w-auto">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 @lg/members:ml-auto @lg/members:w-auto @lg/members:justify-end">
             {enforcedMemberLimit && !seats ? (
               <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.members.member_limit_usage, {
@@ -1416,7 +1417,7 @@ export function MembersTab() {
               </span>
             ) : null}
             {isPeopleView ? (
-              <div className="relative w-full @lg/members:w-56">
+              <div className="relative w-full @lg/members:w-48">
                 <Search
                   aria-hidden="true"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -1427,7 +1428,7 @@ export function MembersTab() {
                   onChange={(event) => setMemberQuery(event.target.value)}
                   placeholder={t(($) => $.members.search_placeholder)}
                   aria-label={t(($) => $.members.search_placeholder)}
-                  className="pl-8"
+                  className={cn("h-8 pl-8", SETTINGS_SEARCH_INPUT_CLASS)}
                 />
               </div>
             ) : activeView === "links" ? (
@@ -1544,7 +1545,7 @@ export function MembersTab() {
                   <label
                     key={role}
                     className={cn(
-                      "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors",
+                      "flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
                       inviteRole === role
                         ? "border-foreground"
                         : "border-border hover:bg-surface-hover",

@@ -17,6 +17,7 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/autopilots/queries", () => ({
   autopilotDetailOptions: () => ({ queryKey: ["autopilot"], queryFn: async () => null }),
   autopilotRunsOptions: () => ({ queryKey: ["runs"], queryFn: async () => [] }),
+  autopilotQuotaUsageOptions: () => ({ queryKey: ["usage"], queryFn: async () => null }),
   autopilotRunOptions: () => ({ queryKey: ["run"], queryFn: async () => null }),
   cronPreviewOptions: (wsId: string, expr: string, tz: string) => ({
     queryKey: ["cron-preview", wsId, expr, tz],
@@ -70,7 +71,12 @@ function trigger(overrides: Partial<AutopilotTrigger> = {}): AutopilotTrigger {
   };
 }
 
-function renderRow(trig: AutopilotTrigger, canWrite = true, autopilotActive = true) {
+function renderRow(
+  trig: AutopilotTrigger,
+  canWrite = true,
+  autopilotActive = true,
+  resumeAt: string | null = null,
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={qc}>
@@ -79,6 +85,7 @@ function renderRow(trig: AutopilotTrigger, canWrite = true, autopilotActive = tr
         autopilotId={AUTOPILOT_ID}
         canWrite={canWrite}
         autopilotActive={autopilotActive}
+        resumeAt={resumeAt}
       />
     </QueryClientProvider>,
   );
@@ -94,6 +101,12 @@ describe("TriggerRow", () => {
 
     expect(screen.getByText(/Next:/)).toBeInTheDocument();
     expect(screen.queryByText("Disabled")).not.toBeInTheDocument();
+  });
+
+  it("names the reset instead of a run the used-up allowance will skip", () => {
+    renderRow(trigger(), true, true, "2126-08-01T12:00:00Z");
+
+    expect(screen.getByText(/Next: After Aug 1/)).toBeInTheDocument();
   });
 
   it("stops promising a next run once the schedule is paused", () => {

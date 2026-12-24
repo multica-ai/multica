@@ -52,9 +52,9 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("instruction", "", "What to do when you wake up (required)")
 		f.String("instruction-file", "", "Read the instruction from a UTF-8 file")
 		f.String("until-issue", "", "Condition: issue ISSUE reaches --state (or --status)")
-		f.String("until-issues", "", "Condition: comma-separated issues (IDs or identifiers, up to 50) all reach --state (default ready: in_review/done/closed)")
+		f.String("until-issues", "", "Condition: comma-separated issues (IDs or identifiers, up to 50) all reach --state (or --status)")
 		f.Bool("wake-on-blocked", true, "With --until-issues: wake early if any watched issue enters blocked or awaiting_decision")
-		f.String("state", "", "With --until-issue / --until-issues: ready, done, ended (done or cancelled), in_review or blocked")
+		f.String("state", "", "With --until-issue / --until-issues: ready (in_review or a done/closed category), done, ended (done or cancelled), in_review or blocked. Default: done with --until-issue, ready with --until-issues")
 		f.String("status", "", "With --until-issue / --until-issues: one exact status key instead of --state")
 		f.String("until-children-done", "", "Condition: every sub-issue of ISSUE is closed (or those up to --stage)")
 		f.Int32("stage", 0, "With --until-children-done: this stage and earlier ones")
@@ -103,8 +103,24 @@ func newChatWakeupCommand() *cobra.Command {
 		}}
 	cancelCmd := &cobra.Command{Use: "cancel <wakeup-id>", Args: cobra.ExactArgs(1), Short: "Stop a wakeup (when the user no longer needs it)",
 		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupAction(cmd, args[0], "cancel", nil) }}
-	finish := &cobra.Command{Use: "finish <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a check (--every) because what it watched for happened",
-		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupAction(cmd, args[0], "finish", nil) }}
+	finish := &cobra.Command{Use: "finish <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a wakeup (use --silent --note to close quietly without replying)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			silent, _ := cmd.Flags().GetBool("silent")
+			note, _ := cmd.Flags().GetString("note")
+			if silent {
+				if strings.TrimSpace(note) == "" {
+					return fmt.Errorf("--note is required when using --silent")
+				}
+				if err := runChatWakeupAction(cmd, args[0], "finish", map[string]any{"silent": true, "note": note}); err != nil {
+					return err
+				}
+				fmt.Fprintln(os.Stderr, "Finished silently; this turn's reply will not be sent.")
+				return nil
+			}
+			return runChatWakeupAction(cmd, args[0], "finish", nil)
+		}}
+	finish.Flags().Bool("silent", false, "End this wakeup quietly without posting a reply (requires --note)")
+	finish.Flags().String("note", "", "Brief reason for silent dismissal (required with --silent, up to 500 characters)")
 	checkin := &cobra.Command{Use: "checkin <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a check turn quietly: nothing is sent to the user",
 		Long: "Run this from a turn a check (--every) started, when nothing needs the user's attention yet. The note is shown on the wakeup, this turn's reply is not delivered, and the next check runs on schedule.",
 		RunE: func(cmd *cobra.Command, args []string) error {

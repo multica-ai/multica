@@ -49,6 +49,8 @@ export interface IssueSearchParams {
    * the workspace-wide comment scan and description text.
    */
   scope?: SearchScope;
+  /** Issues only: the workspace's current prefix, see `withIssuePrefix`. */
+  issue_prefix?: string;
 }
 
 export type ProjectSearchParams = IssueSearchParams;
@@ -136,6 +138,27 @@ interface ProjectEntry {
   description: string;
   updatedAt: number;
   bytes: number;
+}
+
+/**
+ * Renames an issue, and the issues it refers to, to the workspace's current
+ * prefix. A stored identifier keeps the prefix it was downloaded with: changing
+ * the prefix writes no issue, so catch-up never sends those records again.
+ */
+export function withIssuePrefix<
+  T extends Pick<Issue, "duplicate_of" | "blocked_by"> & { identifier: string },
+>(issue: T, prefix: string | undefined): T {
+  // Workspaces from before prefixes existed store none, and the server derives
+  // one; their stored identifiers already carry it.
+  if (!prefix) return issue;
+  const rename = <R extends { identifier: string }>(ref: R): R => ({
+    ...ref,
+    identifier: ref.identifier.replace(/^.*(?=-\d+$)/, prefix),
+  });
+  const renamed = rename(issue);
+  if (issue.duplicate_of) renamed.duplicate_of = rename(issue.duplicate_of);
+  if (issue.blocked_by) renamed.blocked_by = issue.blocked_by.map(rename);
+  return renamed;
 }
 
 /** UTF-8 length without encoding, the measure the server's text_bytes uses. */
@@ -489,18 +512,23 @@ export class SearchIndexEngine {
    * pinyin and partial-identifier matching (`MUL-116` -> `MUL-11685`).
    */
   searchIssuesLite(params: IssueSearchParams, nowMs = Date.now()): SearchIssueLite[] {
-    return this.searchIssueTitles(params, nowMs).map((issue) => ({
-      id: issue.id,
-      identifier: issue.identifier,
-      number: issue.number,
-      title: issue.rawTitle,
-      status: issue.status,
-      ...(issue.statusCategory ? { status_category: issue.statusCategory } : {}),
-      project_id: issue.projectId,
-      parent_issue_id: issue.parentIssueId,
-      duplicate_of: issue.duplicateOf,
-      match_source: "title",
-    }));
+    return this.searchIssueTitles(params, nowMs).map((issue) =>
+      withIssuePrefix<SearchIssueLite>(
+        {
+          id: issue.id,
+          identifier: issue.identifier,
+          number: issue.number,
+          title: issue.rawTitle,
+          status: issue.status,
+          ...(issue.statusCategory ? { status_category: issue.statusCategory } : {}),
+          project_id: issue.projectId,
+          parent_issue_id: issue.parentIssueId,
+          duplicate_of: issue.duplicateOf,
+          match_source: "title",
+        },
+        params.issue_prefix,
+      ),
+    );
   }
 
   private searchIssueTitles(params: IssueSearchParams, nowMs: number): IssueEntry[] {
@@ -514,12 +542,13 @@ export class SearchIndexEngine {
     const { offset, limit } = page(params);
     const top = new TopK<TitleIssueCandidate>(offset + limit, compareIssueCandidates);
     const canMatchPinyin = isPinyinQuery(phrase);
+    const prefix = params.issue_prefix?.toLowerCase();
 
     for (const issue of this.issues.values()) {
       if (!params.include_closed && issue.terminal) continue;
       const numberExact = number !== null && issue.number === number;
-      const identifierContains =
-        issue.identifierLower !== "" && issue.identifierLower.includes(phrase);
+      const identifier = prefix ? `${prefix}-${issue.number}` : issue.identifierLower;
+      const identifierContains = identifier !== "" && identifier.includes(phrase);
       const title = issue.title;
       const titlePhrase = title.includes(phrase);
       let titleAllTerms = false;
@@ -551,9 +580,9 @@ export class SearchIndexEngine {
         continue;
       }
 
-      const identifierExact = identifierContains && issue.identifierLower === phrase;
+      const identifierExact = identifierContains && identifier === phrase;
       const identifierStartsWith =
-        identifierContains && !identifierExact && issue.identifierLower.startsWith(phrase);
+        identifierContains && !identifierExact && identifier.startsWith(phrase);
       const titleExact = titlePhrase && title === escapedPhrase;
       const titleStartsWith = titlePhrase && title.startsWith(phrase);
 

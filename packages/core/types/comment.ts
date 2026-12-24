@@ -50,10 +50,20 @@ export interface AgentQuestionAnswerItem {
   other?: string;
 }
 
+/** A quoted passage and the member's Markdown note on it, sent with an answer. */
+export interface AgentQuestionAnnotation {
+  quote: string;
+  note: string;
+}
+
 /** Set on a member's answer to an agent question. */
 export interface AgentQuestionAnswer {
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
+  /** The thread's quotes that were submitted with the card (MUL-12053). */
+  annotations?: AgentQuestionAnnotation[];
+  /** Optional card-level supplemental note submitted alongside the answers. */
+  note?: string;
 }
 
 /** Agent question fields shared by comments and timeline entries. Server-set only. */
@@ -67,7 +77,26 @@ export interface AgentQuestionFields {
   question_dismissed?: boolean;
 }
 
-export interface Comment extends AgentQuestionFields {
+/** One built-in platform action attached to an agent reply (MUL-11939). */
+export type CommentReplyAction =
+  | { type: "set_status"; status: string }
+  | {
+      type: "mark_duplicate";
+      duplicate_of_issue_id: string;
+      duplicate_of_identifier?: string;
+    }
+  | { type: "assign"; assignee_type?: string; assignee_id?: string }
+  | { type: "set_priority"; priority: import("./issue").IssuePriority }
+  | { type: "resolve_thread" };
+
+/** Built-in reply action fields shared by comments and timeline entries. Server-set only. */
+export interface CommentReplyActionFields {
+  reply_actions?: CommentReplyAction[] | null;
+  /** Original prose before fallback action summary is appended to `content`. */
+  reply_actions_text?: string | null;
+}
+
+export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;

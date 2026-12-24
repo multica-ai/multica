@@ -63,6 +63,9 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "agent", target_id: "a", outcome: "acknowledged" }))).toBe(
       "第 1 阶段的 2 个子任务已全部结束，Emacs 正在处理，未重复唤醒",
     );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a", outcome: "none", reason: "project_access_blocked" }))).toBe(
+      "子任务已结束，因无项目访问权限未唤醒 Emacs",
+    );
     expect(read(entry("wakeup_triggered", { wakeup: reply, outcome: "merged" }))).toBe(
       "当此任务有新评论时（由 Jiayuan 触发），并入了 Emacs 待开始的运行",
     );

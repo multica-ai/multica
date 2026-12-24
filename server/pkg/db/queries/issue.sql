@@ -523,8 +523,8 @@ ORDER BY i.created_at ASC
 LIMIT 1;
 
 -- name: DeleteIssueDependents :exec
--- Does what the legacy foreign keys to the issue do when it is deleted
--- (MUL-11573), so the delete no longer depends on them: every row that names
+-- Does what the dropped foreign keys to the issue did when it was deleted
+-- (MUL-11573, MUL-11577): every row that names
 -- the issue is deleted, except autopilot runs, which keep their history with
 -- issue_id cleared. The issue's comments go with what hangs off them: their
 -- reactions and attachments, and the trigger_comment_id of any task they
@@ -615,10 +615,9 @@ DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_c
 -- but a future loader bypass or a new caller skipping the loader would be
 -- silently catastrophic without this guard. See incident #1661.
 --
--- Rows that name the issue through a legacy foreign key are not left to it:
--- the caller deletes the issue's tasks and runs DeleteIssueDependents first,
--- in the same transaction (deleteIssueRows). That also clears the issue's
--- wakeups.
+-- No foreign key cleans up after the issue (MUL-11577): the caller deletes the
+-- issue's tasks and runs DeleteIssueDependents first, in the same transaction
+-- (deleteIssueRows). That also clears the issue's wakeups.
 --
 -- issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 -- are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -667,6 +666,9 @@ cleared_unread AS (
 cleared_notify_cursor AS (
     DELETE FROM issue_notify_cursor WHERE issue_id IN (SELECT target.id FROM target)
 ),
+cleared_pending_reports AS (
+    DELETE FROM issue_pending_report WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_environments AS (
     DELETE FROM issue_environment WHERE issue_id IN (SELECT target.id FROM target)
 ),
@@ -689,102 +691,6 @@ cleared_description_revisions AS (
     DELETE FROM issue_description_revision WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target);
-
--- name: ListOpenIssues :many
--- See ListIssues for the semantics of involves_user_id (mirrors the 2-branch
--- filter; member-direct assignment is intentionally excluded).
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
-       i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
-       i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-       i.revision, i.duplicate_of_issue_id
-FROM issue i
-WHERE i.workspace_id = $1
- AND (NOT sqlc.arg(blocked_only)::boolean OR issue_has_open_blockers(i.workspace_id,i.id))
-  -- Negate only known terminal keys so an unknown legacy key remains visible.
-  AND NOT (i.status = ANY(sqlc.arg('terminal_status_keys')::text[]))
-  AND (sqlc.narg('priority')::text IS NULL OR i.priority = sqlc.narg('priority'))
-  AND (sqlc.narg('assignee_id')::uuid IS NULL OR i.assignee_id = sqlc.narg('assignee_id'))
-  AND (sqlc.narg('assignee_ids')::uuid[] IS NULL OR i.assignee_id = ANY(sqlc.narg('assignee_ids')::uuid[]))
-  AND (sqlc.narg('creator_id')::uuid IS NULL OR i.creator_id = sqlc.narg('creator_id'))
-  AND (sqlc.narg('created_by_user_id')::uuid IS NULL OR (i.creator_type = 'member' AND i.creator_id = sqlc.narg('created_by_user_id')) OR i.requester_user_id = sqlc.narg('created_by_user_id'))
-  AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
-  -- MUL-8472: private projects the caller cannot see.
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-  AND (sqlc.narg('metadata_filter')::jsonb IS NULL OR i.metadata @> sqlc.narg('metadata_filter')::jsonb)
-  -- properties_filter is a jsonb array of groups, each group an array of
-  -- patterns (built by parsePropertiesFilterParam): the issue must match at
-  -- least one pattern from EVERY group (AND of ORs). Three pattern shapes:
-  --   {"__none__": "<definitionId>"}                         — "no value" marker;
-  --   {"<definitionId>": <value>, ...}                        — containment;
-  --   {"__op__": "<op>", "def": "<id>", "value": "<v>"}       — scalar operator
-  -- (contains / gt / gte / lt / lte / before / after), where the contains
-  -- value arrives already ILIKE-escaped and the op was validated in Go, so
-  -- the per-op branches below only ever see legal values. A contains pattern
-  -- additionally carries "prefilter" when its needle survives jsonb text
-  -- serialization intact; the clause it enables is redundant by construction
-  -- (prefilterableContainsNeedle in property.go) and stays here so both renderings
-  -- of the filter keep matching row for row. The correlated form skips the GIN
-  -- index, which is fine here: open_only is an unpaginated workspace scan. The
-  -- terminal-status predicate intentionally remains a filter rather than a
-  -- positive index narrowing so unknown legacy status keys stay visible.
-  AND (
-    sqlc.narg('properties_filter')::jsonb IS NULL
-    OR NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements(sqlc.narg('properties_filter')::jsonb) AS pf(alternatives)
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(pf.alternatives) AS alt(pattern)
-        WHERE (alt.pattern ? '__none__' AND NOT (i.properties ? (alt.pattern ->> '__none__')))
-           OR (NOT (alt.pattern ? '__none__') AND NOT (alt.pattern ? '__op__')
-               AND i.properties @> alt.pattern)
-           OR (alt.pattern ? '__op__'
-               AND i.properties ->> (alt.pattern ->> 'def') IS NOT NULL
-               AND (
-                 (alt.pattern ->> '__op__' = 'contains'
-                  AND (NOT (alt.pattern ? 'prefilter')
-                       OR LOWER(i.properties::text) LIKE LOWER('%' || (alt.pattern ->> 'prefilter') || '%'))
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND (i.properties ->> (alt.pattern ->> 'def')) ILIKE '%' || (alt.pattern ->> 'value') || '%')
-                 OR (alt.pattern ->> '__op__' = 'gt'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END > (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'gte'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END >= (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'lt'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END < (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'lte'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END <= (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'before'
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND i.properties ->> (alt.pattern ->> 'def') < (alt.pattern ->> 'value'))
-                 OR (alt.pattern ->> '__op__' = 'after'
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND i.properties ->> (alt.pattern ->> 'def') > (alt.pattern ->> 'value'))
-               ))
-      )
-    )
-  )
-  AND (
-    sqlc.narg('involves_user_id')::uuid IS NULL
-    OR (i.assignee_type = 'agent' AND i.assignee_id IN (
-          SELECT a.id FROM agent a
-           WHERE a.workspace_id = $1
-             AND a.owner_id     = sqlc.narg('involves_user_id')::uuid
-    ))
-    OR (i.assignee_type = 'squad' AND i.assignee_id IN (
-          SELECT s.id
-            FROM squad s
-            JOIN agent a ON a.id = s.leader_id
-           WHERE s.workspace_id = $1
-             AND a.workspace_id = $1
-             AND a.owner_id     = sqlc.narg('involves_user_id')::uuid
-    ))
-  )
-ORDER BY i.position ASC, i.created_at DESC;
 
 -- name: CountIssues :one
 -- See ListIssues for the semantics of involves_user_id.

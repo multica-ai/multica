@@ -89,7 +89,7 @@ INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`, f.v
 	// Nothing cascades from the workspace to these if the test fails first.
 	t.Cleanup(func() {
 		bg := context.Background()
-		_, _ = testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = testPool.Exec(bg, testutil.DeleteTaskByID, taskID)
 		_, _ = testPool.Exec(bg, `DELETE FROM github_pull_request_check_suite WHERE pr_id = $1`, pullID)
 	})
 
@@ -175,7 +175,7 @@ func TestIssuePullRequestLink_WaitsForTeardownIssueLock(t *testing.T) {
 			t.Fatalf("teardown: %v", err)
 		}
 	}
-	if _, err := teardown.Exec(ctx, `DELETE FROM issue WHERE id = $1`, f.victimIssue); err != nil {
+	if _, err := teardown.Exec(ctx, testutil.DeleteIssueByID, f.victimIssue); err != nil {
 		t.Fatalf("teardown: delete issue: %v", err)
 	}
 	if err := teardown.Commit(ctx); err != nil {

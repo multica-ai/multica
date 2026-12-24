@@ -109,7 +109,21 @@
       "context_overflow": "このチャットはモデルのコンテキスト上限を超えました。新しいチャットを開始して続けてください。",
       "runtime_missing_executable": "このデバイスでエージェントの CLI を実行できませんでした。正しくインストールされ、PATH に含まれているか確認してから、もう一度お試しください。",
       "runtime_version_unsupported": "エージェントの CLI のバージョンが古すぎます。アップグレードしてからお試しください。",
-      "fallback": "問題が発生し、エージェントは返信を完了できませんでした。もう一度お試しください。"
+      "fallback": "問題が発生し、エージェントは返信を完了できませんでした。もう一度お試しください。",
+      "runtime_reconnect_timeout": "エージェントが再接続の待機時間を超えてオフラインのままです。オンラインに戻ってから再試行してください。",
+      "local_directory_error": "エージェントのマシンでプロジェクトのローカルフォルダを準備できませんでした。下のエラー詳細を確認して再試行してください。",
+      "queued_expired": "キューでの待機時間が上限を超え、実行されませんでした。もう一度お試しください。",
+      "iteration_limit": "1 回の実行ステップ上限に達したため停止しました。続けて返信して作業を再開できます。",
+      "api_invalid_request": "モデルプロバイダーがこの会話のリクエスト内容を拒否しました。新しいチャットを開始して続けてください。",
+      "codex_resume_oversized": "保存されたセッション状態が大きすぎて再開できません。新しいチャットを開始してください。",
+      "provider_server_error": "モデルプロバイダーが一時的なサーバーエラーを返しました。しばらくしてから再試行してください。",
+      "process_failure": "エージェントのプロセスが途中で予期せず終了しました。再試行してください。",
+      "empty_or_unparseable_output": "エージェントが空または解析できない出力を返しました。再試行してください。",
+      "agent_timeout": "エージェントの最大実行時間に達しました。再試行するか、依頼を小さく分けてください。",
+      "missing_config": "このエージェントまたはランタイムに必要な設定や API キーがありません。エージェント設定を確認してください。",
+      "model_not_found_or_unavailable": "選択されたモデルはこのランタイムで認識されないか利用できません。エージェント設定で利用可能なモデルに変更してください。",
+      "cleanup_unconfirmed": "前回のエージェントプロセスの停止を確認できなかったため、重複実行を防ぐために停止しました。続行する前に実行マシン上で前のプロセスが終了しているか確認してください。",
+      "cleanup_blocked": "前回のプロセスがまだ動作している可能性があるため、今回の実行を開始しませんでした。前のプロセスが停止していることを確認してから再試行してください。"
     },
     "tools_other": "ツール {{count}}個",
     "tool_result_named": "{{tool}} の結果: ",
@@ -142,7 +156,56 @@
       "step_search_code": "コード検索 \"{{query}}\"",
       "step_run_command": "実行 {{command}}",
       "step_edit_target": "編集 {{target}}"
-    }
+    },
+    "hide_details": "詳細を隠す",
+    "raw_error_heading": "エラー詳細",
+    "elapsed_meta": "所要 {{elapsed}}",
+    "stopped_label": "返信を停止しました",
+    "open_agent_settings": "エージェント設定を確認",
+    "start_new_chat": "新しいチャットを開始",
+    "retry_report": "報告を再試行",
+    "retry_checkin": "巡回を再試行",
+    "failure_title": {
+      "agent_error": "エージェントエラー",
+      "timeout": "タイムアウトしました",
+      "codex_semantic_inactivity": "応答が停止しました",
+      "runtime_offline": "エージェントがオフライン",
+      "runtime_reconnect_timeout": "再接続がタイムアウト",
+      "runtime_access_denied": "ランタイムへのアクセス拒否",
+      "runtime_access_revoked": "ランタイム権限が取り消されました",
+      "runtime_recovery": "エージェントが再起動しました",
+      "manual": "返信を停止しました",
+      "skill_bundle_unavailable": "スキルの取得に失敗",
+      "runtime_cli_timeout": "ローカル CLI タイムアウト",
+      "environment_prepare_failed": "実行環境の準備に失敗",
+      "local_directory_missing": "ローカルフォルダが見つかりません",
+      "local_directory_error": "ローカルフォルダを利用できません",
+      "queued_expired": "待機期限が切れました",
+      "iteration_limit": "ステップ上限に到達",
+      "api_invalid_request": "リクエストが拒否されました",
+      "codex_resume_oversized": "セッションサイズ超過",
+      "provider_network": "モデルサービスとの接続が切断",
+      "provider_content_filter": "コンテンツフィルターでブロック",
+      "provider_auth_or_access": "認証または権限エラー",
+      "provider_quota_limit": "モデルの利用枠が上限に到達",
+      "provider_capacity_or_rate_limit": "モデルサービスが混雑または制限中",
+      "provider_server_error": "モデルサービスの一時エラー",
+      "process_failure": "エージェントプロセスが終了",
+      "empty_or_unparseable_output": "出力を読み取れませんでした",
+      "agent_timeout": "実行時間の上限に到達",
+      "context_overflow": "コンテキスト上限を超過",
+      "missing_config": "必要な設定が不足しています",
+      "model_not_found_or_unavailable": "モデル設定が利用不可",
+      "runtime_missing_executable": "エージェント CLI が見つかりません",
+      "runtime_version_unsupported": "エージェント CLI が古すぎます",
+      "fallback": "返信を完了できませんでした",
+      "cleanup_unconfirmed": "前回のプロセスが動作中の可能性",
+      "cleanup_blocked": "前回プロセスの停止確認が必要"
+    },
+    "retry_fresh_context": "新しいコンテキストで再試行",
+    "project_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、プロジェクトのコンテキストを保ったまま新しいモデルセッションで続行できます。",
+    "in_place_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、新しいモデルセッションで続行できます。",
+    "context_compacted_notice": "以前のコンテキストを整理しました"
   },
   "session_history": {
     "untitled": "無題",
@@ -273,7 +336,7 @@
   },
   "list": {
     "typing": "入力中…",
-    "failed": "送信失敗",
+    "failed": "返信に失敗しました",
     "you_prefix": "あなた：",
     "no_messages": "メッセージはまだありません",
     "no_response_preview": "テキスト返信なし",
@@ -287,7 +350,9 @@
     "archived_title": "アーカイブ済み",
     "row_actions_aria": "チャットの操作",
     "wakeup_preview": "報告に戻りました",
-    "wakeup_active": "報告待ち"
+    "wakeup_active": "報告待ち",
+    "stopped": "返信を停止しました",
+    "failed_reason": "返信失敗 · {{reason}}"
   },
   "header": {
     "agent_settings": "エージェント設定",
@@ -329,7 +394,8 @@
       "fired": "報告済み",
       "expired": "期限切れ",
       "cancelled": "キャンセル済み",
-      "failed": "実行できませんでした"
+      "failed": "実行できませんでした",
+      "silent_dismissed": "サイレント終了"
     },
     "report": {
       "waiting": "報告待ち",
@@ -356,6 +422,13 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "quote": {
+    "reply": "引用返信",
+    "clear": "引用を削除",
+    "you": "あなた",
+    "unavailable": "元のメッセージは表示できません",
+    "send_failed_toast": "引用したメッセージは利用できなくなりました。引用を削除すると送信できます。"
   },
   "minimap": {
     "aria_label": "会話アウトライン",

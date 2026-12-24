@@ -459,7 +459,7 @@ function PaletteFrame({
         }}
         className="flex size-full flex-col overflow-hidden rounded-dialog bg-transparent text-popover-foreground"
       >
-        <div className="flex min-h-12 items-center gap-2.5 border-b border-border/80 px-4 py-3">
+        <div className="flex min-h-12 items-center gap-2 border-b border-border/80 px-4 py-3">
           <SearchIcon className="size-4 shrink-0 text-faint-foreground" aria-hidden="true" />
           {current && (
             <motion.nav
@@ -508,7 +508,7 @@ function PaletteFrame({
           style={listHeight !== undefined ? { height: listHeight } : undefined}
           className={cn(
             "max-h-[min(440px,55vh)] overflow-y-auto overflow-x-hidden py-1.5",
-            animateHeight && "transition-[height] duration-[140ms] ease-ui-out motion-reduce:transition-none",
+            animateHeight && "transition-[height] duration-150 ease-ui-out motion-reduce:transition-none",
           )}
         >
           <div ref={contentRef}>

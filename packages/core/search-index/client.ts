@@ -15,6 +15,7 @@ import type {
 import {
   indexTargetKey,
   type IndexTarget,
+  type PageState,
   type SearchKind,
   type SearchResultPayload,
   type TabMessage,
@@ -52,6 +53,7 @@ export class LocalSearchIndexClient {
   private failed = false;
   private helloReceived = false;
   private target: IndexTarget | null = null;
+  private page: PageState | null = null;
   private serving = false;
   private nextId = 1;
   private readonly searches = new Map<number, (result: SearchResultPayload) => void>();
@@ -69,7 +71,8 @@ export class LocalSearchIndexClient {
     if (
       current &&
       indexTargetKey(current) === indexTargetKey(target) &&
-      current.workspaceSlug === target.workspaceSlug
+      current.workspaceSlug === target.workspaceSlug &&
+      current.issuePrefix === target.issuePrefix
     ) {
       return;
     }
@@ -77,6 +80,7 @@ export class LocalSearchIndexClient {
     this.target = target;
     const channel = this.ensureChannel();
     channel?.post({ type: "attach", target });
+    if (this.page) channel?.post({ type: "page-state", state: this.page });
     requestPersistentStorage();
   }
 
@@ -87,9 +91,18 @@ export class LocalSearchIndexClient {
     this.channel?.post({ type: "detach" });
   }
 
-  /** Something changed on the server; catch up soon. */
-  poke(): void {
-    if (this.target) this.channel?.post({ type: "poke" });
+  /** Tells the worker how closely it has to follow the server for this tab. */
+  setPageState(state: PageState): void {
+    this.page = state;
+    this.channel?.post({ type: "page-state", state });
+  }
+
+  /**
+   * Something changed on the server; catch up soon, or once a tab is visible
+   * again. `now` catches up at once either way.
+   */
+  poke(options?: { now: boolean }): void {
+    if (this.target) this.channel?.post({ type: "poke", ...options });
   }
 
   /** Whether the attached workspace can currently be searched locally. */

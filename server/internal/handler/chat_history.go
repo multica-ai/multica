@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -45,12 +46,39 @@ type ChatChannelHistoryResponse struct {
 	Permalink   string `json:"permalink,omitempty"`
 	ChannelType string `json:"channel_type"`
 	// ThreadID is set on a thread read: which thread the messages belong to.
-	ThreadID   string                   `json:"thread_id,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
+	// AnchorID is set on an --around window read: the centered message id.
+	AnchorID   string                   `json:"anchor_id,omitempty"`
 	Messages   []channel.HistoryMessage `json:"messages"`
 	NextCursor string                   `json:"next_cursor,omitempty"`
+	// Truncated indicates that additional neighbors or message content were
+	// omitted to stay within the response size budget.
+	Truncated bool `json:"truncated,omitempty"`
 	// Note explains an empty result (e.g. the session is not channel-backed), so
 	// the agent gets a clear answer instead of a bare empty list.
 	Note string `json:"note,omitempty"`
+}
+
+// ChatHistorySearchMatch is a single bounded hit returned by
+// GET /api/chat/history/search (`multica chat search`).
+type ChatHistorySearchMatch struct {
+	ID        string              `json:"id"`
+	TS        string              `json:"ts"`
+	Role      channel.HistoryRole `json:"role"`
+	Author    string              `json:"author"`
+	Snippet   string              `json:"snippet"`
+	IsCheckin bool                `json:"is_checkin,omitempty"`
+}
+
+// ChatHistorySearchResponse is the payload for GET /api/chat/history/search.
+type ChatHistorySearchResponse struct {
+	Query         string                   `json:"query"`
+	ChannelType   string                   `json:"channel_type,omitempty"`
+	Matches       []ChatHistorySearchMatch `json:"matches"`
+	TotalReturned int                      `json:"total_returned"`
+	Truncated     bool                     `json:"truncated,omitempty"`
+	Hint          string                   `json:"hint,omitempty"`
+	Note          string                   `json:"note,omitempty"`
 }
 
 // GetChatChannelHistory serves `multica chat history` — the channel overview:
@@ -65,6 +93,14 @@ type ChatChannelHistoryResponse struct {
 func (h *Handler) GetChatChannelHistory(w http.ResponseWriter, r *http.Request) {
 	scope, ok := h.chatHistorySession(w, r)
 	if !ok {
+		return
+	}
+	if aroundRaw := strings.TrimSpace(r.URL.Query().Get("around")); aroundRaw != "" {
+		if strings.TrimSpace(r.URL.Query().Get("before")) != "" {
+			writeError(w, http.StatusBadRequest, "cannot combine around and before parameters")
+			return
+		}
+		h.respondChatHistoryAround(w, r, scope, aroundRaw)
 		return
 	}
 	var page channel.HistoryPage
@@ -152,7 +188,432 @@ func (h *Handler) chatMessageHistory(r *http.Request, scope chatHistoryScope) (c
 const (
 	defaultTranscriptLimit = 30
 	maxTranscriptLimit     = 50
+
+	defaultAroundWindow    = 4
+	maxAroundWindow        = 10
+	aroundAnchorMaxRunes   = 3000
+	aroundNeighborMaxRunes = 1500
+	aroundTotalMaxRunes    = 12000
+
+	defaultChatSearchLimit    = 10
+	maxChatSearchLimit        = 20
+	maxChatSearchQueryRunes   = 200
+	maxChatSearchTokens       = 6
+	chatSearchSnippetMaxRunes = 500
+	chatSearchTotalMaxRunes   = 6000
+	chatSearchTimeout         = 5 * time.Second
 )
+
+func clampAroundWindow(n int) int {
+	if n <= 0 {
+		return defaultAroundWindow
+	}
+	if n > maxAroundWindow {
+		return maxAroundWindow
+	}
+	return n
+}
+
+func clampChatSearchLimit(n int) int {
+	if n <= 0 {
+		return defaultChatSearchLimit
+	}
+	if n > maxChatSearchLimit {
+		return maxChatSearchLimit
+	}
+	return n
+}
+
+// respondChatHistoryAround serves `multica chat history --around <message_id>`
+// by fetching a bounded chronological slice centered on an anchor message
+// strictly within the caller's own session and channel context revision.
+func (h *Handler) respondChatHistoryAround(w http.ResponseWriter, r *http.Request, scope chatHistoryScope, aroundRaw string) {
+	anchorUUID, err := util.ParseUUID(aroundRaw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid around message id")
+		return
+	}
+	window := clampAroundWindow(parseHistoryLimit(r.URL.Query().Get("window")))
+	ctx, cancel := context.WithTimeout(r.Context(), chatSearchTimeout)
+	defer cancel()
+
+	anchor, err := h.Queries.GetVisibleChatMessageInSession(ctx, db.GetVisibleChatMessageInSessionParams{
+		ID:                     anchorUUID,
+		ChatSessionID:          scope.sessionID,
+		ChannelContextRevision: scope.contextRevision,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "message not found in this chat session")
+			return
+		}
+		slog.Error("chat history around anchor lookup failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read chat history")
+		return
+	}
+
+	beforeRows, err := h.Queries.ListChatMessagesBeforeAnchor(ctx, db.ListChatMessagesBeforeAnchorParams{
+		ChatSessionID:          scope.sessionID,
+		AnchorCreatedAt:        anchor.CreatedAt,
+		AnchorID:               anchor.ID,
+		ChannelContextRevision: scope.contextRevision,
+		RowLimit:               int32(window),
+	})
+	if err != nil {
+		slog.Error("chat history around before query failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read chat history")
+		return
+	}
+
+	afterRows, err := h.Queries.ListChatMessagesAfterAnchor(ctx, db.ListChatMessagesAfterAnchorParams{
+		ChatSessionID:          scope.sessionID,
+		AnchorCreatedAt:        anchor.CreatedAt,
+		AnchorID:               anchor.ID,
+		ChannelContextRevision: scope.contextRevision,
+		RowLimit:               int32(window),
+	})
+	if err != nil {
+		slog.Error("chat history around after query failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read chat history")
+		return
+	}
+
+	channelType, err := h.sessionChannelType(ctx, scope.sessionID)
+	if err != nil {
+		slog.Error("chat session channel binding read failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read chat session channel binding")
+		return
+	}
+
+	messages, truncated := buildAroundWindowMessages(anchor, beforeRows, afterRows, aroundAnchorMaxRunes, aroundNeighborMaxRunes, aroundTotalMaxRunes)
+	writeJSON(w, http.StatusOK, ChatChannelHistoryResponse{
+		ChannelType: channelType,
+		AnchorID:    uuidToString(anchor.ID),
+		Messages:    messages,
+		Truncated:   truncated,
+	})
+}
+
+func chatMessageToHistoryMessage(m db.ChatMessage, maxRunes int) (channel.HistoryMessage, bool) {
+	role := channel.HistoryRoleUser
+	if m.Role == "assistant" {
+		role = channel.HistoryRoleAssistant
+	}
+	text, cut := capHistoryTextRunes(m.Content, maxRunes)
+	return channel.HistoryMessage{
+		ID:     uuidToString(m.ID),
+		Role:   role,
+		Text:   text,
+		Author: transcriptAuthor(role),
+		TS:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
+	}, cut
+}
+
+func capHistoryTextRunes(s string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s, false
+	}
+	runes := []rune(s)
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…", true
+}
+
+// buildAroundWindowMessages expands outward symmetrically from anchor while
+// respecting per-message and total rune budgets. Each side stops as soon as
+// its next neighbor exceeds the remaining budget so the returned slice is
+// always a contiguous chronological window around the anchor with no gaps.
+func buildAroundWindowMessages(
+	anchor db.ChatMessage,
+	beforeDesc []db.ChatMessage,
+	afterAsc []db.ChatMessage,
+	anchorMax int,
+	neighborMax int,
+	totalMax int,
+) ([]channel.HistoryMessage, bool) {
+	anchorMsg, truncated := chatMessageToHistoryMessage(anchor, anchorMax)
+	used := utf8.RuneCountInString(anchorMsg.Text)
+
+	selectedBefore := make([]channel.HistoryMessage, 0, len(beforeDesc))
+	selectedAfter := make([]channel.HistoryMessage, 0, len(afterAsc))
+	beforeBlocked := false
+	afterBlocked := false
+
+	maxSide := len(beforeDesc)
+	if len(afterAsc) > maxSide {
+		maxSide = len(afterAsc)
+	}
+	for i := 0; i < maxSide; i++ {
+		if i < len(beforeDesc) {
+			if beforeBlocked {
+				truncated = true
+			} else {
+				msg, cut := chatMessageToHistoryMessage(beforeDesc[i], neighborMax)
+				cost := utf8.RuneCountInString(msg.Text)
+				if used+cost <= totalMax {
+					selectedBefore = append(selectedBefore, msg)
+					used += cost
+					if cut {
+						truncated = true
+					}
+				} else {
+					beforeBlocked = true
+					truncated = true
+				}
+			}
+		}
+		if i < len(afterAsc) {
+			if afterBlocked {
+				truncated = true
+			} else {
+				msg, cut := chatMessageToHistoryMessage(afterAsc[i], neighborMax)
+				cost := utf8.RuneCountInString(msg.Text)
+				if used+cost <= totalMax {
+					selectedAfter = append(selectedAfter, msg)
+					used += cost
+					if cut {
+						truncated = true
+					}
+				} else {
+					afterBlocked = true
+					truncated = true
+				}
+			}
+		}
+	}
+
+	out := make([]channel.HistoryMessage, 0, len(selectedBefore)+1+len(selectedAfter))
+	for i := len(selectedBefore) - 1; i >= 0; i-- {
+		out = append(out, selectedBefore[i])
+	}
+	out = append(out, anchorMsg)
+	out = append(out, selectedAfter...)
+	return out, truncated
+}
+
+// SearchChatHistory serves GET /api/chat/history/search (`multica chat search`),
+// searching stored messages strictly within the calling task's own chat session.
+func (h *Handler) SearchChatHistory(w http.ResponseWriter, r *http.Request) {
+	scope, ok := h.chatHistorySession(w, r)
+	if !ok {
+		return
+	}
+	rawQuery := strings.TrimSpace(r.URL.Query().Get("q"))
+	if rawQuery == "" {
+		writeError(w, http.StatusBadRequest, "query parameter q is required")
+		return
+	}
+	if utf8.RuneCountInString(rawQuery) > maxChatSearchQueryRunes {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("query exceeds maximum length of %d characters", maxChatSearchQueryRunes))
+		return
+	}
+	tokens := parseChatSearchTokens(rawQuery, maxChatSearchTokens)
+	if len(tokens) == 0 {
+		writeError(w, http.StatusBadRequest, "query parameter q is required")
+		return
+	}
+	patterns := make([]string, len(tokens))
+	for i, tok := range tokens {
+		patterns[i] = "%" + escapeChatSearchLike(tok) + "%"
+	}
+
+	limit := clampChatSearchLimit(parseHistoryLimit(r.URL.Query().Get("limit")))
+	excludeCheckins := parseQueryBool(r.URL.Query().Get("exclude_checkins"))
+
+	ctx, cancel := context.WithTimeout(r.Context(), chatSearchTimeout)
+	defer cancel()
+
+	rows, err := h.Queries.SearchChatSessionMessages(ctx, db.SearchChatSessionMessagesParams{
+		ChatSessionID:          scope.sessionID,
+		ChannelContextRevision: scope.contextRevision,
+		ExcludeCheckins:        excludeCheckins,
+		Patterns:               patterns,
+		RowLimit:               int32(limit + 1),
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			writeError(w, http.StatusServiceUnavailable, "chat history search timed out")
+			return
+		}
+		slog.Error("chat history search failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to search chat history")
+		return
+	}
+
+	truncated := false
+	if len(rows) > limit {
+		rows = rows[:limit]
+		truncated = true
+	}
+
+	matches := make([]ChatHistorySearchMatch, 0, len(rows))
+	usedRunes := 0
+	for _, row := range rows {
+		snippet := extractSearchSnippet(row.Content, tokens, chatSearchSnippetMaxRunes)
+		cost := utf8.RuneCountInString(snippet)
+		if len(matches) > 0 && usedRunes+cost > chatSearchTotalMaxRunes {
+			truncated = true
+			break
+		}
+		role := channel.HistoryRoleUser
+		if row.Role == "assistant" {
+			role = channel.HistoryRoleAssistant
+		}
+		matches = append(matches, ChatHistorySearchMatch{
+			ID:        uuidToString(row.ID),
+			TS:        row.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
+			Role:      role,
+			Author:    transcriptAuthor(role),
+			Snippet:   snippet,
+			IsCheckin: row.IsCheckin,
+		})
+		usedRunes += cost
+	}
+
+	channelType, err := h.sessionChannelType(ctx, scope.sessionID)
+	if err != nil {
+		slog.Error("chat session channel binding read failed", append(logger.RequestAttrs(r),
+			"error", err, "chat_session_id", uuidToString(scope.sessionID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read chat session channel binding")
+		return
+	}
+
+	resp := ChatHistorySearchResponse{
+		Query:         rawQuery,
+		ChannelType:   channelType,
+		Matches:       matches,
+		TotalReturned: len(matches),
+		Truncated:     truncated,
+	}
+	if len(matches) > 0 {
+		resp.Hint = "To inspect surrounding messages verbatim, run: multica chat history --around <id> --window 4"
+	} else if channelType == "slack" {
+		resp.Note = "Searched stored session messages; for full Slack channel history use multica chat history or multica chat thread."
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func parseChatSearchTokens(raw string, maxTokens int) []string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(fields))
+	out := make([]string, 0, min(len(fields), maxTokens))
+	for _, f := range fields {
+		lower := strings.ToLower(f)
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+		out = append(out, f)
+		if len(out) >= maxTokens {
+			break
+		}
+	}
+	return out
+}
+
+func escapeChatSearchLike(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\\', '%', '_':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func parseQueryBool(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// extractSearchSnippet centers a bounded rune window around the earliest
+// case-insensitive token match so long messages always show the matched term
+// in context without secondary LLM summarization.
+func extractSearchSnippet(content string, tokens []string, maxRunes int) string {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" || maxRunes <= 0 {
+		return trimmed
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= maxRunes {
+		return trimmed
+	}
+
+	lowerRunes := []rune(strings.ToLower(trimmed))
+	matchPos := -1
+	for _, tok := range tokens {
+		tokRunes := []rune(strings.ToLower(tok))
+		if len(tokRunes) == 0 {
+			continue
+		}
+		if idx := indexRunes(lowerRunes, tokRunes); idx >= 0 {
+			if matchPos < 0 || idx < matchPos {
+				matchPos = idx
+			}
+		}
+	}
+
+	start := 0
+	if matchPos >= 0 {
+		lead := maxRunes / 3
+		if matchPos > lead {
+			start = matchPos - lead
+		}
+		if start+maxRunes > len(runes) {
+			start = len(runes) - maxRunes
+		}
+		if start < 0 {
+			start = 0
+		}
+	}
+	end := start + maxRunes
+	if end > len(runes) {
+		end = len(runes)
+	}
+
+	var b strings.Builder
+	if start > 0 {
+		b.WriteString("…")
+	}
+	b.WriteString(strings.TrimSpace(string(runes[start:end])))
+	if end < len(runes) {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
+func indexRunes(haystack, needle []rune) int {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return -1
+	}
+	limit := len(haystack) - len(needle)
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := range needle {
+			if haystack[i+j] != needle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
+}
 
 func clampTranscriptLimit(n int) int {
 	if n <= 0 {
@@ -278,7 +739,7 @@ func (h *Handler) chatHistorySession(w http.ResponseWriter, r *http.Request) (ch
 	// stamped workspace. The token→task binding already guarantees the agent can
 	// only reach its own task; this makes a future wiring regression fail closed.
 	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return chatHistoryScope{}, false
 	}

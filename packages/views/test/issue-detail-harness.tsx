@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue, IssueStatusEntry, TimelineEntry } from "@multica/core/types";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useHandoffExpandStore } from "@multica/core/issues/stores/handoff-expand-store";
+import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
 import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -40,6 +41,7 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
+  useIsCompact: () => mockViewport.isMobile,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -113,6 +115,7 @@ vi.mock("@multica/core/paths", async () => {
   return {
     ...actual,
     useCurrentWorkspace: () => ({ id: "ws-1", name: "Test WS", slug: "test" }),
+    useRequiredWorkspaceSlug: () => "test",
     useWorkspacePaths: () => actual.paths.workspace("test"),
   };
 });
@@ -250,6 +253,8 @@ vi.mock("../editor", async () => ({
         dirtyRef.current = false;
         setEditorValue(markdown);
       },
+      // Every change here reaches the host at once, so none is ever pending.
+      flushPendingUpdate: () => null,
       focus: () => {},
       focusAtCoords: () => {},
       // The top-level composer blurs after a posted comment (afterAccepted).
@@ -288,6 +293,10 @@ vi.mock("../editor", async () => ({
       onReady?.();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    useEffect(() => {
+      valueRef.current = defaultValue || "";
+      setValue(defaultValue || "");
+    }, [defaultValue]);
     useImperativeHandle(ref, () => ({
       getText: () => valueRef.current,
       focus: () => {},
@@ -301,7 +310,7 @@ vi.mock("../editor", async () => ({
           setValue(e.target.value);
           onChange?.(e.target.value);
         }}
-        onBlur={() => onBlur?.(valueRef.current)}
+        onBlur={() => onBlur?.(valueRef.current, defaultValue || "")}
         placeholder={placeholder}
         data-testid="title-editor"
       />
@@ -349,6 +358,7 @@ export interface IssueDetailMockApi {
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
   listProperties: Mock;
+  listLabelsForIssue: Mock;
   listIssues: Mock;
   uploadFile: Mock;
   listIssueReactions: Mock;
@@ -394,6 +404,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   // The sub-issues header chip reads this narrowed to the parent issue.
   getWorkspaceWorkingAgents: vi.fn().mockResolvedValue([]),
   listProperties: vi.fn().mockResolvedValue({ properties: [], total: 0 }),
+  listLabelsForIssue: vi.fn().mockResolvedValue({ labels: [] }),
   listIssues: vi.fn().mockResolvedValue({ issues: [], total: 0 }),
   uploadFile: vi.fn(),
   listIssueReactions: vi.fn().mockResolvedValue([]),
@@ -699,6 +710,7 @@ beforeEach(() => {
   useHandoffExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
+  for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("test", "issue-1", field), null);
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });
 });
 
@@ -874,19 +886,16 @@ export function renderIssueDetailWithHighlight(
   return { ...result, queryClient };
 }
 
-export const highlightedCommentBackgroundClass =
-  "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
+export const COMMENT_HIGHLIGHTED_ATTR = "data-comment-highlighted";
 
-export function hasHighlightedCommentBackground(root: ParentNode | null): boolean {
+export function isCommentHighlighted(el: Element | null): boolean {
+  return el?.getAttribute(COMMENT_HIGHLIGHTED_ATTR) === "true";
+}
+
+export function hasHighlightedComment(root: ParentNode | null): boolean {
   if (!root) return false;
-
-  const elements = root instanceof Element
-    ? [root, ...Array.from(root.querySelectorAll("[class]"))]
-    : Array.from(root.querySelectorAll("[class]"));
-
-  return elements.some(
-    (el) => typeof el.className === "string" && el.className.includes(highlightedCommentBackgroundClass),
-  );
+  if (root instanceof Element && isCommentHighlighted(root)) return true;
+  return root.querySelector(`[${COMMENT_HIGHLIGHTED_ATTR}="true"]`) !== null;
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +932,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);
   mockApiObj.getWorkspaceWorkingAgents.mockResolvedValue([]);
   mockApiObj.listProperties.mockResolvedValue({ properties: [], total: 0 });
+  mockApiObj.listLabelsForIssue.mockResolvedValue({ labels: [] });
   mockApiObj.listIssues.mockResolvedValue({ issues: [], total: 0 });
   mockApiObj.listTasksByIssue.mockResolvedValue([]);
   mockApiObj.listTaskMessages.mockResolvedValue([]);

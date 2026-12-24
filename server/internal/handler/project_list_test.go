@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -21,6 +22,9 @@ func TestParseProjectListQueryRejectsUnknownValues(t *testing.T) {
 		"lead=someone",
 		"lead=squad:" + testUserID,
 		"lead=member:not-a-uuid",
+		"lead_agent=someone",
+		"lead_agent=agent:" + testUserID,
+		"lead_agent=not-a-uuid",
 		"sort=updated",
 		"direction=up",
 		"limit=0",
@@ -51,6 +55,53 @@ func TestParseProjectListQueryReadsRepeatedAndCommaValues(t *testing.T) {
 	q, _ = url.ParseQuery("")
 	if got, _ = parseProjectListQuery(q); got.sort != "created_at" || !got.desc || got.limit != 0 {
 		t.Fatalf("default must be every project, newest first; got %+v", got)
+	}
+}
+
+func TestProjectListLeadAgentFilterMatchesOrthogonally(t *testing.T) {
+	const (
+		agentA = "11111111-1111-4111-8111-111111111111"
+		agentB = "22222222-2222-4222-8222-222222222222"
+		userID = "33333333-3333-4333-8333-333333333333"
+	)
+	var uuidA, uuidB, uuidUser pgtype.UUID
+	_ = uuidA.Scan(agentA)
+	_ = uuidB.Scan(agentB)
+	_ = uuidUser.Scan(userID)
+
+	withLeadA := db.Project{
+		LeadType:    pgtype.Text{String: "member", Valid: true},
+		LeadID:      uuidUser,
+		LeadAgentID: uuidA,
+	}
+	withLeadB := db.Project{LeadAgentID: uuidB}
+	withoutLeadAgent := db.Project{
+		LeadType: pgtype.Text{String: "agent", Valid: true},
+		LeadID:   uuidA,
+	}
+
+	q, err := parseProjectListQuery(url.Values{"lead_agent": {agentA + "," + agentB}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.matchesProject(withLeadA) || !q.matchesProject(withLeadB) || q.matchesProject(withoutLeadAgent) {
+		t.Fatal("lead_agent filter must match LeadAgentID and ignore legacy lead_type/lead_id")
+	}
+
+	qNone, err := parseProjectListQuery(url.Values{"lead_agent": {"none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qNone.matchesProject(withLeadA) || !qNone.matchesProject(withoutLeadAgent) {
+		t.Fatal("lead_agent=none must match only projects with no LeadAgentID")
+	}
+
+	qBoth, err := parseProjectListQuery(url.Values{"lead": {"member:" + userID}, "lead_agent": {agentA}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !qBoth.matchesProject(withLeadA) || qBoth.matchesProject(withLeadB) || qBoth.matchesProject(withoutLeadAgent) {
+		t.Fatal("lead and lead_agent filters must combine orthogonally")
 	}
 }
 
@@ -195,7 +246,7 @@ func TestProjectLastActivityFollowsItsIssues(t *testing.T) {
 	}))
 	project := decodeProject(t, w, http.StatusCreated)
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project.ID)
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project.ID)
 		_, _ = testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 	if project.LastActivityAt != project.UpdatedAt {

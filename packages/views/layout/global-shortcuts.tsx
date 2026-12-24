@@ -25,6 +25,7 @@ import {
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
@@ -100,11 +101,15 @@ export const SHORTCUT_SEQUENCE_TIMEOUT_MS = 1500;
 /** Executes configurable product-level shortcuts inside the dashboard shell. */
 export function GlobalShortcuts() {
   const { toggleSidebar } = useSidebar();
-  const toggleNav = useAppShell()?.toggleNav ?? toggleSidebar;
+  const shell = useAppShell();
+  const toggleNav = shell?.toggleNav ?? toggleSidebar;
   const { t: tSettings } = useT("settings");
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
-  const workspaceId = useCurrentWorkspace()?.id;
+  const workspace = useCurrentWorkspace();
+  const workspaceId = workspace?.id;
+  const { v1LayoutEnabled } = useV1LayoutOverride(workspace);
+  const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
   const guest = useIsGuest(workspaceId);
   const reduceMotion = useReducedMotion();
   const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);
@@ -112,8 +117,8 @@ export function GlobalShortcuts() {
   // Keep the latest render values in a ref so updating `pendingFirst` for the
   // G … HUD never tears down the window/document listeners or cancels an
   // active sequence (`useWorkspacePaths()` returns a fresh object each render).
-  const depsRef = useRef({ guest, navigation, tSettings, toggleNav, workspaceId, workspacePaths });
-  depsRef.current = { guest, navigation, tSettings, toggleNav, workspaceId, workspacePaths };
+  const depsRef = useRef({ guest, navigation, tSettings, toggleNav, v1Enabled, workspaceId, workspacePaths });
+  depsRef.current = { guest, navigation, tSettings, toggleNav, v1Enabled, workspaceId, workspacePaths };
 
   // Subscribe so changing a binding in Settings refreshes any rendered HUD.
   useShortcutStore((state) => state.overrides);
@@ -152,16 +157,30 @@ export function GlobalShortcuts() {
       );
 
     const run = (actionId: ShortcutActionId) => {
-      const { navigation: nav, toggleNav: toggle } = depsRef.current;
+      const { navigation: nav, toggleNav: toggle, v1Enabled: isV1, workspacePaths: p } = depsRef.current;
       if (actionId === "openSearch") {
         useSearchStore.getState().toggle();
         return;
       }
       if (actionId === "toggleChat") {
+        if (isV1) {
+          const activeId = useChatStore.getState().activeSessionId;
+          nav.push(
+            activeId
+              ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
+              : `${p.chat()}?new=1`,
+          );
+          return;
+        }
         useChatStore.getState().toggle();
         return;
       }
       if (actionId === "newChat") {
+        if (isV1) {
+          useChatStore.getState().setActiveSession(null);
+          nav.push(`${p.chat()}?new=1`);
+          return;
+        }
         // Like pressing Ask Multica: a second press closes the new chat it opened.
         const chat = useChatStore.getState();
         if (chat.isOpen && chat.activeSessionId === null) chat.setOpen(false);
@@ -229,7 +248,11 @@ export function GlobalShortcuts() {
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {
           return false;
         }
-        if ((candidate === "toggleChat" || candidate === "newChat") && !canUseFloatingChat()) {
+        if (
+          (candidate === "toggleChat" || candidate === "newChat") &&
+          !depsRef.current.v1Enabled &&
+          !canUseFloatingChat()
+        ) {
           return false;
         }
         if (!isShortcutActionAvailable(candidate, isGuest)) return false;

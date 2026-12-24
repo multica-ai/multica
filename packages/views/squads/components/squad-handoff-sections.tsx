@@ -110,7 +110,7 @@ function HandoffModeOption({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors",
+        "flex w-full items-start gap-3 p-3 text-left transition-colors",
         !disabled && "hover:bg-accent/50",
         disabled && "cursor-default",
       )}
@@ -189,7 +189,7 @@ export function SquadBriefsSection({
           </div>
           <pre
             role="tabpanel"
-            className="max-h-96 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-caption text-foreground"
+            className="max-h-96 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-caption text-foreground"
           >
             {selected.brief}
           </pre>

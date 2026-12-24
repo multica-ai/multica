@@ -24,17 +24,21 @@ type run struct {
 	// PriorSessionID is the session of this agent's previous run on the same
 	// issue or chat.
 	// An idle prior session is continued instead of creating a new one.
-	PriorSessionID     string           `json:"prior_session_id,omitempty"`
-	Continued          bool             `json:"continued,omitempty"`
-	Deadline           time.Time        `json:"deadline"`
-	SubmissionDeadline time.Time        `json:"submission_deadline,omitempty"`
-	RetryAt            time.Time        `json:"retry_at,omitempty"`
-	AgentID            string           `json:"agent_id,omitempty"`
-	Page               string           `json:"page,omitempty"`
-	TaskID             string           `json:"task_id"`
-	SessionID          string           `json:"session_id,omitempty"`
-	Prompt             string           `json:"prompt,omitempty"`
-	Resources          []map[string]any `json:"resources,omitempty"`
+	PriorSessionID     string    `json:"prior_session_id,omitempty"`
+	Continued          bool      `json:"continued,omitempty"`
+	Deadline           time.Time `json:"deadline"`
+	SubmissionDeadline time.Time `json:"submission_deadline,omitempty"`
+	RetryAt            time.Time `json:"retry_at,omitempty"`
+	AgentID            string    `json:"agent_id,omitempty"`
+	Page               string    `json:"page,omitempty"`
+	TaskID             string    `json:"task_id"`
+	// IssueID/ChatSessionID mirror the task's owner so the remote session's
+	// metadata can be matched to Multica without the task row still existing.
+	IssueID       string           `json:"issue_id,omitempty"`
+	ChatSessionID string           `json:"chat_session_id,omitempty"`
+	SessionID     string           `json:"session_id,omitempty"`
+	Prompt        string           `json:"prompt,omitempty"`
+	Resources     []map[string]any `json:"resources,omitempty"`
 	// Files are attachments uploaded to Qoder Files. An issue run uploads every
 	// issue attachment again, so it never continues a session with them. A
 	// chat run carries only its message's files (MountFiles), mounted one by

@@ -207,7 +207,7 @@ func TestQuickActionWithoutAgentPostsPromptWithoutMentions(t *testing.T) {
 		"assignee_type": "agent", "assignee_id": agentID,
 	})
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	path := "/api/issues/" + issueID + "/quick-actions/" + action.ID
 	request := func(suffix string) *http.Request {
 		return testutil.WithURLParams(newRequest(http.MethodPost, path+suffix, nil),

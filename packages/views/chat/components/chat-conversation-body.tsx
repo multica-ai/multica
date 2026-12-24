@@ -2,17 +2,21 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
+import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
-import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
+import { useRegenerateChatQuickActions, useRetryChatWakeup } from "@multica/core/chat/mutations";
+import { useT } from "../../i18n";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import type { ChatMessage, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
 import { ChatAppRequests } from "../../common/app-requests";
+import { useAppShell } from "../../layout/app-shell-context";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
 import { ChatInput } from "./chat-input";
+import { ChatQuoteContext, useChatQuote } from "./chat-quote";
 import {
   ChatMessageList,
   ChatMessageSkeleton,
@@ -88,6 +92,8 @@ export interface ChatConversationBodyProps {
   listHeader?: ReactNode;
   /** Hide inline wakeup cards in the message stream (Space shows wakeups in its header). */
   hideWakeupCards?: boolean;
+  /** Hide active inline wakeup receipts when ChatWakeupStrip is rendered above the composer. */
+  hideActiveWakeupCards?: boolean;
   /** Stage label overrides for Space kickoff turns. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   /** Optional slot between AppRequests and Composer (normal Chat's ChatWakeupStrip). */
@@ -102,6 +108,10 @@ export interface ChatConversationBodyProps {
   showMinimap?: boolean;
   /** Allow type-anywhere/paste-anywhere when focus is on document.body (true for full-page Chat, false for Space split). */
   allowBodyFocusRedirect?: boolean;
+  /** Optional surface-specific recovery actions for failed turns. */
+  onNewChat?: () => void;
+  freshContextMode?: "new_chat" | "project" | "in_place";
+  onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
   inputContextItems?: MentionItem[];
@@ -132,6 +142,7 @@ export function ChatConversationBody({
   enterTransition = null,
   listHeader,
   hideWakeupCards,
+  hideActiveWakeupCards,
   kickoffStatusLabels,
   beforeQueueSlot,
   statusBannerSlotKey = "chat-status-banner",
@@ -139,6 +150,9 @@ export function ChatConversationBody({
   inputHidden = false,
   showMinimap = true,
   allowBodyFocusRedirect = false,
+  onNewChat,
+  freshContextMode,
+  onRetryProjectCheckin,
   inputLeftAdornment,
   inputContextItems,
   inputPageContext,
@@ -185,20 +199,42 @@ export function ChatConversationBody({
     nonce: number;
   } | null>(null);
 
+  const { t } = useT("chat");
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId ?? ""),
   );
   useQuickActionsPendingTimeout(sessionId, quickActionsPending);
   useQuickActionsFailureToast(sessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
+  const retryChatWakeup = useRetryChatWakeup();
 
+  const handleRetryWakeup = useCallback(
+    async (wakeupId: string) => {
+      if (!sessionId) return;
+      try {
+        await retryChatWakeup.mutateAsync({ sessionId, wakeupId });
+      } catch {
+        toast.error(t(($) => $.wakeup.retry_failed));
+      }
+    },
+    [retryChatWakeup, sessionId, t],
+  );
+
+  const messagePages = unmountMessagesWhenInactive ? windowMessagesSource : messagePagesSource;
   const annotations = useChatAnnotationsFromPages({
     sessionId,
     agentName: agent?.name,
     enabled: canSend && isMessagesVisible,
-    messagePages: unmountMessagesWhenInactive
-      ? windowMessagesSource
-      : messagePagesSource,
+    messagePages,
+  });
+  const quote = useChatQuote({
+    enabled: useAppShell()?.workspaceV1 ?? false,
+    canQuote: canSend,
+    sessionId,
+    agentName: agent?.name,
+    messagePages,
+    revealRef: annotations.revealSourceRef,
+    inputRef: conversation.inputRef,
   });
 
   const imageReply = useImageReply();
@@ -263,8 +299,13 @@ export function ChatConversationBody({
   );
 
   const handleResendMessage = useCallback(
-    (content: string) => handleSend(content),
-    [handleSend],
+    (message: ChatMessage) =>
+      quote?.onQuote && message.quoted_message
+        ? handleSend(message.content, undefined, undefined, undefined, {
+            quotedMessage: message.quoted_message,
+          })
+        : handleSend(message.content),
+    [handleSend, quote?.onQuote],
   );
 
   useChatFocusRedirect({
@@ -342,6 +383,7 @@ export function ChatConversationBody({
   const messageListKey = stableListKeyRef.current.key;
 
   return (
+    <ChatQuoteContext value={quote}>
     <ImageReplyContext value={imageReplyValue}>
       <div ref={stageRef} className="relative flex min-h-0 flex-1 flex-col">
         {unmountMessagesWhenInactive ? (
@@ -365,10 +407,16 @@ export function ChatConversationBody({
                 onPromptHistoryChange={setWindowPromptHistory}
                 annotations={annotations}
                 hideWakeupCards={hideWakeupCards}
+                hideActiveWakeupCards={hideActiveWakeupCards}
                 listHeader={listHeader}
                 kickoffStatusLabels={kickoffStatusLabels}
                 queue={inlineQueue}
                 onResendMessage={handleResendMessage}
+                agentId={agent?.id}
+                onNewChat={onNewChat}
+                freshContextMode={freshContextMode}
+                onRetryWakeup={sessionId ? handleRetryWakeup : undefined}
+                onRetryProjectCheckin={onRetryProjectCheckin}
                 sendScrollNonce={conversation.sendScrollNonce}
                 scrollHandleRef={scrollHandleRef}
                 showMinimap={showMinimap}
@@ -399,10 +447,16 @@ export function ChatConversationBody({
             annotations={annotations}
             wakeups={wakeups}
             hideWakeupCards={hideWakeupCards}
+            hideActiveWakeupCards={hideActiveWakeupCards}
             listHeader={listHeader}
             statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
             queue={inlineQueue}
             onResendMessage={handleResendMessage}
+            agentId={agent?.id}
+            onNewChat={onNewChat}
+            freshContextMode={freshContextMode}
+            onRetryWakeup={sessionId ? handleRetryWakeup : undefined}
+            onRetryProjectCheckin={onRetryProjectCheckin}
             sendScrollNonce={conversation.sendScrollNonce}
             scrollHandleRef={scrollHandleRef}
             showMinimap={showMinimap}
@@ -469,5 +523,6 @@ export function ChatConversationBody({
         </ReplyComposer>
       </div>
     </ImageReplyContext>
+    </ChatQuoteContext>
   );
 }

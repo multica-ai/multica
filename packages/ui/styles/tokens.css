@@ -77,9 +77,14 @@
     --shadow-menu: var(--menu-shadow);
     --shadow-floating: var(--floating-shadow);
     --shadow-tooltip: var(--tooltip-shadow);
-    /* Shared UI motion curves (motion.md: UI_EASE_OUT / UI_EASE_IN). */
+    /* Shared UI motion tokens (motion.md: 4-tier duration ladder + 3 easing personalities). */
+    --duration-ui-micro: 100ms;
+    --duration-ui-fast: 150ms;
+    --duration-ui-standard: 200ms;
+    --duration-ui-narrative: 260ms;
     --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-ui-in: cubic-bezier(0.4, 0, 1, 1);
+    --ease-ui-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -151,15 +156,18 @@
 
 :root {
     /* Dialog motion, shared by popup and backdrop (motion.md: exit shorter than enter, UI_EASE_OUT -> UI_EASE_IN). */
-    --dialog-enter-duration: 150ms;
-    --dialog-exit-duration: 100ms;
+    --dialog-enter-duration: var(--duration-ui-fast, 150ms);
+    --dialog-exit-duration: var(--duration-ui-micro, 100ms);
     --dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);
     --dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);
-    /* Nav panel collapse, shared by the space panel and list columns. The
-       first frame also pays for the toggle's render and the page relayout, so
-       the curve starts soft instead of jumping. */
-    --nav-panel-duration: 220ms;
-    --nav-panel-easing: ease;
+    /* Nav panel collapse, shared by the space panel and list columns. */
+    --nav-panel-duration: var(--duration-ui-standard, 200ms);
+    --nav-panel-easing: cubic-bezier(0.23, 1, 0.32, 1);
+    /* Multica 1.0 single-sidebar collapse & canvas glide: expressive
+       deceleration curve so the sidebar dissolves calmly while the inset
+       canvas glides across the freed space. */
+    --v1-sidebar-duration: 360ms;
+    --v1-sidebar-easing: cubic-bezier(0.22, 1, 0.36, 1);
     /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
        and popovers on a predictable ladder instead of ad-hoc z-[100] or
        scattered inline zIndex values. */

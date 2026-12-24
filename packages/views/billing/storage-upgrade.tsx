@@ -36,34 +36,41 @@ export function readStorageUpload(token: string, workspaceId: string, plan: stri
 export function StorageComparison({ limits, required }: { limits: Projection; required: number }) {
   const { t } = useT("billing");
   const locale = useLocale();
+  const rows: { plan: Plan; bytes: number; flat: boolean }[] = [
+    { plan: "pro", bytes: limits.proBytes, flat: false },
+    { plan: "business", bytes: limits.businessBytes, flat: false },
+    ...(limits.scaleBytes != null
+      ? [{ plan: "scale" as const, bytes: limits.scaleBytes, flat: true }]
+      : []),
+  ];
   return (
     <div className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1.5 border-t pt-2 text-label tabular-nums">
-      {(["pro", "business"] as const).map((plan) => {
-        const bytes = plan === "pro" ? limits.proBytes : limits.businessBytes;
-        return (
-          <div key={plan} className="contents">
-            <div className="flex flex-wrap items-center gap-x-2">
-              <span className="min-w-32 font-medium">
-                {t(($) => $.workspace.plan[plan])}{" "}
-                <span className="font-normal text-muted-foreground">
-                  · {t(($) => $.workspace.seats.seat_count, { count: limits.seats })}
-                </span>
+      {rows.map(({ plan, bytes, flat }) => (
+        <div key={plan} className="contents">
+          <div className="flex flex-wrap items-center gap-x-2">
+            <span className="min-w-32 font-medium">
+              {t(($) => $.workspace.plan[plan])}{" "}
+              <span className="font-normal text-muted-foreground">
+                ·{" "}
+                {flat
+                  ? t(($) => $.storage_limit.flat_plan)
+                  : t(($) => $.workspace.seats.seat_count, { count: limits.seats })}
               </span>
-              <span>{formatStorageBytes(bytes, locale)}</span>
-            </div>
-            {bytes >= required ? (
-              <span className="flex items-center justify-end gap-1 text-success">
-                <CircleCheck className="size-3.5" />
-                {t(($) => $.storage_limit.fits)}
-              </span>
-            ) : (
-              <span className="text-right text-muted-foreground">
-                {t(($) => $.storage_limit.short, { size: formatStorageBytes(required - bytes, locale, 3) })}
-              </span>
-            )}
+            </span>
+            <span>{formatStorageBytes(bytes, locale)}</span>
           </div>
-        );
-      })}
+          {bytes >= required ? (
+            <span className="flex items-center justify-end gap-1 text-success">
+              <CircleCheck className="size-3.5" />
+              {t(($) => $.storage_limit.fits)}
+            </span>
+          ) : (
+            <span className="text-right text-muted-foreground">
+              {t(($) => $.storage_limit.short, { size: formatStorageBytes(required - bytes, locale, 3) })}
+            </span>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -100,20 +107,33 @@ export function useStorageReview(
       const limits = data?.storageUpgrade;
       const used = usage.data?.usedBytes;
       const allowed = item.changePlan ? data?.availableActions.changePlan : data?.availableActions.checkout;
+      const validChangePlan =
+        !item.changePlan ||
+        (data?.entitlement.plan === "pro" &&
+          (item.plan === "business" || item.plan === "scale")) ||
+        (data?.entitlement.plan === "business" && item.plan === "scale");
+      const limit =
+        item.plan === "pro"
+          ? limits?.proBytes
+          : item.plan === "business"
+            ? limits?.businessBytes
+            : limits?.scaleBytes;
       if (
         id !== active.current || summary.isError || usage.isError || !allowed || !limits ||
         data?.entitlement.workspaceId !== item.workspaceId || used == null ||
-        (item.changePlan && data.entitlement.plan !== "pro")
+        !validChangePlan || limit == null
       ) return null;
-      const limit = item.plan === "pro" ? limits.proBytes : limits.businessBytes;
       next = {
         upload: item,
         used,
         limit,
         seats: limits.seats,
-        pending: item.changePlan ? 0 : Math.max(0, limits.seats - data.humanMembers),
+        pending: item.changePlan || item.plan === "scale" ? 0 : Math.max(0, limits.seats - data.humanMembers),
         fits: item.bytes <= limit - used,
-        changed: review?.upload === item && (review.seats !== limits.seats || review.limit !== limit),
+        changed:
+          review?.upload === item &&
+          (review.limit !== limit ||
+            (item.plan !== "scale" && review.seats !== limits.seats)),
       };
       return next;
     } catch {
@@ -166,7 +186,7 @@ export function StorageReviewPanel({ review, checking }: Pick<ReturnType<typeof 
         <span>{t(($) => $.storage_limit.used, { size: size(used) })}</span>
         <span>{t(($) => $.storage_limit.available, { size: size(limit - used) })}</span>
       </div>
-      <div className="mt-3 flex items-center gap-1.5 border-t pt-2.5 wrap-anywhere">
+      <div className="mt-3 flex items-center gap-1.5 border-t pt-3 wrap-anywhere">
         {fits ? <CircleCheck className="size-4 shrink-0 text-success" /> : <CircleAlert className="size-4 shrink-0 text-destructive" />}
         {fits
           ? upload.filename

@@ -805,15 +805,15 @@ func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if method == "sendMessage" || method == "editMessageText" {
+		if method == "sendMessage" || method == "sendRichMessage" || method == "editMessageText" {
 			if f.throttleMessages > 0 {
 				f.throttleMessages--
 				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`, f.retryAfter, f.retryAfter)
 				return
 			}
-			var body sendMessageParams
+			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			f.messages = append(f.messages, body.Text)
+			f.messages = append(f.messages, sentText(body))
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":3,"chat":{"id":42,"type":"private"}}}`))
 			return
 		}

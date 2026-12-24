@@ -8,6 +8,7 @@
  *                       the full Project; no refetch.
  *   - project:updated → patch list + detail (full replace on detail).
  *   - project:deleted → strip from list and drop detail + resources caches.
+ *   - project:access_revoked → the same: this member lost the project.
  *   - reconnect       → invalidate project list (we may have missed
  *                       create/delete events while disconnected).
  *
@@ -32,6 +33,10 @@ export function useProjectsRealtime() {
     (ws, wsId) => {
       const invalidateList = () =>
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      const dropProject = ({ project_id }: { project_id: string }) => {
+        removeFromProjectsList(qc, wsId, project_id);
+        clearProjectDetail(qc, wsId, project_id);
+      };
 
       return [
         ws.on("project:created", (payload) => {
@@ -41,10 +46,8 @@ export function useProjectsRealtime() {
           patchProjectsList(qc, wsId, payload.project);
           patchProjectDetail(qc, wsId, payload.project);
         }),
-        ws.on("project:deleted", (payload) => {
-          removeFromProjectsList(qc, wsId, payload.project_id);
-          clearProjectDetail(qc, wsId, payload.project_id);
-        }),
+        ws.on("project:deleted", dropProject),
+        ws.on("project:access_revoked", dropProject),
         ws.onReconnect(invalidateList),
       ];
     },

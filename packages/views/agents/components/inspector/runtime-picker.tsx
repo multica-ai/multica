@@ -332,7 +332,7 @@ export function RuntimePicker({
           </button>
         ) : hasOtherRuntimes ? (
           <div className="p-2">
-            <div className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+            <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
               <FilterButton
                 active={filter === "mine"}
                 onClick={() => setFilter("mine")}
@@ -420,7 +420,7 @@ export function RuntimePicker({
               type="button"
               data-picker-item
               onClick={() => setMachineId(machine.id)}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
@@ -507,7 +507,7 @@ function FilterButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex-1 rounded-xs px-2 py-0.5 text-caption font-medium transition-colors ${
+      className={`flex-1 rounded-md px-2 py-0.5 text-caption font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"

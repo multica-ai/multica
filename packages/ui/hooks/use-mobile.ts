@@ -15,6 +15,10 @@ function useIsBelow(breakpoint: number) {
   const [isBelow, setIsBelow] = React.useState<boolean | undefined>(undefined)
 
   React.useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      setIsBelow(window.innerWidth < breakpoint)
+      return
+    }
     const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)
     const onChange = () => {
       setIsBelow(window.innerWidth < breakpoint)
@@ -123,6 +127,6 @@ export function useIsMobile() {
   return useIsBelow(MOBILE_BREAKPOINT)
 }
 
-export function useIsCompact() {
-  return useIsBelow(COMPACT_BREAKPOINT)
+export function useIsCompact(breakpoint: number = COMPACT_BREAKPOINT) {
+  return useIsBelow(breakpoint)
 }

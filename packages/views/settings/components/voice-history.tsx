@@ -116,7 +116,6 @@ export function VoiceHistorySection() {
   return (
     <SettingsSection
       title={t(($) => $.voice_input.history.title)}
-      description={t(($) => $.voice_input.history.description)}
       anchor="voice-history"
       action={
         entries && entries.length > 0 ? (
@@ -132,9 +131,11 @@ export function VoiceHistorySection() {
       {entries && entries.length > 0 ? (
         <HistoryList api={api} entries={entries} />
       ) : entries ? (
-        <p className="px-0.5 text-caption text-muted-foreground">
-          {keepHistory === "off" ? t(($) => $.voice_input.history.off) : t(($) => $.voice_input.history.empty)}
-        </p>
+        <SettingsCard>
+          <p className="px-4 py-6 text-center text-caption text-muted-foreground">
+            {keepHistory === "off" ? t(($) => $.voice_input.history.off) : t(($) => $.voice_input.history.empty)}
+          </p>
+        </SettingsCard>
       ) : null}
       <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
         <AlertDialogContent>

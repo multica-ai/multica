@@ -608,7 +608,7 @@ func TestSyncDaemonGitHubPRs_ReopenClosedPRAndNoAppAutoLinkStatus(t *testing.T) 
 	// can be verified cleanly.
 	wsID := createTestWorkspaceForBindExisting(t)
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, wsID)
+		dbfx.Exec(t, testutil.DeleteWorkspaceByID, wsID)
 	})
 	createIssueReq := newRequest(http.MethodPost, "/api/workspaces/"+wsID+"/issues", map[string]any{
 		"title":  "no-app local gh status & reopen",
@@ -933,5 +933,41 @@ func TestGitHubSetupCallback_RedirectsToOAuthWhenExistingInstallLacksCode(t *tes
 	gotWS, gotInst, _, ok := verifyGitHubInstallOAuthState(oauthState)
 	if !ok || gotWS != testWorkspaceID || gotInst != 777888999 {
 		t.Fatalf("redirect oauth state = (%q, %d, %v), want (%q, 777888999, true)", gotWS, gotInst, ok, testWorkspaceID)
+	}
+}
+
+func TestDaemonLocalGitHubPRs_SingleMemberLookupAndGuestHidden(t *testing.T) {
+	h, recorder := newRecordingSearchHandler(t)
+	const memberLookup = "-- name: GetMemberByUserAndWorkspace :one"
+	stamp := time.Now().UnixNano()
+	guest := dbfx.User(t, "Local PR Guest", fmt.Sprintf("local-pr-guest-%d@example.test", stamp))
+	dbfx.Member(t, testWorkspaceID, guest, "guest")
+	outsider := dbfx.User(t, "Local PR Outsider", fmt.Sprintf("local-pr-outsider-%d@example.test", stamp))
+
+	listPath := "/api/daemon/workspaces/" + testWorkspaceID + "/github/local-prs"
+	syncPath := "/api/daemon/workspaces/" + testWorkspaceID + "/github/sync-prs"
+	list := func(ownerID string) *http.Request {
+		return withURLParam(newLocalPRDaemonRequest("GET", listPath, nil, testWorkspaceID, "daemon-lookup", ownerID), "workspaceId", testWorkspaceID)
+	}
+	sync := func(ownerID string) *http.Request {
+		return withURLParam(newLocalPRDaemonRequest("POST", syncPath, map[string]any{"pull_requests": []map[string]any{}}, testWorkspaceID, "daemon-lookup", ownerID), "workspaceId", testWorkspaceID)
+	}
+
+	// An owner-bound daemon reads the owner's member row once per call.
+	recorder.reset()
+	testutil.Call(t, h.ListDaemonLocalGitHubPRs, list(testUserID)).Want(http.StatusOK)
+	if got := recorder.count(memberLookup); got != 1 {
+		t.Fatalf("local-prs member lookups = %d, want 1", got)
+	}
+	recorder.reset()
+	testutil.Call(t, h.SyncDaemonGitHubPRs, sync(testUserID)).Want(http.StatusOK)
+	if got := recorder.count(memberLookup); got != 1 {
+		t.Fatalf("sync-prs member lookups = %d, want 1", got)
+	}
+
+	// Guest and non-member owners still cannot see the routes.
+	for _, ownerID := range []string{guest, outsider} {
+		testutil.Call(t, h.ListDaemonLocalGitHubPRs, list(ownerID)).Want(http.StatusNotFound)
+		testutil.Call(t, h.SyncDaemonGitHubPRs, sync(ownerID)).Want(http.StatusNotFound)
 	}
 }

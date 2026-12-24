@@ -1519,11 +1519,11 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"ONE foreground blocking call (`gh pr checks <pr> --watch`)",
 				"persistent service handoff",
 				"running service itself is the requested deliverable",
-				"durable logs",
-				"cleanup handle such as PID/profile",
+				"stops every process it started",
+				"`multica env start <name>`",
 				"verify readiness",
 				"URL, logs, and stop instructions",
-				"survival as best-effort, not guaranteed",
+				"service stops when the run ends",
 				"Never terminate `multica` or `multica.exe` by executable name",
 				"exact child PID you started",
 				"`multica daemon status --output json`",
@@ -3598,7 +3598,7 @@ func TestPrepareCodexHomeSkipsMissingFiles(t *testing.T) {
 	}
 
 	// Directory should contain task-local sessions, the model-cache config
-	// binding, and auto-generated config.toml.
+	// binding, the shared MCP login locks, and auto-generated config.toml.
 	entries, err := os.ReadDir(codexHome)
 	if err != nil {
 		t.Fatalf("failed to read codex-home: %v", err)
@@ -3619,8 +3619,11 @@ func TestPrepareCodexHomeSkipsMissingFiles(t *testing.T) {
 	if !entryNames[codexModelsCacheBindingFile] {
 		t.Error("expected models cache config binding")
 	}
+	if !entryNames["mcp-oauth-locks"] {
+		t.Error("expected the shared MCP login lock directory")
+	}
 	for name := range entryNames {
-		if name != "sessions" && name != "config.toml" && name != "plugins" && name != codexModelsCacheBindingFile {
+		if name != "sessions" && name != "config.toml" && name != "plugins" && name != codexModelsCacheBindingFile && name != "mcp-oauth-locks" {
 			t.Errorf("unexpected entry: %s", name)
 		}
 	}
