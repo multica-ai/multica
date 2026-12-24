@@ -6,6 +6,7 @@ type Health = {
   pid: number;
   active_task_count: number;
   cli_version: string;
+  has_active_environments?: boolean;
 };
 type Handler = (...args: unknown[]) => void;
 type IpcHandler = (...args: unknown[]) => unknown;
@@ -15,6 +16,9 @@ const ctx = vi.hoisted(() => ({
   updaterListeners: new Map<string, Handler[]>(),
   ipc: new Map<string, IpcHandler>(),
   health: null as Health | null,
+  reads: 0,
+  busyFromRead: Infinity,
+  stopFails: false,
   processAlive: true,
   autoStop: false,
   quits: 0,
@@ -23,6 +27,7 @@ const ctx = vi.hoisted(() => ({
   holdStart: false,
   finishStart: null as null | (() => void),
   quit: vi.fn(),
+  show: vi.fn(),
   install: vi.fn(),
 }));
 
@@ -37,7 +42,8 @@ vi.mock("electron", () => ({
     getVersion: () => "0.7.0",
     getPreferredSystemLanguages: () => ["en"],
   },
-  BrowserWindow: class {},
+  BrowserWindow: { getAllWindows: () => [] },
+  dialog: { showMessageBox: ctx.show },
   ipcMain: {
     handle: (name: string, fn: IpcHandler) => ctx.ipc.set(name, fn),
     on: vi.fn(),
@@ -89,13 +95,18 @@ vi.mock("fs/promises", () => ({
   stat: vi.fn(),
 }));
 vi.mock("./daemon-port", () => ({
-  probeProfileHealth: vi.fn(async () => ctx.health),
+  probeProfileHealth: vi.fn(async () => {
+    if (++ctx.reads >= ctx.busyFromRead && ctx.health) ctx.health.active_task_count = 1;
+    return ctx.health && { ...ctx.health };
+  }),
+  readDaemonPortRecord: vi.fn(async () => null),
 }));
 vi.mock("child_process", () => ({
   execFile: vi.fn((_file: string, args: string[], _opts: unknown, cb: (err: Error | null, stdout: string) => void) => {
     if (args[0] === "version") cb(null, '{"version":"0.7.0"}');
     else if (args[0] === "daemon" && args[1] === "stop") {
       ctx.stops++;
+      if (ctx.stopFails) return cb(new Error("stop refused"), "");
       ctx.health = null;
       // CLI success and /health disappearing do not prove that PID 4242 exited.
       cb(null, "");
@@ -132,7 +143,7 @@ async function ipc(name: string) {
 async function setupRealGate() {
   const manager = await import("./daemon-manager");
   const { setupAutoUpdater } = await import("./updater");
-  setupAutoUpdater(() => [], {
+  const updater = setupAutoUpdater(() => [], {
     platform: "win32",
     daemonGate: {
       prepare: manager.prepareDaemonForUpdateInstall,
@@ -140,7 +151,7 @@ async function setupRealGate() {
       confirmInstallWhileBusy: async () => false,
     },
   });
-  manager.setupDaemonManager(() => null);
+  manager.setupDaemonManager(() => null, undefined, { updater });
   await ctx.ipc.get("daemon:set-target-api-url")!({}, "https://review.invalid");
   await ipc("daemon:auto-start");
   await vi.advanceTimersByTimeAsync(0);
@@ -154,6 +165,8 @@ beforeEach(() => {
   ctx.updaterListeners.clear();
   ctx.ipc.clear();
   ctx.autoStop = false;
+  ctx.busyFromRead = Infinity;
+  ctx.stopFails = false;
   ctx.quits = 0;
   ctx.stops = 0;
   ctx.starts = 0;
@@ -163,6 +176,8 @@ beforeEach(() => {
   ctx.health = { status: "running", pid: 4242, active_task_count: 0, cli_version: "0.7.0" };
   ctx.quit.mockReset().mockImplementation(emitQuit);
   ctx.install.mockReset();
+  ctx.show.mockReset().mockResolvedValue({ response: 1 });
+  ctx.health.has_active_environments = false;
   // Never probe or signal a real process.
   vi.spyOn(process, "kill").mockImplementation(() => {
     if (ctx.processAlive) return true;
@@ -176,6 +191,29 @@ afterEach(() => {
 });
 
 describe("Windows update and daemon lifecycle coordination", () => {
+  it("cancels before stopping anything for an automatic install", async () => {
+    await setupRealGate();
+    downloaded();
+    ctx.show.mockResolvedValue({ response: 0 });
+    emitQuit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.show).toHaveBeenCalledOnce();
+    expect(ctx.stops).toBe(0);
+    expect(ctx.quits).toBe(0);
+  });
+
+  it.each([true, undefined])("defers automatic install for environment activity %s", async (active) => {
+    await setupRealGate();
+    downloaded();
+    ctx.health!.has_active_environments = active;
+    emitQuit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.show).toHaveBeenCalledOnce();
+    expect(ctx.stops).toBe(0);
+    expect(ctx.quits).toBe(1);
+    expect((await import("electron-updater")).autoUpdater.autoInstallOnAppQuit).toBe(false);
+  });
+
   it("blocks repeated quits and legacy autoStop until the original PID exits", async () => {
     ctx.autoStop = true;
     await setupRealGate();
@@ -189,6 +227,50 @@ describe("Windows update and daemon lifecycle coordination", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(ctx.quits).toBe(1);
     expect(ctx.stops).toBe(1);
+  });
+
+  // Whichever read first sees the run, stopping requires a dialog that said so.
+  describe.each([
+    { autoStop: true, update: false }, { autoStop: true, update: true }, { autoStop: false, update: true },
+  ])("work arriving during an accepted quit (%o)", ({ autoStop, update }) => {
+    it.each([2, 3, 4])("never interrupts a run first seen on read %i without asking", async (read) => {
+      ctx.autoStop = autoStop;
+      ctx.processAlive = false;
+      await setupRealGate();
+      if (update) downloaded();
+      ctx.reads = 0;
+      ctx.busyFromRead = read;
+      ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+      emitQuit();
+      await vi.advanceTimersByTimeAsync(20_000);
+      const sawRun = ctx.reads >= read && ctx.show.mock.calls.length > 1;
+      if (read === 2) expect(sawRun).toBe(true);
+      if (sawRun) {
+        expect(ctx.show).toHaveBeenCalledTimes(2);
+        expect(ctx.stops).toBe(0);
+        expect(ctx.quits).toBe(0);
+        expect(ctx.health).not.toBeNull();
+      } else {
+        // The run never existed while the daemon was alive.
+        expect(ctx.stops).toBe(1);
+        expect(ctx.reads).toBeLessThan(read);
+        expect(ctx.quits).toBe(1);
+      }
+    });
+  });
+
+  it.each(["command", "process"])("keeps the failure prompt when a quit-time install cannot confirm the %s stop", async (stage) => {
+    ctx.stopFails = stage === "command";
+    await setupRealGate();
+    downloaded();
+    ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+    emitQuit();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(ctx.stops).toBe(1);
+    expect(ctx.show).toHaveBeenCalledTimes(2);
+    expect(ctx.show).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Cancel quit", "Ignore and quit"] }));
+    expect(ctx.quits).toBe(0);
+    expect((await import("electron-updater")).autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
   it("shares an ongoing stop across update clicks and quit, and blocks daemon starts", async () => {
