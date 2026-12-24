@@ -868,7 +868,7 @@ func (s *AutopilotService) guardAutopilotProjectAccess(ctx context.Context, ap d
 	err = guardRunProjectsAccess(ctx, s.TaskSvc.Queries, current.WorkspaceID, leader, human, leader.OwnerID, current.ProjectID)
 	if errors.Is(err, ErrProjectAccessDenied) {
 		return &errDispatchSkipped{
-			reason: "the person this run acts for or the agent's owner cannot access the autopilot's private project",
+			reason: "the person this run acts for or the agent's owner cannot access the autopilot's project",
 			code:   dispatch.ReasonProjectAccessBlocked,
 		}
 	}

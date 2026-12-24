@@ -124,6 +124,7 @@
     "environment_prepare_failed": "无法准备执行环境",
     "runtime_access_denied": "无法访问该智能体的私有运行时，暂时无法回复。请将该运行时设为公开，或将智能体绑定到可用的运行时。",
     "runtime_access_revoked": "运行时访问权限已被撤销。再次运行前，请为智能体绑定可用的运行时。",
+    "project_access_revoked": "已失去项目访问权限。发起这次运行的人或智能体的所有者已无法查看该项目。",
     "invalid_task_identity": "运行身份不匹配",
     "agent_error_provider_auth_or_access": "提供方认证失败",
     "agent_error_provider_quota_limit": "提供方额度已用尽",

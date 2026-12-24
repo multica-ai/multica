@@ -151,7 +151,9 @@ export function formatWakeupActivity(
           case "acknowledged":
             return closed + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
           default:
-            return closed;
+            return entry.details?.reason === "project_access_blocked"
+              ? closed + t(($) => $.activity.wakeup_child_done_blocked, { name })
+              : closed;
         }
       }
       if (details.events?.length === 1 && details.events[0] === "wakeup.manual" && details.actor_id) {

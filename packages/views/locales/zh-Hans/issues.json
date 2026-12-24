@@ -757,6 +757,7 @@
     "wakeup_child_done_notified": "，已通知 {{name}}",
     "wakeup_child_done_merged": "，并入了 {{name}} 待开始的运行",
     "wakeup_child_done_acknowledged": "，{{name}} 正在处理，未重复唤醒",
+    "wakeup_child_done_blocked": "，因无项目访问权限未唤醒 {{name}}",
     "wakeup_assignee": "负责人",
     "wakeup_timed_out_wake": "等待超时（{{condition}}），唤醒了 {{agent}} 处理超时",
     "wakeup_timed_out_end": "唤醒已到期结束：{{condition}}",

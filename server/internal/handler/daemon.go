@@ -3045,6 +3045,9 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
 		}
+		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
+			return err
+		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
@@ -3082,7 +3085,9 @@ func (h *Handler) finalizeClaimDelivery(
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
 	case "error_task_starter_not_member":
-		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, authzErr.Reason, authzErr.Detail), nil
+		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, "", authzErr.Reason, authzErr.Detail), nil
+	case "error_project_access_revoked":
+		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, taskfailure.ReasonProjectAccessRevoked, authzErr.Reason, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -3319,6 +3324,29 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 	return &claimBuildFailure{outcome: outcome, status: status, message: claimMessage, settled: true}
 }
 
+// requireRunProjectAccess rejects delivery of a run whose people can no longer
+// see what it reads: its own project as it is now, and the project whose
+// context the response already carries, which differs when an issue moves while
+// the claim is being prepared. Enqueue applied the same rule, but a run can
+// wait in the queue long after someone leaves the project.
+func requireRunProjectAccess(ctx context.Context, qtx *db.Queries, task *db.AgentTaskQueue, agent db.Agent, response *AgentTaskResponse) error {
+	var prepared pgtype.UUID
+	if response != nil && response.ProjectID != "" {
+		prepared = parseUUID(response.ProjectID)
+	}
+	allowed, err := projectaccess.TaskMayBeDelivered(ctx, qtx, *task, agent, prepared)
+	if err != nil {
+		return fmt.Errorf("check project access for delivery: %w", err)
+	}
+	if !allowed {
+		return &service.ClaimDeliveryAuthzError{
+			Reason: "error_project_access_revoked",
+			Detail: "the run's member or the agent's owner can no longer access its project",
+		}
+	}
+	return nil
+}
+
 // requireTaskStartersAreMembers rejects delivery of a task whose initiator or
 // originator is no longer a member of the workspace. Member removal cancels
 // such tasks in its own transaction (CancelAgentTasksStartedByMember); this
@@ -3351,9 +3379,9 @@ func requireTaskStartersAreMembers(ctx context.Context, qtx *db.Queries, task *d
 }
 
 // cancelClaimedTaskBeforeLaunch cancels a claimed task the way member removal
-// would have, so it never reaches the daemon. A failed cancellation requeues
-// the claim like failClaimedTaskBeforeLaunch does; the next claim re-runs the
-// gate.
+// would have, so it never reaches the daemon. reason, when set, is kept on the
+// run for its people to read. A failed cancellation requeues the claim like
+// failClaimedTaskBeforeLaunch does; the next claim re-runs the gate.
 // claimGenerationSupersededFailure answers a claim whose task moved to a newer
 // generation (redelivered, requeued or started) while this handler was
 // rejecting it: that generation owns the task now, so this one neither
@@ -3369,8 +3397,8 @@ func claimGenerationSupersededFailure(task *db.AgentTaskQueue, outcome string) *
 	}
 }
 
-func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, outcome, claimMessage string) *claimBuildFailure {
-	if _, err := h.TaskService.CancelClaimedTask(ctx, *task); err != nil {
+func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, reason taskfailure.Reason, outcome, claimMessage string) *claimBuildFailure {
+	if _, err := h.TaskService.CancelClaimedTask(ctx, *task, reason); err != nil {
 		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
 			return claimGenerationSupersededFailure(task, outcome)
 		}
@@ -3530,7 +3558,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if err := (&service.ChatWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if errors.Is(err, service.ErrProjectChannelInactive) {
 			// Cancel without writing a private wakeup failure into a shared thread.
-			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "project_channel_inactive", err.Error())
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "project_channel_inactive", err.Error())
 		}
 		if !errors.Is(err, service.ErrChatWakeupClaimForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "chat wakeup", "")

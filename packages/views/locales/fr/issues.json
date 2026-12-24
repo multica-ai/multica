@@ -783,6 +783,7 @@
     "wakeup_child_done_notified": " · {{name}} notifié",
     "wakeup_child_done_merged": " · ajouté à l’exécution en attente de {{name}}",
     "wakeup_child_done_acknowledged": " · {{name}} s’en occupe déjà ; pas de nouveau réveil",
+    "wakeup_child_done_blocked": " · pas d’accès au projet, {{name}} non réveillé",
     "wakeup_assignee": "le responsable",
     "wakeup_timed_out_wake": "{{condition}} n’est pas arrivé à temps · {{agent}} réveillé pour gérer",
     "wakeup_timed_out_end": "Réveil terminé à échéance : {{condition}}",

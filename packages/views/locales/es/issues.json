@@ -760,6 +760,7 @@
     "wakeup_child_done_notified": " · notificó a {{name}}",
     "wakeup_child_done_merged": " · se unió a la ejecución en espera de {{name}}",
     "wakeup_child_done_acknowledged": " · {{name}} ya está en ello; no se vuelve a activar",
+    "wakeup_child_done_blocked": " · sin acceso al proyecto, no se activó a {{name}}",
     "wakeup_assignee": "el asignado",
     "wakeup_timed_out_wake": "{{condition}} no ocurrió a tiempo · se activó a {{agent}} para gestionarlo",
     "wakeup_timed_out_end": "La activación terminó en su fecha límite: {{condition}}",

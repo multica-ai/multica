@@ -847,6 +847,7 @@
       "runtime_reconnect_timeout": "데몬이 제시간에 다시 연결되지 않음",
       "runtime_recovery": "데몬 재시작됨",
       "runtime_access_revoked": "런타임 접근이 취소됨",
+      "project_access_revoked": "프로젝트 접근 권한을 잃음",
       "timeout": "실행 시간 초과",
       "cleanup_unconfirmed": "에이전트 프로세스 종료를 확인하지 못함",
       "cleanup_blocked": "이전 실행이 남아 있을 수 있음. 수동 재실행",

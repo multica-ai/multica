@@ -118,8 +118,17 @@ export function useUpdateProject() {
       return { prevList, prevDetail, id };
     },
     onError: (err, _vars, ctx) => {
-      if (ctx?.prevList) qc.setQueryData(projectKeys.list(wsId), ctx.prevList);
-      if (ctx?.prevDetail) qc.setQueryData(projectKeys.detail(wsId, ctx.id), ctx.prevDetail);
+      // Undo this project's fields only, and only where it is still cached: a
+      // refused read may have dropped it while the update was in flight.
+      const prevRow = ctx?.prevList?.projects.find((p) => p.id === ctx.id);
+      if (prevRow) {
+        qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+          old && { ...old, projects: old.projects.map((p) => (p.id === prevRow.id ? prevRow : p)) },
+        );
+      }
+      if (ctx?.prevDetail) {
+        qc.setQueryData<Project>(projectKeys.detail(wsId, ctx.id), (old) => old && ctx.prevDetail);
+      }
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {
