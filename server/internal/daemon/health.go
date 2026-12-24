@@ -60,6 +60,9 @@ type HealthResponse struct {
 	// Local Desktop settings only. Never include hook definitions or paths.
 	CodexInheritUserHooks bool `json:"codex_inherit_user_hooks"`
 	CodexHooksEnvOverride bool `json:"codex_hooks_env_override"`
+	// Omitted until environment adoption finishes. Desktop must distinguish
+	// an unknown snapshot (including older daemons) from a confirmed idle one.
+	HasActiveEnvironments *bool `json:"has_active_environments,omitempty"`
 	// ActiveTaskCount remains the compatibility/safety count of every claimed
 	// handleTask lifecycle. The additive counters split actual provider
 	// execution from local-directory parking for throughput and diagnostics.
@@ -675,6 +678,10 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
+		}
+		if d.environments == nil || d.environments.initialized.Load() {
+			active := d.environments.hasActive()
+			resp.HasActiveEnvironments = &active
 		}
 		if reporter, ok := d.repoCache.(interface{ Activity() repocache.Activity }); ok {
 			activity := reporter.Activity()

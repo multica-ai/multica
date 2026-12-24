@@ -160,6 +160,53 @@ describe("agent question card", () => {
     });
   });
 
+  it("submits from any question once there is something to send", () => {
+    render(questionEntry());
+    const submit = () => screen.getByTestId("agent-question-submit") as HTMLButtonElement;
+
+    // Out of sight and out of reach until then, but already holding its place.
+    expect(submit().disabled).toBe(true);
+    expect(submit()).toHaveClass("invisible");
+
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(submit()).not.toHaveClass("invisible");
+    expect(screen.getByText("1 unanswered, left to Elon")).toBeTruthy();
+    fireEvent.click(submit());
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["filtered"] }],
+    });
+  });
+
+  it("goes to the next question, not to submit, with Tab and Enter from the note", async () => {
+    const user = userEvent.setup();
+    render(questionEntry());
+    await user.click(screen.getByRole("radio", { name: /Current filter/ }));
+    await user.type(screen.getByTestId("agent-question-note"), "Include refunds");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+  });
+
+  it("numbers the tabs of a long card and keeps each title as the tab's name", () => {
+    const [scope] = questionEntry().question!.questions;
+    const questions = Array.from({ length: 10 }, (_, i) => ({ ...scope!, id: `q${i + 1}`, title: `Topic ${i + 1}?` }));
+    const long = render(questionEntry({ question: { questions } }));
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "10. Topic 10?" }));
+    expect(screen.getByText("10 / 10")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Topic 10?" })).toBeTruthy();
+    long.unmount();
+
+    render(questionEntry({ id: "q-2", question: { questions: questions.slice(0, 4) } }));
+    expect(screen.getAllByRole("tab")[3]!.textContent).toBe("4Topic 4?");
+  });
+
   it.each([2, 3])("keeps repeated Enter on the unanswered second question of %i", async (count) => {
     const user = userEvent.setup();
     const entry = questionEntry();

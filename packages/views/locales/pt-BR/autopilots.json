@@ -14,7 +14,8 @@
       "created": "Criada"
     },
     "no_matches": "Nenhuma automação corresponde",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "next_run_after": "Após {{date}}"
   },
   "status": {
     "active": "Ativa",

@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` はトップレベルのコメントだけを返し、それぞれに返信数と最終アクティビティ時刻が付きます。
 - `--summary` は各コメントを短いプレビューに切り詰めます。
 - `--compact` は JSON 出力にだけ効き、情報のないフィールド（繰り返される `issue_id`、空の配列など）を省きます。
+- `--compact` を指定すると、JSON から `question` と `question_answer` も省かれ、カードの状態は残ります。回答待ちなら `question_open: true`、回答済みなら `question_answer_comment_id`、未回答のまま閉じた場合は `question_dismissed: true` が返ります。
 - `--recent N` は最近動きのあった N 件のスレッドを、すべての返信付きで返します。返信が多いと出力は長くなります。
 - 解決済みのスレッドは既定で最初のコメントと結論に折りたたまれます。全文が必要なら `--full` を付けます。
 
@@ -268,6 +269,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 ターミナルからメンバーとして作成するときは `--agent-id` が必要です。エージェントが自分の実行の中で作成した場合は、既定でそのエージェント自身を起こします。
+
+## 現在のチャットを検索する [#chat-history]
+
+エージェントが履歴を読めるのは、実行中のチャットだけです。Multica 内の個別チャットも対象です。`chat history` は最近のメッセージを表示します。Slack ではトップレベルのメッセージが並び、`chat thread [id]` でスレッドを開けます。
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` は現在のチャットのうち Multica に保存されたメッセージを検索します。`matches` から結果の `id` をコピーして `--around` に渡すと、前後のメッセージを時系列で読めます。`--window` で前後それぞれの件数を指定します（既定は 4 件、最大 10 件）。`--around` と `--before` は併用できません。
 
 ## チャットのウェイクアップ [#chat-wakeups]
 
@@ -305,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` の結果には、エージェントの指示とスキルの説明は含まれません。必要な場合は `multica agent get <agent-id>` で確認してください。
+
 複数のスキルを外すには、`remove` に ID をカンマ区切りで渡します。最初のエラーで停止し、それまでに外したスキルは元に戻りません。再試行の前に `multica agent skills list <agent-id>` で確認してください。
 
 `set` はエージェントのスキル一覧全体を渡した ID で置き換え、一覧にないスキルは外されます。一覧に残るスキルは現在の有効・無効の状態を保ち、新しく追加したスキルは有効な状態で始まります。
@@ -338,7 +352,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### エージェントの実行履歴
 
-`multica agent tasks <agent-id> --limit 200` は最新の実行ページを返します。既定および最大のページサイズは 200 です。さらに実行がある場合は stderr にカーソルが出力されるため、そのまま `--before '<cursor>'` に渡して次のページを取得します。`--output json` は配列出力を維持し、そのページ分の使用量のみを含みます。
+`multica agent tasks <agent-id> --limit 200` は最新の実行ページを返します。既定および最大のページサイズは 200 です。さらに実行がある場合は stderr にカーソルが出力されるため、そのまま `--before '<cursor>'` に渡して次のページを取得します。`--output json` は配列出力を維持し、そのページ分の使用量のみを含みます。各行の `result` は常に `null` です。実行履歴は実行の最終出力を返しません。アクセスできるタスクに紐づく実行は、`multica issue runs <issue-id> --output json` でそのタスクの実行を一覧すれば読み取れます。チャットから始まった実行のようにタスクに紐づかない実行には、`result` を返すコマンドがありません。`multica issue run-messages <run-id>` は完全な実行 UUID を受け取り、その実行のメッセージを返します。
 
 対応する `GET /api/agents/{id}/tasks` エンドポイントは `limit` と `before` を受け取り、JSON 配列のレスポンスを維持します。レスポンスヘッダー `X-Agent-Tasks-Next-Cursor` が次のカーソルを返し、ヘッダーが無ければ最終ページです。カーソルはタイムスタンプ精度を含めて `(created_at, id)` 順を保ちます。無効な limit やカーソルは HTTP 400 を返し、200 を超える limit は 200 に切り詰められます。カーソルをたどらないクライアントが受け取るのは最新の 200 件のみです。
 
@@ -467,6 +481,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 保存したビューを読み取り、ビューに表示されるタスクを一覧 |
 | `doc` | ワークスペースのドキュメントとフォルダを検索・閲覧・編集し、ドキュメントの議論に返信し、履歴を確認・復元 |
 | `agent`、`skill`、`squad` | エージェント、スキル、スクワッドを管理 |
+| `chat` | [現在のチャットを検索する](#chat-history) |
 | `autopilot` | オートパイロット、トリガー、実行履歴を管理 |
 | `workspace` | ワークスペースの作成、表示、切り替えとメンバーの招待 |
 | `repo` | ワークスペースのリポジトリを管理し、ローカルにチェックアウト |
@@ -478,8 +493,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`、`login`、`setup` | サインイン、認証状態の確認、接続の初期化 |
 | `config` | 現在の CLI プロファイルのローカル設定を表示・編集 |
 | `update`、`version` | CLI の更新とバージョンの表示 |
-
-`multica chat` が読み取るのは、**エージェントが現在処理している外部チャットセッション**です。主にチャット統合の中のエージェントが使うもので、任意のワークスペースの会話を閲覧するための汎用コマンドではありません。
 
 ## ID と出力形式
 
@@ -613,7 +626,9 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `briefs <squad>` | 各エージェントメンバーが受け取るスクワッドの内容を表示。スクワッドを管理できる権限が必要 | `--agent`（名前または ID） |
 | | `member list/add/set-role/remove` | スクワッドのメンバーを管理 | |
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
-| `chat` | `history`、`thread [id]` | エージェントが現在処理している外部チャットセッションを読み取り | `--limit`、`--before` |
+| `chat` | `history` | 現在のチャットの最新メッセージを読む | `--limit`、`--before`、`--around`、`--window` |
+| | `thread [id]` | 現在の Slack チャンネルのスレッドを読む | `--limit`、`--before` |
+| | `search <query>` | [現在のチャットに保存されたメッセージを検索する](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
 | | `count` | このワークスペースと所属する各ワークスペースの未読件数。エージェントの実行では自身のワークスペースのみ | `--output` |

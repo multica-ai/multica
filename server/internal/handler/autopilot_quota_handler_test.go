@@ -952,3 +952,176 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 		t.Fatalf("quota period used=%d reserved=%d, want 0/0", usedCount, reservedCount)
 	}
 }
+
+// One refused run is announced to the admins and to the autopilot's creator.
+// Whoever catches it up, however many of them do, it runs once.
+func TestAutopilotQuotaMissedRunIsCaughtUpOnceAcrossRecipients(t *testing.T) {
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(17 * time.Hour)
+	limit := 0
+	stub := entitlementtest.New()
+	stub.Set(uuid.MustParse(testWorkspaceID), entitlement.GateAutopilotRuns, entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action: entitlement.ActionEnforce, Limit: &limit,
+			PeriodStart: &start, PeriodEnd: &end, ResetAt: &end,
+			Notifications: &entitlement.NotificationPolicy{OnRejection: entitlement.NotificationFirstRejectionPerLimit},
+		},
+		PolicyRevision: 3, SubscriptionVersion: 5,
+	})
+	priorProvider := testHandler.AutopilotService.Entitlements
+	testHandler.AutopilotService.Entitlements = stub
+	t.Cleanup(func() {
+		testHandler.AutopilotService.Entitlements = priorProvider
+		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type = 'autopilot_quota_exceeded'`, testWorkspaceID)
+		testPool.Exec(ctx, `DELETE FROM autopilot_quota_period WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	agentID := createWebhookTestAgent(t, "Quota Catch-up Agent")
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET visibility = 'workspace', permission_mode = 'public_to' WHERE id = $1`, agentID); err != nil {
+		t.Fatalf("share agent: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)`, agentID, testWorkspaceID); err != nil {
+		t.Fatalf("let the workspace run the agent: %v", err)
+	}
+	autopilotID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	creatorID, _ := createEphemeralMember(t, testWorkspaceID, "quota-creator", "member")
+	if _, err := testPool.Exec(ctx, `UPDATE autopilot SET created_by_id = $2 WHERE id = $1`, autopilotID, creatorID); err != nil {
+		t.Fatalf("set creator: %v", err)
+	}
+	triggerID := dbfx.Insert(t, "autopilot_trigger", testutil.Cols{
+		"autopilot_id": autopilotID, "kind": "schedule", "enabled": true, "cron_expression": "0 9 * * *",
+		"created_by_type": "member", "created_by_id": creatorID,
+	})
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), autopilotID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
+
+	autopilot, err := testHandler.Queries.GetAutopilot(ctx, parseUUID(autopilotID))
+	if err != nil {
+		t.Fatalf("load autopilot: %v", err)
+	}
+	missed, err := testHandler.AutopilotService.DispatchAutopilot(ctx, autopilot, parseUUID(triggerID), "schedule", nil)
+	if err != nil || missed.ReasonCode.String != "quota_exceeded" {
+		t.Fatalf("scheduled run = %+v, %v; want it refused by the quota", missed, err)
+	}
+
+	rejectionID := func(userID string) string {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `
+			SELECT COALESCE(details->>'rejection_id', '') FROM inbox_item
+			WHERE recipient_id = $1 AND type = 'autopilot_quota_exceeded' AND details->>'autopilot_id' = $2`,
+			userID, autopilotID).Scan(&id); err != nil {
+			t.Fatalf("load notice of %s: %v", userID, err)
+		}
+		return id
+	}
+	runNow := func(userID, rejection string) AutopilotRunResponse {
+		t.Helper()
+		r := newRequestAs(userID, "POST", "/api/autopilots/"+autopilotID+"/trigger", nil)
+		r.Header.Set("Idempotency-Key", "missed-run:"+rejection)
+		r = withURLParam(r, "id", autopilotID)
+		var run AutopilotRunResponse
+		testutil.Call(t, testHandler.TriggerAutopilot, r).Want(http.StatusOK).JSON(&run)
+		return run
+	}
+
+	adminNotice, creatorNotice := rejectionID(testUserID), rejectionID(creatorID)
+	if adminNotice == "" || adminNotice != creatorNotice {
+		t.Fatalf("rejection IDs = %q and %q, want one shared by every recipient", adminNotice, creatorNotice)
+	}
+	first := runNow(testUserID, adminNotice)
+	if first.Status != "running" {
+		t.Fatalf("catch-up = %s (%s), want running", first.Status, derefStr(first.ReasonCode))
+	}
+	if second := runNow(creatorID, creatorNotice); second.ID != first.ID {
+		t.Fatalf("second recipient started run %s, want %s reused", second.ID, first.ID)
+	}
+	var tasks int
+	if err := testPool.QueryRow(ctx, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, autopilotID).Scan(&tasks); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if tasks != 1 {
+		t.Fatalf("missed run created %d tasks, want 1", tasks)
+	}
+}
+
+// Deleting the issue a run created clears the run's links and its tasks, but the
+// request did run: repeating it must not file the issue again. A request that
+// was refused may be repeated, and then runs.
+func TestRunNowKeyOutlivesTheIssueItsRunCreated(t *testing.T) {
+	ctx := context.Background()
+	agentID := createWebhookTestAgent(t, "Run Key Agent")
+	setup := func(t *testing.T) (press func(key string) AutopilotRunResponse, deleteIssue func(id *string), counts func() [3]int) {
+		autopilotID := createWebhookTestAutopilot(t, agentID, "active", "create_issue")
+		dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
+		dbfx.Cleanup(t, `DELETE FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1`, autopilotID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1)`), autopilotID)
+		press = func(key string) AutopilotRunResponse {
+			t.Helper()
+			r := newRequest("POST", "/api/autopilots/"+autopilotID+"/trigger", nil)
+			r.Header.Set("Idempotency-Key", key)
+			r = withURLParam(r, "id", autopilotID)
+			var run AutopilotRunResponse
+			testutil.Call(t, testHandler.TriggerAutopilot, r).Want(http.StatusOK).JSON(&run)
+			return run
+		}
+		deleteIssue = func(id *string) {
+			t.Helper()
+			if id == nil {
+				t.Fatal("run created no issue")
+			}
+			r := withURLParam(newRequest("DELETE", "/api/issues/"+*id, nil), "id", *id)
+			testutil.Call(t, testHandler.DeleteIssue, r).Want(http.StatusNoContent)
+		}
+		counts = func() (n [3]int) {
+			t.Helper()
+			if err := testPool.QueryRow(ctx, `
+				SELECT (SELECT count(*) FROM autopilot_run WHERE autopilot_id = $1),
+				       (SELECT count(*) FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1),
+				       (SELECT count(*) FROM agent_task_queue t JOIN issue i ON i.id = t.issue_id
+				        WHERE i.origin_type = 'autopilot' AND i.origin_id = $1)`, autopilotID).Scan(&n[0], &n[1], &n[2]); err != nil {
+				t.Fatalf("count runs, issues and tasks: %v", err)
+			}
+			return n
+		}
+		return press, deleteIssue, counts
+	}
+
+	for name, key := range map[string]string{"missed run": "missed-run:" + uuid.NewString(), "run now": uuid.NewString()} {
+		t.Run(name, func(t *testing.T) {
+			press, deleteIssue, counts := setup(t)
+			first := press(key)
+			if got := counts(); got != [3]int{1, 1, 1} {
+				t.Fatalf("runs, issues, tasks after the press = %v, want one of each", got)
+			}
+			deleteIssue(first.IssueID)
+			if again := press(key); again.ID != first.ID || again.Status != "failed" {
+				t.Fatalf("repeated press = run %s (%s), want the original %s, failed by the deletion", again.ID, again.Status, first.ID)
+			}
+			if got := counts(); got != [3]int{1, 0, 0} {
+				t.Fatalf("runs, issues, tasks after the repeat = %v, want only the original run", got)
+			}
+		})
+	}
+
+	t.Run("refused", func(t *testing.T) {
+		press, deleteIssue, _ := setup(t)
+		blocking := press(uuid.NewString())
+		key := "missed-run:" + uuid.NewString()
+		refused := press(key) // the first press just filed the same issue
+		if refused.Status != "skipped" {
+			t.Fatalf("second press = %s, want it refused as a duplicate", refused.Status)
+		}
+		deleteIssue(blocking.IssueID)
+		retried := press(key)
+		if retried.ID == refused.ID || retried.IssueID == nil {
+			t.Fatalf("retry of a refused request = run %s (%s), want a new run with an issue", retried.ID, retried.Status)
+		}
+		if again := press(key); again.ID != retried.ID {
+			t.Fatalf("repeat after the retry = run %s, want %s", again.ID, retried.ID)
+		}
+	})
+}

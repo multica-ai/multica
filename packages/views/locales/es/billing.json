@@ -549,5 +549,26 @@
     "success": "Se liberaron {{size}}",
     "partial": "Se liberaron {{size}}. Quedan algunos adjuntos; vuelve a ejecutar la limpieza para liberar el resto.",
     "error": "No se pudo liberar espacio. Inténtalo de nuevo."
+  },
+  "autopilot_limit": {
+    "stopped": "Se han usado las {{limit}} ejecuciones de automatizaciones de este mes, así que las ejecuciones programadas y por webhook se han detenido.",
+    "stopped_no_figures": "Se han agotado las ejecuciones de automatizaciones de este mes, así que las ejecuciones programadas y por webhook se han detenido.",
+    "resumes": "Se reanudan el {{date}}. Puedes seguir ejecutando automatizaciones manualmente.",
+    "stopped_until": "Se han usado las {{limit}} ejecuciones de automatizaciones de este mes, así que las ejecuciones programadas y por webhook se han detenido hasta el {{date}}.",
+    "manual_runs": "Puedes seguir ejecutando automatizaciones manualmente.",
+    "subscribe_business": "Suscribirse a Business",
+    "buy_runs": "Comprar más ejecuciones",
+    "trial_note": "No hace falta tarjeta. Las ejecuciones se reanudan en cuanto empieza la prueba.",
+    "subscribe_note": "Al suscribirte, la asignación de este mes vuelve a empezar y las ejecuciones se reanudan de inmediato.",
+    "admins_notified": "Se ha avisado a los administradores del espacio de trabajo.",
+    "ask_admin": "Pide más ejecuciones a un administrador del espacio de trabajo.",
+    "check_failed": "No se han podido cargar las opciones para mejorar el plan.",
+    "recovered_title": "Las automatizaciones vuelven a ejecutarse",
+    "recovered_trial": "Tu prueba de Business ha comenzado y termina el {{date}}. A partir de ahora, las ejecuciones programadas y por webhook se iniciarán con normalidad.",
+    "recovered_body": "A partir de ahora, las ejecuciones programadas y por webhook se iniciarán con normalidad.",
+    "missed": "No se ejecutó porque se alcanzó el límite",
+    "ran_since": "Ya se ha vuelto a ejecutar",
+    "run_missed": "Ejecutar ahora",
+    "view_autopilot": "Ver automatización"
   }
 }

@@ -97,10 +97,14 @@ interface DesktopAPI {
   ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
-  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
-  startBrowserLogin: () => Promise<
-    { ok: true } | { ok: false; reason: "no_runtime_config" }
-  >;
+  /**
+   * Initiate browser-based Desktop sign-in with a main-owned one-time nonce.
+   * `method: "passkey"` says the person chose a passkey, so the browser asks
+   * before handing over a session it already has.
+   */
+  startBrowserLogin: (request?: {
+    method?: "passkey";
+  }) => Promise<{ ok: true } | { ok: false; reason: "no_runtime_config" }>;
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;

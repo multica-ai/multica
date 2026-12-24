@@ -47,6 +47,13 @@ func TestAgentTaskHistoryIndexMigrationAndPagePlans(t *testing.T) {
 	if !ok {
 		t.Fatal("ListAgentTasks query terminator missing")
 	}
+	// The select list names every column of the real table, which this scratch
+	// table does not have. The plan depends only on what follows it.
+	_, history, ok = strings.Cut(history, "\nFROM agent_task_queue\n")
+	if !ok {
+		t.Fatal("ListAgentTasks FROM clause missing")
+	}
+	history = "SELECT * FROM agent_task_queue\n" + history
 
 	const version = "552_agent_task_history_page_index"
 	const indexName = "idx_agent_task_queue_history_page"

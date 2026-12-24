@@ -1069,11 +1069,20 @@ func TestListCommentsReportQuestionStateInEveryReadMode(t *testing.T) {
 	}
 	assertStates(t, full, replies)
 	assertStates(t, full, roots)
+	for _, c := range []cards{replies, roots} {
+		if full[c.answered]["question"] == nil || full[c.answer]["question_answer"] == nil {
+			t.Fatalf("the default read lacks the structured card: question %v, answer %v", full[c.answered], full[c.answer])
+		}
+	}
 
 	for _, mode := range []struct {
 		query string
 		cards cards
 	}{
+		{"", replies},
+		{"", roots},
+		{"since=2000-01-01T00:00:00Z", replies},
+		{"since=2000-01-01T00:00:00Z", roots},
 		{"thread=" + f.triggerID, replies},
 		{"thread=" + f.triggerID + "&tail=30", replies},
 		{"recent=10", replies},
@@ -1093,14 +1102,26 @@ func TestListCommentsReportQuestionStateInEveryReadMode(t *testing.T) {
 				}
 			}
 
-			// Content repeats the whole card, so the smaller projections keep
-			// only its state.
-			for _, projection := range []string{"compact", "summary"} {
-				rows := list(t, mode.query+"&"+projection+"=true")
+			// Content repeats the whole card, so compact keeps only its state,
+			// with or without summary.
+			for _, projection := range []string{"compact=true", "summary=true&compact=true"} {
+				rows := list(t, mode.query+"&"+projection)
 				assertStates(t, rows, mode.cards)
 				for id, row := range rows {
 					if row["question"] != nil || row["question_answer"] != nil {
-						t.Errorf("%s=true still returns the structured card on comment %s", projection, id)
+						t.Errorf("%s still returns the structured card on comment %s", projection, id)
+					}
+				}
+			}
+
+			// summary clips content, not the card: callers that sent it before
+			// compact existed read the options and the answer from there.
+			rows = list(t, mode.query+"&summary=true")
+			assertStates(t, rows, mode.cards)
+			for id, row := range rows {
+				for _, key := range []string{"question", "question_answer"} {
+					if !reflect.DeepEqual(row[key], full[id][key]) {
+						t.Errorf("summary=true %s of comment %s = %v, want %v", key, id, row[key], full[id][key])
 					}
 				}
 			}

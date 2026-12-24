@@ -213,6 +213,9 @@ func TestManagerAdoptsEnvironmentsAfterRestart(t *testing.T) {
 	if err := restarted.Load(); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
+	if !restarted.HasActive() {
+		t.Fatal("missing adopted environment")
+	}
 	adopted := restarted.List(task)
 	if len(adopted) != 1 || adopted[0].Key != env.Key || adopted[0].State != StateRunning {
 		t.Fatalf("adopted = %+v, want the running environment", adopted)
@@ -222,6 +225,9 @@ func TestManagerAdoptsEnvironmentsAfterRestart(t *testing.T) {
 	}
 	if _, err := restarted.Stop(task, "web"); err != nil {
 		t.Fatalf("Stop after restart: %v", err)
+	}
+	if restarted.HasActive() {
+		t.Fatal("stopped environment still active")
 	}
 	if groupAlive(env.pgid) {
 		t.Fatal("adopted environment still alive after Stop")

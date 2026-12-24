@@ -4,19 +4,22 @@ import { ApiClient } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const read = (body: unknown) => {
-  const fetch = vi.fn().mockResolvedValue(Response.json(body));
-  vi.stubGlobal("fetch", fetch);
-  return { fetch, result: new ApiClient("https://api.example.test").markIssueInboxRead("issue-1") };
-};
+describe.each([
+  ["markInboxRead", "inbox-1", "/api/inbox/inbox-1/read"],
+  ["markIssueInboxRead", "issue-1", "/api/inbox/issues/issue-1/read"],
+] as const)("%s", (method, id, path) => {
+  const read = (body: unknown) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json(body));
+    vi.stubGlobal("fetch", fetch);
+    return { fetch, result: new ApiClient("https://api.example.test")[method](id) };
+  };
 
-describe("markIssueInboxRead", () => {
-  it("posts to the issue's inbox read route and returns the count", async () => {
+  it("posts to the read route and returns the count", async () => {
     const { fetch, result } = read({ count: 2, extra: true });
 
     await expect(result).resolves.toEqual({ count: 2, extra: true });
     const [url, init] = fetch.mock.calls[0]!;
-    expect(new URL(url).pathname).toBe("/api/inbox/issues/issue-1/read");
+    expect(new URL(url).pathname).toBe(path);
     expect(init?.method).toBe("POST");
   });
 

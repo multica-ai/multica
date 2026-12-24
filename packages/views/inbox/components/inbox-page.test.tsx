@@ -153,6 +153,7 @@ vi.mock("@multica/core/inbox/queries", async () => {
     deduplicateInboxItems: actual.deduplicateInboxItems,
     deduplicateArchivedInboxItems: actual.deduplicateArchivedInboxItems,
     useInboxUnreadCount: () => 2,
+    isInboxRowKnownRead: () => false,
     findSnoozedInboxIssue: (rows: Array<{ issue_id: string }> | undefined, issueId: string | null) =>
       rows?.find((row) => row.issue_id === issueId),
   };
@@ -165,7 +166,6 @@ const markUnreadMutate = vi.fn();
 const archiveMutate = vi.fn();
 const unarchiveMutate = vi.fn();
 const retrySourceContextMutateAsync = vi.fn();
-const showAutopilotQuotaRecoveryPrompt = vi.hoisted(() => vi.fn());
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
@@ -173,10 +173,6 @@ vi.mock("../../common/actor-avatar", () => ({
 
 vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
   IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
-}));
-
-vi.mock("../../modals/use-limit-recovery-prompt", () => ({
-  useLimitRecoveryPrompt: () => showAutopilotQuotaRecoveryPrompt,
 }));
 
 vi.mock("@multica/core/inbox/mutations", () => {
@@ -315,19 +311,7 @@ vi.mock("./inbox-context-menu", () => ({
 }));
 vi.mock("./inbox-detail-label", () => ({ useTypeLabels: () => ({}) }));
 vi.mock("./autopilot-quota-notice", () => ({
-  AutopilotQuotaNotice: ({
-    onOpenRecovery,
-  }: {
-    onOpenRecovery: () => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="autopilot-quota-recovery"
-      onClick={onOpenRecovery}
-    >
-      Recover
-    </button>
-  ),
+  AutopilotQuotaNotice: () => <h2>Autopilot allowance</h2>,
 }));
 const archiveAllDialogProps = vi.hoisted(() => ({ count: -1, open: false }));
 vi.mock("./inbox-archive-all-dialog", async (importOriginal) => {
@@ -406,7 +390,6 @@ function reset() {
   unarchiveMutate.mockClear();
   retrySourceContextMutateAsync.mockReset();
   retrySourceContextMutateAsync.mockResolvedValue({});
-  showAutopilotQuotaRecoveryPrompt.mockClear();
   modalState.modal = null;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -1127,7 +1110,7 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
   });
 
-  it("opens quota-specific recovery from an autopilot quota notice", () => {
+  it("lets the autopilot quota notice own its heading", () => {
     reset();
     listData.active = [
       item({
@@ -1139,9 +1122,10 @@ describe("InboxPage", () => {
 
     render(<InboxPage />);
     fireEvent.click(screen.getByTestId("row"));
-    fireEvent.click(screen.getByTestId("autopilot-quota-recovery"));
 
-    expect(showAutopilotQuotaRecoveryPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Autopilot allowance",
+    ]);
   });
 
   it("marks the opened notification read", () => {
@@ -2111,6 +2095,36 @@ describe("InboxPage", () => {
     } finally {
       listData.tasks = [];
     }
+  });
+
+  it.each([DESKTOP, PHONE])("only marks Needs me clear when Updates remain and no request is hidden at width %s", (width) => {
+    reset();
+    layout.width = width;
+    const update = item({ id: "news", issue_id: "result", read: false });
+    const request = item({ id: "request", issue_id: "ask", type: "mentioned", read: true });
+    const page = () => (
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>
+    );
+    listData.active = [request, update];
+    const { container, rerender } = render(page());
+    const tab = container.querySelector('[data-inbox-tab="inbox"]')!;
+
+    // A read mention still needs a response, even when filtered out.
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+
+    listData.active = [update];
+    rerender(page());
+    expect(tab).toHaveAttribute("aria-description");
+    listData.active = [];
+    rerender(page());
+    expect(tab).not.toHaveAttribute("aria-description");
   });
 
   it("keeps a result where it was opened, and moves it to Working once the reader leaves", () => {

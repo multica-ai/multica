@@ -248,6 +248,140 @@ func TestAutopilotQuotaUnmeteredConcurrentRetriesShareOneRun(t *testing.T) {
 	}
 }
 
+// A request can be tried again only when its own dispatch refused or failed it
+// before it created anything. What becomes of a run afterwards, such as losing
+// its issue and tasks to a deletion, never frees its key.
+func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 0)
+	ctx := context.Background()
+	params := fixture.createRunArgs
+	params.Source = "manual"
+	press := func(key string) (db.AutopilotRun, bool) {
+		t.Helper()
+		run, reused, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", key, params)
+		if err != nil {
+			t.Fatalf("press %s: %v", key, err)
+		}
+		return run, reused
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := fixture.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	task := func(run db.AutopilotRun) pgtype.UUID {
+		t.Helper()
+		agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+		if err != nil {
+			t.Fatalf("load agent: %v", err)
+		}
+		created, err := fixture.queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
+			AgentID: fixture.agentID, RuntimeID: agent.RuntimeID, AutopilotRunID: run.ID,
+			OriginatorUserID: fixture.publisherID, AccountableUserID: fixture.publisherID,
+			OriginatorSource:     pgtype.Text{String: "direct_human", Valid: true},
+			TriggerEvidenceKind:  pgtype.Text{String: "autopilot_run", Valid: true},
+			TriggerEvidenceRefID: run.ID,
+		})
+		if err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		return created.ID
+	}
+	refuse := func(run db.AutopilotRun) {
+		t.Helper()
+		if _, err := fixture.service.skipAutopilotRun(ctx, db.UpdateAutopilotRunSkippedParams{
+			ID: run.ID, FailureReason: pgtype.Text{String: "refused", Valid: true},
+		}); err != nil {
+			t.Fatalf("refuse run: %v", err)
+		}
+	}
+	failDispatch := func(run db.AutopilotRun) { fixture.service.failRun(ctx, &run, "dispatch failed") }
+	const (
+		link       = `UPDATE autopilot_run SET issue_id = $2 WHERE id = $1`
+		unlink     = `UPDATE autopilot_run SET issue_id = NULL, task_id = NULL WHERE id = $1`
+		deleteTask = `DELETE FROM agent_task_queue WHERE id = $1`
+	)
+
+	for _, tc := range []struct {
+		name  string
+		after func(run db.AutopilotRun)
+		freed bool
+	}{
+		{"still starting", func(db.AutopilotRun) {}, false},
+		{"refused", refuse, true},
+		{"failed before it started", failDispatch, true},
+		{"issue deleted", func(run db.AutopilotRun) {
+			exec(link, run.ID, fixture.issueID)
+			if err := fixture.service.FailAutopilotRunsByIssue(ctx, fixture.issueID); err != nil {
+				t.Fatalf("fail runs of the issue: %v", err)
+			}
+			exec(unlink, run.ID)
+		}, false},
+		{"dispatch failed after creating an issue, since deleted", func(run db.AutopilotRun) {
+			exec(link, run.ID, fixture.issueID)
+			failDispatch(run)
+			exec(unlink, run.ID)
+		}, false},
+		{"dispatch failed after creating an issue already deleted", func(run db.AutopilotRun) {
+			run.IssueID = fixture.issueID
+			failDispatch(run)
+		}, false},
+		{"dispatch failed with an unlinked task, since deleted", func(run db.AutopilotRun) {
+			id := task(run)
+			failDispatch(run)
+			exec(deleteTask, id)
+		}, false},
+		{"task failed, since deleted", func(run db.AutopilotRun) {
+			id := task(run)
+			if _, err := fixture.service.failAutopilotRun(ctx, autopilotRunFailure{ID: run.ID}); err != nil {
+				t.Fatalf("fail run: %v", err)
+			}
+			exec(deleteTask, id)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, _ := press(tc.name)
+			tc.after(first)
+			again, reused := press(tc.name)
+			if freed := !reused && again.ID != first.ID; freed != tc.freed {
+				t.Fatalf("second press = %s reused %v after %s; want freed %v",
+					util.UUIDToString(again.ID), reused, util.UUIDToString(first.ID), tc.freed)
+			}
+		})
+	}
+
+	t.Run("another manual run failing changes nothing", func(t *testing.T) {
+		caughtUp, _ := press("missed-run")
+		other, _ := press("someone else's run now")
+		failDispatch(other)
+		if again, reused := press("missed-run"); !reused || again.ID != caughtUp.ID {
+			t.Fatalf("catch-up = %s reused %v, want %s", util.UUIDToString(again.ID), reused, util.UUIDToString(caughtUp.ID))
+		}
+	})
+
+	t.Run("concurrent retries share the new run", func(t *testing.T) {
+		refused, _ := press("refused-then-raced")
+		refuse(refused)
+		const attempts = 8
+		ids := make([]pgtype.UUID, attempts)
+		errs := make([]error, attempts)
+		var wg sync.WaitGroup
+		for i := range attempts {
+			wg.Go(func() {
+				run, _, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "refused-then-raced", params)
+				ids[i], errs[i] = run.ID, err
+			})
+		}
+		wg.Wait()
+		for i := range attempts {
+			if errs[i] != nil || ids[i] != ids[0] || ids[i] == refused.ID {
+				t.Fatalf("attempt %d = %s, %v; want one new run for all", i, util.UUIDToString(ids[i]), errs[i])
+			}
+		}
+	})
+}
+
 func TestAutopilotQuotaEnforcesBoundaryAndFinalizesIdempotently(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()

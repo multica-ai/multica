@@ -267,7 +267,14 @@ export function ChatProjectPage({
   return (
     <PaletteGroup heading={t(($) => $.pages.project)}>
       {current && (!q || scoreText(noProjectLabel, q) > 0) && (
-        <CommandPrimitive.Item data-mc="palette-item" data-type="option" value="chat-project:none" onSelect={() => select(null)} className={ROW_CLASS}>
+        <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          data-no-auto-select={q ? "true" : undefined}
+          value="chat-project:none"
+          onSelect={() => select(null)}
+          className={ROW_CLASS}
+        >
           <FolderMinus className={ROW_ICON_CLASS} />
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{noProjectLabel}</span>
         </CommandPrimitive.Item>

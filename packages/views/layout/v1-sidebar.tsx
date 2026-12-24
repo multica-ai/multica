@@ -139,6 +139,7 @@ import {
 } from "./panels/sidebar-settings";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
+import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
@@ -2510,6 +2511,7 @@ export function V1Sidebar({
   className?: string;
 }) {
   const { open, isCompact, toggleSidebar } = useSidebar();
+  const reduceMotion = useReducedMotion();
   const sidebarRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -2528,8 +2530,8 @@ export function V1Sidebar({
         data-mc="sidebar"
         data-state={open ? "expanded" : "collapsed"}
         className={cn(
-          "relative hidden h-full shrink-0 justify-start overflow-hidden bg-app-shell transition-[width] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none min-[901px]:flex",
-          open ? "w-(--sidebar-width)" : "w-[52px]",
+          "relative hidden h-full shrink-0 bg-app-shell min-[901px]:flex",
+          open ? "w-(--sidebar-width) overflow-hidden" : "z-10 w-[52px]",
           className,
         )}
       >
@@ -2537,8 +2539,9 @@ export function V1Sidebar({
           data-slot="v1-sidebar-content"
           inert={!open}
           className={cn(
-            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-            open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-2 opacity-0",
+            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden",
+            !reduceMotion && NAV_COLUMN_MOTION_CLASS,
+            !open && "pointer-events-none z-10 bg-app-shell -translate-x-full",
           )}
         >
           <V1SidebarBody
@@ -2551,8 +2554,9 @@ export function V1Sidebar({
           data-slot="v1-sidebar-rail"
           inert={open}
           className={cn(
-            "absolute inset-0 flex h-full w-full flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-            !open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
+            "absolute inset-y-0 left-0 flex w-[52px] flex-col overflow-hidden",
+            !reduceMotion && NAV_COLUMN_MOTION_CLASS,
+            open && "pointer-events-none translate-x-2 opacity-0",
           )}
         >
           <V1CollapsedRailContent

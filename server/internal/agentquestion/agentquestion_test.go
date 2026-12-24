@@ -2,6 +2,7 @@ package agentquestion
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +47,22 @@ func TestNormalizeDefaultsAndTrims(t *testing.T) {
 	}
 	if n.AllowOther == nil || !*n.AllowOther {
 		t.Fatalf("allow_other should default to true, got %v", n.AllowOther)
+	}
+}
+
+func TestNormalizeTakesAFullCard(t *testing.T) {
+	p := Payload{}
+	for i := 0; i < MaxQuestions; i++ {
+		q := scopeQuestion()
+		q.ID = fmt.Sprintf("scope-%d", i)
+		p.Questions = append(p.Questions, q)
+	}
+	got, err := Normalize(p)
+	if err != nil {
+		t.Fatalf("a card with %d questions was rejected: %v", MaxQuestions, err)
+	}
+	if len(got.Questions) != MaxQuestions {
+		t.Fatalf("got %d questions, want %d", len(got.Questions), MaxQuestions)
 	}
 }
 
