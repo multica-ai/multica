@@ -19,6 +19,7 @@ import (
 	"time"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // Uploads from our servers to the WeChat CDN were measured at ~20 KB/s, so a
@@ -40,17 +41,7 @@ func mediaTransferTimeout(size int64) time.Duration {
 // cdnTransport carries CDN uploads over HTTP/1.1, as the provider's reference
 // client does. Over HTTP/2 the CDN grants a 64 KiB stream window, and uploads
 // ran far below what the same network path achieves to the iLink API.
-var cdnTransport http.RoundTripper = http1Transport(http.DefaultTransport.(*http.Transport))
-
-func http1Transport(base *http.Transport) *http.Transport {
-	tr := base.Clone()
-	if tr.TLSClientConfig != nil {
-		tr.TLSClientConfig.NextProtos = nil // else ALPN can still select h2
-	}
-	tr.Protocols = new(http.Protocols)
-	tr.Protocols.SetHTTP1(true)
-	return tr
-}
+var cdnTransport http.RoundTripper = httptransport.HTTP1Only(http.DefaultTransport.(*http.Transport))
 
 // cdnClient is bounded by the caller's size-scaled deadline, not by the API
 // client's per-request timeout.

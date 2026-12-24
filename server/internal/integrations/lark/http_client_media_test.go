@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,6 +71,31 @@ func TestMediaHTTPMultipartAndDedicatedTransport(t *testing.T) {
 				t.Fatalf("upload=%q err=%v ordinary=%d", got, err, ordinaryUploads.Load())
 			}
 		})
+	}
+}
+
+// Feishu gives an HTTP/2 stream a 64 KiB window, which caps an upload at 64 KiB
+// per round trip.
+func TestMediaHTTPUploadStaysOnHTTP1(t *testing.T) {
+	var proto atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/open-apis/auth/v3/tenant_access_token/internal", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "tenant_access_token": "token", "expire": 7200})
+	})
+	mux.HandleFunc(larkUploadPathFile, func(w http.ResponseWriter, r *http.Request) {
+		proto.Store(int32(r.ProtoMajor))
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]string{"file_key": "resource-key"}})
+	})
+	srv := httptest.NewUnstartedServer(mux)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	c := NewHTTPAPIClient(HTTPClientConfig{BaseURL: srv.URL, HTTPClient: srv.Client(), ResourceHTTPClient: srv.Client()}).(mediaAPIClient)
+	if _, err := c.UploadFile(context.Background(), UploadFileParams{InstallationID: testCreds(), Filename: "a.zip", FileType: "stream", Data: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := proto.Load(); got != 1 {
+		t.Fatalf("upload used HTTP/%d", got)
 	}
 }
 
