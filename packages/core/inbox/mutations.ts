@@ -45,8 +45,9 @@ import type {
  * before refetching; a workspace query prefix does not reach the summary.
  *
  * Mutations may optimistically patch both inbox rows and the unread badge delta
- * from cached active groups, rolling back on error, while `onSettled` always
- * reconciles with authoritative server state.
+ * from cached active groups, rolling back on error, while `onSettled`
+ * reconciles with authoritative server state. Only a read that changed neither
+ * the caches nor the server skips that.
  * Do not hold the completed mutation open while the refresh runs.
  */
 function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
@@ -147,17 +148,22 @@ function isTerminalIssueStatus(qc: QueryClient, wsId: string, status: string | n
   return category === "done" || category === "closed";
 }
 
+/** Every loaded inbox row: the active list first, then the archived caches. */
+function cachedInboxItems(qc: QueryClient, wsId: string): InboxItem[] {
+  const active = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId)) ?? [];
+  const archived = qc
+    .getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) })
+    .flatMap(([, data]) => {
+      if (!data) return [];
+      if (Array.isArray(data)) return data;
+      return "pages" in data ? data.pages.flatMap((page) => page.items) : data.items;
+    });
+  return [...active, ...archived];
+}
+
 /** The issue an inbox item belongs to, looked up in the active and archived caches. */
 function cachedInboxIssueId(qc: QueryClient, wsId: string, id: string): string | null {
-  const active = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((item) => item.id === id);
-  if (active) return active.issue_id;
-  for (const [, data] of qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) })) {
-    if (!data) continue;
-    const items = Array.isArray(data) ? data : "pages" in data ? data.pages.flatMap((page) => page.items) : data.items;
-    const archived = items.find((item) => item.id === id);
-    if (archived) return archived.issue_id;
-  }
-  return null;
+  return cachedInboxItems(qc, wsId).find((item) => item.id === id)?.issue_id ?? null;
 }
 
 /**
@@ -165,6 +171,11 @@ function cachedInboxIssueId(qc: QueryClient, wsId: string, id: string): string |
  * its issue (MUL-8618): selecting a row opens the whole issue, so an
  * assignment under a later comment is read with it instead of staying unread
  * out of sight. The optimistic patch mirrors that set.
+ *
+ * Opening a row that is already read still sends the write, because an unread
+ * row may exist that is not loaded. When no loaded row was unread and the
+ * server read none either, the caches already match and nothing is refetched.
+ * A patched cache is always refetched: a zero count then means it was wrong.
  */
 export function useMarkInboxRead() {
   const qc = useQueryClient();
@@ -172,15 +183,17 @@ export function useMarkInboxRead() {
   return useMutation({
     mutationFn: (id: string) => api.markInboxRead(id),
     onMutate: async (id) => {
+      const issueId = cachedInboxIssueId(qc, wsId, id);
+      const inScope = (item: InboxItem) =>
+        item.id === id || (issueId != null && item.issue_id === issueId && !item.archived);
+      // With nothing to patch, leave the queries alone. Cancelling a request or
+      // rewriting a cache (which clears its invalidation mark) loses a pending
+      // refresh, and a zero count means no refetch follows to make up for it.
+      if (!cachedInboxItems(qc, wsId).some((item) => inScope(item) && !item.read)) return undefined;
       await qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      const issueId = cachedInboxIssueId(qc, wsId, id);
       const markRead = (old: InboxItem[] | undefined) =>
-        old?.map((item) =>
-          item.id === id || (issueId != null && item.issue_id === issueId && !item.archived)
-            ? { ...item, read: true }
-            : item,
-        );
+        old?.map((item) => (inScope(item) ? { ...item, read: true } : item));
       const nextList = markRead(prev);
       if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       // Opening a notification from the archived sub-view marks it read too —
@@ -199,7 +212,8 @@ export function useMarkInboxRead() {
       for (const [key, data] of ctx?.prevArchived ?? []) qc.setQueryData(key, data);
       restoreUnreadSummary(qc, ctx?.prevSummary);
     },
-    onSettled: () => {
+    onSettled: (result, _err, _id, ctx) => {
+      if (result?.count === 0 && !ctx) return;
       refreshInboxAfterRead(qc, wsId);
     },
   });
