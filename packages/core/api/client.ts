@@ -121,6 +121,12 @@ import type {
   User,
   Skill,
   SkillSummary,
+  SkillGroup,
+  SkillGroupListResult,
+  CreateSkillGroupRequest,
+  UpdateSkillGroupRequest,
+  AssignSkillGroupRequest,
+  AssignSkillGroupResponse,
   SkillVersion,
   SkillVersionSummary,
   CreateSkillRequest,
@@ -684,6 +690,12 @@ import {
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
   EMPTY_SKILL,
+  SkillGroupSchema,
+  EMPTY_SKILL_GROUP,
+  SkillGroupListResponseSchema,
+  EMPTY_SKILL_GROUP_LIST_RESPONSE,
+  AssignSkillGroupResponseSchema,
+  EMPTY_ASSIGN_SKILL_GROUP_RESPONSE,
   SkillSummaryListSchema,
   EMPTY_SKILL_SUMMARY_LIST,
   SkillVersionSchema,
@@ -5175,7 +5187,7 @@ export class ApiClient {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
+  async importSkill(data: { url: string; group_id?: string | null }): Promise<Skill> {
     return this.fetch("/api/skills/import", {
       method: "POST",
       body: JSON.stringify(data),
@@ -5193,11 +5205,12 @@ export class ApiClient {
   async importSkillArchive(
     file: File,
     onConflict?: "fail" | "overwrite" | "rename" | "skip",
-    options?: { workspaceSlug: string },
+    options?: { workspaceSlug?: string; groupId?: string | null },
   ): Promise<Skill> {
     const formData = new FormData();
     formData.append("file", file, file.name || "skill.zip");
     if (onConflict) formData.append("on_conflict", onConflict);
+    if (options?.groupId) formData.append("group_id", options.groupId);
 
     let res: Response;
     try {
@@ -5205,7 +5218,7 @@ export class ApiClient {
         method: "POST",
         body: formData,
         // Pin retries to the workspace that owns this import queue.
-        headers: options ? { "X-Workspace-Slug": options.workspaceSlug } : undefined,
+        headers: options?.workspaceSlug ? { "X-Workspace-Slug": options.workspaceSlug } : undefined,
       });
     } catch (err) {
       throw remapSkillImportError(err);
@@ -5213,6 +5226,75 @@ export class ApiClient {
 
     const raw = (await res.json()) as unknown;
     return skillFromImportResult(raw, "POST /api/skills/import");
+  }
+
+  // Skill groups
+  async listSkillGroups(): Promise<SkillGroupListResult> {
+    try {
+      const raw = await this.fetch<unknown>("/api/skill-groups");
+      const parsed = parseWithFallback(
+        raw,
+        SkillGroupListResponseSchema,
+        EMPTY_SKILL_GROUP_LIST_RESPONSE,
+        { endpoint: "GET /api/skill-groups" },
+      );
+      return { groups: parsed.groups, supported: true };
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return { groups: [], supported: false };
+      }
+      throw err;
+    }
+  }
+
+  async createSkillGroup(data: CreateSkillGroupRequest): Promise<SkillGroup> {
+    const raw = await this.fetch<unknown>("/api/skill-groups", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, SkillGroupSchema, EMPTY_SKILL_GROUP, {
+      endpoint: "POST /api/skill-groups",
+    });
+  }
+
+  async updateSkillGroup(id: string, data: UpdateSkillGroupRequest): Promise<SkillGroup> {
+    const raw = await this.fetch<unknown>(`/api/skill-groups/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, SkillGroupSchema, EMPTY_SKILL_GROUP, {
+      endpoint: "PATCH /api/skill-groups/:id",
+    });
+  }
+
+  async deleteSkillGroup(id: string): Promise<void> {
+    await this.fetch(`/api/skill-groups/${id}`, { method: "DELETE" });
+  }
+
+  async reorderSkillGroups(groupIds: string[]): Promise<SkillGroup[]> {
+    const raw = await this.fetch<unknown>("/api/skill-groups/reorder", {
+      method: "PUT",
+      body: JSON.stringify({ group_ids: groupIds }),
+    });
+    return parseWithFallback(
+      raw,
+      SkillGroupListResponseSchema,
+      EMPTY_SKILL_GROUP_LIST_RESPONSE,
+      { endpoint: "PUT /api/skill-groups/reorder" },
+    ).groups;
+  }
+
+  async assignSkillGroup(data: AssignSkillGroupRequest): Promise<AssignSkillGroupResponse> {
+    const raw = await this.fetch<unknown>("/api/skill-groups/assign", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(
+      raw,
+      AssignSkillGroupResponseSchema,
+      EMPTY_ASSIGN_SKILL_GROUP_RESPONSE,
+      { endpoint: "POST /api/skill-groups/assign" },
+    );
   }
 
   // Re-downloads the skill from its stored config.origin source, replacing

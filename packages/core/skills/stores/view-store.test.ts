@@ -59,6 +59,32 @@ describe("useSkillsViewStore", () => {
 
     const filters = useSkillsViewStore.getState().filters;
     expect(filters.labels).toEqual([]);
+    expect(filters.groups).toEqual([]);
     expect(filters.usage).toEqual(["used"]);
+    expect(useSkillsViewStore.getState().groupBy).toBe("group");
+  });
+
+  it("migrates v0 persisted state with default groupBy and hidden group column", async () => {
+    localStorage.setItem(
+      "multica_skills_view:beta",
+      JSON.stringify({
+        state: {
+          sortField: "name",
+          sortDirection: "asc",
+          hiddenColumns: ["source", "created"],
+          filters: { usage: [], origins: [], agents: [], creators: [], labels: [] },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("beta", "ws_b");
+    await flush();
+    await flush();
+
+    const state = useSkillsViewStore.getState();
+    expect(state.groupBy).toBe("group");
+    expect(state.hiddenColumns).toContain("group");
+    expect(state.filters.groups).toEqual([]);
   });
 });

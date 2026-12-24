@@ -4,6 +4,7 @@ export {
   EMPTY_SKILL_FILTERS,
   SKILL_SORT_DEFAULT_DIRECTION,
   type SkillColumnKey,
+  type SkillGroupBy,
   type SkillListFilters,
   type SkillOriginType,
   type SkillSortDirection,

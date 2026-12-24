@@ -3,7 +3,10 @@
 import { useState, type ReactElement } from "react";
 import {
   Download,
+  Folder,
+  FolderMinus,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   Pencil,
   Plus,
@@ -11,13 +14,14 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { labelListOptions } from "@multica/core/labels/queries";
-import type { Agent, Label, MemberWithUser } from "@multica/core/types";
+import type { Agent, Label, MemberWithUser, SkillGroup } from "@multica/core/types";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -37,7 +41,10 @@ import {
 } from "../../layout/collection-page";
 import { useT } from "../../i18n";
 import type { CreateSkillMethod } from "./create-skill-dialog";
-import type { SkillRow } from "./skill-list-filter";
+import {
+  UNGROUPED_SKILL_GROUP_ID,
+  type SkillRow,
+} from "./skill-list-filter";
 
 export function countActiveFilterDimensions(
   filters: SkillListFilters,
@@ -48,6 +55,7 @@ export function countActiveFilterDimensions(
   if (filters.agents.length > 0) count++;
   if (filters.creators.length > 0) count++;
   if (filters.labels.length > 0) count++;
+  if (filters.groups && filters.groups.length > 0) count++;
   return count;
 }
 
@@ -76,14 +84,19 @@ export function SkillFilterMenu({
   filters,
   onToggleFilter,
   rows,
+  groups = [],
+  groupsSupported = false,
 }: {
   filters: SkillListFilters;
   onToggleFilter: (key: keyof SkillListFilters, value: string) => void;
   /** Rows of the current scope, unfiltered: options and counts derive from them. */
   rows: SkillRow[];
+  groups?: SkillGroup[];
+  groupsSupported?: boolean;
 }) {
   const { t } = useT("skills");
   const [labelSearch, setLabelSearch] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
   const wsId = useWorkspaceId();
   const { data: catalogLabels = [] } = useQuery(labelListOptions(wsId, "skill"));
 
@@ -99,6 +112,8 @@ export function SkillFilterMenu({
     { member: MemberWithUser; count: number }
   >();
   const labelCounts = new Map<string, number>();
+  const groupCounts = new Map<string, number>();
+  let ungroupedCount = 0;
   for (const row of rows) {
     originCounts.set(row.originType, (originCounts.get(row.originType) ?? 0) + 1);
     for (const agent of row.agents) {
@@ -114,12 +129,27 @@ export function SkillFilterMenu({
     for (const label of row.skill.labels ?? []) {
       labelCounts.set(label.id, (labelCounts.get(label.id) ?? 0) + 1);
     }
+    const gid =
+      row.group !== undefined ? row.group?.id ?? null : row.skill.group_id ?? null;
+    if (gid) {
+      groupCounts.set(gid, (groupCounts.get(gid) ?? 0) + 1);
+    } else {
+      ungroupedCount += 1;
+    }
   }
 
   const labelQuery = labelSearch.trim().toLowerCase();
   const filteredLabels = catalogLabels.filter((label: Label) =>
     label.name.toLowerCase().includes(labelQuery),
   );
+
+  const groupQuery = groupSearch.trim().toLowerCase();
+  const filteredGroups = groups.filter((group) =>
+    group.name.toLowerCase().includes(groupQuery),
+  );
+  const ungroupedLabel = t(($) => $.groups.ungrouped);
+  const showUngroupedFilter =
+    !groupQuery || ungroupedLabel.toLowerCase().includes(groupQuery);
 
   const ORIGIN_LABELS: Record<SkillOriginType, string> = {
     manual: t(($) => $.table.source_manual),
@@ -252,6 +282,77 @@ export function SkillFilterMenu({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
 
+        {/* Groups — workspace custom skill groups, OR-within-groups. */}
+        {groupsSupported && groups.length > 0 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <span className="flex-1">
+                {t(($) => $.toolbar.section_groups)}
+              </span>
+              {dimensionCount(filters.groups?.length ?? 0)}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-auto min-w-52 p-0">
+              <div className="border-b border-foreground/5 px-2 py-1.5">
+                <input
+                  type="text"
+                  value={groupSearch}
+                  onChange={(e) => setGroupSearch(e.target.value)}
+                  onKeyDown={stopMenuSearchKeys}
+                  placeholder={t(($) => $.toolbar.filter_search_placeholder)}
+                  className="w-full bg-transparent text-body outline-none placeholder:text-muted-foreground"
+                  autoFocus
+                />
+              </div>
+              <div className="max-h-64 overflow-y-auto p-1">
+                {filteredGroups.map((group) => {
+                  const checked = (filters.groups ?? []).includes(group.id);
+                  const count = groupCounts.get(group.id) ?? 0;
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={group.id}
+                      checked={checked}
+                      onCheckedChange={() => onToggleFilter("groups", group.id)}
+                      className={FILTER_ITEM_CLASS}
+                    >
+                      <HoverCheck checked={checked} />
+                      <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 truncate">{group.name}</span>
+                      {count > 0 && <CountBadge n={count} />}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+                {showUngroupedFilter && (
+                  <DropdownMenuCheckboxItem
+                    checked={(filters.groups ?? []).includes(
+                      UNGROUPED_SKILL_GROUP_ID,
+                    )}
+                    onCheckedChange={() =>
+                      onToggleFilter("groups", UNGROUPED_SKILL_GROUP_ID)
+                    }
+                    className={FILTER_ITEM_CLASS}
+                  >
+                    <HoverCheck
+                      checked={(filters.groups ?? []).includes(
+                        UNGROUPED_SKILL_GROUP_ID,
+                      )}
+                    />
+                    <FolderMinus className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {ungroupedLabel}
+                    </span>
+                    {ungroupedCount > 0 && <CountBadge n={ungroupedCount} />}
+                  </DropdownMenuCheckboxItem>
+                )}
+                {filteredGroups.length === 0 && !showUngroupedFilter && (
+                  <div className="px-2 py-3 text-center text-body text-muted-foreground">
+                    {t(($) => $.toolbar.no_results)}
+                  </div>
+                )}
+              </div>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+
         {/* Labels — Skill-scoped catalog, OR-within-labels like Issues. */}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
@@ -316,10 +417,12 @@ export const SKILL_CREATE_METHODS: { key: CreateSkillMethod; icon: typeof Plus }
 /** The "+" icon (or a custom trigger), opening the ways a skill can be added. */
 export function SkillCreateMenu({
   onCreate,
+  onCreateGroup,
   trigger,
   align = "end",
 }: {
   onCreate: (method: CreateSkillMethod) => void;
+  onCreateGroup?: () => void;
   trigger?: ReactElement;
   align?: "start" | "end";
 }) {
@@ -345,6 +448,20 @@ export function SkillCreateMenu({
             </span>
           </DropdownMenuItem>
         ))}
+        {onCreateGroup && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onCreateGroup} className="items-start">
+              <FolderPlus className="mt-0.5" />
+              <span className="min-w-0 flex-1">
+                <span className="block">{t(($) => $.groups.new_group)}</span>
+                <span className="block text-caption text-muted-foreground">
+                  {t(($) => $.groups.new_group_desc)}
+                </span>
+              </span>
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

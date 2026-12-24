@@ -39,9 +39,14 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryFn: () => Promise.resolve(null),
     enabled: false,
   }),
+  skillGroupListOptions: (wsId: string) => ({
+    queryKey: ["skill-groups", wsId],
+    queryFn: () => Promise.resolve({ groups: [], supported: false }),
+  }),
   selectSkillAssignments: () => new Map(),
   workspaceKeys: {
     skills: (wsId: string) => ["skills", wsId],
+    skillGroups: (wsId: string) => ["skill-groups", wsId],
     agents: (wsId: string) => ["agents", wsId],
   },
 }));

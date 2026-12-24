@@ -1128,6 +1128,13 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
       },
+      skill_group: () => {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          qc.invalidateQueries({ queryKey: workspaceKeys.skillGroups(wsId) });
+          qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
+        }
+      },
       project: () => {
         const wsId = getCurrentWsId();
         if (wsId) {

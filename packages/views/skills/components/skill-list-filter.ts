@@ -1,7 +1,15 @@
-import type { Agent, AgentRuntime, MemberWithUser, SkillSummary } from "@multica/core/types";
+import type {
+  Agent,
+  AgentRuntime,
+  MemberWithUser,
+  SkillGroup,
+  SkillSummary,
+} from "@multica/core/types";
 import type { SkillListFilters } from "@multica/core/skills/stores";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import type { OriginInfo } from "../lib/origin";
+
+export const UNGROUPED_SKILL_GROUP_ID = "__ungrouped__";
 
 export interface SkillRow {
   skill: SkillSummary;
@@ -10,6 +18,8 @@ export interface SkillRow {
   runtime: AgentRuntime | null;
   originType: OriginInfo["type"];
   canEdit: boolean;
+  /** Resolved workspace skill group, or null when ungrouped / dangling group_id. */
+  group?: SkillGroup | null;
 }
 
 export function matchesSkillSearch(row: SkillRow, search: string): boolean {
@@ -27,8 +37,8 @@ export function matchesSkillSearch(row: SkillRow, search: string): boolean {
 
 /**
  * Pure row-filter predicate: returns true if the row matches all active
- * filter dimensions. Empty arrays are inactive. Label matching is
- * OR-within-labels, matching Issue list semantics.
+ * filter dimensions. Empty arrays are inactive. Label and group matching are
+ * OR-within-dimension, matching Issue list semantics.
  */
 export function rowMatchesFilters(
   row: SkillRow,
@@ -61,6 +71,15 @@ export function rowMatchesFilters(
     const labels = row.skill.labels;
     if (!labels || labels.length === 0) return false;
     if (!labels.some((l) => filters.labels.includes(l.id))) return false;
+  }
+  if (filters.groups && filters.groups.length > 0) {
+    // Prefer the resolved group so dangling group_ids match UNGROUPED.
+    const effectiveGroupId =
+      row.group !== undefined
+        ? row.group?.id ?? null
+        : row.skill.group_id ?? null;
+    const key = effectiveGroupId ?? UNGROUPED_SKILL_GROUP_ID;
+    if (!filters.groups.includes(key)) return false;
   }
   return true;
 }

@@ -4,10 +4,16 @@ import { useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpDown,
   Download,
+  Folder,
+  FolderMinus,
   HardDrive,
   Lock,
+  MoreHorizontal,
   Pencil,
+  Plus,
+  Trash2,
 } from "@multica/ui/icons";
 import { SkillIcon } from "../lib/skill-icon";
 import type {
@@ -15,6 +21,7 @@ import type {
   AgentRuntime,
   MemberWithUser,
   Skill,
+  SkillGroup,
   SkillSummary,
 } from "@multica/core/types";
 import { useQuery } from "@tanstack/react-query";
@@ -25,17 +32,26 @@ import {
   agentListOptions,
   memberListOptions,
   selectSkillAssignments,
+  skillGroupListOptions,
   skillListOptions,
 } from "@multica/core/workspace/queries";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { Button } from "@multica/ui/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { rowLinkInteractiveProps, useNavigation } from "../../navigation";
 import {
   CollectionNoMatches,
@@ -50,6 +66,7 @@ import {
   CollectionList,
   CollectionNameCell,
   type CollectionColumn,
+  type CollectionGroup,
   type CollectionSort,
 } from "../../layout/collection-list";
 import { canEditSkill } from "../hooks/use-can-edit-skill";
@@ -68,6 +85,7 @@ import {
 import {
   useSkillsViewStore,
   type SkillColumnKey,
+  type SkillGroupBy,
   type SkillSortField,
 } from "@multica/core/skills/stores";
 import {
@@ -80,6 +98,11 @@ import {
   SkillRowActions,
   type SkillActionsContext,
 } from "./skill-list-actions";
+import {
+  DeleteSkillGroupDialog,
+  ManageSkillGroupsDialog,
+  SkillGroupDialog,
+} from "./skill-group-dialogs";
 import { useT, useTimeAgo } from "../../i18n";
 
 // Sort/filter/column types and defaults live in the core view store
@@ -245,6 +268,16 @@ function CreatorCell({ creator }: { creator: MemberWithUser | null }) {
   );
 }
 
+function GroupCell({ group }: { group: SkillGroup | null | undefined }) {
+  if (!group) return <span className="text-muted-foreground">—</span>;
+  return (
+    <>
+      <Folder className="size-3 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 truncate">{group.name}</span>
+    </>
+  );
+}
+
 // Page
 
 export default function SkillsPage() {
@@ -270,10 +303,18 @@ export default function SkillsPage() {
   const { data: runtimes = [], error: runtimesError } = useQuery(
     runtimeListOptions(wsId),
   );
+  const { data: groupList } = useQuery(skillGroupListOptions(wsId));
+  const skillGroups = useMemo(() => groupList?.groups ?? [], [groupList?.groups]);
+  const groupsSupported = groupList?.supported ?? false;
 
-  const [createMethod, setCreateMethod] = useState<CreateSkillMethod | null>(
-    null,
-  );
+  const [createState, setCreateState] = useState<{
+    method: CreateSkillMethod;
+    groupId: string | null;
+  } | null>(null);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<SkillGroup | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<SkillGroup | null>(null);
+  const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -284,16 +325,35 @@ export default function SkillsPage() {
   // surfaces always agree. Selection stays session-local on purpose.
   const sortField = useSkillsViewStore((s) => s.sortField);
   const sortDirection = useSkillsViewStore((s) => s.sortDirection);
+  const groupBy = useSkillsViewStore((s) => s.groupBy);
   const hiddenColumns = useSkillsViewStore((s) => s.hiddenColumns);
   const filters = useSkillsViewStore((s) => s.filters);
   const handleSort = useSkillsViewStore((s) => s.toggleSort);
   const handleSortFieldSelect = useSkillsViewStore((s) => s.setSortField);
   const setSortDirection = useSkillsViewStore((s) => s.setSortDirection);
+  const setGroupBy = useSkillsViewStore((s) => s.setGroupBy);
   const toggleColumn = useSkillsViewStore((s) => s.toggleColumn);
   const toggleFilter = useSkillsViewStore((s) => s.toggleFilter);
   const clearFilters = useSkillsViewStore((s) => s.clearFilters);
   const search = useSkillsViewStore((s) => s.search);
   const setSearch = useSkillsViewStore((s) => s.setSearch);
+
+  const openCreate = (
+    method: CreateSkillMethod,
+    groupId: string | null = null,
+  ) => {
+    setCreateState({ method, groupId });
+  };
+
+  const openNewGroupDialog = () => {
+    setEditingGroup(null);
+    setGroupDialogOpen(true);
+  };
+
+  const openEditGroupDialog = (group: SkillGroup) => {
+    setEditingGroup(group);
+    setGroupDialogOpen(true);
+  };
 
   const assignments = useMemo(() => selectSkillAssignments(agents), [agents]);
 
@@ -309,16 +369,27 @@ export default function SkillsPage() {
     return map;
   }, [runtimes]);
 
+  const groupsById = useMemo(() => {
+    const map = new Map<string, SkillGroup>();
+    for (const g of skillGroups) map.set(g.id, g);
+    return map;
+  }, [skillGroups]);
+
   const myRole =
     members.find((m: MemberWithUser) => m.user_id === currentUserId)?.role ??
     null;
   const isAdmin = myRole === "owner" || myRole === "admin";
+  const canManageGroups =
+    myRole === "owner" || myRole === "admin" || myRole === "member";
 
   const actionsCtx: SkillActionsContext = {
     wsId,
     agents,
     currentUserId,
     isAdmin,
+    groups: skillGroups,
+    groupsSupported,
+    canManageGroups,
   };
 
   const allRows = useMemo<SkillRow[]>(() => {
@@ -328,6 +399,7 @@ export default function SkillsPage() {
         origin.type === "runtime_local" && origin.runtime_id
           ? runtimesById.get(origin.runtime_id) ?? null
           : null;
+      const group = skill.group_id ? groupsById.get(skill.group_id) ?? null : null;
       return {
         skill,
         agents: assignments.get(skill.id) ?? [],
@@ -337,9 +409,28 @@ export default function SkillsPage() {
         runtime,
         originType: origin.type,
         canEdit: canEditSkill(skill, { userId: currentUserId, role: myRole }),
+        group,
       };
     });
-  }, [skills, assignments, membersById, runtimesById, currentUserId, myRole]);
+  }, [
+    skills,
+    assignments,
+    membersById,
+    runtimesById,
+    groupsById,
+    currentUserId,
+    myRole,
+  ]);
+
+  const groupSkillCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of allRows) {
+      if (row.group) {
+        counts.set(row.group.id, (counts.get(row.group.id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [allRows]);
 
   const mineRows = useMemo(
     () =>
@@ -405,6 +496,17 @@ export default function SkillsPage() {
         hideable: true,
         cell: (row) => <UsedByCell agents={row.agents} />,
       },
+      ...(groupsSupported
+        ? [
+            {
+              key: "group",
+              header: t(($) => $.table.group),
+              width: 144,
+              hideable: true,
+              cell: (row: SkillRow) => <GroupCell group={row.group} />,
+            } satisfies CollectionColumn<SkillRow>,
+          ]
+        : []),
       {
         key: "source",
         header: t(($) => $.table.source),
@@ -436,7 +538,7 @@ export default function SkillsPage() {
         cell: (row) => <span className="tabular-nums">{timeAgo(row.skill.created_at)}</span>,
       },
     ],
-    [t, timeAgo],
+    [t, timeAgo, groupsSupported],
   );
 
   const sort: CollectionSort = {
@@ -468,6 +570,127 @@ export default function SkillsPage() {
     mine: t(($) => $.page.scopes.mine.label),
   };
 
+  const groupingActive =
+    groupsSupported && skillGroups.length > 0 && groupBy === "group";
+
+  const collectionGroups = useMemo<CollectionGroup<SkillRow>[] | undefined>(() => {
+    if (!groupingActive) return undefined;
+
+    const rowsByGroupId = new Map<string, SkillRow[]>();
+    const ungroupedRows: SkillRow[] = [];
+    for (const row of rows) {
+      if (row.group) {
+        const list = rowsByGroupId.get(row.group.id);
+        if (list) list.push(row);
+        else rowsByGroupId.set(row.group.id, [row]);
+      } else {
+        ungroupedRows.push(row);
+      }
+    }
+
+    const showEmptyGroups = scope === "all" && !narrowed && !hasSearch;
+    const bands: CollectionGroup<SkillRow>[] = [];
+
+    for (const group of skillGroups) {
+      const groupRows = rowsByGroupId.get(group.id) ?? [];
+      if (groupRows.length === 0 && !showEmptyGroups) continue;
+
+      const labelNode = (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{group.name}</span>
+          {group.description && (
+            <span className="hidden truncate font-normal text-muted-foreground sm:inline">
+              — {group.description}
+            </span>
+          )}
+        </span>
+      );
+
+      bands.push({
+        key: group.id,
+        label: labelNode,
+        count: groupRows.length,
+        rows: groupRows,
+        actions: canManageGroups ? (
+          <>
+            <SkillCreateMenu
+              onCreate={(method) => openCreate(method, group.id)}
+              align="end"
+              trigger={
+                <IconButton
+                  size="sm"
+                  label={t(($) => $.groups.add_skill_to_group, {
+                    name: group.name,
+                  })}
+                >
+                  <Plus className="size-3.5" />
+                </IconButton>
+              }
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <IconButton
+                    size="sm"
+                    label={t(($) => $.groups.group_menu)}
+                  >
+                    <MoreHorizontal className="size-3.5" />
+                  </IconButton>
+                }
+              />
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => openEditGroupDialog(group)}>
+                  <Pencil className="size-3.5" />
+                  {t(($) => $.groups.rename)}
+                </DropdownMenuItem>
+                {skillGroups.length > 1 && (
+                  <DropdownMenuItem onClick={() => setManageGroupsOpen(true)}>
+                    <ArrowUpDown className="size-3.5" />
+                    {t(($) => $.groups.reorder)}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setDeletingGroup(group)}
+                >
+                  <Trash2 className="size-3.5" />
+                  {t(($) => $.groups.delete)}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        ) : undefined,
+      });
+    }
+
+    if (ungroupedRows.length > 0) {
+      bands.push({
+        key: "__ungrouped__",
+        label: (
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <FolderMinus className="size-3.5 shrink-0" />
+            <span className="truncate">{t(($) => $.groups.ungrouped)}</span>
+          </span>
+        ),
+        count: ungroupedRows.length,
+        rows: ungroupedRows,
+      });
+    }
+
+    return bands;
+  }, [
+    groupingActive,
+    rows,
+    skillGroups,
+    scope,
+    narrowed,
+    hasSearch,
+    canManageGroups,
+    t,
+  ]);
+
   const header = (
     <CollectionPageHeader
       icon={SkillIcon}
@@ -488,6 +711,8 @@ export default function SkillsPage() {
             filters={filters}
             onToggleFilter={toggleFilter}
             rows={scopeRows}
+            groups={skillGroups}
+            groupsSupported={groupsSupported}
           />
           <CollectionSearch
             value={search}
@@ -506,19 +731,80 @@ export default function SkillsPage() {
             hiddenColumns={hiddenColumns}
             onToggleColumn={(key) => toggleColumn(key as SkillColumnKey)}
             sort={sort}
+            grouping={
+              groupsSupported && skillGroups.length > 0
+                ? {
+                    value: groupBy,
+                    options: [
+                      {
+                        value: "group",
+                        label: t(($) => $.groups.group_by_group),
+                      },
+                      {
+                        value: "none",
+                        label: t(($) => $.groups.group_by_none),
+                      },
+                    ],
+                    onChange: (value) => setGroupBy(value as SkillGroupBy),
+                  }
+                : undefined
+            }
           />
-          <SkillCreateMenu onCreate={setCreateMethod} />
+          <SkillCreateMenu
+            onCreate={(method) => openCreate(method)}
+            onCreateGroup={
+              groupsSupported && canManageGroups
+                ? openNewGroupDialog
+                : undefined
+            }
+          />
         </>
       }
     />
   );
 
-  const createDialog = createMethod && (
+  const createDialog = createState && (
     <CreateSkillDialog
-      method={createMethod}
-      onClose={() => setCreateMethod(null)}
+      method={createState.method}
+      initialGroupId={createState.groupId}
+      onClose={() => setCreateState(null)}
       onCreated={handleCreated}
     />
+  );
+
+  const groupDialogs = groupsSupported && (
+    <>
+      <SkillGroupDialog
+        wsId={wsId}
+        group={editingGroup}
+        open={groupDialogOpen}
+        onOpenChange={(open) => {
+          setGroupDialogOpen(open);
+          if (!open) setEditingGroup(null);
+        }}
+      />
+      <DeleteSkillGroupDialog
+        wsId={wsId}
+        group={deletingGroup}
+        skillCount={
+          deletingGroup ? groupSkillCounts.get(deletingGroup.id) ?? 0 : 0
+        }
+        open={!!deletingGroup}
+        onOpenChange={(open) => {
+          if (!open) setDeletingGroup(null);
+        }}
+      />
+      <ManageSkillGroupsDialog
+        wsId={wsId}
+        groups={skillGroups}
+        countsByGroupId={groupSkillCounts}
+        open={manageGroupsOpen}
+        onOpenChange={setManageGroupsOpen}
+        onCreateGroup={openNewGroupDialog}
+        onEditGroup={openEditGroupDialog}
+        onDeleteGroup={setDeletingGroup}
+      />
+    </>
   );
 
   // --- List request error ---
@@ -552,7 +838,10 @@ export default function SkillsPage() {
     );
   }
 
-  const showEmpty = !isLoading && skills.length === 0;
+  const showEmpty =
+    !isLoading &&
+    skills.length === 0 &&
+    (!groupsSupported || skillGroups.length === 0);
   const supportingQueryDown =
     !!agentsError || !!membersError || !!runtimesError;
 
@@ -573,13 +862,15 @@ export default function SkillsPage() {
       )}
 
       {showEmpty ? (
-        <SkillsIntro onCreate={setCreateMethod} />
+        <SkillsIntro onCreate={(method) => openCreate(method)} />
       ) : (
         <CollectionList
           label={scopeLabels[scope]}
           columns={columns}
           hiddenColumns={hiddenColumns}
           rows={rows}
+          groups={collectionGroups}
+          collapsibleGroups={groupingActive}
           loading={isLoading}
           getRowId={(row) => row.skill.id}
           getRowHref={(row) => paths.skillDetail(row.skill.id)}
@@ -606,6 +897,7 @@ export default function SkillsPage() {
       />
 
       {createDialog}
+      {groupDialogs}
     </div>
   );
 }
