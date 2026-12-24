@@ -29,9 +29,10 @@
  * specs. Writes <scenario>.json per scenario and report.md.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"]).toString().trim();
@@ -99,11 +100,13 @@ function run(command, commandArgs, options) {
 // A child killed by a signal keeps exitCode null and sets signalCode instead.
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
+// SIGTERM would start Desktop's quit flow, which waits on a native
+// confirmation dialog. The app data belongs to the benchmark and every sample
+// resets it, so there is nothing for a clean quit to save.
 async function stop(app) {
   if (exited(app)) return;
-  app.kill("SIGTERM");
-  for (let i = 0; i < 40 && !exited(app); i++) await sleep(250);
-  if (!exited(app)) app.kill("SIGKILL");
+  app.kill("SIGKILL");
+  while (!exited(app)) await sleep(50);
 }
 
 async function main() {
@@ -139,18 +142,23 @@ async function main() {
 
   const reports = [];
   let failed = false;
+  // A home of its own with daemon auto-start off: a daemon Desktop starts
+  // outlives it and keeps `make destroy` from finishing.
+  const home = mkdtempSync(join(tmpdir(), "multica-perf-desktop-"));
   try {
     if (!attach) {
       const electron = createRequire(join(desktopDir, "package.json"))("electron");
       const port = await freePort();
       cdpUrl = `http://127.0.0.1:${port}`;
-      const appEnv = { ...env, DESKTOP_APP_SUFFIX: `Perf ${env.MULTICA_DEV_ENV ?? env.MULTICA_DEV_PROFILE}` };
+      mkdirSync(join(home, ".multica"));
+      writeFileSync(join(home, ".multica", "desktop_prefs.json"), JSON.stringify({ autoStart: false, autoStop: false }));
+      const appEnv = { ...env, HOME: home, DESKTOP_APP_SUFFIX: `Perf ${env.MULTICA_DEV_ENV ?? env.MULTICA_DEV_PROFILE}` };
       // Without these the main process loads the built renderer from disk and
       // starts signed out; the specs sign in themselves.
       delete appEnv.ELECTRON_RENDERER_URL;
       delete appEnv.MULTICA_DEV_AUTH_TOKEN;
       const appLog = createWriteStream(join(outDir, "desktop.log"));
-      app = spawn(electron, [desktopDir, `--remote-debugging-port=${port}`], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+      app = spawn(electron, [desktopDir, `--remote-debugging-port=${port}`, "--use-mock-keychain"], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
       app.stdout.pipe(appLog);
       app.stderr.pipe(appLog);
       log(`started Desktop (pid ${app.pid}, CDP ${cdpUrl})`);
@@ -178,6 +186,7 @@ async function main() {
     }
   } finally {
     await stopApp();
+    rmSync(home, { recursive: true, force: true });
   }
 
   if (reports.length > 0) {
