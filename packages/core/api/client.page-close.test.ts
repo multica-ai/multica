@@ -32,6 +32,22 @@ describe("ApiClient saves sent while the page closes", () => {
     ]);
   });
 
+  // Safari closes a tab after this event, without a `pagehide`. The page can
+  // also stay: a link to a download fires it too.
+  it("keeps a save alive from beforeunload on, unless the page stays", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch();
+    const client = new ApiClient("https://api.example.test");
+
+    window.dispatchEvent(new Event("beforeunload"));
+    await client.updateIssue("issue-1", { description: "closing" });
+    vi.runAllTimers();
+    vi.useRealTimers();
+    await client.updateIssue("issue-1", { description: "still open" });
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, false]);
+  });
+
   it("sends a body over the keepalive limit as an ordinary request", async () => {
     const fetchMock = stubFetch();
     const client = new ApiClient("https://api.example.test");
