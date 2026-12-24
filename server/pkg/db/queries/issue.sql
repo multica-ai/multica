@@ -50,6 +50,10 @@ LIMIT $2 OFFSET $3;
 SELECT * FROM issue
 WHERE id = $1;
 
+-- name: GetIssueStatusKey :one
+SELECT status FROM issue
+WHERE id = @issue_id;
+
 -- name: CountIssuesInTriage :one
 -- How many of these issues are in Triage. The batch parent-write guard only
 -- needs "any", and a count keeps the check one round trip regardless of size.

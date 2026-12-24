@@ -3620,6 +3620,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return err
 			}
 			task = cancelled
+			if err := refreshTaskIssueSnapshotStatus(ctx, qtx, cancelled); err != nil {
+				return err
+			}
 			if err := qtx.MarkPiTaskProcessCleanupPending(ctx, task.ID); err != nil {
 				return fmt.Errorf("mark cancelled runtime cleanup pending: %w", err)
 			}
@@ -5532,6 +5535,30 @@ func startsWithAbsolutePath(s string) bool {
 	return false
 }
 
+// refreshTaskIssueSnapshotStatus moves the snapshot's status to the status a
+// terminal run left on the issue. Title and description stay anchored to what
+// the run was handed; status is policy metadata used by the next claim to
+// recognize a configured phase transition.
+func refreshTaskIssueSnapshotStatus(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue) error {
+	if !task.IssueID.Valid || len(task.IssueSnapshot) == 0 {
+		return nil
+	}
+	status, err := qtx.GetIssueStatusKey(ctx, task.IssueID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load issue status for task snapshot: %w", err)
+	}
+	if err := qtx.SetTaskIssueSnapshotStatus(ctx, db.SetTaskIssueSnapshotStatusParams{
+		Status: status,
+		TaskID: task.ID,
+	}); err != nil {
+		return fmt.Errorf("record end-of-run issue status: %w", err)
+	}
+	return nil
+}
+
 // CompleteTask marks a task as completed.
 // Issue status is NOT changed here — the agent manages it via the CLI.
 //
@@ -5580,6 +5607,9 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		if err := refreshTaskIssueSnapshotStatus(ctx, qtx, t); err != nil {
+			return err
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6136,6 +6166,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 		}
 		task = t
+		if err := refreshTaskIssueSnapshotStatus(ctx, qtx, t); err != nil {
+			return err
+		}
 
 		// Keep resume-unsafe sessions on the task row for observability, but
 		// do not promote them to the chat-level resume pointer.

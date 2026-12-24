@@ -11636,6 +11636,27 @@ func (q *Queries) SetTaskIssueSnapshot(ctx context.Context, arg SetTaskIssueSnap
 	return err
 }
 
+const setTaskIssueSnapshotStatus = `-- name: SetTaskIssueSnapshotStatus :exec
+UPDATE agent_task_queue
+SET issue_snapshot = jsonb_set(issue_snapshot, '{status}', to_jsonb($1::text), true)
+WHERE id = $2
+  AND issue_snapshot IS NOT NULL
+`
+
+type SetTaskIssueSnapshotStatusParams struct {
+	Status string      `json:"status"`
+	TaskID pgtype.UUID `json:"task_id"`
+}
+
+// Keep the snapshot's status as the status the terminal run left behind.
+// Title and description stay anchored at claim time because they describe what
+// the run was handed; status is policy metadata the next claim uses to detect
+// a configured phase transition. Rows without a snapshot stay untouched.
+func (q *Queries) SetTaskIssueSnapshotStatus(ctx context.Context, arg SetTaskIssueSnapshotStatusParams) error {
+	_, err := q.db.Exec(ctx, setTaskIssueSnapshotStatus, arg.Status, arg.TaskID)
+	return err
+}
+
 const setTaskWorkflowStep = `-- name: SetTaskWorkflowStep :exec
 UPDATE agent_task_queue SET workflow_step = $1 WHERE id = $2
 `
