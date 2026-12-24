@@ -279,11 +279,9 @@ function IssueSurfaceContent({
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
   const guest = useIsGuest(workspaceId);
   const canCreate = allowCreate && !guest;
-  // One polling owner for the whole surface; individual cards only select cache data.
-  // Realtime refreshes the summary on wakeup activity, run ends and status
-  // changes; the slow poll only catches what changes without them.
-  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
-  useQuery({ ...workspaceWaitingSummariesOptions(workspaceId), refetchInterval: 60_000 });
+  // One owner for the whole surface; individual cards only select cache data.
+  useQuery(workspaceWakeupSummariesOptions(workspaceId));
+  useQuery(workspaceWaitingSummariesOptions(workspaceId));
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
