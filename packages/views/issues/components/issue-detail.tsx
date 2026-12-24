@@ -1158,8 +1158,6 @@ interface IssueDetailProps {
    * the notification it selected itself, and keeps one marked unread there.
    */
   readsInbox?: boolean;
-  /** The route already completed the authoritative detail read this mount. */
-  skipInitialRefetch?: boolean;
   /**
    * Route only: the file name of a `/deliverables/<name>` link. Opens the
    * newest upload of that deliverable once the timeline has loaded.
@@ -1403,7 +1401,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
@@ -1938,20 +1936,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // landing effect below replays on an already-mounted detail.
   const lastHighlightRequestTokenRef = useRef(highlightRequestToken);
 
-  // Issue data from TQ — uses detail query, seeded from list cache if available.
-  // Only seed when description is present; the list API omits it, so a partial
-  // list row must not masquerade as a hydrated issue detail.
+  // A list row holds the first frame while the detail loads. It lacks the
+  // detail-only fields (source context, blocking), so it stays a placeholder:
+  // in the detail cache it would pass for the whole issue and never be
+  // refetched. The list API omits the description; a row without one would
+  // show an empty editor.
   const issueQuery = useQuery({
     ...issueDetailOptions(wsId, id),
-    // List rows and issue-created realtime payloads intentionally omit the
-    // detail-only source-context snapshot. They can still seed this query via
-    // initialData, so reconcile with the authoritative detail endpoint when
-    // mounting unless the route already completed that read. Without this, the global Infinity staleTime
-    // hides source context until a full page refresh.
-    refetchOnMount: skipInitialRefetch ? false : "always",
-    initialData: () => {
-      const cached = allIssues.find((i) => i.id === id);
-      return cached?.description != null ? cached : undefined;
+    placeholderData: () => {
+      const row = allIssues.find((i) => i.id === id);
+      return row?.description != null ? row : undefined;
     },
   });
   const { data: issue = null, isLoading: issueLoading, refetch: refetchIssue } = issueQuery;
@@ -2090,7 +2084,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const firedDeleteCallbackRef = useRef(false);
   useEffect(() => {
     if (issue) {
-      hadIssueRef.current = true;
+      // A placeholder also goes away when the first read fails.
+      if (!issueQuery.isPlaceholderData) hadIssueRef.current = true;
       firedDeleteCallbackRef.current = false;
       return;
     }
@@ -2103,7 +2098,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       firedDeleteCallbackRef.current = true;
       onDelete();
     }
-  }, [issue, issueLoading, onDelete]);
+  }, [issue, issueLoading, issueQuery.isPlaceholderData, onDelete]);
 
   // Custom hooks — encapsulate timeline, reactions, subscribers
   const {
@@ -4437,8 +4432,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       sections={sidebarSections}
       loading={{
         properties: propertiesLoading,
-        // A list row can seed the page before the issue's relations are known.
-        relations: issue.blocked_by === undefined && issueQuery.isFetching,
+        // A list row does not name the issues this one blocks.
+        relations: issueQuery.isPlaceholderData,
         deliverables: timelineLoading,
       }}
       available={ISSUE_SIDEBAR_SECTIONS.filter(

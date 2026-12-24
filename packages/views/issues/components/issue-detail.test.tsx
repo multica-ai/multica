@@ -25,6 +25,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue, Label } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
+import { onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { ApiError } from "@multica/core/api/client";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
@@ -355,7 +356,7 @@ describe("IssueDetail (shared)", () => {
     expect(contentEditorMounts.count).toBe(1);
   });
 
-  it("reconciles a cached list snapshot so source context appears on first entry", async () => {
+  it("shows a list row until the detail loads, without storing it as the detail", async () => {
     const sourceContext: NonNullable<Issue["source_context"]> = {
       id: "context-1",
       version: 1,
@@ -403,12 +404,12 @@ describe("IssueDetail (shared)", () => {
         ],
       },
     };
-    const cachedWithoutDetailOnlyContext: Issue = {
+    const listRow: Issue = {
       ...mockIssue,
       parent_issue_id: "source-issue",
     };
     const authoritativeDetail: Issue = {
-      ...cachedWithoutDetailOnlyContext,
+      ...listRow,
       source_context: sourceContext,
     };
     const parentIssue: Issue = {
@@ -425,12 +426,13 @@ describe("IssueDetail (shared)", () => {
         mutations: { retry: false },
       },
     });
-    queryClient.setQueryData(
-      ["issues", "ws-1", "detail", "issue-1"],
-      cachedWithoutDetailOnlyContext,
-    );
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [listRow], total: 1 } },
+    });
+    let answerDetail!: (issue: Issue) => void;
+    const detailAnswer = new Promise<Issue>((resolve) => { answerDetail = resolve; });
     mockApiObj.getIssue.mockImplementation((issueId: string) =>
-      Promise.resolve(issueId === "source-issue" ? parentIssue : authoritativeDetail),
+      issueId === "source-issue" ? Promise.resolve(parentIssue) : detailAnswer,
     );
 
     render(
@@ -441,6 +443,11 @@ describe("IssueDetail (shared)", () => {
       </I18nProvider>,
     );
 
+    expect(await screen.findByDisplayValue("Add JWT auth to the backend")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Context snapshot" })).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "issue-1"])).toBeUndefined();
+
+    answerDetail(authoritativeDetail);
     const snapshotAction = await screen.findByRole("button", { name: "Context snapshot" });
     const summary = snapshotAction.closest<HTMLElement>('[data-slot="source-context-summary"]');
     expect(summary).toHaveTextContent("Sub-issue of");
@@ -449,6 +456,83 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
     expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
+  });
+
+  describe("reopening an issue already read (MUL-12113)", () => {
+    const detailReads = () => mockApiObj.getIssue.mock.calls.filter(([id]) => id === "issue-1").length;
+
+    /** Opens the issue, leaves it, and returns what opens it again. */
+    async function readThenLeave() {
+      // staleTime matches the app's client.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+      });
+      onTestFinished(() => queryClient.clear());
+      const open = () =>
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      const { unmount } = open();
+      await screen.findByDisplayValue("Add JWT auth to the backend");
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(detailReads()).toBe(1);
+      unmount();
+      return { queryClient, open };
+    }
+
+    it("shows what changed meanwhile without another request", async () => {
+      const { queryClient, open } = await readThenLeave();
+      onIssueUpdated(queryClient, "ws-1", {
+        ...mockIssue,
+        title: "Renamed elsewhere",
+        description: "Rewritten elsewhere",
+        revision: (mockIssue.revision ?? 0) + 1,
+      });
+
+      open();
+      expect(await screen.findByDisplayValue("Rewritten elsewhere")).toBeInTheDocument();
+      expect(screen.getByText("Renamed elsewhere")).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(detailReads()).toBe(1);
+    });
+
+    it("reads it again once a reconnect or workspace switch invalidated it", async () => {
+      const { queryClient, open } = await readThenLeave();
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, description: "Changed while offline" });
+
+      open();
+      expect(await screen.findByDisplayValue("Changed while offline")).toBeInTheDocument();
+      expect(detailReads()).toBe(2);
+    });
+  });
+
+  it("does not report an issue as deleted when only its list row was shown and the read fails", async () => {
+    const onDelete = vi.fn();
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [mockIssue], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [mockIssue], total: 1 });
+    let failRead!: (error: Error) => void;
+    mockApiObj.getIssue.mockReturnValue(new Promise((_, reject) => { failRead = reject; }));
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" onDelete={onDelete} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    failRead(new ApiError("Server error", 500, "Internal Server Error"));
+
+    expect(await screen.findByText("Could not load issue.")).toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it("names the parent from its list row without storing that row as the parent's detail", async () => {
