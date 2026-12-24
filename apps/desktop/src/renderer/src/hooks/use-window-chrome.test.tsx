@@ -151,10 +151,12 @@ describe("useWindowControlsRootMarker", () => {
 describe("globals.css window-controls inset", () => {
   const css = readFileSync(resolve(__dirname, "../globals.css"), "utf8");
 
-  it("publishes the caption-button width only while <html> is marked", () => {
+  it("publishes the caption-button size only while <html> is marked", () => {
     const rule = css.match(/html\[data-titlebar-overlay="true"\]\s*\{([^}]*)\}/);
     expect(rule?.[1]).toContain("--window-controls-inset-end:");
     expect(rule?.[1]).toContain("env(titlebar-area-width");
+    expect(rule?.[1]).toContain("--window-controls-inset-top:");
+    expect(rule?.[1]).toContain("env(titlebar-area-height");
   });
 });
 
