@@ -2096,6 +2096,36 @@ describe("InboxPage", () => {
     }
   });
 
+  it.each([DESKTOP, PHONE])("only marks Needs me clear when Updates remain and no request is hidden at width %s", (width) => {
+    reset();
+    layout.width = width;
+    const update = item({ id: "news", issue_id: "result", read: false });
+    const request = item({ id: "request", issue_id: "ask", type: "mentioned", read: true });
+    const page = () => (
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>
+    );
+    listData.active = [request, update];
+    const { container, rerender } = render(page());
+    const tab = container.querySelector('[data-inbox-tab="inbox"]')!;
+
+    // A read mention still needs a response, even when filtered out.
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+
+    listData.active = [update];
+    rerender(page());
+    expect(tab).toHaveAttribute("aria-description");
+    listData.active = [];
+    rerender(page());
+    expect(tab).not.toHaveAttribute("aria-description");
+  });
+
   it("keeps a result where it was opened, and moves it to Working once the reader leaves", () => {
     reset();
     layout.width = DESKTOP;

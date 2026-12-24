@@ -886,33 +886,19 @@ export function V1InboxSplitList({
       ? {
           at: needsMeItems.length,
           header: (
-            <>
-              {needsMeItems.length === 0 && !workingOnlyFilter && (
-                <p
-                  data-slot="v1-inbox-needs-me-clear"
-                  className="flex items-center gap-1.5 px-2 pt-2 pb-3 text-caption text-muted-foreground"
-                >
-                  <Check aria-hidden="true" className="size-3 shrink-0 text-success" />
-                  {t(($) => $.list.needs_me_caught_up)}
-                </p>
+            <h2
+              data-slot="v1-inbox-updates"
+              className="mt-2 flex h-7 items-center gap-1.5 px-2 text-micro font-medium text-muted-foreground"
+            >
+              {t(($) => $.list.updates_title)}
+              {updatesUnread > 0 && (
+                <NumberFlow
+                  value={updatesUnread}
+                  format={{ maximumFractionDigits: 0 }}
+                  className="tabular-nums text-faint-foreground"
+                />
               )}
-              <h2
-                data-slot="v1-inbox-updates"
-                className={cn(
-                  "flex h-7 items-center gap-1.5 px-2 text-micro font-medium text-muted-foreground",
-                  needsMeItems.length > 0 && "mt-2",
-                )}
-              >
-                {t(($) => $.list.updates_title)}
-                {updatesUnread > 0 && (
-                  <NumberFlow
-                    value={updatesUnread}
-                    format={{ maximumFractionDigits: 0 }}
-                    className="tabular-nums text-faint-foreground"
-                  />
-                )}
-              </h2>
-            </>
+            </h2>
           ),
         }
       : undefined;
