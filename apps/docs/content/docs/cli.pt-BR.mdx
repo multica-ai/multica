@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` retorna apenas os comentários de nível superior, cada um com sua contagem de respostas e horário da última atividade.
 - `--summary` recorta cada comentário em uma prévia curta.
 - `--compact` aplica-se à saída JSON e remove campos que não carregam informação (como `issue_id` repetido e arrays vazios).
+- Com `--summary` ou `--compact`, o JSON omite `question` e `question_answer`, mas mantém o estado do cartão. `question_open: true` indica uma pergunta pendente, `question_answer_comment_id` identifica a resposta e `question_dismissed: true` indica que o cartão foi fechado sem resposta.
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
@@ -268,6 +269,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 Criar um despertar pelo terminal como membro exige `--agent-id`; um agente que cria um despertar dentro da própria execução desperta a si mesmo por padrão.
+
+## Pesquisar no chat atual [#chat-history]
+
+O agente só pode ler a conversa em que está sendo executado, inclusive um chat direto no Multica. `chat history` mostra as mensagens recentes. No Slack, esse comando lista as mensagens de nível superior e `chat thread [id]` abre uma thread.
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` pesquisa as mensagens da conversa atual armazenadas no Multica. Copie o `id` de um resultado em `matches` e passe-o a `--around` para ler as mensagens próximas em ordem cronológica. `--window` define quantas mensagens incluir de cada lado (4 por padrão, no máximo 10). Não combine `--around` com `--before`.
 
 ## Despertar no chat [#chat-wakeups]
 
@@ -467,6 +479,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | Ler visualizações salvas de tarefas e listar as tarefas que uma visualização exibe |
 | `doc` | Buscar, ler e editar documentos e pastas do espaço de trabalho; responder em discussões de documentos; ver e restaurar o histórico |
 | `agent`, `skill`, `squad` | Gerenciar agentes, skills e squads |
+| `chat` | [Pesquisar no chat atual](#chat-history) |
 | `autopilot` | Gerenciar automações, gatilhos e histórico de execuções |
 | `workspace` | Criar, visualizar e alternar espaços de trabalho, e convidar membros |
 | `repo` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente |
@@ -478,8 +491,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
 | `update`, `version` | Atualizar a CLI ou imprimir a versão |
-
-`multica chat` lê **a sessão de chat externa que um agente está atendendo no momento**; destina-se principalmente a agentes em integrações de chat, não sendo um comando geral para navegar por conversas arbitrárias do espaço de trabalho.
 
 ## IDs e formatos de saída
 
@@ -621,7 +632,9 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `briefs <squad>` | Mostrar o contexto do squad recebido por cada agente membro; exige permissão para gerenciar o squad | `--agent` (nome ou ID) |
 | | `member list/add/set-role/remove` | Gerenciar membros do squad | |
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
-| `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
+| `chat` | `history` | Ler as mensagens recentes do chat atual | `--limit`, `--before`, `--around`, `--window` |
+| | `thread [id]` | Ler uma thread do canal atual do Slack | `--limit`, `--before` |
+| | `search <query>` | [Pesquisar mensagens armazenadas no chat atual](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
 | | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |

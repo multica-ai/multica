@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` returns only top-level comments, each with its reply count and last activity time.
 - `--summary` clips each comment to a short preview.
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
+- With either `--summary` or `--compact`, JSON omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 
@@ -268,6 +269,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 Creating one from a terminal as a member requires `--agent-id`; an agent creating one inside its own run wakes itself by default.
+
+## Search the current chat [#chat-history]
+
+Only an agent running in a chat can read that conversation, including a direct chat in Multica. `chat history` shows recent messages. In Slack it lists top-level messages, and `chat thread [id]` opens one thread.
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` searches messages stored in Multica for the current conversation. Copy a result’s `id` from `matches` and pass it to `--around` to read the surrounding messages in order. `--window` sets the number on each side (default 4, maximum 10). You can’t combine `--around` with `--before`.
 
 ## Chat wakeups [#chat-wakeups]
 
@@ -482,6 +494,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | Read saved issue views and list the issues a view shows |
 | `doc` | Search, read, and edit workspace docs and folders; reply in doc discussions; view and restore history |
 | `agent`, `skill`, `squad` | Manage agents, skills, and squads |
+| `chat` | [Search the current chat](#chat-history) |
 | `autopilot` | Manage automations, triggers, and run history |
 | `workspace` | Create, view, and switch workspaces, and invite members |
 | `repo` | Manage workspace repositories and check them out locally |
@@ -493,8 +506,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
 | `update`, `version` | Update the CLI or print the version |
-
-`multica chat` reads **the external chat session an agent is currently handling**; it is mainly for agents in chat integrations, not a general command for browsing arbitrary workspace conversations.
 
 ## IDs and output formats
 
@@ -636,7 +647,9 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `briefs <squad>` | Show the squad context each agent member receives; requires permission to manage the squad | `--agent` (name or ID) |
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
-| `chat` | `history`, `thread [id]` | Read the external chat session an agent is currently handling | `--limit`, `--before` |
+| `chat` | `history` | Read recent messages in the current chat | `--limit`, `--before`, `--around`, `--window` |
+| | `thread [id]` | Read a thread in the current Slack channel | `--limit`, `--before` |
+| | `search <query>` | [Find stored messages in the current chat](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |
 | | `count` | Unread count in this workspace and in each of your workspaces; an agent run sees only its own workspace | `--output` |
