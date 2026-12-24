@@ -767,6 +767,57 @@ describe("IssueDetail (comment navigation)", () => {
       expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
     });
 
+    // The place saved on an earlier visit is the fallback for a link whose
+    // comment is gone. A reader who took over has already chosen a place.
+    it.each(["wheel", "input"])("does not return to an earlier reading position after %s takes over a pending deep link", async (intent) => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      const viewState = new Map([["timeline-anchor:main:issue-1", JSON.stringify({ commentId: "comment-1", offset: 40 })]]);
+      const adapter: ScrollRestorationAdapter = {
+        get: () => undefined,
+        getViewState: (key) => viewState.get(key),
+        setViewState: (key, value) => {
+          if (value === undefined) viewState.delete(key);
+          else viewState.set(key, value);
+        },
+      };
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Long enough for a landing to request its row and align to it.
+      await act(async () => { await new Promise((done) => window.setTimeout(done, 200)); });
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      expect(hasHighlightedComment(document)).toBe(false);
+    });
+
+    it("keeps the reader's place on a plain open whose timeline arrives after they scrolled", async () => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetail();
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      fireEvent.wheel(container);
+      container.scrollTop = 120;
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(container.scrollTop).toBe(120);
+    });
+
     it("renders the composer while a deep link's timeline is still loading", async () => {
       mockApiObj.listTimeline.mockReturnValue(new Promise(() => {}));
       renderIssueDetailWithHighlight("comment-2");

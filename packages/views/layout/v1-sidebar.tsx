@@ -846,6 +846,13 @@ function useV1InboxSidebarCounts({
   };
 }
 
+// Which entries show, and in what order, comes from the viewer's role and saved
+// preferences. Inbox is always first and never waits. A guest's layout is
+// fixed. A failed preference read is no longer loading and uses the defaults.
+function isLayoutLoading(roleLoading: boolean, guest: boolean, prefsLoading: boolean) {
+  return roleLoading || (!guest && prefsLoading);
+}
+
 // The sections load in parallel, but each one's height depends on its rows.
 // Reveal the ready prefix in the user's order. Hidden sections and background
 // refetches must never block navigation.
@@ -878,6 +885,7 @@ function V1WorkspaceSidebarContent({
   const openModal = useModalStore((s) => s.open);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const v1Actions = useV1SidebarActions(wsId);
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
@@ -1727,7 +1735,7 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !roleLoading && !guest && prefs.showDocs ? (
+          {wsId && !layoutLoading && !guest && prefs.showDocs ? (
             <li>
               <AppLink
                 href={p.docs()}
@@ -1756,7 +1764,7 @@ function V1WorkspaceSidebarContent({
               </AppLink>
             </li>
           ) : null}
-          {wsId && !roleLoading && !guest && prefs.showAutomation ? (
+          {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
             <li>
               <AppLink
                 href={p.autopilots()}
@@ -1787,7 +1795,7 @@ function V1WorkspaceSidebarContent({
           ) : null}
         </ul>
 
-        {!roleLoading && readySections(orderedSections, hiddenSectionSet, {
+        {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
           projects: projectsLoading,
@@ -1970,6 +1978,7 @@ function V1CollapsedRailContent({
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const builtinNav = useBuiltinViewNavigation();
   const builtinLabel = useBuiltinViewLabel();
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
@@ -2356,7 +2365,7 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !roleLoading && !guest && prefs.showDocs ? (
+        {wsId && !layoutLoading && !guest && prefs.showDocs ? (
           <TooltipHint label={t(($) => $.nav.docs)} side="right">
             <AppLink
               href={p.docs()}
@@ -2368,7 +2377,7 @@ function V1CollapsedRailContent({
             </AppLink>
           </TooltipHint>
         ) : null}
-        {wsId && !roleLoading && !guest && prefs.showAutomation ? (
+        {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
           <TooltipHint label={t(($) => $.v1.automation)} side="right">
             <AppLink
               href={p.autopilots()}
@@ -2381,7 +2390,7 @@ function V1CollapsedRailContent({
           </TooltipHint>
         ) : null}
 
-        {!roleLoading && readySections(orderedRailSections, hiddenSectionSet, {
+        {!layoutLoading && readySections(orderedRailSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
           projects: projectsLoading,

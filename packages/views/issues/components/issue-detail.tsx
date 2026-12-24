@@ -3373,7 +3373,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Inline replies live after the list. Keep their first mount out of
   // Virtuoso's zero-height measurement frame. Never unmount a live editor
   // on a filter change, a background update or an empty-to-populated list.
-  const resolvingSubIssues = childrenLoading || membersLoading;
+  // The member role only decides whether an empty section offers "add".
+  const resolvingSubIssues = childrenLoading || (membersLoading && childIssues.length === 0);
   const inlineReady = timelineReady && !resolvingSubIssues &&
     (items.length === 0 || timelineMeasured || !!timelineError);
   const [inlineComposerIssue, setInlineComposerIssue] = useState<string | null>(null);
@@ -3410,6 +3411,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     ...childIssueProgressOptions(wsId),
     enabled: childIssues.length > 0,
   });
+  // A list the reader came from has usually cached the count already. It only
+  // sizes the placeholder; the control below still treats the count as unknown.
+  const expectedChildCount = issue ? subIssueProgress?.get(issue.id)?.total ?? 0 : 0;
   // User-level display preference for sub-issue rows (built-in field toggles
   // + opted-in workspace custom properties). `subIssueCustomProps` resolves
   // the persisted ids against this workspace's live, non-archived property
@@ -3524,6 +3528,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const markUserCancelled = () => {
       if (completed) return;
       completed = true;
+      // The reader chose where to be. Consuming the highlight must not hand
+      // the viewport to the place saved on an earlier visit.
+      completeAnchorRestore();
       landedCommentIdRef.current = undefined;
       cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
@@ -3668,7 +3675,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, preservedTrailingActivityIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, preservedTrailingActivityIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, completeAnchorRestore, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -5243,8 +5250,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           </div>
 
           {/* Sub-issues — Linear-style */}
-          {(childrenLoading || membersLoading) && <Skeleton className="mt-6 h-6 w-28" />}
-          {!childrenLoading && !membersLoading && childIssues.length === 0 && !guest && (
+          {resolvingSubIssues && (expectedChildCount > 0 ? (
+            <div aria-hidden data-testid="sub-issues-placeholder" className="mt-10">
+              <Skeleton className="mb-2 h-7 w-28" />
+              {!subIssuesCollapsed && (
+                // 36px rows with dividers between them, inside a 1px border.
+                <Skeleton className="w-full rounded-lg" style={{ height: 37 * expectedChildCount + 1 }} />
+              )}
+            </div>
+          ) : (
+            <Skeleton className="mt-6 h-6 w-28" />
+          ))}
+          {!resolvingSubIssues && childIssues.length === 0 && !guest && (
             <div className="mt-6">
               <button
                 type="button"
@@ -5409,9 +5426,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
-            {resolvingSubIssues ? <Skeleton className={isMobile && showTimelineFilter ? "h-15 w-36" : "h-7 w-36"} /> : (
             <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Hidden in place while the section above has no height yet, so
+                  the subscription control keeps its line and its scope menu. */}
+              <div className={cn("relative flex flex-wrap items-center gap-2", resolvingSubIssues && "invisible")}>
+                {resolvingSubIssues && <Skeleton className="visible absolute left-0 top-0 h-7 w-36" />}
                 <h2 className="flex min-h-7 items-center text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
                   <div
@@ -5454,7 +5473,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </div>
                 )}
               </div>
-              {timelineReady && <div className="flex items-center gap-2">
+              {timelineReady && !membersLoading && <div className="flex items-center gap-2">
                 {effectiveTimelineFilter !== "activity" &&
                   autoFoldAgentHandoffs &&
                   handoffFoldIndex.allFoldableIds.length > 0 && (
@@ -5615,7 +5634,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>}
             </div>
-            )}
 
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 

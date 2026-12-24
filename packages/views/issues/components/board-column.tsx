@@ -23,7 +23,6 @@ import {
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import { useCurrentMember } from "@multica/core/permissions";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
@@ -127,13 +126,13 @@ export const BoardColumn = memo(function BoardColumn({
   footer?: ReactNode;
   /** When set, the per-column "+" pre-fills the project on the create form. */
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  /** null while the viewer's role resolves; undefined when creation is not offered. */
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   sortLabel?: string | null;
 }) {
   const status = group.status;
   const wsId = useWorkspaceId();
   const { entryOf } = useIssueStatuses(wsId);
-  const { isLoading: roleLoading } = useCurrentMember(wsId);
   const archived = !!status && !!entryOf(status)?.archived_at;
   const { setNodeRef, isOver: droppableIsOver } = useDroppable({ id: group.id });
   // A dragged card whose project workflow does not list this status cannot
@@ -261,7 +260,8 @@ export const BoardColumn = memo(function BoardColumn({
               header per column and almost none of these menus/tooltips are
               ever opened — eagerly mounting them dominated surface mount
               cost (DeferredPopup / DeferredTooltip). */}
-          {status && !roleLoading && (
+          {/* "+" sits to its right, so wait until that slot is settled. */}
+          {status && onCreateIssue !== null && (
             <DeferredPopup
               ariaHasPopup="menu"
               tooltip={tCommon(($) => $.more_actions)}
