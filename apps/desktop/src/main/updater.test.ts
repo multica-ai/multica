@@ -628,7 +628,7 @@ describe("setupAutoUpdater", () => {
 
   it("handles a rejected download promise even without an updater error event", async () => {
     const { win, send } = makeWindow();
-    setupAutoUpdater(() => [win]);
+    setupAutoUpdater(() => [win], { platform: "win32" });
     ctx.checkForUpdates.mockImplementationOnce(async () => {
       emitUpdater("update-available", { version: "0.3.18" });
       return {
@@ -639,6 +639,9 @@ describe("setupAutoUpdater", () => {
     await invokeIpc("updater:check");
     await vi.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledWith("updater:download-state", { status: "error", reason: "unknown" });
+    const diagnostics = readFileSync(join(ctx.userDataPath, "updater.log"), "utf8");
+    expect(diagnostics).toMatch(/updater-error\n$/);
+    expect(diagnostics).not.toContain("download failed");
   });
 
   it("coalesces concurrent manual checks", async () => {
@@ -733,6 +736,22 @@ describe("Windows update installation", () => {
     }
     expect(ctx.quitAndInstall).toHaveBeenCalledTimes(2);
     expect(ctx.appHandlers.get("before-quit")).toBeUndefined();
+  });
+
+  it.each(["menu", "IPC"])("logs a Windows install request from %s before quitting", async (source) => {
+    const controller = setupAutoUpdater(() => [], { daemonGate: makeGate(), platform: "win32" });
+    let logAtQuit = "";
+    ctx.quitAndInstall.mockImplementationOnce(() => {
+      logAtQuit = readFileSync(join(ctx.userDataPath, "updater.log"), "utf8");
+    });
+
+    if (source === "menu") await controller.installUpdate();
+    else await invokeIpc("updater:install");
+
+    expect(logAtQuit.trim().split("\n").map((line) => line.split(" ").slice(1).join(" "))).toEqual([
+      "0.3.17 startup",
+      "0.3.17 install-requested",
+    ]);
   });
 
   it.each(["ready", "timeout", "error"])("installs after preparation returns %s", async (result) => {

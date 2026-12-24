@@ -110,6 +110,8 @@ As atualizações são distribuídas por sistema operacional e arquitetura de CP
 - no Linux, a atualização automática funciona apenas para `.AppImage`; atualize `.deb` e `.rpm` instalando o novo pacote por cima do antigo;
 - se a atualização automática falhar, instale da mesma forma por cima usando o instalador correspondente da página de downloads.
 
+Se o Desktop fechar ao verificar ou aplicar uma atualização no Windows, consulte `%APPDATA%\Multica\updater.log`. O arquivo registra a versão do Desktop em execução e os eventos de atualização, mesmo entre sessões.
+
 ## Conectando a uma instância auto-hospedada
 
 Por padrão, o Desktop se conecta ao Multica Cloud. Para conectar a uma instância auto-hospedada, crie o arquivo `desktop.json` dentro do diretório `.multica` da sua pasta pessoal com este conteúdo:
