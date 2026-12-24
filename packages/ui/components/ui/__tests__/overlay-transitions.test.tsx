@@ -245,6 +245,45 @@ describe("Gliding menu highlight", () => {
     expect(outer).not.toHaveAttribute("data-menu-gliding");
   });
 
+  it("follows the highlighted row when layout resizes it without moving the highlight", async () => {
+    render(
+      <div data-testid="host">
+        <MenuHighlight />
+        <div data-testid="row" data-highlighted="">
+          Row
+        </div>
+      </div>,
+    );
+    const host = document.querySelector<HTMLElement>("[data-testid='host']")!;
+    const row = document.querySelector<HTMLElement>("[data-testid='row']")!;
+    const pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']")!;
+    const layout = (width: number) => {
+      host.getBoundingClientRect = () => new DOMRect(0, 0, width, 40);
+      Object.defineProperty(host, "offsetWidth", { configurable: true, value: width });
+      Object.defineProperty(host, "offsetHeight", { configurable: true, value: 40 });
+      row.getBoundingClientRect = () => new DOMRect(4, 4, width - 8, 32);
+    };
+
+    layout(144);
+    act(() => triggerResizeObservers());
+    expect(pill.style.width).toBe("136px");
+    act(() => flushRaf());
+    expect(pill).toHaveAttribute("data-gliding");
+
+    // An observation that reports no change leaves an armed glide alone.
+    act(() => triggerResizeObservers());
+    expect(pill).toHaveAttribute("data-gliding");
+
+    // A resize snaps: a glide would trail the row while the popup settles.
+    layout(176);
+    act(() => triggerResizeObservers());
+    expect(pill.style.width).toBe("168px");
+    expect(pill).not.toHaveAttribute("data-gliding");
+
+    act(() => flushRaf());
+    expect(pill).toHaveAttribute("data-gliding");
+  });
+
   it("omits gliding highlight under ReducedMotionProvider", async () => {
     render(
       <ReducedMotionProvider value>

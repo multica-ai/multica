@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { useUIReducedMotion } from "@multica/ui/lib/reduced-motion"
 import { cn } from "@multica/ui/lib/utils"
 
@@ -46,12 +47,25 @@ function measureHighlighted(
   }
 }
 
+function isSameBox(a: HighlightRect | null, b: HighlightRect | null): boolean {
+  if (!a || !b) return a === b
+  // Normalizing out the popup's enter scale leaves sub-pixel noise.
+  return (
+    Math.abs(a.x - b.x) < 0.5 &&
+    Math.abs(a.y - b.y) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5
+  )
+}
+
 /**
  * Tracks Base UI's `[data-highlighted]` menu/select item inside its parent
  * container and glides a shared highlight pill smoothly between rows on hover
  * and keyboard navigation. Snaps to the first highlighted item before arming
  * transitions on the next animation frame so the pill never flies in from
- * (0, 0), and disables gliding under reduced motion.
+ * (0, 0), and disables gliding under reduced motion. When layout resizes the
+ * container or the highlighted row, the pill snaps to the new box instead of
+ * trailing it.
  *
  * Host containers should establish a stacking context (`relative isolate`) so
  * the `-z-10` pill paints above the container surface and strictly behind all
@@ -82,33 +96,67 @@ function MenuHighlight() {
 
     container.setAttribute(HOST_ATTR, "")
 
-    const sync = () => {
-      const item = findOwnedHighlighted(container)
-      if (!item) {
-        setVisible(false)
-        container.removeAttribute("data-menu-gliding")
-        return
-      }
-      const next = measureHighlighted(container, item)
-      if (!next) {
-        setVisible(false)
-        container.removeAttribute("data-menu-gliding")
-        return
-      }
+    let observedItem: HTMLElement | null = null
+    let currentRect: HighlightRect | null = null
+
+    const hide = () => {
+      currentRect = null
+      setVisible(false)
+      container.removeAttribute("data-menu-gliding")
+    }
+
+    const show = (next: HighlightRect) => {
+      currentRect = next
       container.setAttribute("data-menu-gliding", "")
       setRect(next)
       setVisible(true)
-      if (!armedRef.current) {
-        armedRef.current = true
-        // Arm CSS transitions one frame AFTER the first position commits so
-        // the browser already has `transition-property` active before the next
-        // highlight move, while the first reveal itself snaps cleanly in place.
-        armRafRef.current = requestAnimationFrame(() => {
-          armRafRef.current = null
-          setGliding(true)
-        })
-      }
     }
+
+    // Arm CSS transitions one frame AFTER a snapped position commits so the
+    // browser already has `transition-property` active before the next
+    // highlight move, while the snap itself lands cleanly in place.
+    const arm = () => {
+      armedRef.current = true
+      if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
+      armRafRef.current = requestAnimationFrame(() => {
+        armRafRef.current = null
+        setGliding(true)
+      })
+    }
+
+    const sync = () => {
+      const item = findOwnedHighlighted(container)
+      if (item !== observedItem) {
+        if (observedItem) resizeObserver?.unobserve(observedItem)
+        if (item) resizeObserver?.observe(item)
+        observedItem = item
+      }
+      const next = item && measureHighlighted(container, item)
+      if (!next) {
+        hide()
+        return
+      }
+      show(next)
+      if (!armedRef.current) arm()
+    }
+
+    const syncAfterResize = () => {
+      const next = observedItem && measureHighlighted(container, observedItem)
+      // Observing a row reports it once with nothing changed. Leave the pill
+      // alone then, or every highlight move would cancel its own glide.
+      if (isSameBox(currentRect, next)) return
+      // Commit before this frame paints, so the pill never shows the old box.
+      flushSync(() => {
+        setGliding(false)
+        if (next) show(next)
+        else hide()
+      })
+      if (next) arm()
+    }
+
+    const resizeObserver =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncAfterResize)
+    resizeObserver?.observe(container)
 
     sync()
 
@@ -122,6 +170,7 @@ function MenuHighlight() {
 
     return () => {
       observer.disconnect()
+      resizeObserver?.disconnect()
       if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
       armRafRef.current = null
       armedRef.current = false
