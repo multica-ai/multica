@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import type { SettingsSaveStatus } from "./settings-layout";
 
 interface UseAutoSaveOptions<T> {
@@ -155,20 +156,18 @@ export function useAutoSave<T>({
     };
   }, []);
 
-  // Closing or reloading the page never unmounts, so the debounce would die
-  // with it.
-  useEffect(() => {
-    const onPageHide = () => {
-      if (!timerRef.current && !queuedRef.current) return;
-      // The answer to a save in flight won't reach this page, so an edit
-      // behind it goes out now instead of waiting its turn.
-      savingRef.current = false;
-      queuedRef.current = null;
-      flush();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
-  }, [flush]);
+  // The debounce dies with the page.
+  useSaveOnLeave((event) => {
+    if (!timerRef.current && !queuedRef.current) return;
+    const inFlight = savingRef.current;
+    flush();
+    // Behind a save in flight, the edit is only queued, and a closing page never
+    // sees that save settle: send it now as well. If the back/forward cache
+    // brings the page back, the queue sends it once more, so it ends up last.
+    if (inFlight && event.type === "pagehide") {
+      void onSaveRef.current(latestValueRef.current).catch(() => {});
+    }
+  });
 
   return { status, flush, saveNow };
 }

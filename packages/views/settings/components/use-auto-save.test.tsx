@@ -295,6 +295,49 @@ describe("useAutoSave reverted drafts", () => {
     },
   );
 
+  it("undoes a save in flight when the page goes away right after a revert", () => {
+    const hook = setup();
+    hook.edit("A");
+
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    // "B" is still on its way: without the second request the server keeps it.
+    expect(hook.onSave.mock.calls).toEqual([["B"], ["A"]]);
+  });
+
+  it.each(["A", "C"])(
+    "ends with the latest edit (%s) when the back/forward cache restores the page",
+    async (latest) => {
+      const hook = setup();
+      hook.edit(latest);
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(hook.onSave.mock.calls).toEqual([["B"], [latest]]);
+
+      // The two requests may have landed in either order, so the edit is sent
+      // once more after the first one has settled.
+      await act(async () => hook.first.resolve());
+      expect(hook.onSave.mock.calls).toEqual([["B"], [latest], [latest]]);
+      expect(hook.result.current.status).toBe("saved");
+      expect(hook.onSuccess).toHaveBeenCalledExactlyOnceWith(latest);
+    },
+  );
+
+  it("keeps saves in order when the person goes back inside the app", async () => {
+    const hook = setup();
+    hook.edit("C");
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    hook.unmount();
+    expect(hook.onSave.mock.calls).toEqual([["B"]]);
+
+    await act(async () => hook.first.resolve());
+    expect(hook.onSave.mock.calls).toEqual([["B"], ["C"]]);
+  });
+
   it("keeps an unchanged confirmed value idle without issuing requests", () => {
     vi.useFakeTimers();
     const onSave = vi.fn(async () => undefined);
