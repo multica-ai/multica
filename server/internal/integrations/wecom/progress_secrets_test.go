@@ -482,3 +482,70 @@ func TestNothingTheRendererDropsJoinsAKey(t *testing.T) {
 		})
 	}
 }
+
+// Telegram bot tokens (<8-10 digit id>:<35 chars starting with A>) have no
+// vendor prefix, and ":" splits them before the shape pass, so both halves
+// used to reach the bubble. After the word "token", bearerPattern masked only
+// the id.
+//
+// REVERSE VERIFICATION: remove the telegramTokenPattern pass from
+// redactSecrets and the cases other than the JSON assignment fail.
+func TestTelegramBotTokensNeverReachTheBubble(t *testing.T) {
+	t.Parallel()
+	const tok = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ"
+	for _, tc := range []struct {
+		name   string
+		in     string
+		intact string
+	}{
+		{"bare token", "use " + tok + " now", "now"},
+		{"bot api url", "curl -s https://api.telegram.org/bot" + tok + "/getMe", "api.telegram.org/bot"},
+		{"bot api file url", "curl https://api.telegram.org/file/bot" + tok + "/photos/a.jpg", "photos/a.jpg"},
+		{"after the word token", "token " + tok, "token"},
+		{"quoted in json", `{"bot_token": "` + tok + `"}`, "bot_token"},
+		{"secret ending in dash", "echo 1234567890:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw- && ls", "ls"},
+		{"secret ending in underscore", "echo 12345678:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_ done", "done"},
+		{"after a json escape", "line\\n" + tok, "line"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := safeFragment(tc.in)
+			if strings.Contains(got, "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsa") {
+				t.Fatalf("the Telegram token reached the bubble: %q", got)
+			}
+			if !strings.Contains(got, tc.intact) {
+				t.Fatalf("the line no longer says what the agent is doing: %q", got)
+			}
+			if !strings.Contains(got, secretMask) {
+				t.Fatalf("the value vanished with no sign it was redacted: %q", got)
+			}
+		})
+	}
+
+	if got := redactSecrets("curl https://api.telegram.org/bot" + tok + "/getMe"); got != "curl https://api.telegram.org/bot"+secretMask+"/getMe" {
+		t.Errorf("the bot prefix or the method was not kept: %q", got)
+	}
+	if got := redactSecrets(redactSecrets(tok)); got != secretMask {
+		t.Errorf("a second pass changed the mask: %q", got)
+	}
+}
+
+// Strings that only resemble a Telegram token stay readable.
+func TestTelegramLikeTextSurvivesIntact(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{
+		"1234567:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ",
+		"12345678901:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ",
+		"123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsa",
+		"123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQX",
+		"123456789:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+		"x123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ",
+		"clm12345678:AgencyIdentificationCodeContentType",
+		"see progress_render.go:703 for the call",
+	} {
+		t.Run(in, func(t *testing.T) {
+			if got := safeFragment(in); strings.Contains(got, secretMask) {
+				t.Fatalf("text that is not a Telegram token was redacted: %q -> %q", in, got)
+			}
+		})
+	}
+}

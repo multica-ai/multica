@@ -132,6 +132,17 @@ var flagPattern = regexp.MustCompile(
 	`(?i)(--(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)[= ])` +
 		`(` + serverMarkerValue + `|"[^"]*"|'[^']*'|[^\s,;&"']+)`)
 
+// telegramTokenPattern catches a Telegram bot token: an 8 to 10 digit bot id,
+// ":" and a 35-character secret that starts with A. It has no vendor prefix,
+// and the shape pass never sees it whole: ":" is one of the delimiters
+// redactWordParts splits on, the id is digits only, and the secret half is
+// shorter than minSecretRunLen. So the whole token is matched here, before the
+// other passes. The Bot API URL path glues "bot" to the id (/bot<token>/getMe),
+// so a "bot" that starts a word is kept. The end is zero-width, because a
+// secret may end in "-", where \b would need a word character after it.
+var telegramTokenPattern = regexp.MustCompile(
+	`(?:\b|(\\[bfnrt]))(bot)?([0-9]{8,10}:A[0-9A-Za-z_-]{33}(?:[0-9A-Za-z_]\b|-\B))`)
+
 // redactSecrets rewrites every credential it can recognise in s.
 //
 // Order matters only in that the URL form must run before the assignment form,
@@ -141,6 +152,9 @@ func redactSecrets(s string) string {
 	if s == "" {
 		return s
 	}
+	// Before bearerPattern and the shape pass, which would otherwise mask only
+	// the bot id of "token <id>:<secret>" and leave the secret half visible.
+	s = telegramTokenPattern.ReplaceAllString(s, "${1}${2}"+secretMask)
 	s = urlCredentialPattern.ReplaceAllString(s, "${1}${2}:"+secretMask+"@")
 	s = webhookPattern.ReplaceAllString(s, "${1}"+secretMask)
 	s = queryParamPattern.ReplaceAllString(s, "${1}"+secretMask)
