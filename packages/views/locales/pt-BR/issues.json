@@ -783,6 +783,7 @@
     "wakeup_child_done_notified": " · notificou {{name}}",
     "wakeup_child_done_merged": " · entrou na execução em espera de {{name}}",
     "wakeup_child_done_acknowledged": " · {{name}} já está cuidando disso; não foi acionado novamente",
+    "wakeup_child_done_blocked": " · sem acesso ao projeto, {{name}} não foi acionado",
     "wakeup_assignee": "o responsável",
     "wakeup_timed_out_wake": "{{condition}} não ocorreu a tempo · acionou {{agent}} para lidar com isso",
     "wakeup_timed_out_end": "Retomada encerrada no prazo limite: {{condition}}",

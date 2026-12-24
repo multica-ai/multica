@@ -822,6 +822,7 @@
     "wakeup_child_done_notified": " · уведомил(а) {{name}}",
     "wakeup_child_done_merged": " · присоединился к ожидающему запуску {{name}}",
     "wakeup_child_done_acknowledged": " · {{name}} уже занимается этим; повторно не разбужен(а)",
+    "wakeup_child_done_blocked": " · нет доступа к проекту, {{name}} не разбужен(а)",
     "wakeup_assignee": "исполнитель",
     "wakeup_timed_out_wake": "{{condition}} не произошло вовремя · разбудил(а) {{agent}} для решения",
     "wakeup_timed_out_end": "Будильник завершился по дедлайну: {{condition}}",

@@ -757,6 +757,7 @@
     "wakeup_child_done_notified": "（{{name}} に通知しました）",
     "wakeup_child_done_merged": "（{{name}} の開始待ちの実行に合流しました）",
     "wakeup_child_done_acknowledged": "（{{name}} が対応中のため、再度は起こしていません）",
+    "wakeup_child_done_blocked": "（プロジェクトへのアクセス権がないため、{{name}} は起こしていません）",
     "wakeup_assignee": "担当者",
     "wakeup_timed_out_wake": "期限までに起きませんでした（{{condition}}）· {{agent}} を起こして対応させました",
     "wakeup_timed_out_end": "期限で起動が終了しました：{{condition}}",

@@ -299,7 +299,9 @@ export function formatActivity(
           case "acknowledged":
             return `${closed}${String(t("issues:activity.wakeup_child_done_acknowledged", { name }))}`;
           default:
-            return String(closed);
+            return raw.reason === "project_access_blocked"
+              ? `${closed}${String(t("issues:activity.wakeup_child_done_blocked", { name }))}`
+              : String(closed);
         }
       }
       const preview = wakeupPreviewOf(entry);
@@ -401,6 +403,7 @@ interface WakeupActivityDetails {
   triggered_by_type?: string;
   triggered_by_id?: string;
   woke?: boolean;
+  reason?: string;
 }
 
 const WAKEUP_EVENT_KEY: Record<string, string> = {
