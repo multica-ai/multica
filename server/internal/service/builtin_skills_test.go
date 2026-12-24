@@ -732,10 +732,10 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Remove `<import-dir>` and nothing else",
 				"the status its map gives for finished work",
 				// Review follow-up: check ownership before creating, respect
-				// the four-question card limit, and keep leader vs member
+				// the card's question limit, and keep leader vs member
 				// access distinct.
 				"Check who will own the result",
-				"A card holds at most four questions",
+				"It holds at most ten questions",
 				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{

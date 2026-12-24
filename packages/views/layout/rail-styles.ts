@@ -33,3 +33,7 @@ export const PANEL_SURFACE_CLASS = "bg-sidebar";
  */
 export const RAIL_ICON_BUTTON_CLASS =
   "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg:not([class*='size-'])]:size-4";
+
+/** Unread count in the Multica 1.0 layout: Inbox, Chat and the chat list share it. */
+export const V1_UNREAD_BADGE_CLASS =
+  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand";

@@ -87,7 +87,7 @@ import { issueDetailOptions } from "@multica/core/issues/queries";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { useModalStore } from "@multica/core/modals";
 import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { squadListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -139,9 +139,9 @@ import {
   V1_SECTION_ACTIONS_REVEAL_CLASS,
 } from "./panels/sidebar-settings";
 import { useChatUnreadCount } from "../chat/use-chat-unread-count";
-import { useTeamAgentStatus } from "./panels/team-status";
+import { useOwnOfflineRunsAlert, useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
-import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
+import { NAV_COLUMN_MOTION_CLASS, V1_UNREAD_BADGE_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
@@ -511,19 +511,19 @@ function BuiltinIssueViewIcon({
 
 /**
  * Dismissible on-demand runtime anomaly pill in the V1 sidebar footer. Renders
- * nothing while all runtimes are healthy; surfaces a single calm warning row
- * linking straight to Settings -> Runtimes when queued tasks wait on an offline
- * runtime, and lets the user dismiss it for the current incident count.
+ * nothing unless runs wait on the viewer's own offline machine; then names the
+ * machine, links to it, and lets the user dismiss it for the current incident
+ * count.
  */
 function V1RuntimeAnomalyPill({
   wsId,
-  waitingTasks,
+  alert,
 }: {
   wsId: string;
-  waitingTasks: number;
+  alert: ReturnType<typeof useOwnOfflineRunsAlert>;
 }) {
   const { t } = useT("layout");
-  const p = useWorkspacePaths();
+  const waitingTasks = alert?.count ?? 0;
   const [dismissedCount, setDismissedCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -536,7 +536,7 @@ function V1RuntimeAnomalyPill({
     setDismissedCount(null);
   }, [wsId]);
 
-  if (waitingTasks <= 0 || (dismissedCount !== null && waitingTasks <= dismissedCount)) {
+  if (!alert || (dismissedCount !== null && waitingTasks <= dismissedCount)) {
     return null;
   }
 
@@ -546,14 +546,15 @@ function V1RuntimeAnomalyPill({
       className="flex h-8 items-center gap-1 rounded-lg bg-warning-soft pr-0.5 pl-2 text-caption font-medium text-warning"
     >
       <AppLink
-        href={p.runtimes()}
+        href={alert.href}
+        title={alert.label}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 transition-opacity outline-none hover:opacity-85 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
         </span>
         <span className="min-w-0 flex-1 truncate">
-          {t(($) => $.panels.team.stuck, { count: waitingTasks })}
+          {alert.label}
         </span>
       </AppLink>
       <button
@@ -646,7 +647,6 @@ function V1CustomizeSidebarPopover({
   const fixedEntries = [
     { key: "inbox", icon: Inbox, label: t(($) => $.nav.inbox) },
     { key: "chat", icon: MessageSquare, label: t(($) => $.nav.chat) },
-    { key: "directory", icon: Users, label: t(($) => $.nav.agents_and_squads) },
   ];
 
   const sectionMeta = useMemo<Record<V1SidebarSectionKey, { label: string; subtitle: string }>>(
@@ -904,6 +904,25 @@ function useV1InboxSidebarCounts({
   };
 }
 
+// Which entries show, and in what order, comes from the viewer's role and saved
+// preferences. Inbox is always first and never waits. A guest's layout is
+// fixed. A failed preference read is no longer loading and uses the defaults.
+function isLayoutLoading(roleLoading: boolean, guest: boolean, prefsLoading: boolean) {
+  return roleLoading || (!guest && prefsLoading);
+}
+
+// The sections load in parallel, but each one's height depends on its rows.
+// Reveal the ready prefix in the user's order. Hidden sections and background
+// refetches must never block navigation.
+function readySections(
+  order: readonly V1SidebarSectionKey[],
+  hidden: ReadonlySet<V1SidebarSectionKey>,
+  loading: Partial<Record<V1SidebarSectionKey, boolean>>,
+) {
+  const end = order.findIndex((key) => !hidden.has(key) && loading[key]);
+  return end < 0 ? order : order.slice(0, end);
+}
+
 function V1WorkspaceSidebarContent({
   showCollapseButton,
   footerSlot,
@@ -918,11 +937,13 @@ function V1WorkspaceSidebarContent({
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id);
-  const guest = useIsGuest(wsId || undefined);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const guest = role === "guest";
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const v1Actions = useV1SidebarActions(wsId);
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
@@ -977,20 +998,17 @@ function V1WorkspaceSidebarContent({
     : null;
   const pins = usePanelPins(wsId || undefined, userId ?? undefined, pathname, currentIssueId);
 
-  const { agents, byAgent, stuck } = useTeamAgentStatus(memberWsId);
-  const waitingTasks = stuck.reduce(
-    (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
-    0,
-  );
-  const { data: squads = EMPTY_SQUADS } = useQuery({
+  const { agents, byAgent, loading: agentsLoading } = useTeamAgentStatus(memberWsId);
+  const offlineRuns = useOwnOfflineRunsAlert(memberWsId);
+  const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(memberWsId ?? ""),
     enabled: V1_SIDEBAR_AGENTS_ENABLED && !!memberWsId,
   });
-  const { data: sessions = EMPTY_SESSIONS } = useQuery({
+  const { data: sessions = EMPTY_SESSIONS, isLoading: sessionsLoading } = useQuery({
     ...chatSessionsOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const { data: projects = EMPTY_PROJECTS } = useQuery({
+  const { data: projects = EMPTY_PROJECTS, isLoading: projectsLoading } = useQuery({
     ...projectListOptions(wsId),
     enabled: !!wsId,
   });
@@ -1709,7 +1727,7 @@ function V1WorkspaceSidebarContent({
         </DropdownMenu>
       ) : null}
 
-      {/* Main scrollable navigation: Top Global Block (Inbox, Chat, Agents & squads, Docs, Automation) + Configurable & Reorderable Sections */}
+      {/* Main scrollable navigation: Top Global Block (Inbox, Chat, Docs, Automation) + Configurable & Reorderable Sections */}
       <nav
         aria-label={t(($) => $.rail.label)}
         onContextMenu={(event) => openSidebarMenu(event, { kind: "blank" })}
@@ -1761,7 +1779,7 @@ function V1WorkspaceSidebarContent({
               {inboxUnread > 0 ? (
                 <span
                   data-slot="v1-inbox-unread-badge"
-                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand"
+                  className={V1_UNREAD_BADGE_CLASS}
                 >
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>
@@ -1775,33 +1793,22 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !guest ? (
-            <>
-              <TopNavRow
-                href={p.chat()}
-                icon={MessageSquare}
-                label={t(($) => $.nav.chat)}
-                active={onChat}
-                badge={
-                  chatUnread > 0 ? (
-                    <span
-                      data-slot="v1-chat-unread-badge"
-                      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground px-1 text-micro font-medium tabular-nums text-background"
-                    >
-                      {chatUnread > 99 ? "99+" : chatUnread}
-                    </span>
-                  ) : null
-                }
-              />
-              <TopNavRow
-                href={p.agents()}
-                icon={Users}
-                label={t(($) => $.nav.agents_and_squads)}
-                active={onDirectory}
-              />
-            </>
+          {wsId && !layoutLoading && !guest ? (
+            <TopNavRow
+              href={p.chat()}
+              icon={MessageSquare}
+              label={t(($) => $.nav.chat)}
+              active={onChat}
+              badge={
+                chatUnread > 0 ? (
+                  <span data-slot="v1-chat-unread-badge" className={V1_UNREAD_BADGE_CLASS}>
+                    {chatUnread > 99 ? "99+" : chatUnread}
+                  </span>
+                ) : null
+              }
+            />
           ) : null}
-          {wsId && !guest && prefs.showDocs ? (
+          {wsId && !layoutLoading && !guest && prefs.showDocs ? (
             <TopNavRow
               href={p.docs()}
               icon={FileText}
@@ -1810,7 +1817,7 @@ function V1WorkspaceSidebarContent({
               onContextMenu={(event) => openSidebarMenu(event, { kind: "top", item: "docs" })}
             />
           ) : null}
-          {wsId && !guest && prefs.showAutomation ? (
+          {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
             <TopNavRow
               href={p.autopilots()}
               icon={Zap}
@@ -1821,7 +1828,12 @@ function V1WorkspaceSidebarContent({
           ) : null}
         </ul>
 
-        {orderedSections.map(renderSection)}
+        {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
+          pinned: pins.isLoading,
+          agents: agentsLoading || squadsLoading || sessionsLoading,
+          projects: projectsLoading,
+          issues: !guest && sidebarViews.orderLoading,
+        }).map(renderSection)}
       </nav>
 
       {/* Bottom utility anchor: dismissible anomaly pill + single-row user & quick utility dock. */}
@@ -1829,7 +1841,7 @@ function V1WorkspaceSidebarContent({
         <div className="flex flex-col gap-1.5">
           {!guest && wsId ? (
             <div className="flex flex-col gap-1 empty:hidden">
-              <V1RuntimeAnomalyPill wsId={wsId} waitingTasks={waitingTasks} />
+              <V1RuntimeAnomalyPill wsId={wsId} alert={offlineRuns} />
               <RealtimeConnectionStatus />
               <TrialStatus wsId={wsId} />
             </div>
@@ -1851,7 +1863,20 @@ function V1WorkspaceSidebarContent({
 
             <div className="flex items-center gap-0.5">
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
+                  <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="top">
+                    <AppLink
+                      href={p.agents()}
+                      aria-label={t(($) => $.nav.agents_and_squads)}
+                      aria-current={onDirectory ? "page" : undefined}
+                      data-slot="v1-directory-entry"
+                      className={dockIconClass(onDirectory)}
+                    >
+                      <Users aria-hidden="true" className="size-[15px]" />
+                    </AppLink>
+                  </TooltipHint>
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
                     <AppLink
                       href={p.runtimes()}
@@ -1861,7 +1886,7 @@ function V1WorkspaceSidebarContent({
                       className={dockIconClass(onRuntimes)}
                     >
                       <Monitor aria-hidden="true" className="size-[15px]" />
-                      {waitingTasks > 0 ? (
+                      {offlineRuns ? (
                         <span
                           aria-hidden="true"
                           className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
@@ -1881,9 +1906,9 @@ function V1WorkspaceSidebarContent({
                     </AppLink>
                   </TooltipHint>
                   <div className="flex shrink-0 empty:hidden">
-                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
+                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="top">
@@ -1992,11 +2017,13 @@ function V1CollapsedRailContent({
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const guest = useIsGuest(wsId || undefined);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const guest = role === "guest";
   const memberWsId = !guest && wsId ? wsId : undefined;
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const builtinNav = useBuiltinViewNavigation();
   const builtinLabel = useBuiltinViewLabel();
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
@@ -2029,16 +2056,17 @@ function V1CollapsedRailContent({
     inboxWorkingCount,
     inboxWorkingTooltip,
   ]);
-  const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
-  const { data: squads = EMPTY_SQUADS } = useQuery({
+  const { agents, byAgent, loading: agentsLoading } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
+  const offlineRuns = useOwnOfflineRunsAlert(!guest && wsId ? wsId : undefined);
+  const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(wsId),
     enabled: V1_SIDEBAR_AGENTS_ENABLED && !!memberWsId,
   });
-  const { data: projects = EMPTY_PROJECTS } = useQuery({
+  const { data: projects = EMPTY_PROJECTS, isLoading: projectsLoading } = useQuery({
     ...projectListOptions(wsId),
     enabled: !!wsId,
   });
-  const { data: sessions = EMPTY_SESSIONS } = useQuery({
+  const { data: sessions = EMPTY_SESSIONS, isLoading: sessionsLoading } = useQuery({
     ...chatSessionsOptions(wsId),
     enabled: !guest && !!wsId,
   });
@@ -2364,7 +2392,7 @@ function V1CollapsedRailContent({
         ) : null}
       </div>
 
-      {/* Scrollable primary icons: Top Global Block (Inbox, Chat, Agents & squads, Docs, Automation) + Ordered Visible Sections */}
+      {/* Scrollable primary icons: Top Global Block (Inbox, Chat, Docs, Automation) + Ordered Visible Sections */}
       <nav
         aria-label={t(($) => $.rail.label)}
         className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1.5 pt-0.5 pb-1"
@@ -2386,44 +2414,36 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !guest ? (
-          <>
-            <TooltipHint label={t(($) => $.nav.chat)} side="right">
-              <AppLink
-                href={p.chat()}
-                aria-label={
-                  chatUnread > 0
-                    ? `${t(($) => $.nav.chat)} · ${chatUnread > 99 ? "99+" : chatUnread}`
-                    : t(($) => $.nav.chat)
-                }
-                aria-current={onChat ? "page" : undefined}
-                className={railItemClass(onChat)}
-              >
-                <MessageSquare aria-hidden="true" className="size-[16px]" />
-                {chatUnread > 0 ? (
-                  <span
-                    data-slot="v1-chat-rail-unread-badge"
-                    aria-hidden="true"
-                    className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-[3.5px] text-[9px] leading-none font-medium tabular-nums text-background ring-[1.5px] ring-app-shell"
-                  >
+        {wsId && !layoutLoading && !guest ? (
+          <TooltipHint label={t(($) => $.nav.chat)} side="right">
+            <AppLink
+              href={p.chat()}
+              aria-label={
+                chatUnread > 0
+                  ? `${t(($) => $.nav.chat)} · ${chatUnread > 99 ? "99+" : chatUnread}`
+                  : t(($) => $.nav.chat)
+              }
+              aria-current={onChat ? "page" : undefined}
+              className={railItemClass(onChat)}
+            >
+              <MessageSquare aria-hidden="true" className="size-[16px]" />
+              {chatUnread > 0 ? (
+                // The tint is translucent, so it sits on an opaque plate that
+                // keeps the icon from showing through the number.
+                <span
+                  data-slot="v1-chat-rail-unread-badge"
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 rounded-full bg-app-shell ring-[1.5px] ring-app-shell"
+                >
+                  <span className="flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brand/12 px-[3.5px] text-[9px] leading-none font-medium tabular-nums text-brand">
                     {chatUnread > 99 ? "99+" : chatUnread}
                   </span>
-                ) : null}
-              </AppLink>
-            </TooltipHint>
-            <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="right">
-              <AppLink
-                href={p.agents()}
-                aria-label={t(($) => $.nav.agents_and_squads)}
-                aria-current={onDirectory ? "page" : undefined}
-                className={railItemClass(onDirectory)}
-              >
-                <Users aria-hidden="true" className="size-[16px]" />
-              </AppLink>
-            </TooltipHint>
-          </>
+                </span>
+              ) : null}
+            </AppLink>
+          </TooltipHint>
         ) : null}
-        {wsId && !guest && prefs.showDocs ? (
+        {wsId && !layoutLoading && !guest && prefs.showDocs ? (
           <TooltipHint label={t(($) => $.nav.docs)} side="right">
             <AppLink
               href={p.docs()}
@@ -2435,7 +2455,7 @@ function V1CollapsedRailContent({
             </AppLink>
           </TooltipHint>
         ) : null}
-        {wsId && !guest && prefs.showAutomation ? (
+        {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
           <TooltipHint label={t(($) => $.v1.automation)} side="right">
             <AppLink
               href={p.autopilots()}
@@ -2448,16 +2468,16 @@ function V1CollapsedRailContent({
           </TooltipHint>
         ) : null}
 
-        {orderedRailSections.map(renderRailSection)}
+        {!layoutLoading && readySections(orderedRailSections, hiddenSectionSet, {
+          pinned: pins.isLoading,
+          agents: agentsLoading || squadsLoading || sessionsLoading,
+          projects: projectsLoading,
+        }).map(renderRailSection)}
       </nav>
 
       {/* Bottom utility icons */}
       <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-3">
         {(() => {
-          const waitingTasks = stuck.reduce(
-            (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
-            0,
-          );
           const onRuntimes = isPathWithin(pathname, p.runtimes());
           const onUsage = isPathWithin(pathname, p.usage());
           return (
@@ -2465,7 +2485,19 @@ function V1CollapsedRailContent({
               {footerSlot}
 
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
+                  <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="right">
+                    <AppLink
+                      href={p.agents()}
+                      aria-label={t(($) => $.nav.agents_and_squads)}
+                      aria-current={onDirectory ? "page" : undefined}
+                      className={railItemClass(onDirectory)}
+                    >
+                      <Users aria-hidden="true" className="size-[16px]" />
+                    </AppLink>
+                  </TooltipHint>
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
                     <AppLink
                       href={p.runtimes()}
@@ -2474,7 +2506,7 @@ function V1CollapsedRailContent({
                       className={railItemClass(onRuntimes)}
                     >
                       <Monitor aria-hidden="true" className="size-[16px]" />
-                      {waitingTasks > 0 ? (
+                      {offlineRuns ? (
                         <span
                           aria-hidden="true"
                           className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
@@ -2493,9 +2525,9 @@ function V1CollapsedRailContent({
                     </AppLink>
                   </TooltipHint>
                   <div>
-                    <RuntimeQuotaStatus wsId={wsId} variant="rail" />
+                    <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="right">

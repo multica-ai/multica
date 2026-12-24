@@ -77,6 +77,7 @@ const navState = vi.hoisted(() => ({
     },
   ] as Array<Record<string, unknown>>,
   v1Prefs: null as Partial<V1WorkspaceSidebarPrefs> | null,
+  v1PrefsGate: null as Promise<void> | null,
   projects: [
     {
       id: "p-1",
@@ -181,7 +182,7 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => navState.isGuest,
-  useCurrentMember: () => ({ userId: "u-1", role: navState.role, isLoading: false }),
+  useCurrentMember: () => ({ userId: "u-1", role: navState.isGuest ? "guest" : navState.role, isLoading: false }),
 }));
 
 vi.mock("@multica/core/inbox/queries", () => ({
@@ -258,6 +259,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type],
     queryFn: async () => {
+      if (scope.scope_type === "v1_sidebar") await navState.v1PrefsGate;
       if (scope.scope_type === "v1_sidebar" && navState.v1Prefs) {
         return {
           scope_type: scope.scope_type,
@@ -537,21 +539,23 @@ vi.mock("../billing/trial-status", () => ({
 }));
 
 vi.mock("./panels/team-status", () => ({
-  useTeamAgentStatus: () => {
-    const stuck =
-      navState.stuckCount > 0 && navState.agents[0] ? [navState.agents[0]] : [];
-    const byAgent = new Map(
-      navState.stuckCount > 0
-        ? [["ag-1", { availability: "offline", workload: "idle", runningCount: 0, queuedCount: navState.stuckCount }]]
-        : [["ag-1", { availability: "online", workload: "idle", runningCount: 0, queuedCount: 0 }]],
-    );
-    return {
-      agents: navState.agents,
-      stuck,
-      working: [],
-      byAgent,
-    };
-  },
+  useTeamAgentStatus: () => ({
+    agents: navState.agents,
+    stuck: [],
+    working: [],
+    byAgent: new Map([
+      ["ag-1", { availability: "online", workload: "idle", runningCount: 0, queuedCount: 0 }],
+    ]),
+  }),
+  // The real hook reports nothing without a workspace id, which guests don't pass.
+  useOwnOfflineRunsAlert: (wsId: string | undefined) =>
+    wsId && navState.stuckCount > 0
+      ? {
+          count: navState.stuckCount,
+          label: `Studio offline · ${navState.stuckCount} runs waiting`,
+          href: "/acme/runtimes/m1",
+        }
+      : null,
 }));
 
 vi.mock("../settings/components/use-settings-tabs", () => ({
@@ -636,6 +640,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.openModal.mockReset();
     navState.isGuest = false;
     navState.role = "admin";
+    navState.v1PrefsGate = null;
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
     navState.inboxItems = [];
@@ -758,7 +763,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const topNavLinks = Array.from(
       container.querySelectorAll('[data-slot="v1-top-global-nav"] a'),
     ).map((el) => el.textContent?.trim());
-    expect(topNavLinks).toEqual(["Inbox", "Chat", "Agents & squads", "Docs", "Automation"]);
+    expect(topNavLinks).toEqual(["Inbox", "Chat", "Docs", "Automation"]);
 
     // Sections inside scroll nav: Agents, Projects, Issues — NO Workbench section anywhere
     const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
@@ -772,6 +777,72 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.queryByRole("button", { name: "Customize projects" })).toBeNull();
   });
 
+  // The expanded sidebar and the rail are both mounted, whichever is showing.
+  describe("with the saved layout arriving last", () => {
+    beforeEach(() => {
+      navState.agentsSection = true;
+    });
+
+    const layouts = (container: HTMLElement) =>
+      ['[data-slot="v1-sidebar-content"]', '[data-slot="v1-sidebar-rail"]'].map((root) => {
+        const nav = container.querySelector(`${root} nav`)!;
+        return {
+          top: ["inbox", "chat", "docs", "autopilots"].filter((path) => nav.querySelector(`a[href="/acme/${path}"]`)),
+          sections: Array.from(nav.querySelectorAll('section[aria-label], [data-slot^="v1-rail-section-"]')).map((el) =>
+            (el.getAttribute("aria-label") ?? el.getAttribute("data-slot")!.replace("v1-rail-section-", "")).toLowerCase(),
+          ),
+        };
+      });
+    const both = <T,>(layout: T) => [layout, layout];
+
+    async function renderWithLatePrefs() {
+      let release!: () => void;
+      let fail!: (error: Error) => void;
+      navState.v1PrefsGate = new Promise<void>((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+      });
+      const view = renderV1Sidebar();
+      // Every section has its rows; only the layout is missing.
+      await waitFor(() =>
+        expect(view.qc.getQueryCache().getAll().filter((query) => query.state.fetchStatus === "fetching")).toHaveLength(1),
+      );
+      await act(async () => {});
+      return { ...view, release, fail };
+    }
+
+    it("shows only Inbox, then the saved order without the hidden entries", async () => {
+      navState.v1Prefs = {
+        showDocs: false,
+        showAutomation: false,
+        sectionOrder: ["issues", "projects", "agents", "pinned"],
+      };
+      const { container, release } = await renderWithLatePrefs();
+      expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: [] }));
+
+      await act(async () => release());
+      await waitFor(() =>
+        expect(layouts(container)).toEqual(both({ top: ["inbox", "chat"], sections: ["issues", "projects", "agents"] })),
+      );
+    });
+
+    it("falls back to the default layout when the read fails", async () => {
+      const { container, fail } = await renderWithLatePrefs();
+      await act(async () => fail(new Error("offline")));
+      await waitFor(() =>
+        expect(layouts(container)).toEqual(
+          both({ top: ["inbox", "chat", "docs", "autopilots"], sections: ["agents", "projects", "issues"] }),
+        ),
+      );
+    });
+
+    it("does not make a guest wait for a layout it cannot change", async () => {
+      navState.isGuest = true;
+      const { container } = await renderWithLatePrefs();
+      expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: ["projects", "issues"] }));
+    });
+  });
+
   it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
     navState.agentsSection = true;
     const { container, unmount, qc } = renderV1Sidebar();
@@ -783,7 +854,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     // Open Customize Sidebar from Workspace menu hook
     fireEvent.click(screen.getByTestId("open-customize-sidebar"));
     expect(await screen.findByText("Customize sidebar")).toBeInTheDocument();
-    expect(screen.getAllByText("Always shown")).toHaveLength(3);
+    expect(screen.getAllByText("Always shown")).toHaveLength(2);
 
     // Toggle Docs & Automation off
     fireEvent.click(screen.getByRole("switch", { name: "Toggle Docs" }));
@@ -793,7 +864,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
           el.textContent?.trim(),
         ),
-      ).toEqual(["Inbox", "Chat", "Agents & squads"]),
+      ).toEqual(["Inbox", "Chat"]),
     );
 
     // Hide Issues section via switch
@@ -838,7 +909,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
           el.textContent?.trim(),
         ),
-      ).toEqual(["Inbox", "Chat", "Agents & squads", "Docs", "Automation"]),
+      ).toEqual(["Inbox", "Chat", "Docs", "Automation"]),
     );
     expect(
       Array.from(container.querySelectorAll("nav section")).map((el) =>
@@ -891,7 +962,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
   });
 
-  it("leads with Inbox, Chat and the agents & squads directory, and keeps agents out of the sections", async () => {
+  it("leads with Inbox and Chat, and puts agents & squads first in the bottom toolbar", async () => {
     const { container, unmount } = renderV1Sidebar();
     await screen.findByText("Multica 1.0");
 
@@ -901,7 +972,6 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(topLinks).toEqual([
       ["Inbox", "/acme/inbox"],
       ["Chat", "/acme/chat"],
-      ["Agents & squads", "/acme/agents"],
       ["Docs", "/acme/docs"],
       ["Automation", "/acme/autopilots"],
     ]);
@@ -910,12 +980,24 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     ).toEqual(["Projects", "Issues"]);
     expect(screen.queryByText("Lambda")).toBeNull();
     expect(screen.queryByText("JSquad")).toBeNull();
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(
+      Array.from(dock.querySelectorAll("a")).map((el) => [el.getAttribute("aria-label"), el.getAttribute("href")]),
+    ).toEqual([
+      ["Agents & squads", "/acme/agents"],
+      ["Runtimes", "/acme/runtimes"],
+      ["Analytics", "/acme/usage"],
+      ["Settings", "/acme/settings"],
+    ]);
     unmount();
 
-    // The 52px rail offers the same two entries.
+    // The 52px rail keeps the same split.
     const rail = renderV1Sidebar(false).container.querySelector('[data-slot="v1-sidebar-rail"]')!;
-    expect(rail.querySelector('a[aria-label="Chat"]')).toHaveAttribute("href", "/acme/chat");
+    await waitFor(() =>
+      expect(rail.querySelector('nav a[aria-label="Chat"]')).toHaveAttribute("href", "/acme/chat"),
+    );
     expect(rail.querySelector('a[href="/acme/agents"]')).toHaveAttribute("aria-label", "Agents & squads");
+    expect(rail.querySelector('nav a[href="/acme/agents"]')).toBeNull();
     expect(rail.querySelector('[data-slot="v1-rail-section-agents"]')).toBeNull();
   });
 
@@ -930,8 +1012,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const { container } = renderV1Sidebar();
     await screen.findByText("Multica 1.0");
     const current = Array.from(
-      container.querySelectorAll('[data-slot="v1-sidebar-content"] nav a[aria-current="page"]'),
-    ).map((el) => el.textContent?.trim());
+      container.querySelectorAll('[data-slot="v1-sidebar-content"] a[aria-current="page"]'),
+    ).map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim());
     expect(current).toEqual([label]);
   });
 
@@ -947,6 +1029,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await waitFor(() =>
       expect(onIssues.container.querySelector('[data-slot="v1-chat-unread-badge"]')?.textContent).toBe("3"),
     );
+    // Same look as the Inbox count (MUL-12049).
+    expect(onIssues.container.querySelector('[data-slot="v1-chat-unread-badge"]')).toHaveClass(
+      "bg-brand/12",
+      "text-brand",
+      "font-medium",
+    );
     expect(
       onIssues.container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Chat · 3"]'),
     ).not.toBeNull();
@@ -959,12 +1047,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     );
   });
 
-  it("offers no agents row under Customize sidebar and marks Chat and the directory as fixed", async () => {
+  it("offers no agents row under Customize sidebar and marks Inbox and Chat as fixed", async () => {
     renderV1Sidebar();
     await screen.findByText("Multica 1.0");
     fireEvent.click(screen.getByTestId("open-customize-sidebar"));
     await screen.findByText("Customize sidebar");
-    expect(screen.getAllByText("Always shown")).toHaveLength(3);
+    expect(screen.getAllByText("Always shown")).toHaveLength(2);
     expect(screen.queryByRole("switch", { name: "Toggle Agents" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Toggle Projects" })).toBeInTheDocument();
   });
@@ -1165,12 +1253,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
   });
 
-  it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
+  it("surfaces a dismissible pill naming and linking to the offline machine", async () => {
     navState.stuckCount = 2;
     const { container } = renderV1Sidebar();
 
-    const pill = await screen.findByText(/2 runs waiting on an offline runtime/i);
-    expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
+    const pill = await screen.findByText("Studio offline · 2 runs waiting");
+    expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes/m1");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
 
     const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;

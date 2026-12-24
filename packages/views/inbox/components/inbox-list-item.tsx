@@ -17,12 +17,14 @@ import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
 import {
   getInboxDisplayTitle,
   inboxIssueRef,
+  inboxItemIssueHref,
   isQuotaNotice,
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
+import { useAppShell } from "../../layout/app-shell-context";
 import { useT } from "../../i18n";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
@@ -79,10 +81,15 @@ export function InboxListItem({
   // tests and could render outside a workspace route; without a slug the
   // modifier-click affordance simply stays off.
   const slug = useWorkspaceSlug();
+  // Multica 1.0: a new tab opens at the notification the row shows, as a click does.
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const issueHref =
     slug && item.issue_id
-      ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
+      ? v1Enabled
+        ? inboxItemIssueHref(paths.workspace(slug), item, item.issue_id)
+        : paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
       : null;
+  const menuOptions = { settled, issueHref: issueHref ?? undefined };
   const intentNavigate = useIntentNavigate();
   const displayTitle = isQuotaNotice(item.type)
     ? typeLabels[item.type]
@@ -140,7 +147,7 @@ export function InboxListItem({
       // right-clicking a row never starts a text selection.
       onContextMenu={
         openContextMenu && (!settled || Boolean(issueHref))
-          ? (e) => openContextMenu(item, e, settled ? { settled: true } : undefined)
+          ? (e) => openContextMenu(item, e, menuOptions)
           : undefined
       }
       className={`group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
@@ -205,7 +212,7 @@ export function InboxListItem({
                   }
                 />
               )}
-              <InboxRowMenu item={item} view={view} settled={settled} />
+              <InboxRowMenu item={item} view={view} {...menuOptions} />
             </div>
           )}
         </div>

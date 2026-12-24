@@ -29,10 +29,12 @@ const (
 	TypeMultiple = "multiple"
 )
 
-// Limits on a question. They keep a card small enough to answer at a glance
-// and bound what one agent turn can put in front of a person.
+// Limits on a question. They bound what one agent turn can put in front of a
+// person. MaxQuestions is a ceiling for the cards a person asked to be long,
+// such as an interview about a feature; the brief keeps an ordinary card to a
+// few questions (MUL-12155).
 const (
-	MaxQuestions              = 4
+	MaxQuestions              = 10
 	MinOptions                = 2
 	MaxOptions                = 6
 	MaxIDLen                  = 64

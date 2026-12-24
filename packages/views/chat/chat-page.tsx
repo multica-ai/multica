@@ -269,6 +269,7 @@ export function ChatPage() {
       <ChatThreadList
         sessions={c.sessions}
         agents={c.agents}
+        agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
@@ -347,6 +348,7 @@ export function ChatPage() {
             ) : undefined
           }
           session={c.currentSession}
+          agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
         />

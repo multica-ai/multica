@@ -30,7 +30,7 @@ import { useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import {
   RAIL_SPACES,
@@ -61,7 +61,7 @@ import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
-import { useTeamAgentStatus } from "./panels/team-status";
+import { useOwnOfflineRunsAlert } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { routeIconForPath } from "./route-icon-components";
@@ -93,12 +93,12 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
     floatingChatOpen || isPathWithin(pathname, p.chat()),
   );
 
-  const { stuck } = useTeamAgentStatus(memberWsId);
+  const offlineRuns = useOwnOfflineRunsAlert(memberWsId);
 
   const badges: Partial<Record<RailSpaceId, RailBadge>> = {};
   if (inboxBadge && inboxUnread > 0) badges.work = { kind: "count", value: inboxUnread, tone: "brand" };
   if (chatUnread > 0) badges.chat = { kind: "count", value: chatUnread, tone: "neutral" };
-  if (stuck.length > 0) badges.team = { kind: "dot" };
+  if (offlineRuns) badges.team = { kind: "dot" };
   return badges;
 }
 
@@ -414,7 +414,8 @@ export function AppRail({
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id;
   // A guest (MUL-9420) has only the Work space and cannot create issues.
-  const guest = useIsGuest(wsId);
+  const { role, isLoading } = useCurrentMember(wsId ?? "");
+  const guest = role === "guest";
   const badges = useRailBadges(guest);
   const space = shell?.space ?? null;
   const workHref = useInboxReturnHref(shell?.spaceHref("work", p.issues()) ?? p.issues(), wsId);
@@ -492,7 +493,7 @@ export function AppRail({
     >
       {topSlot}
       <RailWorkspaces />
-      <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
+      {!isLoading && <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
         {!guest && (
           <NewIssueButton
             className={RAIL_ICON_BUTTON_CLASS}
@@ -505,8 +506,8 @@ export function AppRail({
           tooltipSide="right"
           tooltipDelay={showLabels ? undefined : 0}
         />
-      </div>
-      {!guest && (
+      </div>}
+      {!isLoading && !guest && (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}

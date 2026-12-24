@@ -2471,7 +2471,7 @@ export class ApiClient {
     id: string,
     options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
   ): Promise<Issue> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}`, {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}?include=sub_issue_layout`, {
       signal: options?.signal,
       headers: workspaceHeader(options?.workspace),
     });

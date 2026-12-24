@@ -153,7 +153,7 @@ export function useChatWorkspaceController(opts?: {
   const addsAgentToSidebar = V1_SIDEBAR_AGENTS_ENABLED && Boolean(shell?.v1Enabled);
   const v1SidebarPrefs = useV1SidebarPrefs(wsId, { enabled: addsAgentToSidebar });
   const v1SidebarActions = useV1SidebarActions(wsId, { enabled: addsAgentToSidebar });
-  const { data: agents = [], isSuccess: agentsLoaded } = useQuery(
+  const { data: agents = [], isSuccess: agentsLoaded, isLoading: agentsLoading } = useQuery(
     agentListOptions(wsId),
   );
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
@@ -512,6 +512,7 @@ export function useChatWorkspaceController(opts?: {
     agents,
     availableAgents,
     agentsSettled,
+    agentsLoading,
     sessions,
     projects,
     activeSessionId,

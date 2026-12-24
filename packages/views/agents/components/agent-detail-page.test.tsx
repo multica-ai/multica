@@ -58,10 +58,13 @@ vi.mock("./agent-properties-panel", () => ({
   ),
 }));
 vi.mock("./tabs/activity-tab", () => ({
-  AgentWorkSections: ({ onViewAll }: { onViewAll: () => void }) => (
+  AgentWorkSections: ({ onViewAll, children }: React.PropsWithChildren<{ onViewAll: () => void }>) => (
+    <>
     <button type="button" onClick={onViewAll}>
       view all work
     </button>
+    {children}
+    </>
   ),
 }));
 // Reports what the page handed it, so a test can tell the agent's own record
