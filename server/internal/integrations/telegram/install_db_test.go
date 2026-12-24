@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -104,6 +106,87 @@ func TestRegisterADifferentBotForgetsProcessedMessages(t *testing.T) {
 			// Telegram user ids are the same for every bot, so the link stays.
 			if _, err := r.set.Identity.ResolveSender(ctx, resolved, r.message(t, botID, "42", "42:2")); err != nil {
 				t.Errorf("linked member after register: %v", err)
+			}
+		})
+	}
+}
+
+// Telegram numbers the topics of a private chat per bot, so the previous bot's
+// topic 11 and the new bot's topic 11 are different conversations. The private
+// chat itself has the same id for every bot and continues.
+func TestRegisterADifferentBotStartsItsOwnPrivateTopics(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		swap bool
+	}{
+		{name: "different bot", swap: true},
+		{name: "same bot, new token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newMoverFixture(t)
+			r.fx.Exec(t, `UPDATE channel_installation SET agent_id = $1 WHERE id = $2`, r.agent, r.instID)
+			r.fx.Cleanup(t, `DELETE FROM chat_session WHERE agent_id = $1`, r.agent)
+			r.fx.Cleanup(t, `DELETE FROM channel_chat_context_generation WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, r.agent)
+			r.fx.Cleanup(t, `DELETE FROM channel_chat_session_binding WHERE installation_id = $1`, r.instID)
+			ctx := context.Background()
+			session := func(botID string, thread int64) pgtype.UUID {
+				t.Helper()
+				id, err := strconv.ParseInt(botID, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				msg, ok := inboundFromUpdate(Update{UpdateID: 1, Message: &Message{
+					MessageID: 30, From: &User{ID: 42, FirstName: "Grace"}, Chat: Chat{ID: 42, Type: "private"},
+					Text: "where were we?", MessageThreadID: thread, IsTopicMessage: thread != 0,
+				}}, id, "multica_test_bot")
+				if !ok {
+					t.Fatal("message was dropped")
+				}
+				inst, err := r.set.Installation.ResolveInstallation(ctx, msg)
+				if err != nil {
+					t.Fatalf("resolve installation: %v", err)
+				}
+				got, err := r.set.Session.EnsureSession(ctx, engine.EnsureSessionParams{
+					Installation: inst, Sender: resolverUUID(t, r.member), Message: msg,
+				})
+				if err != nil {
+					t.Fatalf("ensure session: %v", err)
+				}
+				return got
+			}
+			topic, chat := session(r.botID, 11), session(r.botID, 0)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(req.URL.Path, "/getMe") {
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"Multica","username":"multica_test_bot"}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"url":""}}`))
+			}))
+			defer srv.Close()
+			svc, err := NewInstallService(db.New(testPool), testPool, telegramInstallTestBox(t), testLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.apiBase, svc.httpClient = srv.URL, srv.Client()
+			botID := r.botID
+			if tc.swap {
+				// Still an int64, unlike the fixture's id with a digit appended.
+				botID = "7" + botID[1:]
+			}
+			if _, err := svc.Register(ctx, RegisterParams{
+				WorkspaceID: resolverUUID(t, r.wsID), AgentID: resolverUUID(t, r.agent),
+				InitiatorID: resolverUUID(t, r.member), BotToken: botID + ":new-secret",
+			}); err != nil {
+				t.Fatalf("register: %v", err)
+			}
+
+			if same := session(botID, 11) == topic; same == tc.swap {
+				t.Errorf("topic 11 continues the earlier chat = %v, want %v", same, !tc.swap)
+			}
+			if session(botID, 0) != chat {
+				t.Error("the private chat outside topics no longer continues its chat")
 			}
 		})
 	}

@@ -75,8 +75,8 @@ func TestPrivateChatTopicsKeepTheirOwnSession(t *testing.T) {
 		key, reply string
 	}{
 		{"no topic", 0, false, "111", ""},
-		{"one topic", 11, true, "111:11", "11"},
-		{"another topic", 22, true, "111:22", "22"},
+		{"one topic", 11, true, "111:999:11", "11"},
+		{"another topic", 22, true, "111:999:22", "22"},
 		{"thread that is not a topic", 33, false, "111", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
