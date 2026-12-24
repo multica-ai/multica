@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { onlineManager, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { errorCode } from "../api";
+import { UnansweredError } from "../api/errors";
 import { useAuthStore } from "../auth";
 import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import { useWorkspaceId } from "../hooks";
@@ -27,11 +28,19 @@ interface SaveQueue {
 // kept, after its issue leaves the screen.
 const queues = new Map<string, SaveQueue>();
 
+// The last description this page saved. An editor goes on from it while typing,
+// but still names the text it opened with.
+const confirmed = new Map<string, string>();
+
+/** What to keep for later, with what may have reached the server before it. */
+const waiting = (queue: SaveQueue): UnsavedIssueText =>
+  queue.next ? { ...queue.next, unconfirmed: queue.sending.text } : queue.sending;
+
 // Signing out clears the write a queue waits for, which then never settles.
 registerDraftCleanup({
   storageKey: "multica_issue_text_queue",
   workspaceScoped: false,
-  resetInMemory: () => queues.clear(),
+  resetInMemory: () => { queues.clear(); confirmed.clear(); },
 });
 
 // A closing page may not live to see its saves settle, so it keeps them all.
@@ -40,7 +49,7 @@ if (typeof window !== "undefined") {
   const keepAll = () => {
     pageClosing = true;
     for (const [key, queue] of queues) {
-      setUnsavedIssueText(key, queue.next ?? queue.sending);
+      setUnsavedIssueText(key, waiting(queue));
     }
   };
   // All that Safari fires when it closes one of several tabs. The page may also
@@ -92,8 +101,16 @@ export interface IssueTextSave {
  * closing page) names the description revision it started from, so the server
  * merges it with what others wrote meanwhile, or refuses it, and never
  * overwrites them.
+ *
+ * `merges` says that the server may merge a late description instead of
+ * refusing it, as it does with live editing on.
  */
-export function useIssueTextSave(issueId: string, field: IssueTextField, issue: Issue | null | undefined): IssueTextSave {
+export function useIssueTextSave(
+  issueId: string,
+  field: IssueTextField,
+  issue: Issue | null | undefined,
+  merges: () => boolean = () => false,
+): IssueTextSave {
   const wsId = useWorkspaceId();
   // Taken here and kept by the callbacks below, so that a save settling after
   // the reader moved to another workspace is still filed under its own.
@@ -125,6 +142,16 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   const qc = useQueryClient();
   const serverIssue = useCallback(() => qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId)), [qc, wsId, issueId]);
 
+  const mergesRef = useRef(merges);
+  mergesRef.current = merges;
+  /** The revision `base` stands for, unless someone else changed it since. */
+  const revisionOf = useCallback((base: string) => {
+    const current = serverIssue();
+    const own = confirmed.get(key);
+    const untouched = sameText(current?.[field], base) || (own !== undefined && sameText(current?.[field], own));
+    return { untouched, revision: untouched ? current?.description_revision : undefined };
+  }, [field, key, serverIssue]);
+
   // The save landed after all, as one sent by a page that then closed does.
   const landed = !!stored && !pending && !!issue && sameText(stored.text, issue[field]);
   useEffect(() => {
@@ -143,10 +170,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
 
       let revision: number | undefined;
       if ((late || pageClosing) && field === "description") {
-        const current = serverIssue();
-        const untouched = sameText(current?.description, edit.base);
-        revision = edit.baseRevision ?? (untouched ? current?.description_revision : undefined);
-        if (late && revision === undefined && !untouched) {
+        const known = revisionOf(edit.base);
+        revision = edit.baseRevision ?? known.revision;
+        if (revision === undefined && !known.untouched) {
           // Someone else changed it and nothing tells the server from where.
           if (asked) setUnsavedIssueText(key, { ...edit, conflict: true });
           return;
@@ -165,17 +191,21 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
       // caller unmounts, as closing the side peek does.
       mutateAsync(
         field === "title"
-          ? { id: issueId, title: edit.text, title_base: edit.base }
+          ? { id: issueId, title: edit.text, title_base: edit.base, unconfirmed_text: edit.unconfirmed }
           : {
               id: issueId,
               description: edit.text,
               description_base: edit.base,
               description_base_revision: revision,
+              // A copy that comes late must not be merged into newer text.
+              expected_revision: pageClosing && mergesRef.current() ? serverIssue()?.revision : undefined,
+              unconfirmed_text: edit.unconfirmed,
               attachment_ids: edit.attachmentIds?.length ? edit.attachmentIds : undefined,
             },
       ).then(
         (saved) => {
           if (!settle()) return;
+          if (field === "description" && sameText(saved.description, edit.text)) confirmed.set(key, edit.text);
           if (!queue.next) {
             setUnsavedIssueText(key, null);
             return;
@@ -187,6 +217,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
             ...queue.next,
             base: edit.text,
             baseRevision: sameText(saved.description, edit.text) ? saved.description_revision : undefined,
+            unconfirmed: undefined,
           });
         },
         (error: unknown) => {
@@ -196,6 +227,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
             ...(queue.next ?? edit),
             base: edit.base,
             baseRevision: edit.baseRevision,
+            unconfirmed: error instanceof UnansweredError ? edit.text : edit.unconfirmed,
             failed: online,
             // An autosave never opens the comparison by itself (MUL-6971).
             conflict: edit.conflict || ((asked || field === "title") && CONFLICT_CODES.has(errorCode(error) ?? "")),
@@ -206,7 +238,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         },
       );
     },
-    [issueId, field, key, mutateAsync, serverIssue],
+    [issueId, field, key, mutateAsync, serverIssue, revisionOf],
   );
 
   const withBase = useCallback(
@@ -224,13 +256,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
           attachmentIds: [...new Set([...files, ...(edit.attachmentIds ?? [])])],
         };
       }
-      const current = serverIssue();
-      return {
-        ...edit,
-        baseRevision: sameText(current?.[field], edit.base) ? current?.description_revision : undefined,
-      };
+      return { ...edit, baseRevision: revisionOf(edit.base).revision };
     },
-    [field, key, serverIssue],
+    [key, revisionOf],
   );
 
   const save = useCallback<IssueTextSave["save"]>(
@@ -251,7 +279,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         queue.next = next;
         showQueued();
       }
-      if (pageClosing || getUnsavedIssueText(key)) setUnsavedIssueText(key, next);
+      if (pageClosing || getUnsavedIssueText(key)) setUnsavedIssueText(key, queue ? waiting(queue) : next);
     },
     [field, key, start, withBase, serverIssue],
   );

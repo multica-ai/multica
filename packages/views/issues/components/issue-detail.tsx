@@ -3752,7 +3752,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [findReveal, items, scrollContainerEl, expandHandoffGroupFor]);
 
   const descEditorRef = useRef<ContentEditorRef>(null);
-  const descSave = useIssueTextSave(id, "description", issue);
+  const descMerges = useRef(true);
+  const descSave = useIssueTextSave(id, "description", issue, () => descMerges.current);
   // Keep a visible description editor mounted from the start. Unlike the empty
   // composer shells, a long rendered description cannot swap between
   // react-markdown and ProseMirror without small per-block height differences
@@ -3961,6 +3962,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // pending save, which the server merges into the live document.
   const descCollab = useDocCollab(id, issue?.description ?? "", "issue", !guest);
   const descLive = descCollab.mode === "live" ? descCollab : null;
+  descMerges.current = !(descCollab.mode === "solo" && descCollab.off);
   const [descLiveReadyFor, setDescLiveReadyFor] = useState<number | null>(null);
   const [descSoloHeld, setDescSoloHeld] = useState(false);
   useEffect(() => setDescSoloHeld(false), [id]);

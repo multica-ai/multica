@@ -1,4 +1,4 @@
-import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { UnansweredError } from "../api/errors";
 import { projectKeys } from "./queries";
@@ -100,12 +100,46 @@ export function useCompactProjectChat(id: string, sessionId: string) {
   });
 }
 
+const PROJECT_WRITE = "project-update";
+
+// Projects that owe a re-read, per client: `wsId:projectId`.
+const rereadsOwed = new WeakMap<QueryClient, Set<string>>();
+
+// Pays a project's re-read once no description of it is on its way: a read
+// before that shows the text from before it, and the editor would take that
+// over. Decided when a write reaches its terminal state, not in onSettled, as
+// for the inbox (MUL-7286). One waiting for a connection holds nothing up.
+function owedProjectRereads(qc: QueryClient): Set<string> {
+  const existing = rereadsOwed.get(qc);
+  if (existing) return existing;
+  const owed = new Set<string>();
+  rereadsOwed.set(qc, owed);
+  qc.getMutationCache().subscribe((event) => {
+    if (event.type !== "updated") return;
+    if (event.action.type !== "success" && event.action.type !== "error") return;
+    const [kind, wsId] = event.mutation.options.mutationKey ?? [];
+    if (kind !== PROJECT_WRITE || typeof wsId !== "string") return;
+    const { id } = event.mutation.state.variables as { id: string };
+    if (!owed.has(`${wsId}:${id}`)) return;
+    const sending = qc.isMutating({
+      mutationKey: [PROJECT_WRITE, wsId],
+      predicate: ({ state }) => {
+        const vars = state.variables as { id: string } & UpdateProjectRequest;
+        return vars.id === id && vars.description !== undefined && !state.isPaused;
+      },
+    });
+    if (sending > 0) return;
+    owed.delete(`${wsId}:${id}`);
+    void qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, id) });
+  });
+  return owed;
+}
+
 export function useUpdateProject() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
-  const mutationKey = ["project-update", wsId];
   return useMutation({
-    mutationKey,
+    mutationKey: [PROJECT_WRITE, wsId],
     mutationFn: ({ id, ...data }: { id: string } & UpdateProjectRequest) =>
       api.updateProject(id, data),
     onMutate: ({ id, ...data }) => {
@@ -145,13 +179,7 @@ export function useUpdateProject() {
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {
-      // A read now could miss an update still on its way, and show the text from
-      // before it. The last one to settle does the reading.
-      const updates = qc.isMutating({
-        mutationKey,
-        predicate: ({ state }) => (state.variables as { id: string }).id === vars.id,
-      });
-      if (updates <= 1) qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
+      owedProjectRereads(qc).add(`${wsId}:${vars.id}`);
       qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
       // A project's status is a filter dimension of the issue table, so
       // changing it moves issues in and out of a filtered window. Nothing

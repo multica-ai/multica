@@ -11,6 +11,7 @@ import { UnansweredError } from "../api/errors";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import { WorkspaceSlugProvider } from "../paths";
 import { defaultStorage } from "../platform/storage";
+import { setCurrentWorkspace } from "../platform/workspace-storage";
 import type { Issue, UpdateIssueRequest } from "../types";
 import { issueKeys } from "./queries";
 import { getUnsavedIssueText, issueTextKey, setUnsavedIssueText } from "./stores/unsaved-issue-text-store";
@@ -77,11 +78,11 @@ const Providers = ({ children }: { children: ReactNode }) => (
   </WorkspaceSlugProvider>
 );
 
-function render(field: "title" | "description" = "description") {
+function render(field: "title" | "description" = "description", merges = false) {
   return renderHook(
     ({ issueId }) => {
       const { data } = useQuery<Issue>({ queryKey: issueKeys.detail("ws-1", issueId), queryFn: async () => server, staleTime: Infinity });
-      return useIssueTextSave(issueId, field, data);
+      return useIssueTextSave(issueId, field, data, () => merges);
     },
     { wrapper: Providers, initialProps: { issueId: "issue-1" } },
   );
@@ -107,6 +108,7 @@ beforeEach(() => {
   setApiInstance({ updateIssue, getIssue } as unknown as ApiClient);
 });
 afterEach(() => {
+  setCurrentWorkspace(null, null);
   onlineManager.setOnline(true);
   window.dispatchEvent(new Event("pageshow"));
 });
@@ -302,6 +304,7 @@ describe("useIssueTextSave", () => {
     function holdServer() {
       const held: { data: UpdateIssueRequest; arrive: () => void; answer: () => void; lose: (error?: Error) => void }[] = [];
       const apply = (data: UpdateIssueRequest) => {
+        if (![undefined, server.revision].includes(data.expected_revision)) throw conflict("revision_conflict");
         if (data.title !== undefined && ![data.title_base, data.title].includes(server.title)) throw conflict("revision_conflict");
         if (data.description !== undefined && ![undefined, server.description_revision].includes(data.description_base_revision))
           throw conflict("revision_conflict");
@@ -324,9 +327,9 @@ describe("useIssueTextSave", () => {
       return held;
     }
     /** Saves "One" as the page asks to close, and types on once it stayed. */
-    async function stay(field: "title" | "description", next?: string) {
+    async function stay(field: "title" | "description", next?: string, merges = false) {
       const held = holdServer();
-      const { result } = render(field);
+      const { result } = render(field, merges);
       const base = ISSUE[field]!;
       act(() => {
         window.dispatchEvent(new Event("beforeunload"));
@@ -417,6 +420,102 @@ describe("useIssueTextSave", () => {
       await failed(result);
       expect(held).toHaveLength(1);
       expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One");
+    });
+
+    // Live editing merges a late description in: only the whole issue's
+    // revision makes the server refuse it.
+    it("pins the save where the server would merge a late copy", async () => {
+      const { held, result } = await stay("description", undefined, true);
+      expect(held[0]!.data).toMatchObject({ description_base_revision: 4, expected_revision: 10 });
+      act(() => held[0]!.lose());
+      await waitFor(() => expect(held).toHaveLength(2));
+      act(() => held[1]!.answer());
+      await saved(result);
+      act(() => result.current.save({ text: "Two", base: "One" }));
+      await waitFor(() => expect(held).toHaveLength(3));
+      expect(held[2]!.data.expected_revision).toBeUndefined();
+      act(() => held[2]!.answer());
+      await saved(result);
+      expect(() => held[0]!.arrive()).toThrow();
+      expect(server.description).toBe("Two");
+    });
+
+    it("sends a pinned save again when only something else on the issue changed", async () => {
+      const { held, result } = await stay("description", undefined, true);
+      server = { ...server, status: "done", revision: 11 };
+      act(() => held[0]!.answer());
+      await waitFor(() => expect(held).toHaveLength(2));
+      expect(held[1]!.data).toMatchObject({ description: "One", expected_revision: 11 });
+      act(() => held[1]!.answer());
+      await saved(result);
+      expect(server.description).toBe("One");
+    });
+
+    it.each(["title", "description"] as const)("retries on top of its own save that landed after all (%s)", async (field) => {
+      const { held, result } = await stay(field, "One two");
+      getIssue.mockRejectedValueOnce(new TypeError("Load failed"));
+      act(() => held[0]!.lose());
+      await failed(result);
+      act(() => held[0]!.arrive());
+      act(() => result.current.retry());
+      await waitFor(() => expect(held).toHaveLength(2));
+      act(() => held[1]!.answer());
+      await waitFor(() => expect(held).toHaveLength(3));
+      act(() => held[2]!.answer());
+      await saved(result);
+      expect(server[field]).toBe("One two");
+    });
+
+    it("remembers, for the next visit, the save that text was waiting behind", async () => {
+      const { result } = await stay("description", "One two");
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(result.current.unsaved).toMatchObject({ text: "One two", unconfirmed: "One" });
+    });
+
+    it.each(["user", "workspace"])("sends nothing again after the %s changed", async (what) => {
+      const { held } = await stay("description");
+      let tell = () => {};
+      getIssue.mockImplementation(() => new Promise((resolve) => { tell = () => resolve(server); }));
+      act(() => held[0]!.lose());
+      await flush();
+      if (what === "user") auth.userId = "user-2";
+      else setCurrentWorkspace("other", "ws-2");
+      act(() => tell());
+      await flush();
+      await flush();
+      expect(held).toHaveLength(1);
+    });
+
+    it("keeps text started from an older description than the page now has", async () => {
+      const held = holdServer();
+      const { result } = render();
+      await changeOnServer({ description: "Theirs", description_revision: 5 });
+      act(() => {
+        window.dispatchEvent(new Event("beforeunload"));
+        result.current.save({ text: "One", base: "Saved text" });
+      });
+      await failed(result);
+      expect(held).toHaveLength(0);
+      expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One");
+    });
+
+    // The editor skips the echo of its own save while someone types (MUL-6971).
+    it("sends text typed on top of this page's own last save", async () => {
+      const held = holdServer();
+      const { result } = render();
+      act(() => result.current.save({ text: "One", base: "Saved text" }));
+      await waitFor(() => expect(held).toHaveLength(1));
+      act(() => held[0]!.answer());
+      await saved(result);
+      act(() => {
+        window.dispatchEvent(new Event("beforeunload"));
+        result.current.save({ text: "One two", base: "Saved text" });
+      });
+      await waitFor(() => expect(held).toHaveLength(2));
+      expect(held[1]!.data.description_base_revision).toBe(5);
+      act(() => held[1]!.answer());
+      await saved(result);
+      expect(server.description).toBe("One two");
     });
 
     it("keeps what is typed while it asks", async () => {

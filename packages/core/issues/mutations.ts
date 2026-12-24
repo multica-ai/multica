@@ -291,6 +291,8 @@ export type UpdateIssueMutationInput = {
    * while the request sent to the server contains relative anchors instead.
    */
   move_intent?: Pick<MoveIssueRequest, "before_id" | "after_id">;
+  /** Not sent: see `saveIssue`. */
+  unconfirmed_text?: string;
 } & UpdateIssueRequest;
 
 // Per-status pagination
@@ -402,27 +404,48 @@ export function useCreateCommentSubIssue() {
  * as the page asked to close, the issue itself tells whether it arrived. If it
  * did not, and nobody changed the text since, it is sent again. Both copies
  * name the text they started from, so the later one cannot replace newer text.
+ *
+ * `unconfirmed` is what an earlier save sent without learning how it went. A
+ * server that has it holds this person's own text, so this one goes on top.
  */
-async function saveIssue(wsId: string, id: string, data: UpdateIssueRequest): Promise<Issue> {
-  const { title, title_base: titleBase, description, description_base_revision: revision } = data;
-  const same = (a: string | null, b: string | null) => (a ?? "").trim() === (b ?? "").trim();
-  let unanswered = false;
+async function saveIssue(wsId: string, id: string, data: UpdateIssueRequest, unconfirmed?: string): Promise<Issue> {
+  const field = data.title !== undefined ? "title" : data.description !== undefined ? "description" : null;
+  if (!field) return api.updateIssue(id, data);
+  const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim() === (b ?? "").trim();
+  // A request goes out as whoever is signed in, to the workspace on screen.
+  const session = () => `${getCurrentWsId()}:${useAuthStore.getState?.()?.user?.id}`;
+  const started = session();
+  const pinned = data.expected_revision !== undefined;
+  let request = data;
+  let lost: UnansweredError | undefined;
   while (true) {
     try {
-      return await api.updateIssue(id, data);
+      return await api.updateIssue(id, request);
     } catch (error) {
-      const lost = error instanceof UnansweredError;
-      unanswered ||= lost;
-      if (!unanswered || (title === undefined && description === undefined)) throw error;
-      const issue = await api.getIssue(id, { workspace: { workspaceId: wsId } }).catch(() => { throw error; });
-      const landed =
-        (title === undefined || same(title, issue.title)) &&
-        (description === undefined || same(description, issue.description));
-      if (landed) return issue;
-      const untouched =
-        (title === undefined || titleBase === issue.title) &&
-        (description === undefined || (revision !== undefined && revision === issue.description_revision));
-      if (!lost || !untouched) throw error;
+      const unanswered = error instanceof UnansweredError;
+      if (unanswered) lost = error;
+      if (!lost && !pinned && unconfirmed === undefined) throw error;
+      const refused = error instanceof ApiError && error.status === 409;
+      if (!lost && !refused) throw error;
+      const issue = await api.getIssue(id, { workspace: { workspaceId: wsId } }).catch(() => { throw lost ?? error; });
+      if (same(issue[field], data[field])) return issue;
+      const own = unconfirmed !== undefined && same(issue[field], unconfirmed);
+      const untouched = field === "title"
+        ? request.title_base === issue.title
+        : request.description_base_revision !== undefined && request.description_base_revision === issue.description_revision;
+      // A pinned save is also refused for a change to anything else.
+      const again = own ? unanswered || refused : untouched && (unanswered || (refused && pinned));
+      if (!again || session() !== started) throw error;
+      request = {
+        ...request,
+        ...(field === "title"
+          ? { title_base: issue.title }
+          : {
+              description_base: own ? issue.description ?? "" : request.description_base,
+              description_base_revision: issue.description_revision,
+            }),
+        ...(pinned && { expected_revision: issue.revision }),
+      };
     }
   }
 }
@@ -432,12 +455,12 @@ export function useUpdateIssue() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
-    mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return saveIssue(wsId, id, data);
+    mutationFn: ({ id, move_intent: moveIntent, unconfirmed_text: unconfirmed, ...data }: UpdateIssueMutationInput) => {
+      if (!moveIntent) return saveIssue(wsId, id, data, unconfirmed);
       const { position: _optimisticPosition, ...target } = data;
       return api.moveIssue(id, { ...target, ...moveIntent });
     },
-    onMutate: ({ id, move_intent: _moveIntent, ...data }) => {
+    onMutate: ({ id, move_intent: _moveIntent, unconfirmed_text: _unconfirmed, ...data }) => {
       // suppress_run is a write-time control field, not an Issue column.
       // description_base is merge metadata, while description itself
       // is resolved against that base on the server and therefore is not safe

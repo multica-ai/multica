@@ -33,8 +33,9 @@ export type DocCollabState =
   /** Asking the server whether live editing is on. */
   | { mode: "checking" }
   /** Live editing is off or unreachable: edit through the API. `carried` is
-   *  what was typed into the live session before it gave up, to save. */
-  | { mode: "solo"; carried?: string | null }
+   *  what was typed into the live session before it gave up, to save. `off`
+   *  when the server has it off, so it never merges what the API gets. */
+  | { mode: "solo"; carried?: string | null; off?: boolean }
   | {
       mode: "live";
       /** The shared document holds the doc; the editor can show it. */
@@ -230,8 +231,9 @@ export function useDocCollab(
 
   const locate = useCallback((key: number) => (session ? locateCaret(session, key) : null), [session]);
 
-  if (!enabled) return { mode: "solo" };
-  if (mode === "solo") return { mode, carried };
+  const off = liveEditingOff.has(liveOffKey(collabUrl, kind));
+  if (!enabled) return { mode: "solo", off };
+  if (mode === "solo") return { mode, carried, off };
   // A reset session is about to be replaced; nothing may keep editing it.
   if (mode === "checking" || !collaboration || !session || state.reset) return { mode: "checking" };
   return {

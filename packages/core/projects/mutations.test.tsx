@@ -424,7 +424,11 @@ describe("useUpdateProject", () => {
         act(() => result.current.mutate({ id: "p1", description }));
         await flush();
       };
-      return { saves, save };
+      const rename = async (title: string) => {
+        act(() => result.current.mutate({ id: "p1", title }));
+        await flush();
+      };
+      return { saves, save, rename };
     }
 
     it.each([
@@ -468,6 +472,24 @@ describe("useUpdateProject", () => {
       act(() => reads[0]!());
       await flush();
       expect(shown()[0]).toBe("Old");
+    });
+
+    it("reads the project once when two saves settle together", async () => {
+      const { saves, save } = open();
+      await save("A");
+      await save("A and B");
+      act(() => { saves[0]!.land(); saves[1]!.land(); });
+      await flush();
+      expect(reads).toHaveLength(1);
+    });
+
+    it("is not held up by an update of something else", async () => {
+      const { saves, save, rename } = open();
+      await save("A");
+      await rename("Renamed");
+      act(() => saves[0]!.fail(new UnansweredError()));
+      await flush();
+      expect(reads).toHaveLength(1);
     });
 
     it("undoes only what it wrote", async () => {

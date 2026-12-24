@@ -232,12 +232,15 @@ export function useDocDraft(doc: Doc, enabled = true) {
     // Saving resumes with the next edit, which may have shortened the doc.
     if (statusRef.current === "too_long") updateStatus("saved");
   };
-  const retry = async () => {
+  /** `collect` hands over what the editor holds but has not reported yet. */
+  const retry = async (collect?: () => void) => {
     if (useDocDraftStore.getState().draft.entries[key]?.sent) {
       // The server may have the save that got no answer: go on from what it has.
       updateStatus("saving");
       const latest = await api.getDoc(doc.id).catch(() => null);
       if (!inScope()) return;
+      // Before comparing: a draft that looks undone is dropped for the server's.
+      collect?.();
       if (!latest) {
         updateStatus("error");
         return;

@@ -726,6 +726,33 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     );
   });
 
+  it("does not save typing over someone else's edit that a retry finds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mount(doc.content);
+    const body = await screen.findByLabelText("Body");
+    // Sent, undone, and never answered.
+    apiMock.updateDoc.mockRejectedValueOnce(new TypeError("No answer"));
+    fireEvent.change(body, { target: { value: "First edit" } });
+    fireEvent.blur(body);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    fireEvent.change(body, { target: { value: doc.content } });
+    fireEvent.blur(body);
+    let answer = (_: unknown) => {};
+    apiMock.getDoc.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    apiMock.updateDoc.mockRejectedValue(
+      new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Retry/ }));
+    // Still inside the editor's pause when the answer comes.
+    fireEvent.change(body, { target: { value: "Typed during the retry" } });
+    await act(async () => { answer({ ...doc, content: "Someone else's edit", revision: 3 }); });
+
+    expect(await screen.findByRole("button", { name: "Reload latest" })).toBeTruthy();
+    expect(apiMock.updateDoc).toHaveBeenLastCalledWith(
+      doc.id, expect.objectContaining({ content: "Typed during the retry", baseRevision: doc.revision }),
+    );
+  });
+
   it("says why a doc refused as too long is not saved, and saves again once it is shorter", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     apiMock.updateDoc.mockRejectedValueOnce(

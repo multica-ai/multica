@@ -735,6 +735,19 @@ describe("a save sent as the page closed", () => {
         expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: "Second edit" } });
       });
 
+      // The editor reports typing after a pause, so the draft may still look undone.
+      it("counts what is being typed when someone else changed the doc after an undo", async () => {
+        const view = await unanswered(doc.content);
+        await view.fail();
+        vi.mocked(api.getDoc).mockResolvedValueOnce({ ...doc, content: "Someone else's edit", revision: 3 });
+        vi.mocked(api.updateDoc).mockRejectedValueOnce(
+          new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+        );
+        await act(() => view.result.current.retry(() => view.result.current.change({ content: "Still typing" })));
+        expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, expect.objectContaining({ baseRevision: 1 }));
+        expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: "Still typing" } });
+      });
+
       it("offers the retry again when the server cannot be asked", async () => {
         const view = await unanswered(doc.content);
         await view.fail();

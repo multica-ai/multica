@@ -654,7 +654,7 @@ function DocEditor({
             ) : collab.mode === "checking" ? null : (
             <span role="status" className="px-1 text-caption text-muted-foreground">
               {status === "error" ? (
-                <Button size="xs" variant="ghost" onClick={() => void retry()}>
+                <Button size="xs" variant="ghost" onClick={() => void retry(flushSoloEditor)}>
                   {t(($) => $.editor.save_failed)}
                 </Button>
               ) : status === "saving" || (dirty && status === "saved") ? (

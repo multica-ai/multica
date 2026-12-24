@@ -11,6 +11,9 @@ export interface UnsavedIssueText {
   base: string;
   /** The issue's `description_revision` when its text was `base`, if known. */
   baseRevision?: number;
+  /** Text of an earlier save nobody confirmed. Finding it on the server is not
+   *  someone else's change. */
+  unconfirmed?: string;
   attachmentIds?: string[];
   /** A save of it failed, rather than being on its way for the first time. */
   failed?: boolean;
