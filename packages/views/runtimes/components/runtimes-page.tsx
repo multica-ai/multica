@@ -116,6 +116,8 @@ export interface RuntimesPageProps {
   localMachineName?: string | null;
   /** Keep the local device visible even before its first runtime registers. */
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   /** The bundled daemon is starting but has not registered yet. */
   bootstrapping?: boolean;
 }
@@ -180,6 +182,7 @@ export function RuntimesPage({
   localDaemonId,
   localMachineName,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimesPageProps = {}) {
   const { t } = useT("runtimes");
@@ -259,7 +262,7 @@ export function RuntimesPage({
 
   // The header, toolbar and column headers render through loading; only the
   // rows wait, so nothing above them moves when the list lands.
-  const listLoading = isAuthLoading || runtimesLoading || profilesLoading;
+  const listLoading = isAuthLoading || runtimesLoading || profilesLoading || !!identityLoading;
 
   const isDesktop = hasLocalMachine === true;
   const qoder = qoderConnection ?? null;
@@ -448,7 +451,7 @@ export function RuntimesPage({
       agentCount: qoderAgentCount,
     });
   }
-  for (const service of visibleComingSoon) {
+  for (const service of qoderLoading ? [] : visibleComingSoon) {
     cloudRows.push({ kind: "coming-soon", id: `soon:${service.provider}`, ...service });
   }
   const groups: CollectionGroup<RuntimeRow>[] = nothingMatches
@@ -521,7 +524,7 @@ export function RuntimesPage({
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}
-            loading={listLoading}
+            loading={listLoading || (machineList.length === 0 && qoderLoading)}
             getRowId={(row) => row.id}
             getRowHref={rowHref}
             rowMenu={(row) =>
