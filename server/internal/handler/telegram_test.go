@@ -110,3 +110,13 @@ func TestTelegramInstallationResponseNeverExposesStoredCredential(t *testing.T) 
 		t.Fatalf("management response exposed stored credential: %s", payload)
 	}
 }
+
+func TestTelegramInstallationResponseCarriesReceiveIssue(t *testing.T) {
+	got := telegramInstallationToResponse(db.ChannelInstallation{
+		Status: "active",
+		Config: json.RawMessage(`{"app_id":"1","bot_token_encrypted":"x","receive_issue":"conflict"}`),
+	})
+	if got.ReceiveIssue != "conflict" {
+		t.Fatalf("receive issue = %q, want conflict", got.ReceiveIssue)
+	}
+}

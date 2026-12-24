@@ -863,6 +863,9 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: issueViewPrefKeys.all(wsId) },
       { queryKey: docKeys.all(wsId) },
       { queryKey: connectedAppsKeys.requests(wsId) },
+      // The server marks a bot that stopped receiving; a restart that drops
+      // the socket is also when it finds out.
+      { queryKey: telegramKeys.installations(wsId) },
       ...allWakeupFilters(wsId),
     ]);
     // Always coalesced, first load included (#12821): these stay fresh

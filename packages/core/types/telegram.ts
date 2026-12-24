@@ -17,6 +17,8 @@ export interface TelegramInstallation {
   installed_at: string;
   created_at: string;
   updated_at: string;
+  /** Why the connected bot receives no messages. Empty while it does. */
+  receive_issue?: "token_rejected" | "conflict" | "" | (string & {});
 }
 
 export interface ListTelegramInstallationsResponse {

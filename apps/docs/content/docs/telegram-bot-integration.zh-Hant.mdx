@@ -154,6 +154,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 - **無法驗證 Bot**：先檢查伺服器網路和代理。只有 Telegram 明確拒絕 token 時才需要重新生成。
 - **webhook 衝突**：連線前移除這個 Bot 已有的 webhook；Telegram 不允許 webhook 與 `getUpdates` 同時使用。
 - **409 輪詢衝突**：另一個 Multica 例項或程序正在輪詢同一個 Bot。停止另一個消費者，或為不同環境使用不同 Bot。
+- **收不到訊息**：Telegram 拒絕 token，或者另一個程式正在接收 Bot 的訊息時，AI 代理的 **訊息渠道** 會顯示這個狀態。token 被拒絕時，斷開連線，再用目前的 token 重新連線。停止另一個程式或移除 webhook 後，狀態會在大約五分鐘內恢復為 **正常**。
 - **群裡不回覆**：確認 Bot 已入群，並且訊息 @ 了它或回覆了它的訊息。
 - **繫結連結過期**：重新私聊 Bot，並使用最新連結。
 - **Bot 不執行**：檢查 AI 代理是否已歸檔，以及它使用的[執行時](/daemon-runtimes)是否線上。

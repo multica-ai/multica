@@ -154,6 +154,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 - **Bot 검증 실패**: 먼저 서버 네트워크와 proxy를 확인합니다. Telegram이 token을 명시적으로 거부한 경우에만 재발급하세요.
 - **webhook conflict**: 연결 전에 이 Bot의 기존 webhook을 제거합니다. Telegram은 webhook과 `getUpdates`를 동시에 쓸 수 없습니다.
 - **409 polling conflict**: 다른 Multica 인스턴스나 프로세스가 같은 Bot을 polling하고 있습니다. 그쪽을 중지하거나 환경별로 Bot을 분리합니다.
+- **메시지를 받지 못하고 있음**: Telegram이 token을 거부하거나 다른 프로그램이 Bot의 메시지를 받아 가면 에이전트의 **메신저** 섹션에 표시됩니다. token이 거부된 경우 연결을 해제한 뒤 현재 token으로 다시 연결합니다. 다른 프로그램을 중지하거나 webhook을 제거하면 약 5분 안에 **연결됨** 상태로 돌아옵니다.
 - **그룹에서 답장 없음**: Bot이 그룹에 있고 메시지가 @멘션 또는 Bot에 대한 답장인지 확인합니다.
 - **연결 링크 만료**: Bot에 새 DM을 보내 최신 링크를 사용합니다.
 - **실행되지 않음**: 에이전트가 보관 처리되었는지, 사용하는 [런타임](/daemon-runtimes)이 온라인인지 확인합니다.

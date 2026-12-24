@@ -5630,6 +5630,7 @@ export const TelegramInstallationSchema = z.object({
   installed_at: z.string().default(""),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
+  receive_issue: z.string().catch(""),
 }).loose();
 
 export const EMPTY_TELEGRAM_INSTALLATION: TelegramInstallation = {
@@ -5643,6 +5644,7 @@ export const EMPTY_TELEGRAM_INSTALLATION: TelegramInstallation = {
   installed_at: "",
   created_at: "",
   updated_at: "",
+  receive_issue: "",
 };
 
 export const ListTelegramInstallationsResponseSchema = z.object({

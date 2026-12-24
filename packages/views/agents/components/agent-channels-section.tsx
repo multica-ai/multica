@@ -211,6 +211,16 @@ function AgentChannelRow({
   const identityIssue =
     channel === "dingtalk" ? identity?.bot_identity_issue : undefined;
   const missingChatPermission = identityIssue === "missing_qyapi_chat_manage";
+  const receiveIssue =
+    connection.channel === "telegram"
+      ? connection.installation.receive_issue
+      : undefined;
+  const receiveHint =
+    receiveIssue === "token_rejected"
+      ? t(($) => $.telegram.token_rejected_hint)
+      : receiveIssue === "conflict"
+        ? t(($) => $.telegram.conflict_hint)
+        : undefined;
   const name =
     channel === "dingtalk"
       ? identity?.bot_name
@@ -256,7 +266,7 @@ function AgentChannelRow({
           </div>
           <span
             className={
-              identityIssue
+              identityIssue || receiveIssue
                 ? "text-caption text-warning"
                 : pending
                   ? "text-caption text-muted-foreground"
@@ -265,9 +275,11 @@ function AgentChannelRow({
           >
             {identityIssue
               ? t(($) => $.dingtalk.bot_identity_unavailable)
-              : pending
-                ? t(($) => $.channels.waiting_message)
-                : t(($) => $.channels.normal)}
+              : receiveIssue
+                ? t(($) => $.telegram.not_receiving)
+                : pending
+                  ? t(($) => $.channels.waiting_message)
+                  : t(($) => $.channels.normal)}
             {lastMessage ? (
               <span className="ml-2 text-muted-foreground">
                 {t(($) => $.channels.last_message, {
@@ -343,6 +355,11 @@ function AgentChannelRow({
             {DINGTALK_CHAT_MANAGE_PERMISSION}
           </code>{" "}
           {t(($) => $.dingtalk.bot_permission_tooltip_suffix)}
+        </p>
+      ) : null}
+      {receiveHint && canManage ? (
+        <p role="status" className="mt-2 text-caption text-muted-foreground">
+          {receiveHint}
         </p>
       ) : null}
       {channel === "dingtalk" &&

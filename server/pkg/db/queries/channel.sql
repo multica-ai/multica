@@ -1370,6 +1370,22 @@ WHERE binding.id IN (SELECT id FROM source)
       WHERE existing.installation_id = @installation_id AND existing.channel_chat_id = @new_chat_id::text
   );
 
+-- name: SetTelegramReceiveIssue :one
+-- Keep why a bot receives no messages, or drop it (empty issue) once it does.
+-- Only the loop that polls with the row's current token knows: connecting the
+-- bot again stores another sealed token. Returns no row when nothing changed.
+UPDATE channel_installation
+SET config = CASE
+        WHEN @receive_issue::text = '' THEN config - 'receive_issue'
+        ELSE jsonb_set(config, '{receive_issue}', to_jsonb(@receive_issue::text))
+    END
+WHERE id = @id
+  AND channel_type = 'telegram'
+  AND status = 'active'
+  AND config->>'bot_token_encrypted' = @bot_token_encrypted::text
+  AND COALESCE(config->>'receive_issue', '') <> @receive_issue::text
+RETURNING workspace_id;
+
 -- name: AcquireChannelReplyDelivery :one
 -- Take the turn's delivery lease, creating the row on first use. Returns no
 -- row when the turn is settled, when a live owner holds it, or when a

@@ -2817,6 +2817,15 @@ describe("Telegram installation schemas", () => {
     expect((parsed as unknown as { future_field?: string }).future_field).toBe("keep");
   });
 
+  it("keeps any receive issue, and the installation when it is missing or malformed", () => {
+    const receiveIssue = (fields: object) =>
+      TelegramInstallationSchema.parse({ id: "i1", status: "active", ...fields }).receive_issue;
+    expect(receiveIssue({ receive_issue: "token_rejected" })).toBe("token_rejected");
+    expect(receiveIssue({ receive_issue: "future_issue" })).toBe("future_issue");
+    expect(receiveIssue({})).toBe("");
+    expect(receiveIssue({ receive_issue: null })).toBe("");
+  });
+
   it("falls back safely for malformed list, install, and redeem responses", () => {
     expect(
       parseWithFallback(

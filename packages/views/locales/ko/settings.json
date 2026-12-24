@@ -1484,7 +1484,10 @@
     "disconnect_confirm_cancel": "취소",
     "toast_disconnected": "Telegram 봇 연결을 해제했습니다",
     "toast_disconnect_failed": "연결 해제에 실패했습니다",
-    "bot_token_label": "봇 토큰"
+    "bot_token_label": "봇 토큰",
+    "not_receiving": "메시지를 받지 못하고 있음",
+    "token_rejected_hint": "Telegram에서 이 봇의 토큰을 거부합니다. 연결을 해제한 뒤 @BotFather의 현재 토큰으로 다시 연결하세요.",
+    "conflict_hint": "다른 프로그램이 이 봇의 메시지를 받고 있습니다. 해당 프로그램을 중지하거나 봇의 webhook을 제거하세요."
   },
   "repositories": {
     "section_title": "저장소",

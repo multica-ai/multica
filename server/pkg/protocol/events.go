@@ -288,9 +288,11 @@ const (
 	EventWecomInstallationRevoked = "wecom_installation:revoked"
 
 	// Telegram installation lifecycle. Same contract as the Slack pair:
-	// front-ends invalidate the Telegram installations query on either.
+	// front-ends invalidate the Telegram installations query on any of them.
 	EventWeixinInstallationCreated   = "weixin_installation:created"
 	EventWeixinInstallationRevoked   = "weixin_installation:revoked"
 	EventTelegramInstallationCreated = "telegram_installation:created"
 	EventTelegramInstallationRevoked = "telegram_installation:revoked"
+	// The bot stopped receiving messages, or receives them again.
+	EventTelegramInstallationUpdated = "telegram_installation:updated"
 )

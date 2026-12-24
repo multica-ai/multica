@@ -339,6 +339,19 @@ func TestReceiptDoesNotRotateConnectionButRebindDoes(t *testing.T) {
 	}
 }
 
+func TestTelegramReceiveIssueDoesNotRotateConnectionButTokenDoes(t *testing.T) {
+	row := db.ChannelInstallation{ChannelType: "telegram", Config: []byte(`{"app_id":"1","bot_token_encrypted":"one"}`)}
+	before := rowFingerprint(row)
+	row.Config = []byte(`{"app_id":"1","bot_token_encrypted":"one","receive_issue":"conflict"}`)
+	if rowFingerprint(row) != before {
+		t.Fatal("a receive issue restarts the polling loop that reported it")
+	}
+	row.Config = []byte(`{"app_id":"1","bot_token_encrypted":"two"}`)
+	if rowFingerprint(row) == before {
+		t.Fatal("a new token did not rotate the connection")
+	}
+}
+
 func TestWSReceiptSurvivesDispatchFailure(t *testing.T) {
 	conn := newFakeWSConn()
 	msg := receiptMessage()

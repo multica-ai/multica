@@ -1648,7 +1648,10 @@
     "disconnect_confirm_cancel": "キャンセル",
     "toast_disconnected": "Telegram ボットを切断しました",
     "toast_disconnect_failed": "切断に失敗しました",
-    "bot_token_label": "ボットトークン"
+    "bot_token_label": "ボットトークン",
+    "not_receiving": "メッセージを受信できていません",
+    "token_rejected_hint": "Telegram がこのボットのトークンを拒否しています。接続を解除し、@BotFather の現在のトークンで接続し直してください。",
+    "conflict_hint": "別のプログラムがこのボットのメッセージを受信しています。そのプログラムを停止するか、ボットの webhook を削除してください。"
   },
   "repositories": {
     "section_title": "リポジトリ",

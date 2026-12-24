@@ -28,6 +28,9 @@ type TelegramInstallationResponse struct {
 	InstalledAt     string `json:"installed_at"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	// ReceiveIssue is why the bot receives no messages, one of
+	// telegram.ReceiveIssue*, or empty while it does.
+	ReceiveIssue string `json:"receive_issue"`
 }
 
 func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstallationResponse {
@@ -43,6 +46,7 @@ func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstalla
 		InstalledAt:     row.InstalledAt.Time.UTC().Format(time.RFC3339),
 		CreatedAt:       row.CreatedAt.Time.UTC().Format(time.RFC3339),
 		UpdatedAt:       row.UpdatedAt.Time.UTC().Format(time.RFC3339),
+		ReceiveIssue:    info.ReceiveIssue,
 	}
 }
 

@@ -314,23 +314,29 @@ func (s *channelInstallationStore) ReleaseWSLease(ctx context.Context, arg engin
 var _ engine.InstallationStore = (*channelInstallationStore)(nil)
 var _ engine.LeaseStore = (*channelInstallationStore)(nil)
 
+// connectionStatusFields names, per channel type, the config field a running
+// connection writes: Feishu's receipt evidence and Telegram's receive issue.
+var connectionStatusFields = map[string]string{
+	channelTypeFeishu: "first_message_received_at",
+	"telegram":        "receive_issue",
+}
+
 // rowFingerprint condenses the credential-bearing config of a
 // channel_installation row into an opaque string. Any change to the platform
 // config (Feishu rotates app_id / app_secret / region on re-install) flips the
 // fingerprint and the Supervisor restarts the connection. The config JSONB
-// carries only the secret ciphertext (never plaintext). Feishu receipt
-// evidence is excluded because it does not change
-// credentials or routing.
+// carries only the secret ciphertext (never plaintext). What a connection
+// records about itself is excluded because it does not change credentials or
+// routing.
 func rowFingerprint(row db.ChannelInstallation) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(row.ChannelType))
 	_, _ = h.Write([]byte{0})
 	config := row.Config
-	// Receipt evidence must not rotate an otherwise healthy connection.
-	if row.ChannelType == channelTypeFeishu {
+	if status, ok := connectionStatusFields[row.ChannelType]; ok {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(config, &fields) == nil {
-			delete(fields, "first_message_received_at")
+			delete(fields, status)
 			config, _ = json.Marshal(fields)
 		}
 	}

@@ -41,6 +41,11 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
+	// reportReceive says why the bot receives nothing, or with an empty issue
+	// that it has received for receiveSettle (see receive_issue.go). Nil
+	// disables.
+	reportReceive func(ctx context.Context, issue string)
+	receiveSettle time.Duration
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -81,6 +86,7 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 	// reconnect relies on. next is the update after the newest one read.
 	var next int64
 	albums := newAlbumBuffer(c.albums)
+	started, receiving := time.Now(), c.reportReceive == nil
 	for {
 		offset, timeout := next, longPollTimeoutSecs
 		if oldest, ok := albums.oldestUpdateID(); ok {
@@ -96,6 +102,9 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if issue := receiveIssueOf(err); issue != "" && c.reportReceive != nil {
+				c.reportReceive(ctx, issue)
 			}
 			if errors.Is(err, ErrConflict) {
 				c.logger.WarnContext(ctx, "telegram: getUpdates conflict — this bot token is polled by another instance; stop the other consumer or use a distinct bot per environment",
@@ -117,6 +126,10 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 				return nil
 			}
 			return fmt.Errorf("telegram: getUpdates: %w", err)
+		}
+		if !receiving && time.Since(started) >= c.receiveSettle {
+			c.reportReceive(ctx, "")
+			receiving = true
 		}
 		for _, u := range updates {
 			if u.UpdateID < next {
@@ -437,6 +450,9 @@ type ChannelDeps struct {
 	// replays only what is new. The production wiring sets NewAlbumLedger;
 	// nil keeps the record in memory for each polling loop.
 	AlbumLedger AlbumLedger
+	// RecordReceiveIssue shows on the installation why the bot receives no
+	// messages. The production wiring sets NewReceiveIssueRecorder.
+	RecordReceiveIssue ReceiveIssueRecorder
 }
 
 // RegisterTelegram registers the per-installation Telegram Factory so the
@@ -468,6 +484,14 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		if err != nil {
 			return nil, fmt.Errorf("telegram: installation app_id is not a bot id: %w", err)
 		}
+		var reportReceive func(context.Context, string)
+		if deps.RecordReceiveIssue != nil {
+			reportReceive = func(ctx context.Context, issue string) {
+				if err := deps.RecordReceiveIssue(ctx, cfg.ID, ic.BotTokenEncrypted, issue); err != nil {
+					logger.WarnContext(ctx, "telegram: receive issue not recorded", "bot_id", botID, "issue", issue, "error", err)
+				}
+			}
+		}
 		return &telegramChannel{
 			installationID: cfg.ID,
 			albums:         deps.AlbumLedger,
@@ -479,6 +503,8 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			recent:         newRecentContextBuffer(deps.RecentContextSize),
 			acceptsMedia:   deps.AcceptsMedia,
 			moveChat:       deps.MoveChat,
+			reportReceive:  reportReceive,
+			receiveSettle:  receiveSettle,
 		}, nil
 	}
 }
