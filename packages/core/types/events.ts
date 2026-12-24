@@ -83,6 +83,7 @@ export type WSEventType =
   | "project:created"
   | "project:updated"
   | "project:deleted"
+  | "project:members_changed"
   | "project_resource:created"
   | "project_resource:updated"
   | "project_resource:deleted"
@@ -674,6 +675,11 @@ export interface ProjectDeletedPayload {
   project_id: string;
 }
 
+/** A private project's member list changed; sent to whoever can see it afterwards. */
+export interface ProjectMembersChangedPayload {
+  project_id: string;
+}
+
 export interface ProjectResourceCreatedPayload {
   project_id: string;
   resource: ProjectResource;
@@ -805,6 +811,7 @@ export interface WSEventPayloadMap {
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
+  "project:members_changed": ProjectMembersChangedPayload;
   "project_resource:created": ProjectResourceCreatedPayload;
   "project_resource:updated": ProjectResourceUpdatedPayload;
   "project_resource:deleted": ProjectResourceDeletedPayload;

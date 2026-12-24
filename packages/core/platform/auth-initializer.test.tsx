@@ -126,6 +126,7 @@ beforeEach(() => {
     daemonSetupTarget: "unknown",
     daemonServerUrl: "",
     daemonAppUrl: "",
+    passkeySignInAvailable: false,
   });
   __clearDraftCleanupRegistryForTest();
 });
@@ -224,6 +225,17 @@ describe("AuthInitializer recovery", () => {
       expect(configStore.getState().daemonConfigStatus).toBe("ready");
     });
     expect(configStore.getState().daemonSetupTarget).toBe("cloud");
+  });
+
+  it.each([
+    ["a server that has it on", { passkey_sign_in_available: true }, true],
+    ["a server that does not say", {}, false],
+  ])("tells the sign-in page whether a passkey signs in on its own: %s", async (_name, config, want) => {
+    configStore.getState().setPasskeySignInAvailable(!want);
+    renderInitializer({ api: makeApiWithConfigResponse(config) });
+    await waitFor(() => {
+      expect(configStore.getState().passkeySignInAvailable).toBe(want);
+    });
   });
 
   it("keeps setup unavailable until a delayed config response confirms the target", async () => {

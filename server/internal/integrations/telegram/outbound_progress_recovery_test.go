@@ -69,7 +69,7 @@ func TestOutboundRemoteClosePreservesPersistedProse(t *testing.T) {
 				t.Fatalf("close did not settle: %+v", result)
 			}
 			got := h.last(5)
-			if got.method != "editMessageText" || got.text != "我会检查这些文件。\n\n检查完成。" {
+			if got.method != "editMessageText" || got.text != "<p>我会检查这些文件。</p><p>检查完成。</p>" {
 				t.Fatalf("cleanup = %+v", got)
 			}
 		})
@@ -101,7 +101,7 @@ func TestOutboundCloseUsesProseReportedToOtherReplicas(t *testing.T) {
 	if !result.done || result.err != nil {
 		t.Fatalf("cancel did not settle: %+v", result)
 	}
-	if got := h.last(3); got.text != "我会检查这些文件。\n\n检查完成。" {
+	if got := h.last(3); got.text != "<p>我会检查这些文件。</p><p>检查完成。</p>" {
 		t.Fatalf("cleanup lost text reported to another replica: %+v", got)
 	}
 }
@@ -119,7 +119,7 @@ func TestOutboundLateCancellationDoesNotReplaceFinalAnswer(t *testing.T) {
 	if !result.done || result.err != nil {
 		t.Fatalf("late cancel did not settle: %+v", result)
 	}
-	if got := h.sent(); len(got) != 2 || got[1].text != chatDoneContent(e.Payload) {
+	if got := h.sent(); len(got) != 2 || got[1].text != formatHTML(chatDoneContent(e.Payload)) {
 		t.Fatalf("late cancellation changed the answer: %+v", got)
 	}
 }
@@ -137,7 +137,7 @@ func TestOutboundLateCancellationDoesNotReplaceNewerAttempt(t *testing.T) {
 	if !result.done || result.err != nil {
 		t.Fatalf("late cancel did not settle: %+v", result)
 	}
-	if got := h.sent(); len(got) != 2 || got[1].text != "Newer attempt." {
+	if got := h.sent(); len(got) != 2 || got[1].text != "<p>Newer attempt.</p>" {
 		t.Fatalf("late cancellation changed the retry: %+v", got)
 	}
 }
@@ -170,7 +170,7 @@ func TestOutboundRemoteCleanupCanRetryAfterTurnIsClosed(t *testing.T) {
 	if !second.done || second.err != nil {
 		t.Fatalf("cleanup retry failed: %+v", second)
 	}
-	if got := h.last(2); got.text != "我会检查这些文件。\n\n检查完成。" {
+	if got := h.last(2); got.text != "<p>我会检查这些文件。</p><p>检查完成。</p>" {
 		t.Fatalf("cleanup = %+v", got)
 	}
 }

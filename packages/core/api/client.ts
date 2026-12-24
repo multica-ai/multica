@@ -1,5 +1,16 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
+import type {
+  PasskeyCeremony,
+  PasskeyCredentialJSON,
+  PasskeyRegistration,
+  PasskeySignInAnswer,
+  TwoFactorPasskey,
+  TwoFactorSetupAuthorization,
+  TwoFactorStatus,
+  TwoFactorTotpSetup,
+  TwoFactorVerification,
+} from "../types/two-factor";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -427,6 +438,16 @@ import {
   EMPTY_USER,
   AccountDeletionPreflightSchema,
   EMPTY_ACCOUNT_DELETION_PREFLIGHT,
+  PasskeyCeremonySchema,
+  PasskeyRegistrationSchema,
+  TwoFactorLoginResponseSchema,
+  TwoFactorNewRecoveryCodesSchema,
+  TwoFactorPasskeySchema,
+  TwoFactorRecoveryCodesSchema,
+  TwoFactorStatusSchema,
+  TwoFactorTotpSetupSchema,
+  TWO_FACTOR_TURNED_OFF,
+  TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
@@ -1044,6 +1065,12 @@ const CSRF_HEADER = "X-CSRF-Token";
 const CSRF_COOKIE = "multica_csrf";
 const SESSION_CSRF_COOKIE = "multica_csrf_session";
 
+// The body that authorizes adding a two-step verification method: the
+// emailed code while it is off, a second step while it is on.
+function twoFactorSetupBody(authorization: TwoFactorSetupAuthorization) {
+  return "emailCode" in authorization ? { email_code: authorization.emailCode } : authorization;
+}
+
 /**
  * Whether a request body can be sent a second time. Strings and multipart
  * forms can; a stream cannot, and silently replaying a half-consumed one
@@ -1600,6 +1627,71 @@ export class ApiClient {
     });
   }
 
+  /**
+   * The second step of sign-in, for an account with two-step verification on
+   * (MUL-11964). `challenge` comes from the 403 `two_factor_required` that
+   * `verifyCode` / `googleLogin` reject with (see `parseTwoFactorRequired`).
+   * Resolves with the same session as the first step would have. Rejects with
+   * 400 `invalid_code`, 400 `passkey_failed`, 400
+   * `two_factor_challenge_expired` (start sign-in again) or 429
+   * `two_factor_locked`. An answer that is not a session is an error too:
+   * nobody is signed in as an empty user.
+   */
+  async verifyTwoFactorLogin(data: { challenge: string } & TwoFactorVerification): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/two-factor", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return this.parseSession(raw);
+  }
+
+  /** A sign-in answer that is not a session is an error: nobody is signed in as an empty user. */
+  private parseSession(raw: unknown): LoginResponse {
+    const parsed = TwoFactorLoginResponseSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.user.id) {
+      throw new Error("Invalid sign-in response");
+    }
+    return parsed.data as LoginResponse;
+  }
+
+  /**
+   * Starts signing in with a passkey alone, from the sign-in page: no account
+   * is named, the browser offers the passkeys the device holds for this site.
+   * Offer it only when the server's config says `passkey_sign_in_available`.
+   * Rejects with 403 `passkeys_not_available`.
+   */
+  async beginPasskeyLogin(): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/auth/passkey/begin", { method: "POST" });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /**
+   * Signs in the account the answering passkey belongs to. There is no second
+   * step. Rejects with 400 `passkey_failed` whatever was wrong with the
+   * answer, including a passkey the server no longer knows.
+   */
+  async completePasskeyLogin(answer: PasskeySignInAnswer): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/passkey/finish", {
+      method: "POST",
+      body: JSON.stringify(answer),
+    });
+    return this.parseSession(raw);
+  }
+
+  /**
+   * Starts a passkey ceremony for a sign-in waiting on its second step. The
+   * browser's answer goes to `verifyTwoFactorLogin` as a passkey proof.
+   * Rejects with 400 `two_factor_challenge_expired`, 403
+   * `passkeys_not_available` or 409 `passkey_not_registered`.
+   */
+  async beginTwoFactorLoginPasskey(challenge: string): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/auth/two-factor/passkey", {
+      method: "POST",
+      body: JSON.stringify({ challenge }),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
   async logout(): Promise<void> {
     await this.fetch("/auth/logout", { method: "POST" });
   }
@@ -1827,6 +1919,207 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  // Two-step verification settings (MUL-11964). Session-only on the server: a
+  // personal access token or an agent task token is refused with 403.
+
+  /**
+   * Whether two-step verification is offered and on. A server without the
+   * feature answers 404, which reads the same as one that has it off.
+   */
+  async getTwoFactorStatus(): Promise<TwoFactorStatus> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/me/two-factor");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return TWO_FACTOR_UNAVAILABLE;
+      throw err;
+    }
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_UNAVAILABLE, {
+      endpoint: "GET /api/me/two-factor",
+    });
+  }
+
+  /**
+   * Emails the code that starts turning two-step verification on. Rejects
+   * with 429 within a minute of the last one, or 409
+   * `two_factor_already_enabled`.
+   */
+  async sendTwoFactorEmailCode(): Promise<void> {
+    await this.fetch<unknown>("/api/me/two-factor/email-code", { method: "POST" });
+  }
+
+  /**
+   * Starts authenticator setup and resolves with the secret to scan. Nothing
+   * changes yet: `confirmTwoFactorTotp` finishes it. It takes the emailed
+   * code while two-step verification is off, a second step while it is on.
+   * Rejects with 400 `invalid_code`, 400 `passkey_failed`, 409
+   * `two_factor_already_enabled` (an authenticator app is already set up) or
+   * 429.
+   */
+  async setupTwoFactorTotp(authorization: TwoFactorSetupAuthorization): Promise<TwoFactorTotpSetup> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/setup", {
+      method: "POST",
+      body: JSON.stringify(twoFactorSetupBody(authorization)),
+    });
+    const parsed = TwoFactorTotpSetupSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid two-step verification setup response");
+    return parsed.data as TwoFactorTotpSetup;
+  }
+
+  /**
+   * Finishes authenticator setup with a code from the app that scanned the
+   * secret. Resolves with the recovery codes when that turned two-step
+   * verification on (the server shows them only this once), and with an
+   * empty list when the app was added to an account that already had it on.
+   * Rejects with 400 `invalid_code` or 400 `two_factor_setup_expired` (start
+   * setup again).
+   */
+  async confirmTwoFactorTotp(code: string): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    const parsed = TwoFactorNewRecoveryCodesSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid recovery codes response");
+    return parsed.data.recovery_codes;
+  }
+
+  /**
+   * Removes the authenticator app from an account that keeps a passkey.
+   * Resolves with the status after the change, or null when the answer cannot
+   * be read (it is removed either way). Rejects with 409
+   * `two_factor_last_method` or like `regenerateTwoFactorRecoveryCodes`.
+   */
+  async removeTwoFactorTotp(proof: TwoFactorVerification): Promise<TwoFactorStatus | null> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/remove", {
+      method: "POST",
+      body: JSON.stringify(proof),
+    });
+    return this.parseTwoFactorStatusAfterChange(raw);
+  }
+
+  /**
+   * Starts adding a passkey. `options` goes to the browser; its answer goes
+   * to `finishTwoFactorPasskeyRegistration`. It takes the emailed code while
+   * two-step verification is off, a second step while it is on. Rejects with
+   * 400 `invalid_code`, 400 `passkey_failed`, 403 `passkeys_not_available`,
+   * 409 `passkey_limit_reached` or 429.
+   */
+  async beginTwoFactorPasskeyRegistration(
+    authorization: TwoFactorSetupAuthorization,
+  ): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/register/begin", {
+      method: "POST",
+      body: JSON.stringify(twoFactorSetupBody(authorization)),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /**
+   * Stores the passkey the browser created. `recovery_codes` is not empty
+   * only when this turned two-step verification on; the server shows them
+   * only this once. Rejects with 400 `passkey_failed`, 400
+   * `two_factor_setup_expired` (start again), 409
+   * `passkey_already_registered` or 409 `passkey_limit_reached`.
+   */
+  async finishTwoFactorPasskeyRegistration(data: {
+    ceremony: string;
+    credential: PasskeyCredentialJSON;
+    name?: string;
+  }): Promise<PasskeyRegistration> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/register/finish", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    const parsed = PasskeyRegistrationSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as PasskeyRegistration;
+  }
+
+  /**
+   * Starts a passkey ceremony whose answer proves the second step for a
+   * settings change. Rejects with 409 `passkey_not_registered`.
+   */
+  async beginTwoFactorPasskeyVerification(): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/verify/begin", {
+      method: "POST",
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /** Renames a passkey. Rejects with 404 when it is gone. */
+  async renameTwoFactorPasskey(id: string, name: string): Promise<TwoFactorPasskey> {
+    const raw = await this.fetch<unknown>(`/api/me/two-factor/passkeys/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    const parsed = TwoFactorPasskeySchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as TwoFactorPasskey;
+  }
+
+  /**
+   * Removes a passkey. Resolves and rejects like `removeTwoFactorTotp`, and
+   * with 404 when the passkey is gone.
+   */
+  async removeTwoFactorPasskey(
+    id: string,
+    proof: TwoFactorVerification,
+  ): Promise<TwoFactorStatus | null> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/two-factor/passkeys/${encodeURIComponent(id)}/remove`,
+      { method: "POST", body: JSON.stringify(proof) },
+    );
+    return this.parseTwoFactorStatusAfterChange(raw);
+  }
+
+  /**
+   * Replaces the recovery codes; the old ones stop working. Rejects with 400
+   * `invalid_code`, 400 `passkey_failed`, 409 `two_factor_not_enabled` or 429
+   * `two_factor_locked`.
+   */
+  async regenerateTwoFactorRecoveryCodes(data: TwoFactorVerification): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/recovery-codes", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    // The codes are shown once and cannot be asked for again, so a list that
+    // cannot be read is an error to act on, not an empty list to show.
+    const parsed = TwoFactorRecoveryCodesSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid recovery codes response");
+    return parsed.data.recovery_codes;
+  }
+
+  /**
+   * Turns two-step verification off. A 2xx means it is off, so that is what
+   * an unreadable answer falls back to. Rejects like
+   * `regenerateTwoFactorRecoveryCodes`.
+   */
+  async disableTwoFactor(data: TwoFactorVerification): Promise<TwoFactorStatus> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/disable", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_TURNED_OFF, {
+      endpoint: "POST /api/me/two-factor/disable",
+    });
+  }
+
+  // A ceremony that cannot be read is an error: there is nothing to hand to
+  // the browser.
+  private parsePasskeyCeremony(raw: unknown): PasskeyCeremony {
+    const parsed = PasskeyCeremonySchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as PasskeyCeremony;
+  }
+
+  // The change happened; a status that cannot be read is fetched again by the
+  // caller instead of being guessed here.
+  private parseTwoFactorStatusAfterChange(raw: unknown): TwoFactorStatus | null {
+    const parsed = TwoFactorStatusSchema.safeParse(raw);
+    return parsed.success ? (parsed.data as TwoFactorStatus) : null;
   }
 
   async updateMe(data: UpdateMeRequest): Promise<User> {

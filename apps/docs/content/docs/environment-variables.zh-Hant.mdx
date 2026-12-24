@@ -269,10 +269,10 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 相容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 相容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 請求未指定模型時使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 單次呼叫的重試上限；`0` 表示禁用重試，`1`–`5` 表示最多重試 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每個請求的傳輸重試次數（`0`–`5`）。設為 `0` 時仍可在調整參數後重新傳送請求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每個請求中附帶 `chat_template_kwargs: {"enable_thinking": false}`，供支援該欄位的閘道器關閉模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
+`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議或任務自動成題的請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 輔助請求（後續提問建議和任務自動成題）中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
 
