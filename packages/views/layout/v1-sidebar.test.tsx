@@ -159,7 +159,7 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => navState.isGuest,
-  useCurrentMember: () => ({ userId: "u-1", role: navState.role, isLoading: false }),
+  useCurrentMember: () => ({ userId: "u-1", role: navState.isGuest ? "guest" : navState.role, isLoading: false }),
 }));
 
 vi.mock("@multica/core/inbox/queries", () => ({

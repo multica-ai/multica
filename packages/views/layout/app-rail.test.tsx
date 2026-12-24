@@ -33,7 +33,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
-  useIsGuest: () => state.guest,
+  useCurrentMember: () => ({ role: state.guest ? "guest" : "member", isLoading: false }),
 }));
 vi.mock("../navigation", () => ({
   AppLink: ({
