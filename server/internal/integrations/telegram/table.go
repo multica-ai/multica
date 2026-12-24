@@ -124,8 +124,9 @@ func formatCell(cell string) string {
 
 // tableText is a table Telegram has no room for as lines of text: each row is
 // a group of "header: cell" lines. When repeating the headers would take more
-// than room bytes, they are shown once, as a row of their own. It also returns
-// how many bytes the repeated headers took.
+// than room bytes, each row is one line instead, the headers first, and an
+// empty cell keeps its place in it. It also returns how many bytes the repeated
+// headers took.
 func tableText(table [][]string, room int) ([]string, int) {
 	labels := make([]string, len(table[0]))
 	for c, header := range table[0] {
@@ -141,14 +142,21 @@ func tableText(table [][]string, room int) ([]string, int) {
 			}
 		}
 	}
-	if len(table) == 1 || used > room {
-		clear(labels)
-		used = 0
-	} else {
-		table = table[1:]
-	}
 	var lines []string
-	for _, row := range table {
+	if len(table) == 1 || used > room {
+		for r, row := range table {
+			if r > 0 {
+				lines = append(lines, "")
+			}
+			cells := make([]string, len(row))
+			for c, cell := range row {
+				cells[c] = formatCell(cell)
+			}
+			lines = append(lines, strings.Join(cells, " | "))
+		}
+		return lines, 0
+	}
+	for _, row := range table[1:] {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}

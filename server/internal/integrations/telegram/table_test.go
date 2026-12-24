@@ -115,7 +115,7 @@ func TestFormatHTMLTableLimits(t *testing.T) {
 	}{
 		{"20 columns", "", 20, 2, true, "<th>h20</th>"},
 		{"21 columns", "", 21, 2, false, "<b>h1:</b> r1<br><b>h2:</b> x<br>"},
-		{"21 columns and no row", "", 21, 0, false, "h1<br>h2<br>"},
+		{"21 columns and no row", "", 21, 0, false, "<p>h1 | h2 | "},
 		{"most rows a message holds", "", 1, 496, true, "<td>r1</td>"},
 		{"one row too many", "", 1, 497, false, "<b>h1:</b> r1<br><br><b>h1:</b> r2<br><br>"},
 		{"most rows in a quote", "> ", 1, 495, true, "<td>r1</td>"},
@@ -312,6 +312,9 @@ func TestFormatHTMLTableSize(t *testing.T) {
 	}{
 		{"a long header is shown once, not for every cell",
 			"|" + long + "|\n|-|\n" + strings.Repeat("|x|\n", 500), "<p>" + long + "<br><br>x<br><br>x", 500},
+		{"a value stays in its column under headers shown once",
+			"|" + long[:40] + "|" + long[:40] + "|\n|-|-|\n" + strings.Repeat("|x||\n||x|\n", 250),
+			"<p>" + long[:40] + " | " + long[:40] + "<br><br>x | <br><br> | x<br><br>x | <br>", 500},
 		{"tables share the room for headers",
 			strings.Repeat(strings.Repeat("|", 20)+"|"+long[:200]+"|\n"+strings.Repeat("|-", 21)+"|\n"+strings.Repeat(strings.Repeat("|", 20)+"|x|\n", 60)+"\n", 3),
 			"<b>" + long[:200] + ":</b> x<br>", 180},

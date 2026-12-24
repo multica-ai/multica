@@ -541,3 +541,23 @@ func TestParseProgressMode(t *testing.T) {
 		t.Errorf("unknown mode = %s, %v; want auto reported as unknown", got, ok)
 	}
 }
+
+// Telegram drops what is past 35,000 bytes of HTML without an error, and a
+// cancelled turn has no final reply to bring it back.
+func TestStreamedReplyStaysUnderTheSizeTelegramReads(t *testing.T) {
+	text := strings.Repeat(strings.Repeat("\t", 8)+"a<b\n", 200) + "last line"
+	if n := len(formatHTML(text)); n <= maxRichBytes {
+		t.Fatalf("%d bytes of HTML, want more than %d", n, maxRichBytes)
+	}
+	h := newProgressHarness(t, channel.ChatTypeP2P)
+	h.text(text)
+	h.tool("Bash", map[string]any{"command": "true"})
+	streamed := h.last(2)
+	h.o.tidyRemnant(context.Background(), h.o.takeStream(events.Event{TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskCancelled}))
+	for _, got := range []progressRequest{h.sent()[0], streamed, h.last(3)} {
+		assertValidTelegramHTML(t, got.text)
+		if len(got.text) > maxRichBytes || strings.Count(got.text, "a&lt;b<br>") != 200 || !strings.Contains(got.text, "last line</p>") {
+			t.Errorf("%s sent %d bytes ending in %q", got.method, len(got.text), got.text[max(0, len(got.text)-80):])
+		}
+	}
+}

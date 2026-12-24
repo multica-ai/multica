@@ -205,7 +205,13 @@ func (st *streamState) render(now time.Time) string {
 		// reply is delivered in chunks by the final EventChatDone send.
 		text = chunkMessage(text, budget)[0]
 	}
-	return formatHTML(text) + block
+	body := formatHTML(text)
+	if len(body)+len(block) > maxRichBytes {
+		// Telegram would drop the end without an error, and a cancelled turn
+		// has no final reply to bring it back.
+		body = "<p>" + strings.ReplaceAll(html.EscapeString(strings.TrimSpace(text)), "\n", "<br>") + "</p>"
+	}
+	return body + block
 }
 
 // stepFor words a tool call or an error as a line of the list, for the chat it
