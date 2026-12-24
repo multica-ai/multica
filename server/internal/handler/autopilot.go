@@ -1568,6 +1568,16 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		writeProjectArchived(w)
 		return pgtype.UUID{}, false
 	}
+	chat, err := service.ProjectChatForUser(r.Context(), qtx, project, actor.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		return pgtype.UUID{}, false
+	}
+	if !chat.IsOriginal() && !chat.Project.ChatSessionID.Valid {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	project = chat.Project
 	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
 		return pgtype.UUID{}, false

@@ -31,6 +31,7 @@ import {
   PROJECT_PRIORITY_ORDER,
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
@@ -201,7 +202,6 @@ export function CreateProjectModal({
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
   const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
-  const workbenchAgents = useWorkbenchLeadAgents(wsId);
   const [leadAgentId, setLeadAgentId] = useState<string | null>(() => {
     if (typeof data?.leadAgentId === "string" && data.leadAgentId) {
       return data.leadAgentId;
@@ -209,9 +209,7 @@ export function CreateProjectModal({
     if (draft.leadAgentId) {
       return draft.leadAgentId;
     }
-    return workbenchEnabled && workbenchAgents.length === 1
-      ? workbenchAgents[0]!.agent.id
-      : null;
+    return null;
   });
   const updateLeadAgentId = (next: string | null) => {
     setLeadAgentId(next);
@@ -229,6 +227,19 @@ export function CreateProjectModal({
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
   const [visibility, setVisibility] = useState<ProjectVisibility>(draft.visibility ?? "workspace");
   const [memberIds, setMemberIds] = useState<string[]>(draft.memberIds ?? []);
+  const currentUserId = useAuthStore((state) => state.user?.id);
+  // Everyone the server puts in a new private project: its creator, a lead who
+  // is a person, and the members picked here.
+  const privateTo = useMemo(
+    () =>
+      visibility === "private"
+        ? [currentUserId, leadType === "member" ? leadId : undefined, ...memberIds].filter(
+            (id): id is string => !!id,
+          )
+        : null,
+    [visibility, currentUserId, leadType, leadId, memberIds],
+  );
+  const { options: workbenchAgents, onlyOutsideProject } = useWorkbenchLeadAgents(wsId, privateTo);
   // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
@@ -418,15 +429,6 @@ export function CreateProjectModal({
     () => workbenchAgents.find((item) => item.agent.id === leadAgentId) ?? null,
     [workbenchAgents, leadAgentId],
   );
-
-  // Only auto-select when there is a single candidate; with multiple agents,
-  // let the user pick intentionally instead of silently picking the first one.
-  useEffect(() => {
-    if (!workbenchEnabled) return;
-    if (workbenchAgents.length === 1 && !selectedLeadOption) {
-      setLeadAgentId(workbenchAgents[0]!.agent.id);
-    }
-  }, [workbenchEnabled, workbenchAgents, selectedLeadOption]);
 
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
@@ -1013,7 +1015,11 @@ export function CreateProjectModal({
 
               {workbenchAgents.length === 0 ? (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-3 text-caption text-muted-foreground">
-                  <span>{t(($) => $.create_project.no_agents_available)}</span>
+                  <span>
+                    {onlyOutsideProject
+                      ? t(($) => $.create_project.no_agents_in_project)
+                      : t(($) => $.create_project.no_agents_available)}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
