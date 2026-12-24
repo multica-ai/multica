@@ -187,9 +187,9 @@ func lentOriginator(task db.AgentTaskQueue) pgtype.UUID {
 }
 
 // issueRunActor names who an issue write starts a run for: the member, or the
-// run an agent wrote from. It resolves the same human as
-// invokeOriginatorFromRequest, so the request gate, the squad-leader gate and the
-// started run agree. An agent whose run cannot be read lends nobody.
+// run an agent wrote from. Resolve it once per write and pass it to the decision,
+// the enqueue and the response: the run can end in between, and they must all
+// judge the same human. An agent whose run cannot be read lends nobody.
 func (h *Handler) issueRunActor(r *http.Request, actorType, actorID string) service.RunActor {
 	if actorType != "agent" {
 		return service.RunActor{UserID: memberActorUserID(actorType, actorID)}

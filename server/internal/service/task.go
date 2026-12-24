@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -703,6 +704,14 @@ type RunActor struct {
 	Run *ActingRun
 }
 
+// Originator is the human the actor acts for, invalid when there is none.
+func (a RunActor) Originator() pgtype.UUID {
+	if a.Run != nil {
+		return a.Run.OriginatorUserID
+	}
+	return a.UserID
+}
+
 // ActingRun is the live run behind an agent's write. OriginatorUserID is the
 // human it acts for, invalid when it has none to lend.
 type ActingRun struct {
@@ -714,10 +723,11 @@ type ActingRun struct {
 // attributionForIssueActor is attributionForIssueTask for a write whose actor is
 // known. An agent acts for its own run's human, so the issue's provenance decides
 // only while it names that same human; otherwise the run it starts would carry
-// the authority of someone who did not authorize it (#13671).
+// the authority of someone who did not authorize it (#13671). Two chains without
+// a human are not a match: who answers for them can differ.
 func (s *TaskService) attributionForIssueActor(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actor RunActor) attribution.Result {
 	attr := s.attributionForIssueTask(ctx, issue, triggerCommentID, agentAuthoredSource, actor.UserID)
-	if actor.Run == nil || attr.UserID == actor.Run.OriginatorUserID {
+	if actor.Run == nil || (attr.UserID.Valid && attr.UserID == actor.Run.OriginatorUserID) {
 		return attr
 	}
 	return attribution.ClassifyActingRun(attribution.ActingRunFacts{
@@ -8155,6 +8165,18 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, nil
 		}
 
+		// The coordinator acts for the failed run's human, whose invoke permission
+		// may have been withdrawn since the handoff. Like the project check below,
+		// a refusal leaves the signal pending for a later sweep.
+		originator, accountable := delegatedFailureRecoveryAttribution(target)
+		if !agentinvoke.Allowed(ctx, s.Queries, target.agent, "system", "", util.UUIDToString(originator), util.UUIDToString(target.issue.WorkspaceID)) {
+			slog.Debug("delegated failure recovery held: coordinator may not be invoked",
+				"failed_task_id", util.UUIDToString(target.failed.ID),
+				"coordinator_agent_id", util.UUIDToString(target.agent.ID),
+			)
+			return delegatedFailureRecoveryCovered, nil
+		}
+
 		if merged, err := s.Queries.MergeDelegatedFailureCommentIntoPendingTask(ctx, db.MergeDelegatedFailureCommentIntoPendingTaskParams{
 			CommentID:      target.comment.ID,
 			TriggerSummary: s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
@@ -8171,7 +8193,6 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, fmt.Errorf("merge recovery into pending task: %w", err)
 		}
 
-		originator, accountable := delegatedFailureRecoveryAttribution(target)
 		source := attribution.SourceDelegation
 		if !originator.Valid && !accountable.Valid {
 			source = attribution.SourceUnattributed

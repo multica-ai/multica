@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // GH #13671 — an agent's issue write must start the next run as the human its
@@ -207,4 +209,87 @@ func TestAgentIssueWrite_SameHumanKeepsIssueProvenance(t *testing.T) {
 	assertOneRunAs(t, issueID, f.privateAgent, storedRunAttribution{
 		Originator: f.bob, Accountable: f.bob, Source: "direct_human",
 	})
+}
+
+// Two chains without an authorizing human are not the same chain: the started
+// run is accountable to whoever answers for the run that wrote the issue, not to
+// whoever published the autopilot that created it.
+func TestAgentIssueWrite_NoHumanKeepsActingRunAccountable(t *testing.T) {
+	f := newIssueRunOriginatorFixture(t)
+	open := seedAllowListedAgent(t, "GH-13671 open agent", f.bob, "public_to")
+	dbfx.InsertNoID(t, "agent_invocation_target", testutil.Cols{
+		"agent_id": open, "target_type": "workspace", "target_id": testWorkspaceID,
+	}, "agent_id = $1", open)
+	autopilotID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": testWorkspaceID, "title": "GH-13671 autopilot", "assignee_id": f.planner,
+		"created_by_type": "member", "created_by_id": f.alice,
+	})
+	dbfx.Insert(t, "autopilot_rule_version", testutil.Cols{
+		"workspace_id": testWorkspaceID, "autopilot_id": autopilotID,
+		"published_by_type": "member", "published_by_id": f.alice,
+	})
+	issueID := f.issue(t, testutil.Cols{
+		"creator_type": "agent", "creator_id": f.planner,
+		"origin_type": "autopilot", "origin_id": autopilotID,
+	})
+	run := f.plannerRun(t, issueID, "running", nil)
+	f.plannerWrites(t, run, issueID, map[string]any{"assignee_type": "agent", "assignee_id": open}).Want(http.StatusOK)
+	assertOneRunAs(t, issueID, open, storedRunAttribution{
+		Accountable: f.bob, Source: "delegation", DelegatedFrom: run,
+	})
+}
+
+// A write is judged once. The acting run ending between the decision and the
+// enqueue must not start the target without the human who was checked, nor
+// report a started run as refused.
+func TestAgentIssueWrite_RunEndingMidWriteKeepsOneDecision(t *testing.T) {
+	f := newIssueRunOriginatorFixture(t)
+	endOnUpdate := func(t *testing.T, issueID, run string) {
+		testHandler.Bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+			payload, _ := e.Payload.(map[string]any)
+			if resp, ok := payload["issue"].(IssueResponse); ok && resp.ID == issueID {
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, run)
+			}
+		})
+	}
+	for _, target := range []struct{ kind, id string }{{"agent", f.privateAgent}, {"squad", f.squad}} {
+		updates := map[string]any{"assignee_type": target.kind, "assignee_id": target.id}
+		check := func(t *testing.T, issueID, run string, outcome *IssueRunOutcome) {
+			t.Helper()
+			if outcome == nil || outcome.Status != DispatchQueued {
+				t.Errorf("run_outcome = %+v, want queued", outcome)
+			}
+			assertOneRunAs(t, issueID, f.privateAgent, storedRunAttribution{
+				Originator: f.bob, Accountable: f.bob, Source: "delegation", DelegatedFrom: run,
+			})
+		}
+		t.Run("single "+target.kind, func(t *testing.T) {
+			issueID := f.issue(t, nil)
+			run := f.plannerRun(t, issueID, "running", f.bob)
+			endOnUpdate(t, issueID, run)
+			var resp struct {
+				RunOutcome *IssueRunOutcome `json:"run_outcome"`
+			}
+			f.plannerWrites(t, run, issueID, updates).Want(http.StatusOK).JSON(&resp)
+			check(t, issueID, run, resp.RunOutcome)
+		})
+		t.Run("batch "+target.kind, func(t *testing.T) {
+			issueID := f.issue(t, nil)
+			run := f.plannerRun(t, issueID, "running", f.bob)
+			endOnUpdate(t, issueID, run)
+			var resp struct {
+				Results []struct {
+					RunOutcome *IssueRunOutcome `json:"run_outcome"`
+				} `json:"results"`
+			}
+			testutil.Call(t, testHandler.BatchUpdateIssues, asRun(
+				newRequest(http.MethodPatch, "/api/issues/batch?workspace_id="+testWorkspaceID, map[string]any{
+					"issue_ids": []string{issueID}, "updates": updates,
+				}), f.planner, run)).Want(http.StatusOK).JSON(&resp)
+			if len(resp.Results) != 1 {
+				t.Fatalf("batch results = %+v, want one", resp.Results)
+			}
+			check(t, issueID, run, resp.Results[0].RunOutcome)
+		})
+	}
 }
