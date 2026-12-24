@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` ne renvoie que les commentaires de premier niveau, chacun avec son nombre de réponses et l'heure de sa dernière activité.
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
-- Avec `--summary` ou `--compact`, la sortie JSON omet `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
+- Avec `--compact`, la sortie JSON omet aussi `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
 - `--recent N` renvoie les N fils les plus récemment actifs avec toutes leurs réponses, ce qui peut être long.
 - Les fils résolus sont repliés par défaut sur le premier commentaire et la conclusion ; ajoutez `--full` pour le texte complet.
 

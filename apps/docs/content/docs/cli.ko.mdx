@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only`는 최상위 댓글만 반환하며 각 댓글에 답글 수와 마지막 활동 시각이 붙습니다.
 - `--summary`는 각 댓글을 짧은 미리보기로 자릅니다.
 - `--compact`는 JSON 출력에만 적용되며 정보가 없는 필드(반복되는 `issue_id`, 빈 배열 등)를 뺍니다.
-- `--summary` 또는 `--compact`를 사용하면 JSON에서 `question`과 `question_answer`는 생략되지만 카드 상태는 남습니다. 답변 대기 중이면 `question_open: true`, 답변했으면 `question_answer_comment_id`, 답변 없이 닫았으면 `question_dismissed: true`가 표시됩니다.
+- `--compact`를 사용하면 JSON에서 `question`과 `question_answer`도 생략되지만 카드 상태는 남습니다. 답변 대기 중이면 `question_open: true`, 답변했으면 `question_answer_comment_id`, 답변 없이 닫았으면 `question_dismissed: true`가 표시됩니다.
 - `--recent N`은 최근 활동이 있었던 스레드 N개를 모든 답글과 함께 반환하므로 답글이 많으면 출력이 길어집니다.
 - 해결된 스레드는 기본적으로 첫 댓글과 결론으로 접힙니다. 전체 내용이 필요하면 `--full`을 붙이세요.
 
