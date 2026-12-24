@@ -1,6 +1,7 @@
 import {
   TEST_RESOURCES,
   mockViewport,
+  mockSidebarPanel,
   mockLocalDirectoryHint,
   contentEditorMounts,
   descriptionSelectionAction,
@@ -19,10 +20,12 @@ import {
 import { IssueDetail } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 import { useIssuePeekActions } from "../surface/peek-context";
-import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue, Label } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { onIssueUpdated } from "@multica/core/issues/ws-updaters";
@@ -1426,4 +1429,113 @@ describe("IssueDetail (shared)", () => {
     expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("");
   });
 
+  describe("a collapsed sidebar (MUL-12117)", () => {
+    const sidebarApi = {
+      listIssueWakeups: vi.fn(),
+      listIssuePullRequests: vi.fn(),
+      listIssueEnvironments: vi.fn(),
+      listPluginInstallations: vi.fn(),
+    };
+    const getPluginSurfaceLaunch = vi.fn();
+    const expectSidebarRequests = (times: number) => {
+      for (const [name, request] of Object.entries(sidebarApi)) expect(request, name).toHaveBeenCalledTimes(times);
+    };
+
+    beforeEach(() => {
+      mockSidebarPanel.collapsed = true;
+      mockApiObj.getIssue.mockImplementation((id: string) =>
+        Promise.resolve({ ...mockIssue, id, title: `Title of ${id}` }));
+      sidebarApi.listIssueWakeups.mockResolvedValue([]);
+      sidebarApi.listIssuePullRequests.mockResolvedValue({ pull_requests: [] });
+      sidebarApi.listIssueEnvironments.mockResolvedValue({ environments: [], pending_starts: [], failed_starts: [], configs: [] });
+      sidebarApi.listPluginInstallations.mockResolvedValue({
+        plugins: [{
+          id: "installation-1",
+          name: "Panel",
+          package_version_id: "version-1",
+          enabled: true,
+          surfaces: [{ key: "panel", type: "issue_panel", name: "Panel", platforms: [] }],
+        }],
+      });
+      getPluginSurfaceLaunch.mockResolvedValue(null);
+      Object.assign(mockApiObj, sidebarApi, { getPluginSurfaceLaunch });
+      configStore.getState().setFeatureFlags({ [PLUGINS_V1_FLAG]: true });
+    });
+    afterEach(() => {
+      for (const name of [...Object.keys(sidebarApi), "getPluginSurfaceLaunch"]) Reflect.deleteProperty(mockApiObj, name);
+      configStore.getState().setFeatureFlags({});
+    });
+
+    function renderDetail(props: Partial<React.ComponentProps<typeof IssueDetail>> = {}) {
+      const queryClient = createTestQueryClient();
+      const page = (issueId: string) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId={issueId} defaultSidebarOpen={false} {...props} />
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { container, rerender } = render(page("issue-1"));
+      return {
+        sections: () => container.querySelector('[data-issue-sidebar-section="properties"]'),
+        showIssue: (issueId: string) => rerender(page(issueId)),
+      };
+    }
+
+    const loaded = (title: string) => waitFor(() => expect(screen.getByText(title)).toBeInTheDocument());
+
+    function toggleSidebar() {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+      mockSidebarPanel.collapsed = !mockSidebarPanel.collapsed;
+    }
+
+    it("loads nothing until its first expand, then once however often it is toggled", async () => {
+      const { sections } = renderDetail();
+      await loaded("Title of issue-1");
+      expect(sections()).toBeNull();
+      expectSidebarRequests(0);
+
+      toggleSidebar();
+      expect(sections()).not.toBeNull();
+      await waitFor(() => expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1));
+
+      toggleSidebar();
+      expect(sections()).not.toBeNull();
+      toggleSidebar();
+      expectSidebarRequests(1);
+      expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1);
+    });
+
+    it("requests no plugin launch while moving between issues, even after an earlier expand", async () => {
+      const { sections, showIssue } = renderDetail();
+      await loaded("Title of issue-1");
+      toggleSidebar();
+      await waitFor(() => expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1));
+      toggleSidebar();
+
+      for (const id of ["issue-2", "issue-1", "issue-2"]) {
+        showIssue(id);
+        await loaded(`Title of ${id}`);
+        expect(sections()).toBeNull();
+      }
+      expect(getPluginSurfaceLaunch).toHaveBeenCalledTimes(1);
+      expectSidebarRequests(1);
+    });
+
+    it("waits for the sheet to open on a phone", async () => {
+      mockViewport.isMobile = true;
+      renderDetail({ defaultSidebarOpen: true });
+      await loaded("Title of issue-1");
+      expectSidebarRequests(0);
+
+      toggleSidebar();
+      await waitFor(() => expectSidebarRequests(1));
+    });
+
+    it("loads nothing for a peek, which has no sidebar", async () => {
+      renderDetail({ variant: "peek", defaultSidebarOpen: true });
+      await loaded("Title of issue-1");
+      expectSidebarRequests(0);
+    });
+  });
 });

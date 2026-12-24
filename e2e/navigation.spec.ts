@@ -45,4 +45,39 @@ test.describe("Navigation", () => {
     // Should show "Agents" heading
     await expect(page.locator("text=Agents").first()).toBeVisible();
   });
+
+  // MUL-12122: the adapter moves these through the History API, so this holds
+  // only while Next.js syncs that into `useSearchParams` and back/forward.
+  test("changing only the query updates the page without requesting its route", async ({ page }) => {
+    // Three routes to compile when it runs against a cold `next dev`.
+    test.setTimeout(120000);
+    const slug = new URL(page.url()).pathname.split("/")[1];
+    const routeRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.headers().rsc) routeRequests.push(new URL(request.url()).pathname);
+    });
+
+    // Replace: a tab kept in the URL.
+    await page.goto(`/${slug}/usage`, { waitUntil: "domcontentloaded" });
+    const errorsTab = page.getByRole("tab", { name: "Errors" });
+    await errorsTab.click({ timeout: ROUTE_CHANGE_TIMEOUT });
+    await expect(page).toHaveURL(/\/usage\?tab=errors$/);
+    await expect(errorsTab).toHaveAttribute("aria-selected", "true");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(errorsTab).toHaveAttribute("aria-selected", "true", { timeout: ROUTE_CHANGE_TIMEOUT });
+
+    // Push: each settings page is a history entry.
+    await page.goto(`/${slug}/settings?tab=workspace`, { waitUntil: "domcontentloaded" });
+    const general = page.getByRole("link", { name: "General", exact: true });
+    const members = page.getByRole("link", { name: "Members", exact: true });
+    await members.click({ timeout: ROUTE_CHANGE_TIMEOUT });
+    await expect(page).toHaveURL(/\?tab=members$/);
+    await expect(members).toHaveAttribute("aria-current", "page");
+    await page.goBack();
+    await expect(general).toHaveAttribute("aria-current", "page");
+    await page.goForward();
+    await expect(members).toHaveAttribute("aria-current", "page");
+
+    expect(routeRequests.filter((path) => /\/(usage|settings)$/.test(path))).toEqual([]);
+  });
 });
