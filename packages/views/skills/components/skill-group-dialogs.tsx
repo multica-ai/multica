@@ -356,7 +356,10 @@ export function ManageSkillGroupsDialog({
           <DialogTitle>{t(($) => $.groups.manage_title)}</DialogTitle>
         </DialogHeader>
 
-        <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border bg-card p-1.5">
+        <div
+          role={groups.length > 0 ? "list" : undefined}
+          className="max-h-80 space-y-1 overflow-y-auto rounded-lg border bg-card p-1.5"
+        >
           {groups.length === 0 ? (
             <div className="py-6 text-center text-caption text-muted-foreground">
               {t(($) => $.groups.manage_empty)}
@@ -365,6 +368,7 @@ export function ManageSkillGroupsDialog({
             groups.map((group, index) => (
               <div
                 key={group.id}
+                role="listitem"
                 className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/50"
               >
                 <Folder className="size-3.5 shrink-0 text-muted-foreground" />
