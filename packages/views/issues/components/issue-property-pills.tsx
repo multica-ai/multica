@@ -79,7 +79,7 @@ export function IssuePropertyPills({
         triggerRender={<PillButton />}
         align="start"
       />
-      <LabelPicker issueId={issue.id} triggerRender={<PillButton />} align="start" />
+      <LabelPicker issueId={issue.id} issue={issue} triggerRender={<PillButton />} align="start" />
     </div>
   );
 }

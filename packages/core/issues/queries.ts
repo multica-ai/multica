@@ -7,6 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { cacheIssueLabels } from "../labels/queries";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
   Issue,
@@ -580,7 +581,11 @@ export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
     // Bind every attempt to the key's workspace rather than the ambient one.
-    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
+    queryFn: async ({ client }) => {
+      const issue = await api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined);
+      cacheIssueLabels(client, wsId, issue);
+      return issue;
+    },
   });
 }
 

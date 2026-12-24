@@ -205,7 +205,6 @@ import { useModalStore } from "@multica/core/modals";
 import { issueListOptions, issueDetailOptions, issueIdentifierOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions, projectListOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { issueLabelsOptions } from "@multica/core/labels";
 import { propertyListOptions } from "@multica/core/properties";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import {
@@ -3959,13 +3958,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
 
-  // Labels have their own query. The issue's payload carries them too, so
-  // their row and chips are there from the first frame.
-  const { data: attachedLabels = [] } = useQuery({
-    ...issueLabelsOptions(wsId, id),
-    placeholderData: issue?.labels && { labels: issue.labels },
-  });
-  const attachedLabelsCount = attachedLabels.length;
+  const attachedLabelsCount = issue?.labels?.length ?? 0;
 
   // Custom property catalog. Includes archived definitions: an issue can
   // still carry a value written before the archive, and that row must stay
@@ -4250,9 +4243,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               {locked(<IssueProjectPicker projectId={issue.project_id} onUpdate={handleUpdateField} issue={issue} />)}
             </PropRow>
           )}
-          {attachedLabels.length > 0 && (
+          {attachedLabelsCount > 0 && (
             <PropRow interactive={false} label={t(($) => $.detail.prop_labels)}>
-              {locked(<LabelPicker issueId={issue.id} initialLabels={issue.labels} align="start" />)}
+              {locked(<LabelPicker issueId={issue.id} issue={issue} align="start" />)}
             </PropRow>
           )}
         </IssueSidebarPropertyGrid>
@@ -4339,7 +4332,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <PropRow label={t(($) => $.detail.prop_labels)}>
               <LabelPicker
                 issueId={issue.id}
-                initialLabels={issue.labels}
+                issue={issue}
                 align="start"
                 defaultOpen={autoOpenProp === "labels"}
               />

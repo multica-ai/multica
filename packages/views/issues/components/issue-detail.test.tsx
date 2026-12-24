@@ -28,7 +28,8 @@ import { configStore } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
-import { onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { onIssueLabelsChanged, onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { createQueryClient } from "@multica/core/query-client";
 import { ApiError } from "@multica/core/api/client";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
@@ -786,6 +787,57 @@ describe("IssueDetail (shared)", () => {
     });
     expect(await within(sidebar()).findByText("Release")).toBeInTheDocument();
     expect(rows()).toBe(before);
+  });
+
+  describe("labels carried by the issue", () => {
+    const design = { id: "l-1", workspace_id: "ws-1", name: "Needs design", color: "#8b5cf6" } as Label;
+    const urgent = { id: "l-2", workspace_id: "ws-1", name: "Urgent", color: "#ef4444" } as Label;
+
+    // The app's own client: labels stay fresh until an event says otherwise.
+    function renderWithAppClient(queryClient = createQueryClient()) {
+      onTestFinished(() => queryClient.clear());
+      const { container } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const sidebar = () => within(container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!);
+      return { queryClient, sidebar };
+    }
+
+    it("shows them without a labels request and follows label events", async () => {
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [design], revision: 3 });
+      const { queryClient, sidebar } = renderWithAppClient();
+      await waitFor(() => expect(sidebar().getByText("Needs design")).toBeInTheDocument());
+
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [urgent], revision: 4 });
+      act(() => onIssueLabelsChanged(queryClient, "ws-1", "issue-1", [urgent], 4));
+      await waitFor(() => expect(sidebar().getByText("Urgent")).toBeInTheDocument());
+      expect(sidebar().queryByText("Needs design")).not.toBeInTheDocument();
+
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [], revision: 5 });
+      act(() => onIssueLabelsChanged(queryClient, "ws-1", "issue-1", [], 5));
+      await waitFor(() => expect(sidebar().queryByText("Urgent")).not.toBeInTheDocument());
+      expect(mockApiObj.listLabelsForIssue).not.toHaveBeenCalled();
+    });
+
+    it("shows a list row's labels while the detail loads, then the detail's", async () => {
+      let answer!: (issue: Issue) => void;
+      mockApiObj.getIssue.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const queryClient = createQueryClient();
+      queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+        byStatus: { started: { issues: [{ ...mockIssue, labels: [design], revision: 3 }], total: 1 } },
+      });
+      const { sidebar } = renderWithAppClient(queryClient);
+      await waitFor(() => expect(sidebar().getByText("Needs design")).toBeInTheDocument());
+
+      await act(async () => answer({ ...mockIssue, labels: [urgent], revision: 4 }));
+      await waitFor(() => expect(sidebar().getByText("Urgent")).toBeInTheDocument());
+      expect(sidebar().queryByText("Needs design")).not.toBeInTheDocument();
+      expect(mockApiObj.listLabelsForIssue).not.toHaveBeenCalled();
+    });
   });
 
   it("shows the Project row once the issue has a project, and offers it otherwise", async () => {
