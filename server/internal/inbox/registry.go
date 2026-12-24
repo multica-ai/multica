@@ -49,7 +49,7 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
+	"issue_subscribed": "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
@@ -64,10 +64,12 @@ var typeGroups = map[string]string{
 	"blockers_done":                 "",
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
-	"app_action_requested":  "",
+	"app_action_requested": "",
 	// An agent asked this person a question on an issue (MUL-7067) and
 	// ended its turn waiting for the answer.
-	"agent_question":        "",
+	"agent_question": "",
+	// A dismissed card's existing row becomes an ordinary personal action.
+	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }

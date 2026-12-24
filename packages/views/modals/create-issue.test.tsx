@@ -847,6 +847,16 @@ describe("CreateIssueModal", () => {
     }));
   });
 
+  it("exposes independently themeable sections without relying on child order", () => {
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const sections = document.querySelectorAll<HTMLElement>('[data-mc="issue-form-section"]');
+    expect(Array.from(sections, (section) => section.dataset.section).sort()).toEqual([
+      "assignees", "description", "footer", "header", "properties", "title",
+    ]);
+    expect(document.querySelector('[data-section="header"]')).toHaveAttribute("data-expanded", "false");
+    expect(screen.getByRole("button", { name: "Create issue" }).closest('[data-section="footer"]')).not.toBeNull();
+  });
+
   it("dictates into the description and leaves creating to the button", async () => {
     const user = userEvent.setup();
     mockDraftStore.draft.title = "Voice issue";

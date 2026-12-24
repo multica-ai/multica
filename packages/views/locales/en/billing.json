@@ -549,5 +549,26 @@
     "success": "Freed {{size}}",
     "partial": "Freed {{size}}. Some attachments are left; run the cleanup again to free the rest.",
     "error": "Couldn't free up space. Try again."
+  },
+  "autopilot_limit": {
+    "stopped": "All {{limit}} autopilot runs for this month are used, so scheduled and webhook runs have stopped.",
+    "stopped_no_figures": "This month's autopilot runs are used up, so scheduled and webhook runs have stopped.",
+    "resumes": "They resume on {{date}}. You can still run autopilots manually.",
+    "stopped_until": "All {{limit}} autopilot runs for this month are used, so scheduled and webhook runs have stopped until {{date}}.",
+    "manual_runs": "You can still run autopilots manually.",
+    "subscribe_business": "Subscribe to Business",
+    "buy_runs": "Buy more runs",
+    "trial_note": "No card needed. Runs resume as soon as the trial starts.",
+    "subscribe_note": "Subscribing restarts this month's allowance, so runs resume right away.",
+    "admins_notified": "Workspace admins have been notified.",
+    "ask_admin": "Ask a workspace admin for more runs.",
+    "check_failed": "Couldn't load the upgrade options.",
+    "recovered_title": "Autopilots are running again",
+    "recovered_trial": "Your Business trial has started and ends on {{date}}. Scheduled and webhook runs will start as usual from now on.",
+    "recovered_body": "Scheduled and webhook runs will start as usual from now on.",
+    "missed": "Didn't run because the limit was reached",
+    "ran_since": "Has run again since",
+    "run_missed": "Run it now",
+    "view_autopilot": "View autopilot"
   }
 }

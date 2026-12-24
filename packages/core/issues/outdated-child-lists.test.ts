@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { createQueryClient } from "../query-client";
 import { discardCoalescedRefreshes } from "../realtime/coalesced-refresh";
 import { childIssuesOptions, issueKeys } from "./queries";
 import { onIssueCreated, onIssueUpdated } from "./ws-updaters";
@@ -96,5 +97,68 @@ describe("children list outdated by a remote sub-issue", () => {
     // Later writes leave a settled list alone.
     onIssueUpdated(qc, WS_ID, { id: "c1", title: "renamed", revision: 2 });
     expect(outdated()).toBe(false);
+  });
+});
+
+// Opening the parent refetches the list only when it reads as outdated, so an
+// invalidation has to survive the cache patches that land while it is closed.
+describe("children list invalidated while the parent is closed", () => {
+  const c1 = child("c1");
+  const c2 = child("c2");
+  let qc: QueryClient;
+  let fetchChildren: ReturnType<typeof vi.fn<() => Promise<Issue[]>>>;
+
+  function open() {
+    const observer = new QueryObserver(qc, { ...childIssuesOptions(WS_ID, PARENT_ID), queryFn: fetchChildren });
+    return { observer, close: observer.subscribe(() => {}) };
+  }
+
+  beforeEach(() => {
+    qc = createQueryClient();
+    fetchChildren = vi.fn(async () => [c1]);
+  });
+
+  afterEach(() => {
+    discardCoalescedRefreshes(qc);
+    qc.clear();
+  });
+
+  it.each<[string, () => void]>([
+    ["a reconnect or workspace switch", () => void qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) })],
+    [
+      "a sub-issue moved under the parent",
+      () => onIssueUpdated(qc, WS_ID, { ...c2, revision: 2 }, { parentChanged: true, prevParentIssueId: null }),
+    ],
+  ])("refetches once on open after %s, even when a listed sub-issue was patched since", async (_, invalidate) => {
+    const first = open();
+    await vi.waitFor(() => expect(first.observer.getCurrentResult().data).toEqual([c1]));
+    first.close();
+
+    fetchChildren.mockResolvedValue([c1, c2]);
+    invalidate();
+    onIssueUpdated(qc, WS_ID, { id: "c1", title: "renamed", revision: 2 }, { parentChanged: false, prevParentIssueId: PARENT_ID });
+    expect(qc.getQueryData<Issue[]>(key)?.map((issue) => issue.title)).toEqual(["renamed"]);
+    expect(fetchChildren).toHaveBeenCalledTimes(1);
+
+    const second = open();
+    expect(second.observer.getCurrentResult().isStale).toBe(true);
+    await vi.waitFor(() => expect(second.observer.getCurrentResult().data).toEqual([c1, c2]));
+    expect(second.observer.getCurrentResult().isStale).toBe(false);
+    second.close();
+
+    open().close();
+    expect(fetchChildren).toHaveBeenCalledTimes(2);
+  });
+
+  it("settles a first load the invalidation joined", async () => {
+    let land = (_: Issue[]) => {};
+    fetchChildren.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+    const { observer, close } = open();
+    void qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    land([]);
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([]));
+    expect(fetchChildren).toHaveBeenCalledTimes(1);
+    expect(observer.getCurrentResult().isStale).toBe(false);
+    close();
   });
 });

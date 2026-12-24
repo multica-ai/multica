@@ -533,6 +533,12 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      -- Recheck guest access at delivery, including for workspace-visible projects.
+      AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member pm ON pm.workspace_id = guest_issue.workspace_id AND pm.project_id = guest_issue.project_id
+          WHERE guest_issue.workspace_id = $1 AND guest_issue.id = $6 AND pm.user_id = $3
+      ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -789,6 +795,49 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const followUpDismissedQuestion = `-- name: FollowUpDismissedQuestion :many
+UPDATE inbox_item
+SET type = 'question_follow_up', read = read OR recipient_id = $1
+WHERE workspace_id = $2 AND issue_id = $3
+  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_id
+`
+
+type FollowUpDismissedQuestionParams struct {
+	DismissedBy pgtype.UUID `json:"dismissed_by"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   string      `json:"comment_id"`
+}
+
+// Keep each existing reminder's rank and snooze. Only mark the dismisser's
+// reminder read. Leave previously archived or deleted reminders alone.
+func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDismissedQuestionParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, followUpDismissedQuestion,
+		arg.DismissedBy,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one

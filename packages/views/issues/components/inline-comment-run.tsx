@@ -91,7 +91,7 @@ export const REPLY_PENDING_CALL_NOTICE_MS = 60_000;
 function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
   const [now, setNow] = useState(Date.now);
-  const { data } = useTaskMessages(task.id, true);
+  const { data } = useTaskMessages(task, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, true);
   const pending = useMemo(() => lastPendingCall(buildSteps(items)), [items]);
@@ -204,7 +204,7 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
   const { getActorName } = useActorName();
   const { task } = run;
   const active = isActiveCommentRun(task);
-  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, true);
+  const { data, isPending, isError, refetch } = useTaskMessages(task, active, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return <AgentTranscriptDialog open onOpenChange={onOpenChange}
     task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
@@ -246,7 +246,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const loadTranscript = task.status === "running"
     || ((presentation === "inline" || presentation === "quiet-row") && expanded)
     || fullLogOpen;
-  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
+  const { data, isPending, isError, refetch } = useTaskMessages(task, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
   const steps = useMemo(() => buildSteps(items), [items]);

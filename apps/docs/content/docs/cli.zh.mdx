@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` 只返回顶层评论，每条附带回复数和最近活动时间。
 - `--summary` 把每条内容截成预览。
 - `--compact` 只作用于 JSON 输出，去掉不带信息的字段（例如重复的 `issue_id`、空数组）。
+- 使用 `--compact` 时，JSON 还会省略 `question` 和 `question_answer`，但保留提问卡状态。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就关闭了卡片。
 - `--recent N` 返回最近活跃的 N 个线程，每个线程带上全部回复，回复多时输出可能很长。
 - 已解决的线程默认折叠成首条评论和结论，需要原文时加 `--full`。
 
@@ -268,6 +269,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 在终端里以成员身份创建时需要 `--agent-id`；智能体在自己的运行中创建时默认唤醒它自己。
+
+## 搜索当前对话 [#chat-history]
+
+智能体只能在聊天运行中读取当前对话，包括 Multica 内的私聊。`chat history` 列出最近的消息。在 Slack 中，它列出顶层消息，用 `chat thread [id]` 可展开一个讨论串。
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。
 
 ## 聊天唤醒 [#chat-wakeups]
 
@@ -305,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的结果不含智能体的指令和 skill 的描述，需要时用 `multica agent get <agent-id>` 查看。
+
 要解除多个 skill 的绑定，可向 `remove` 传入以逗号分隔的 ID。命令遇到第一个错误就会停止，已解除的绑定不会恢复。重试前先用 `multica agent skills list <agent-id>` 确认当前绑定。
 
 `set` 会用传入的 ID 替换智能体的整个 skill 列表，不在列表里的 skill 会被解除绑定。仍在列表里的 skill 保持原来的启用或停用状态，新加入的 skill 默认启用。
@@ -338,7 +352,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### 智能体运行记录
 
-`multica agent tasks <agent-id> --limit 200` 返回最新一页运行记录。默认与最大分页大小都是 200。还有更多运行记录时，stderr 会打印一个 cursor；原样传入 `--before '<cursor>'` 即可读取下一页。`--output json` 保持数组输出，且只包含该页的用量。
+`multica agent tasks <agent-id> --limit 200` 返回最新一页运行记录。默认与最大分页大小都是 200。还有更多运行记录时，stderr 会打印一个 cursor；原样传入 `--before '<cursor>'` 即可读取下一页。`--output json` 保持数组输出，且只包含该页的用量。每条记录的 `result` 始终是 `null`：运行历史不返回运行的最终输出。运行关联了你能访问的任务时，用 `multica issue runs <issue-id> --output json` 查看该任务的运行记录即可读到。没有关联任务的运行（例如聊天发起的运行）没有命令能取回它的 `result`；`multica issue run-messages <run-id>` 接受完整的运行 UUID，返回这次运行的消息。
 
 对应的 `GET /api/agents/{id}/tasks` 接口接受 `limit` 和 `before`，返回的仍是 JSON 数组。响应头 `X-Agent-Tasks-Next-Cursor` 提供下一个 cursor；没有该响应头说明已是最后一页。cursor 保留 `(created_at, id)` 顺序，包含时间戳精度。无效的 limit 或 cursor 返回 HTTP 400；超过 200 的 limit 会被截断到 200。不按 cursor 翻页的客户端只会收到最新的 200 条运行记录。
 
@@ -467,6 +481,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 读取保存的视图，列出视图里的任务 |
 | `doc` | 搜索、读取和编辑知识库中的文档和文件夹；在文档讨论里回复；查看和恢复历史版本 |
 | `agent`、`skill`、`squad` | 管理智能体、skill 和小队 |
+| `chat` | [搜索当前对话](#chat-history) |
 | `autopilot` | 管理自动化、触发器和运行历史 |
 | `workspace` | 创建、查看、切换工作区和邀请成员 |
 | `repo` | 管理工作区仓库，并把仓库检出到本机 |
@@ -478,8 +493,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
 | `config` | 查看或修改当前 CLI profile 的本地配置 |
 | `update`、`version` | 更新 CLI 或查看版本 |
-
-`multica chat` 读取的是**智能体当前正在处理的外部聊天会话**，主要供聊天集成中的智能体使用，不能用来浏览任意工作区对话。
 
 ## ID 和输出格式
 
@@ -613,7 +626,9 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `briefs <squad>` | 查看每个智能体成员实际收到的小队内容；需要有管理该小队的权限 | `--agent`（名称或 ID） |
 | | `member list/add/set-role/remove` | 管理小队成员 | |
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
-| `chat` | `history`、`thread [id]` | 读取智能体当前正在处理的外部聊天会话 | `--limit`、`--before` |
+| `chat` | `history` | 读取当前对话的最近消息 | `--limit`、`--before`、`--around`、`--window` |
+| | `thread [id]` | 读取当前 Slack 频道里的讨论串 | `--limit`、`--before` |
+| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |

@@ -540,6 +540,19 @@ describe("onInboxIssuesDeleted", () => {
 });
 
 describe("onInboxQuestionClosed", () => {
+  it("keeps my dismissal read when its broadcast arrives before the inbox loads", async () => {
+    const qc = new QueryClient();
+    const key = inboxKeys.list(wsId);
+    const card = makeItem("card", "issue-a", {
+      type: "agent_question", read: false, details: { comment_id: "question" },
+    });
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissedByMe");
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissed");
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [card] });
+    expect(qc.getQueryData(key)).toEqual([{ ...card, type: "question_follow_up", read: true }]);
+    qc.clear();
+  });
+
   it("keeps a fresh unread count for another issue when its list snapshot arrives later", async () => {
     const qc = new QueryClient();
     const question = makeItem("card", "issue-a", {

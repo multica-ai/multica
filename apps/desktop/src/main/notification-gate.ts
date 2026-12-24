@@ -22,6 +22,29 @@ export class NotificationGate {
   }
 }
 
+/**
+ * Holds notifications that can still be clicked. Electron only keeps a weak
+ * reference to them: once one is garbage collected its banner stays on screen
+ * or in the notification list, but a click no longer reaches our listener.
+ */
+export class ShownNotifications<T> {
+  private readonly held = new Set<T>();
+
+  constructor(private readonly maxHeld = 1_000) {}
+
+  hold(notification: T): void {
+    this.held.add(notification);
+    if (this.held.size > this.maxHeld) {
+      const [oldest] = this.held;
+      this.held.delete(oldest as T);
+    }
+  }
+
+  release(notification: T): void {
+    this.held.delete(notification);
+  }
+}
+
 export interface NativeNotificationPayload {
   slug: string;
   itemId: string;

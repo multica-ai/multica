@@ -91,6 +91,7 @@ A project's **Access** is either **Entire workspace** or **Project members only*
 
 - **People on the member list, and nobody else.** A workspace role opens nothing: an `owner` or `admin` who is not on the list cannot see the project. They are added to the list like anyone else, and can be removed from it.
 - **Agents** follow the people they work for. An agent run sees a private project only when both the person who triggered the run and the agent's owner are on the list. An issue in a private project can only be assigned to an agent whose owner is on the list.
+- **Losing access applies at once.** When someone is taken off the list, or a project is made private without them, the project closes on the pages they have open. Queued runs that need their access are cancelled and show **Project access lost**; runs that have already started are not cancelled.
 - A member who leaves the workspace leaves every private project in it.
 
 <Callout type="info">

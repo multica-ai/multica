@@ -20,6 +20,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { TwoFactorSection } from "./two-factor-section";
 import { useAutoSave } from "./use-auto-save";
 
 const MAX_PROFILE_DESCRIPTION_LEN = 2000;
@@ -209,6 +210,8 @@ export function AccountTab() {
       </SettingsSection>
 
       <GitIdentitySection />
+
+      <TwoFactorSection />
 
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>

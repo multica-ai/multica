@@ -133,7 +133,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const markSeen = () => markSeenKey(launchOfferNoticeKey(wsId, userId));
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
   const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
-  const modalOpen = useModalStore((s) => s.modal !== null || s.limitRecoveryWorkspaceId !== null);
+  const modalOpen = useModalStore((s) => s.modal !== null);
   const blocked = surveyPending || sessionDialogOpen || modalOpen;
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;

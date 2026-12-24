@@ -417,6 +417,16 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
+it("exposes the editor area and the add menu separately from submit", () => {
+  const { container } = renderInput();
+  const composer = container.querySelector('[data-mc="chat-input"]')!;
+  const add = composer.querySelector<HTMLButtonElement>('[data-mc="chat-add"]');
+  expect(add).toHaveAttribute("aria-haspopup", "menu");
+  const editor = composer.querySelector('[data-mc="chat-input-editor"]');
+  expect(editor).toBeInTheDocument();
+  expect(editor).not.toContainElement(add);
+});
+
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });

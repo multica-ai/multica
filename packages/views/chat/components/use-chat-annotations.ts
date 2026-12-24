@@ -17,7 +17,7 @@ export function isAnnotatableChatMessage(message: ChatMessage): boolean {
 
 /**
  * Registered by the message list: releases the bottom follow and scrolls the
- * message's row into Virtuoso's window. False when the message is not listed.
+ * message's row into the virtual list's window. False when the message is not listed.
  */
 type RevealChatMessage = (messageId: string) => boolean;
 

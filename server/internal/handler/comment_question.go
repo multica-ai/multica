@@ -363,17 +363,17 @@ func questionDismissed(c db.Comment) bool {
 // DismissCommentQuestion closes an open agent question without answering it
 // (MUL-11760), for when the people would rather keep discussing than pick an
 // option. Nothing is posted and no agent is started: the card collapses, the
-// header and inbox reminders go away, and the discussion carries on in
+// prompt goes away, the issue stays in the inbox, and discussion carries on in
 // comments, which start agents the usual way.
 //
 // The same people who may answer may dismiss, also while the asking agent is
 // archived. Once the agent is deleted nobody can answer, and any member who
 // can see the issue may dismiss, so such a question never stays open for good.
 //
-// Closing the question and retiring its reminder commit together. The
+// Closing the question and converting its reminder commit together. The
 // question row serializes this with a concurrent answer delete, which reopens
 // the question and restores the reminder in its own transaction: whichever
-// commits last decides both, so the reminder never outlives a closed question.
+// commits last decides both, so a closed question never asks for an answer.
 func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -441,8 +441,8 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 	}
 
 	type written struct {
-		question db.Comment
-		archived []db.ArchiveInboxByIssueTypeAndCommentRow
+		question   db.Comment
+		recipients []pgtype.UUID
 	}
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
 		dismissed, err := q.DismissCommentQuestion(r.Context(), db.DismissCommentQuestionParams{
@@ -452,16 +452,16 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return written{}, err
 		}
-		archived, err := q.ArchiveInboxByIssueTypeAndComment(r.Context(), db.ArchiveInboxByIssueTypeAndCommentParams{
+		recipients, err := q.FollowUpDismissedQuestion(r.Context(), db.FollowUpDismissedQuestionParams{
 			WorkspaceID: dismissed.WorkspaceID,
 			IssueID:     dismissed.IssueID,
-			Type:        agentQuestionInboxType,
+			DismissedBy: parseUUID(actorID),
 			CommentID:   uuidToString(dismissed.ID),
 		})
 		if err != nil {
 			return written{}, err
 		}
-		return written{question: dismissed, archived: archived}, nil
+		return written{question: dismissed, recipients: recipients}, nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Answered, dismissed or deleted between the read above and this write.
@@ -488,7 +488,9 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 	defer cancel()
 	resp := h.questionCommentResponse(r.WithContext(ctx), result.question)
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
-	h.publishArchivedQuestionReminder(result.question, result.archived)
+	for _, recipient := range result.recipients {
+		h.publishInboxRefreshForRecipient(r, workspaceID, uuidToString(recipient))
+	}
 
 	slog.Info("question dismissed", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),
@@ -502,7 +504,7 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 const agentQuestionInboxType = "agent_question"
 
 // publishArchivedQuestionReminder tells each member whose "Waiting for your
-// answer" item a committed dismissal retired.
+// answer" item a committed answer retired.
 func (h *Handler) publishArchivedQuestionReminder(question db.Comment, rows []db.ArchiveInboxByIssueTypeAndCommentRow) {
 	workspaceID := uuidToString(question.WorkspaceID)
 	issueID := uuidToString(question.IssueID)

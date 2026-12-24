@@ -1,4 +1,5 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
+import { issueKeys } from "./queries";
 
 /**
  * A sub-issue created elsewhere leaves its parent's loaded children list
@@ -8,11 +9,15 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
  * the sub-tree instead of reading an empty list as "nothing below this
  * issue", and stop quoting a count that is already short (MUL-5714).
  *
- * TanStack clears that flag on any write, so the mark is held here as well
- * and the flag is restored until a request that began after the mark lands.
- * Writes that cannot answer it include a cache patch of a sub-issue already
- * listed (setQueryData), an older request landing, and a cancelled request
- * reverting.
+ * The same flag is all that makes a closed parent refetch its list when it is
+ * opened again, whatever invalidated it: a reconnect, a workspace switch, a
+ * sub-issue moved between parents (MUL-12114).
+ *
+ * TanStack clears that flag on any write, so every invalidation of a loaded
+ * list is held here as a mark and the flag is restored until a request that
+ * began after the mark lands. Writes that cannot answer it include a cache
+ * patch of a sub-issue already listed (setQueryData), an older request
+ * landing, and a cancelled request reverting.
  */
 
 interface ClientState {
@@ -25,6 +30,12 @@ interface ClientState {
 const states = new WeakMap<QueryClient, ClientState>();
 /** Orders marks and request starts against each other. */
 let sequence = 0;
+
+function isLoadedChildList({ queryKey, state }: Query): boolean {
+  const [scope, , kind] = queryKey;
+  const [listScope, , listKind] = issueKeys.childrenAll("");
+  return scope === listScope && kind === listKind && state.data !== undefined;
+}
 
 function stateOf(qc: QueryClient): ClientState {
   const existing = states.get(qc);
@@ -40,7 +51,12 @@ function stateOf(qc: QueryClient): ClientState {
     if (event.type !== "updated") return;
     const { action } = event;
     const markedAt = state.marks.get(hash);
-    if (markedAt === undefined) return;
+    if (markedAt === undefined) {
+      // A first load is left out: the invalidation joins its request, and
+      // nothing would refetch the open list afterwards.
+      if (action.type === "invalidate" && isLoadedChildList(event.query)) state.marks.set(hash, ++sequence);
+      return;
+    }
     if (action.type === "fetch") {
       // Only marked lists need their starts: one with none recorded began
       // before the mark.
@@ -54,6 +70,11 @@ function stateOf(qc: QueryClient): ClientState {
   });
   states.set(qc, state);
   return state;
+}
+
+/** Start holding invalidations of `qc`'s children lists. */
+export function trackOutdatedChildLists(qc: QueryClient) {
+  stateOf(qc);
 }
 
 /** Mark a parent's loaded children list outdated without refetching it. */

@@ -29,6 +29,7 @@ import {
   deduplicateInboxItems,
   deduplicateArchivedInboxItems,
   findSnoozedInboxIssue,
+  isInboxRowKnownRead,
   useInboxUnreadCount,
 } from "@multica/core/inbox/queries";
 import {
@@ -98,6 +99,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { cn } from "@multica/ui/lib/utils";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { useAppShell } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
@@ -168,7 +170,6 @@ import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
 import { useT } from "../../i18n";
-import { useLimitRecoveryPrompt } from "../../modals/use-limit-recovery-prompt";
 
 
 /** The phone's Inbox list, apart from the Work panel section's. */
@@ -179,9 +180,6 @@ export function InboxPage() {
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
   const { t: tIssues } = useT("issues");
-  const showAutopilotQuotaRecoveryPrompt = useLimitRecoveryPrompt(
-    "autopilot_quota",
-  );
   const { searchParams, replace, push } = useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
   const wsPaths = useWorkspacePaths();
@@ -795,8 +793,9 @@ export function InboxPage() {
 
 
   // Read once on opening, even if the visible row is already read: older
-  // unread notifications can still be hidden under it. Also read new unread
-  // arrivals while the row stays open. Track the opening separately from the
+  // unread notifications can still be hidden under it. Skip the request only
+  // when the loaded list shows there are none. Also read new unread arrivals
+  // while the row stays open. Track the opening separately from the
   // optimistic cache patch so a read row cannot cause a request loop.
   //
   // An explicit "mark as unread" on the open row records its id in the
@@ -826,6 +825,7 @@ export function InboxPage() {
         });
       }
     }
+    if (isInboxRowKnownRead(queryClient, wsId, selectedId)) return;
     markReadMutate(selectedId, {
       onError: (err) =>
         toast.error(
@@ -1327,6 +1327,11 @@ export function InboxPage() {
           onSelect={setTab}
           onPrefetch={prefetchTab}
           unread={v1Enabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
+          needsMeCaughtUp={
+            v1LiveSplit && !hasActiveFilters && !viewError && v1LiveSplit.updates.length > 0
+              ? !v1ActivityLoading && v1LiveSplit.needsMe.length === 0
+              : undefined
+          }
           waiting={hasWaitingTab ? v1WaitingEntries.length : undefined}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
@@ -1783,21 +1788,23 @@ export function InboxPage() {
       </PageHeader>
     )}
     <div key={detailItem.id} className="animate-inbox-enter-fade min-h-0 flex-1 overflow-y-auto p-6">
-      <h2 className="text-title font-semibold">
-        {isQuotaNotice(detailItem.type)
-          ? typeLabels[detailItem.type]
-          : detailItem.type === "quick_create_failed"
-            ? t(($) => $.detail.quick_create_failed_title)
-            : getInboxDisplayTitle(detailItem)}
-      </h2>
-      <p className="mt-1 text-body text-muted-foreground">
-        {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
-      </p>
+      {/* This notice follows the live allowance, heading included. */}
+      {!isAutopilotQuotaNotice(detailItem.type) && (
+        <>
+          <h2 className="text-title font-semibold">
+            {isQuotaNotice(detailItem.type)
+              ? typeLabels[detailItem.type]
+              : detailItem.type === "quick_create_failed"
+                ? t(($) => $.detail.quick_create_failed_title)
+                : getInboxDisplayTitle(detailItem)}
+          </h2>
+          <p className="mt-1 text-body text-muted-foreground">
+            {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
+          </p>
+        </>
+      )}
       {isAutopilotQuotaNotice(detailItem.type) ? (
-        <AutopilotQuotaNotice
-          item={detailItem}
-          onOpenRecovery={showAutopilotQuotaRecoveryPrompt}
-        />
+        <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
       ) : detailItem.type === "quick_create_failed" ? (
@@ -1825,7 +1832,13 @@ export function InboxPage() {
           <p className="mt-1 whitespace-pre-wrap text-body">{detailItem.details.original_prompt}</p>
         </div>
       )}
-      <div className="mt-4 flex gap-2">
+      <div
+        className={cn(
+          "flex gap-2",
+          // This notice has its own buttons: keep the two rows apart.
+          isAutopilotQuotaNotice(detailItem.type) ? "mt-8" : "mt-4",
+        )}
+      >
         {(detailItem.type === "doc_comment" || detailItem.type === "doc_mentioned") &&
           detailItem.details?.doc_id && (
             <Button

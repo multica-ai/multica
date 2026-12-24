@@ -1,10 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "@multica/ui/icons";
 import type { Issue, IssueDuplicateOf } from "@multica/core/types";
-import { issueStatusCategory } from "@multica/core/issues";
-import { issueDuplicatesOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -28,7 +25,8 @@ export function isDuplicateIssue(issue: Pick<Issue, "status" | "duplicate_of">):
  * so "is that one done yet?" is answered before the click. Removing the mark
  * is the rare correction, so it stays a quiet secondary action; the write is a
  * plain status change to todo, done through the caller so it shares the
- * detail page's status path.
+ * detail page's status path. Like the marker below, it reads
+ * `issue.duplicate_of` and needs no request of its own.
  */
 export function IssueDuplicateBanner({
   issue,
@@ -40,10 +38,9 @@ export function IssueDuplicateBanner({
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const { colorOf, iconOf } = useIssueStatuses(wsId);
-  const { data } = useQuery(issueDuplicatesOptions(wsId, issue.id));
-  const original = data?.duplicate_of;
-  if (issue.status !== "cancelled" || !original) return null;
+  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
+  if (!isDuplicateIssue(issue)) return null;
+  const original = issue.duplicate_of!;
 
   return (
     <div className="mb-4 flex items-center gap-1 rounded-md border bg-muted/40 py-1 pl-3 pr-1 text-body">
@@ -59,7 +56,7 @@ export function IssueDuplicateBanner({
           status={original.status}
           color={colorOf(original.status)}
           icon={iconOf(original.status)}
-          category={issueStatusCategory(original) ?? undefined}
+          category={categoryOf(original.status)}
           className="h-3.5 w-3.5 shrink-0"
         />
         <span className="shrink-0 text-muted-foreground">{original.identifier}</span>{" "}

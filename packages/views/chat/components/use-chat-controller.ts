@@ -608,7 +608,6 @@ export function useChatController(opts?: {
     messages: sessionMessages.messages,
     showSkeleton: sessionMessages.showSkeleton,
     hasMessages: sessionMessages.hasMessages,
-    firstItemIndex: sessionMessages.firstItemIndex,
     hasOlderMessages: sessionMessages.hasOlderMessages,
     isFetchingOlderMessages: sessionMessages.isFetchingOlderMessages,
     fetchOlderMessages: sessionMessages.fetchOlderMessages,

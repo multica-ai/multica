@@ -689,6 +689,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica agent skills add <agent-id> --skill-ids <skill-id> --output json",
 				"multica agent skills list <agent-id> --output json",
 				"multica agent get <agent-id> --output json",
+				// The agent list carries no instructions or skill descriptions;
+				// an agent reading a row as the whole record would act on gaps.
+				"`agent list` is for finding agents, not for reading them",
 				"255",
 			},
 			notWant: []string{
