@@ -72,7 +72,7 @@ import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { useV1DocsTreeVisible } from "../../layout/v1-docs-tree-column";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
-import { useT, useTimeAgo } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
 import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./doc-live-session";
@@ -344,6 +344,7 @@ function DocEditor({
   onDelete?: () => void;
 }) {
   const { t } = useT("docs");
+  const locale = useLocale();
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
@@ -802,10 +803,10 @@ function DocEditor({
       {solo && status === "too_long" && tooLong && (
         <div role="alert" className="border-b bg-warning/10 px-6 py-2 text-body">
           {tooLong.actual === undefined
-            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString() })
+            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString(locale) })
             : t(($) => $.editor.too_long, {
-                max: tooLong.max.toLocaleString(),
-                actual: tooLong.actual.toLocaleString(),
+                max: tooLong.max.toLocaleString(locale),
+                actual: tooLong.actual.toLocaleString(locale),
               })}
         </div>
       )}
@@ -864,7 +865,7 @@ function DocEditor({
                     </time>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
-                    {new Date(doc.updatedAt).toLocaleString()}
+                    {new Date(doc.updatedAt).toLocaleString(locale)}
                     <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
                   </TooltipContent>
                 </Tooltip>

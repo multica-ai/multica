@@ -16,28 +16,36 @@ const t = ((selector: (bundle: unknown) => Leaf, options?: Record<string, string
 }) as Parameters<typeof commentWriteErrorMessage>[1];
 
 describe("commentWriteErrorMessage", () => {
-  it("states the limit and the comment's length for an over-limit comment", () => {
-    const err = new ApiError("content must be at most 65536 characters (got 70000)", 413, "Payload Too Large", {
+  const tooLong = () =>
+    new ApiError("content must be at most 65536 characters (got 70000)", 413, "Payload Too Large", {
       code: "field_too_long",
       field: "content",
       max_chars: 65536,
       actual_chars: 70000,
     });
-    const message = commentWriteErrorMessage(err, t, "fallback");
-    expect(message).toContain((65536).toLocaleString());
-    expect(message).toContain((70000).toLocaleString());
+
+  it("states the limit and the comment's length for an over-limit comment", () => {
+    const message = commentWriteErrorMessage(tooLong(), t, "fallback", "en");
+    expect(message).toContain("65,536");
+    expect(message).toContain("70,000");
     expect(message).not.toContain("{{");
+  });
+
+  it("formats the counts with the UI locale, not the runtime default", () => {
+    const message = commentWriteErrorMessage(tooLong(), t, "fallback", "de");
+    expect(message).toContain("65.536");
+    expect(message).toContain("70.000");
   });
 
   it("explains a request too large to read without counts", () => {
     const err = new ApiError("request body too large", 413, "Payload Too Large", { error: "request body too large" });
-    expect(commentWriteErrorMessage(err, t, "fallback")).toBe(en.comment.too_large);
+    expect(commentWriteErrorMessage(err, t, "fallback", "en")).toBe(en.comment.too_large);
   });
 
   it("keeps the server message or the fallback for other failures", () => {
-    expect(commentWriteErrorMessage(new ApiError("invalid comment type", 400, "Bad Request"), t, "fallback")).toBe(
-      "invalid comment type",
-    );
-    expect(commentWriteErrorMessage(null, t, "fallback")).toBe("fallback");
+    expect(
+      commentWriteErrorMessage(new ApiError("invalid comment type", 400, "Bad Request"), t, "fallback", "en"),
+    ).toBe("invalid comment type");
+    expect(commentWriteErrorMessage(null, t, "fallback", "en")).toBe("fallback");
   });
 });
