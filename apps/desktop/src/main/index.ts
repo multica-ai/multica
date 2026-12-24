@@ -144,6 +144,7 @@ import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
   parseNativeNotificationPayload,
+  ShownNotifications,
 } from "./notification-gate";
 
 configureLinuxFileDialogs(app.commandLine);
@@ -230,6 +231,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
 );
 const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
+const shownNotifications = new ShownNotifications<Notification>();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
@@ -1330,7 +1332,11 @@ if (!gotTheLock) {
         body: payload.body,
       });
       const notificationSessionGeneration = authSessionGeneration;
+      // Not released on "close": Windows also emits it when a banner times out
+      // into the Action Center, where it can still be clicked.
+      shownNotifications.hold(notification);
       notification.on("click", () => {
+        shownNotifications.release(notification);
         // A banner emitted for user A must not navigate after the main window
         // logs out or switches to user B.
         if (notificationSessionGeneration !== authSessionGeneration) return;
@@ -1350,6 +1356,7 @@ if (!gotTheLock) {
         );
       });
       notification.on("failed", (_event, error) => {
+        shownNotifications.release(notification);
         console.warn("Native notification delivery failed:", error);
       });
       notification.on("show", () => console.info("Native notification displayed"));
