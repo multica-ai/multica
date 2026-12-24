@@ -43,12 +43,13 @@ var chatSearchCmd = &cobra.Command{
 	Short: "Search earlier messages in the current chat conversation",
 	Long: `Search stored messages within the current chat conversation by keyword(s).
 
-All space-separated terms must match (case-insensitive). Interactive messages
-rank ahead of automated check-in briefs by default; pass --exclude-checkins to
-omit automated check-in briefs altogether.
+All space-separated terms must match (case-insensitive). Only the first 6
+distinct terms are used. Interactive messages rank ahead of automated check-in
+briefs by default; pass --exclude-checkins to omit automated check-in briefs
+altogether.
 
 Use the returned message id with "multica chat history --around <id> --window 4"
-to inspect the full surrounding conversation around a hit.
+to inspect the surrounding conversation around a hit.
 
 Scoped strictly to the conversation you are currently running for — it cannot
 search any other session or channel.`,
