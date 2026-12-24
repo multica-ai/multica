@@ -899,6 +899,23 @@ describe("sidebarIssuesOptions", () => {
   });
 });
 
+describe("fetchIssueByRef", () => {
+  it("does not copy an identifier entry that outlived the UUID entry back under the UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), { ...issue, title: "Outdated" });
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+
+    // Both entries are there now, so another call is answered from the cache.
+    await fetchIssueByRef(qc, WS_ID, issue.identifier);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("prefetchIssuePage", () => {
   it("shares one issue request with a link warming the same issue by its identifier", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });

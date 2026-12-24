@@ -784,7 +784,13 @@ export function issueTimelineOptions(issueId: string) {
  * through the identifier-keyed entry (`useCanonicalIssue`).
  */
 export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string): Promise<Issue> {
-  const issue = await qc.fetchQuery(issueDetailOptions(wsId, ref));
+  const issue = await qc.fetchQuery({
+    ...issueDetailOptions(wsId, ref),
+    // Realtime events patch only the UUID entry. An identifier entry that
+    // outlived it may be outdated and must not be copied back under the UUID.
+    staleTime: ({ state }) =>
+      state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
+  });
   if (issue.id !== ref) {
     qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
   }

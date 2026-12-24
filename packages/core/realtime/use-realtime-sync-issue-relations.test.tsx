@@ -198,6 +198,20 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
     expect(qc.getQueryData<ListIssuesCache>(listKey)?.byStatus.unstarted?.issues[0]?.blocked_count).toBe(0);
   });
 
+  it("shows a renamed blocker's new title on the issues that list it", async () => {
+    const blocker = issue("blocker");
+    const renamed = { ...blocker, title: "Renamed", revision: 2 };
+    const waiting = issue("waiting", { blocked_by: [ref(blocker)], blocked_count: 1 });
+    mount(issueKeys.detail(WS, waiting.id), waiting, { ...waiting, blocked_by: [ref(renamed)] });
+    const fetchUnrelated = mount(issueKeys.detail(WS, "unrelated"), issue("unrelated"));
+
+    emit("issue:updated", { issue: renamed, title_changed: true });
+    await advance();
+
+    expect(detail(waiting.id)?.blocked_by).toMatchObject([{ id: blocker.id, title: "Renamed" }]);
+    expect(fetchUnrelated).not.toHaveBeenCalled();
+  });
+
   it("unblocks the next stage when the earlier stage is done", async () => {
     const parent = issue("parent");
     const first = issue("first", { parent_issue_id: parent.id, stage: 1 });
