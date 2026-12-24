@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
@@ -345,7 +345,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_DETAIL_LAYOUT_ID,
   });
-  const sidebarRef = usePanelRef();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
     true,
@@ -357,9 +356,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // with its modal backdrop and locking scroll — leaving the page unresponsive.
   const {
     open: desktopSidebarOpen,
-    visualOpen: desktopSidebarVisualOpen,
-    motionEnabled: desktopSidebarMotionEnabled,
-    beginToggle: beginDesktopSidebarToggle,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -384,15 +384,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       return;
     }
 
-    const panel = sidebarRef.current;
-    if (!panel) return;
-    const nextOpen = panel.isCollapsed();
-    beginDesktopSidebarToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) panel.expand();
-      else panel.collapse();
-    });
-  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, breakpointReady, isMobile]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -765,8 +758,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       <ResizablePanel
         id="sidebar"
         {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
+        defaultSize={sidebarDefaultOpen ? 320 : 0}
         minSize={260}
         maxSize={420}
         collapsible
@@ -774,7 +766,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         panelRef={sidebarRef}
         onResize={handleDesktopSidebarResize}
       >
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+        <AnimatedRightSidebar open={desktopSidebarOpen} contentRef={sidebarContentRef}>
           {sidebarContent}
         </AnimatedRightSidebar>
       </ResizablePanel>

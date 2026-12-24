@@ -16,7 +16,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
@@ -79,7 +79,6 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ComposerDock, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import type { IssueBarContainer } from "./issue-bar-container";
-import { PanelDisclosure } from "../../layout/panel-nav";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
@@ -1459,7 +1458,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: layoutId,
   });
-  const sidebarRef = usePanelRef();
   const isMobile = useIsMobile();
   const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
     defaultSidebarOpen,
@@ -1467,9 +1465,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   );
   const {
     open: desktopSidebarOpen,
-    visualOpen: desktopSidebarVisualOpen,
-    motionEnabled: desktopSidebarMotionEnabled,
-    beginToggle: beginDesktopSidebarToggle,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -1484,7 +1483,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // that. `isMobile` is still false in a phone's first render, where the
   // desktop default would count as open, so this reads the breakpoint itself.
   const mobileBreakpoint = useMobileBreakpoint();
-  const sidebarShown = !isPeek && (mobileBreakpoint === false ? desktopSidebarVisualOpen : mobileSidebarOpen);
+  const sidebarShown = !isPeek && (mobileBreakpoint === false ? desktopSidebarOpen : mobileSidebarOpen);
   const [sidebarLatch, setSidebarLatch] = useState({ id, opened: sidebarShown });
   if (sidebarLatch.id !== id || (sidebarShown && !sidebarLatch.opened)) {
     setSidebarLatch({ id, opened: sidebarShown });
@@ -1994,7 +1993,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       scrollContainerEl.removeEventListener("scroll", update);
       ro?.disconnect();
     };
-  }, [scrollContainerEl, id, sidebarOpen, issue?.title]);
+  }, [scrollContainerEl, id, issue?.title]);
   const issueReadState = useIssueReadState(wsId, id, issueQuery);
   useMarkIssueReadWhileViewing(wsId, issue?.id ?? "");
   useMarkIssueInboxReadWhileViewing(wsId, issue?.id ?? "", readsInbox);
@@ -4058,13 +4057,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (outerPeekOpen) {
       outerPeek?.close();
       if (!isMobile && !desktopSidebarOpen) {
-        const panel = sidebarRef.current;
-        if (panel) {
-          beginDesktopSidebarToggle(true);
-          window.requestAnimationFrame(() => {
-            panel.expand();
-          });
-        }
+        toggleDesktopSidebar();
       }
       return;
     }
@@ -4077,15 +4070,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return;
     }
 
-    const panel = sidebarRef.current;
-    if (!panel) return;
-    const nextOpen = panel.isCollapsed();
-    beginDesktopSidebarToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) panel.expand();
-      else panel.collapse();
-    });
-  }, [beginDesktopSidebarToggle, desktopSidebarOpen, isMobile, outerPeek, outerPeekOpen, sidebarRef, previewing, toggleDock]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, desktopSidebarOpen, isMobile, outerPeek, outerPeekOpen, previewing, toggleDock]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -4990,8 +4976,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {guest
               ? <div data-mc="issue-title" className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>
               : <IssueTitle issue={issue} className={titleSizeClass} />}
-            <PanelDisclosure open={showInlineMeta}>
-              <div data-testid="issue-inline-meta" className="-ml-2 flex flex-wrap items-center gap-0.5 pt-2">
+            {/* Reserve the row together with the new column width. Animating
+                its height would move the entire thread on every frame. */}
+            {showInlineMeta && (
+              <motion.div {...headerFade} data-testid="issue-inline-meta" className="-ml-2 flex flex-wrap items-center gap-0.5 pt-2">
                 {metaActions("inline")}
                 {inbox && breadcrumbProject && (
                   <AppLink
@@ -5002,8 +4990,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     <span className="truncate">{breadcrumbProject.title}</span>
                   </AppLink>
                 )}
-              </div>
-            </PanelDisclosure>
+              </motion.div>
+            )}
           </div>
 
           {parentIssue && !issue.source_context && (
@@ -5882,8 +5870,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         <ResizablePanel
           id="sidebar"
           {...rightSidebarPanelMotionProps}
-          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-          defaultSize={desktopSidebarOpen ? 320 : 0}
+          defaultSize={sidebarDefaultOpen ? 320 : 0}
           minSize={260}
           maxSize={420}
           collapsible
@@ -5895,8 +5882,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               needs a narrow gutter. pt-3 centres the first 28px section
               header on the 48px page header beside it. */}
           <AnimatedRightSidebar
-            open={desktopSidebarVisualOpen}
-            motionEnabled={desktopSidebarMotionEnabled}
+            open={desktopSidebarOpen}
+            contentRef={sidebarContentRef}
             className={sidebarOverridden ? "invisible" : undefined}
             contentClassName="px-2 pt-3 pb-4"
           >
