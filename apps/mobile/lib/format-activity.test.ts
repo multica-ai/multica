@@ -167,6 +167,10 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       .toBe("Waiting tasks ended · woke Lambda");
     expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified" }), actor))
       .toBe("Waiting tasks ended · notified Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified", reason: "invocation_not_allowed" }), actor))
+      .toBe("Waiting tasks ended · agent not woken, notified Jiayuan");
+    expect(formatActivity(entry("wakeup_instruction_updated", { rule: "child_done" }), actor))
+      .toBe("changed the wakeup instruction");
     expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", outcome: "none" }), actor))
       .toBe("Waiting tasks ended");
     expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a1", outcome: "merged" }), actor))
