@@ -254,6 +254,7 @@ function WorkbenchIssuesToolbar({
         hideFilter
         hideCardProperties
         iconOnly
+        iconClassName="size-4"
       />
     </div>
   );

@@ -598,7 +598,10 @@ it("settings popover switches sort order, doc counts, and expand/collapse all", 
   expect(folderOrder()).toEqual(["b", "a"]);
 
   // Open settings popover and switch to Name (A–Z).
-  fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
+  const settings = screen.getByRole("button", { name: "Display settings" });
+  expect(settings).toHaveAttribute("data-size", "icon-sm");
+  expect(settings.querySelector("svg")).toHaveClass("size-4");
+  fireEvent.click(settings);
   fireEvent.click(await screen.findByRole("radio", { name: "Name (A–Z)" }));
   expect(folderOrder()).toEqual(["a", "b"]);
 
