@@ -248,8 +248,9 @@ func TestAutopilotQuotaUnmeteredConcurrentRetriesShareOneRun(t *testing.T) {
 	}
 }
 
-// A request can be tried again only when its own run was refused or failed
-// before it created anything.
+// A request can be tried again only when its own dispatch refused or failed it
+// before it created anything. What becomes of a run afterwards, such as losing
+// its issue and tasks to a deletion, never frees its key.
 func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
 	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 0)
 	ctx := context.Background()
@@ -287,7 +288,20 @@ func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
 		}
 		return created.ID
 	}
-	const end = `UPDATE autopilot_run SET status = $2, completed_at = now() WHERE id = $1`
+	refuse := func(run db.AutopilotRun) {
+		t.Helper()
+		if _, err := fixture.service.skipAutopilotRun(ctx, db.UpdateAutopilotRunSkippedParams{
+			ID: run.ID, FailureReason: pgtype.Text{String: "refused", Valid: true},
+		}); err != nil {
+			t.Fatalf("refuse run: %v", err)
+		}
+	}
+	failDispatch := func(run db.AutopilotRun) { fixture.service.failRun(ctx, &run, "dispatch failed") }
+	const (
+		link       = `UPDATE autopilot_run SET issue_id = $2 WHERE id = $1`
+		unlink     = `UPDATE autopilot_run SET issue_id = NULL, task_id = NULL WHERE id = $1`
+		deleteTask = `DELETE FROM agent_task_queue WHERE id = $1`
+	)
 
 	for _, tc := range []struct {
 		name  string
@@ -295,19 +309,35 @@ func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
 		freed bool
 	}{
 		{"still starting", func(db.AutopilotRun) {}, false},
-		{"refused", func(run db.AutopilotRun) { exec(end, run.ID, "skipped") }, true},
-		{"failed before it started", func(run db.AutopilotRun) { exec(end, run.ID, "failed") }, true},
-		{"failed after it created an issue", func(run db.AutopilotRun) {
-			exec(end, run.ID, "failed")
-			exec(`UPDATE autopilot_run SET issue_id = $2 WHERE id = $1`, run.ID, fixture.issueID)
+		{"refused", refuse, true},
+		{"failed before it started", failDispatch, true},
+		{"issue deleted", func(run db.AutopilotRun) {
+			exec(link, run.ID, fixture.issueID)
+			if err := fixture.service.FailAutopilotRunsByIssue(ctx, fixture.issueID); err != nil {
+				t.Fatalf("fail runs of the issue: %v", err)
+			}
+			exec(unlink, run.ID)
 		}, false},
-		{"failed after it ran", func(run db.AutopilotRun) {
-			exec(end, run.ID, "failed")
-			exec(`UPDATE autopilot_run SET task_id = $2 WHERE id = $1`, run.ID, task(run))
+		{"dispatch failed after creating an issue, since deleted", func(run db.AutopilotRun) {
+			exec(link, run.ID, fixture.issueID)
+			failDispatch(run)
+			exec(unlink, run.ID)
 		}, false},
-		{"failed with a task it never linked", func(run db.AutopilotRun) {
-			task(run)
-			exec(end, run.ID, "failed")
+		{"dispatch failed after creating an issue already deleted", func(run db.AutopilotRun) {
+			run.IssueID = fixture.issueID
+			failDispatch(run)
+		}, false},
+		{"dispatch failed with an unlinked task, since deleted", func(run db.AutopilotRun) {
+			id := task(run)
+			failDispatch(run)
+			exec(deleteTask, id)
+		}, false},
+		{"task failed, since deleted", func(run db.AutopilotRun) {
+			id := task(run)
+			if _, err := fixture.service.failAutopilotRun(ctx, autopilotRunFailure{ID: run.ID}); err != nil {
+				t.Fatalf("fail run: %v", err)
+			}
+			exec(deleteTask, id)
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -324,7 +354,7 @@ func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
 	t.Run("another manual run failing changes nothing", func(t *testing.T) {
 		caughtUp, _ := press("missed-run")
 		other, _ := press("someone else's run now")
-		exec(end, other.ID, "failed")
+		failDispatch(other)
 		if again, reused := press("missed-run"); !reused || again.ID != caughtUp.ID {
 			t.Fatalf("catch-up = %s reused %v, want %s", util.UUIDToString(again.ID), reused, util.UUIDToString(caughtUp.ID))
 		}
@@ -332,7 +362,7 @@ func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
 
 	t.Run("concurrent retries share the new run", func(t *testing.T) {
 		refused, _ := press("refused-then-raced")
-		exec(end, refused.ID, "skipped")
+		refuse(refused)
 		const attempts = 8
 		ids := make([]pgtype.UUID, attempts)
 		errs := make([]error, attempts)

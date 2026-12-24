@@ -82,11 +82,15 @@ export function AutopilotQuotaNotice({ item }: { item: InboxItem }) {
 
 const STARTED_RUN_STATUSES = new Set(["issue_created", "running", "completed"]);
 
-/** Whether the run got to work, even if it failed later; a refused one did not. */
+/**
+ * Whether the run got to work, even if it failed later; a refused one did not.
+ * Only a failure to start carries a reason code. The links alone would not do:
+ * deleting the issue a run created clears them.
+ */
 function runStarted(run: AutopilotRun): boolean {
   return (
     STARTED_RUN_STATUSES.has(run.status) ||
-    (run.status === "failed" && (run.issue_id !== null || run.task_id !== null))
+    (run.status === "failed" && (!run.reason_code || run.issue_id !== null || run.task_id !== null))
   );
 }
 

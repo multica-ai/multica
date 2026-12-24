@@ -149,11 +149,12 @@ const (
 // createUnmeteredAutopilotRun inserts a run that never counts toward the quota,
 // whatever the policy, and never writes the quota tables. Request dedupe stays:
 // the idempotency key is stored on the run, so a retried request reuses its run
-// instead of executing twice, unless that run was refused or failed before it
-// started anything: then the request is tried again. A key the metered path
-// already admitted, such as one a server from before unmetered runs reserved,
-// lives only on its quota reservation, so that is checked too. It shares
-// createAutopilotRunWithQuota's signature so dispatch can pick either one.
+// instead of executing twice. A run that dispatch ended before it created
+// anything has given its key up (UpdateAutopilotRunTerminalWithQuota), so that
+// request is tried again. A key the metered path already admitted, such as one
+// a server from before unmetered runs reserved, lives only on its quota
+// reservation, so that is checked too. It shares createAutopilotRunWithQuota's
+// signature so dispatch can pick either one.
 func (s *AutopilotService) createUnmeteredAutopilotRun(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
@@ -171,16 +172,9 @@ func (s *AutopilotService) createUnmeteredAutopilotRun(
 	if key.IdempotencyKey.Valid {
 		existing, err := s.Queries.GetAutopilotRunByIdempotencyKey(ctx, key)
 		if err == nil {
-			// Only this request's own attempt can free its key, and only when it
-			// started nothing. Concurrent retries then meet at the unique index.
-			released, err := s.Queries.ReleaseUnstartedAutopilotRunKey(ctx, existing.ID)
-			if err != nil {
-				return db.AutopilotRun{}, false, fmt.Errorf("release unstarted run key: %w", err)
-			}
-			if released == 0 {
-				return existing, true, nil
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return existing, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return db.AutopilotRun{}, false, fmt.Errorf("lookup idempotent run: %w", err)
 		}
 		if quotaEnabled {
@@ -471,6 +465,9 @@ type autopilotRunFailure struct {
 	ID            pgtype.UUID
 	FailureReason pgtype.Text
 	ReasonCode    pgtype.Text
+	// FreeRequestKey lets the same request be tried again if the run created
+	// nothing. Only the dispatch ending its own run may set it.
+	FreeRequestKey bool
 }
 
 func (s *AutopilotService) completeAutopilotRun(ctx context.Context, params autopilotRunCompletion) (db.AutopilotRun, error) {
@@ -489,16 +486,20 @@ func (s *AutopilotService) failAutopilotRun(ctx context.Context, params autopilo
 		FailureReason:  params.FailureReason,
 		ReasonCode:     params.ReasonCode,
 		RunID:          params.ID,
+		FreeRequestKey: params.FreeRequestKey,
 	})
 	return autopilotRunFromTerminalRow(row), err
 }
 
+// skipAutopilotRun records that dispatch refused its run, which it only does
+// before creating anything, so the same request may be tried again.
 func (s *AutopilotService) skipAutopilotRun(ctx context.Context, params db.UpdateAutopilotRunSkippedParams) (db.AutopilotRun, error) {
 	row, err := s.Queries.UpdateAutopilotRunTerminalWithQuota(ctx, db.UpdateAutopilotRunTerminalWithQuotaParams{
 		TerminalStatus: "skipped",
 		FailureReason:  params.FailureReason,
 		ReasonCode:     params.ReasonCode,
 		RunID:          params.ID,
+		FreeRequestKey: true,
 	})
 	return autopilotRunFromTerminalRow(row), err
 }

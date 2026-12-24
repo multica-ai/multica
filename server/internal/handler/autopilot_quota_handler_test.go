@@ -1047,3 +1047,81 @@ func TestAutopilotQuotaMissedRunIsCaughtUpOnceAcrossRecipients(t *testing.T) {
 		t.Fatalf("missed run created %d tasks, want 1", tasks)
 	}
 }
+
+// Deleting the issue a run created clears the run's links and its tasks, but the
+// request did run: repeating it must not file the issue again. A request that
+// was refused may be repeated, and then runs.
+func TestRunNowKeyOutlivesTheIssueItsRunCreated(t *testing.T) {
+	ctx := context.Background()
+	agentID := createWebhookTestAgent(t, "Run Key Agent")
+	setup := func(t *testing.T) (press func(key string) AutopilotRunResponse, deleteIssue func(id *string), counts func() [3]int) {
+		autopilotID := createWebhookTestAutopilot(t, agentID, "active", "create_issue")
+		dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
+		dbfx.Cleanup(t, `DELETE FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1`, autopilotID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1)`), autopilotID)
+		press = func(key string) AutopilotRunResponse {
+			t.Helper()
+			r := newRequest("POST", "/api/autopilots/"+autopilotID+"/trigger", nil)
+			r.Header.Set("Idempotency-Key", key)
+			r = withURLParam(r, "id", autopilotID)
+			var run AutopilotRunResponse
+			testutil.Call(t, testHandler.TriggerAutopilot, r).Want(http.StatusOK).JSON(&run)
+			return run
+		}
+		deleteIssue = func(id *string) {
+			t.Helper()
+			if id == nil {
+				t.Fatal("run created no issue")
+			}
+			r := withURLParam(newRequest("DELETE", "/api/issues/"+*id, nil), "id", *id)
+			testutil.Call(t, testHandler.DeleteIssue, r).Want(http.StatusNoContent)
+		}
+		counts = func() (n [3]int) {
+			t.Helper()
+			if err := testPool.QueryRow(ctx, `
+				SELECT (SELECT count(*) FROM autopilot_run WHERE autopilot_id = $1),
+				       (SELECT count(*) FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1),
+				       (SELECT count(*) FROM agent_task_queue t JOIN issue i ON i.id = t.issue_id
+				        WHERE i.origin_type = 'autopilot' AND i.origin_id = $1)`, autopilotID).Scan(&n[0], &n[1], &n[2]); err != nil {
+				t.Fatalf("count runs, issues and tasks: %v", err)
+			}
+			return n
+		}
+		return press, deleteIssue, counts
+	}
+
+	for name, key := range map[string]string{"missed run": "missed-run:" + uuid.NewString(), "run now": uuid.NewString()} {
+		t.Run(name, func(t *testing.T) {
+			press, deleteIssue, counts := setup(t)
+			first := press(key)
+			if got := counts(); got != [3]int{1, 1, 1} {
+				t.Fatalf("runs, issues, tasks after the press = %v, want one of each", got)
+			}
+			deleteIssue(first.IssueID)
+			if again := press(key); again.ID != first.ID || again.Status != "failed" {
+				t.Fatalf("repeated press = run %s (%s), want the original %s, failed by the deletion", again.ID, again.Status, first.ID)
+			}
+			if got := counts(); got != [3]int{1, 0, 0} {
+				t.Fatalf("runs, issues, tasks after the repeat = %v, want only the original run", got)
+			}
+		})
+	}
+
+	t.Run("refused", func(t *testing.T) {
+		press, deleteIssue, _ := setup(t)
+		blocking := press(uuid.NewString())
+		key := "missed-run:" + uuid.NewString()
+		refused := press(key) // the first press just filed the same issue
+		if refused.Status != "skipped" {
+			t.Fatalf("second press = %s, want it refused as a duplicate", refused.Status)
+		}
+		deleteIssue(blocking.IssueID)
+		retried := press(key)
+		if retried.ID == refused.ID || retried.IssueID == nil {
+			t.Fatalf("retry of a refused request = run %s (%s), want a new run with an issue", retried.ID, retried.Status)
+		}
+		if again := press(key); again.ID != retried.ID {
+			t.Fatalf("repeat after the retry = run %s, want %s", again.ID, retried.ID)
+		}
+	})
+}

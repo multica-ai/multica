@@ -346,9 +346,34 @@ describe("once runs are admitted again", () => {
     expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
   });
 
-  it("still offers it when later runs were refused too", async () => {
+  it("does not offer it again after the issue it created was deleted", async () => {
+    // Deleting the issue fails the run and clears what it linked to.
     apiMock.listAutopilotRuns.mockResolvedValue({
-      runs: [{ id: "run-2", status: "skipped", triggered_at: at(-HOUR / 2) }],
+      runs: [
+        {
+          id: "run-2",
+          source: "manual",
+          status: "failed",
+          failure_reason: "linked issue was deleted",
+          issue_id: null,
+          task_id: null,
+          triggered_at: at(-HOUR / 2),
+        },
+      ],
+      total: 1,
+    });
+    renderNotice();
+
+    expect(await screen.findByText("Has run again since")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
+  });
+
+  it.each([
+    ["were refused", { status: "skipped" }],
+    ["failed to start", { status: "failed", reason_code: "internal_error", issue_id: null, task_id: null }],
+  ])("still offers it when later runs %s too", async (_name, run) => {
+    apiMock.listAutopilotRuns.mockResolvedValue({
+      runs: [{ id: "run-2", triggered_at: at(-HOUR / 2), ...run }],
       total: 1,
     });
     renderNotice();

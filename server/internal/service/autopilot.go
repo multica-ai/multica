@@ -754,7 +754,7 @@ func (s *AutopilotService) dispatchAutopilotRun(
 		if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 			return skipped, code, nil
 		}
-		s.failRun(ctx, run.ID, err.Error())
+		s.failRun(ctx, run, err.Error())
 		s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 		return run, dispatch.ReasonInternalError, fmt.Errorf("check project access: %w", err)
 	}
@@ -780,7 +780,7 @@ func (s *AutopilotService) dispatchAutopilotRun(
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 				return skipped, code, nil
 			}
-			s.failRun(ctx, run.ID, err.Error())
+			s.failRun(ctx, run, err.Error())
 			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch create_issue: %w", err)
 		}
@@ -789,7 +789,7 @@ func (s *AutopilotService) dispatchAutopilotRun(
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 				return skipped, code, nil
 			}
-			s.failRun(ctx, run.ID, err.Error())
+			s.failRun(ctx, run, err.Error())
 			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch run_only: %w", err)
 		}
@@ -798,12 +798,12 @@ func (s *AutopilotService) dispatchAutopilotRun(
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 				return skipped, code, nil
 			}
-			s.failRun(ctx, run.ID, err.Error())
+			s.failRun(ctx, run, err.Error())
 			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch chat_turn: %w", err)
 		}
 	default:
-		s.failRun(ctx, run.ID, "unknown execution_mode: "+autopilot.ExecutionMode)
+		s.failRun(ctx, run, "unknown execution_mode: "+autopilot.ExecutionMode)
 		s.captureAutopilotRunFailed(autopilot, *run, source, "unknown execution_mode: "+autopilot.ExecutionMode)
 		return run, dispatch.ReasonInternalError, fmt.Errorf("unknown execution_mode: %s", autopilot.ExecutionMode)
 	}
@@ -1758,13 +1758,17 @@ func (s *AutopilotService) handleDispatchSkip(ctx context.Context, ap db.Autopil
 	return run, skipErr.code
 }
 
-func (s *AutopilotService) failRun(ctx context.Context, runID pgtype.UUID, reason string) {
+// failRun ends a run whose dispatch failed. The same request may be tried again
+// only if nothing was created: what this dispatch linked counts even if it is
+// gone from the database by now.
+func (s *AutopilotService) failRun(ctx context.Context, run *db.AutopilotRun, reason string) {
 	if _, err := s.failAutopilotRun(ctx, autopilotRunFailure{
-		ID:            runID,
-		FailureReason: pgtype.Text{String: reason, Valid: true},
-		ReasonCode:    pgtype.Text{String: string(dispatch.ReasonInternalError), Valid: true},
+		ID:             run.ID,
+		FailureReason:  pgtype.Text{String: reason, Valid: true},
+		ReasonCode:     pgtype.Text{String: string(dispatch.ReasonInternalError), Valid: true},
+		FreeRequestKey: !run.IssueID.Valid && !run.TaskID.Valid,
 	}); err != nil {
-		slog.Warn("failed to mark autopilot run as failed", "run_id", util.UUIDToString(runID), "error", err)
+		slog.Warn("failed to mark autopilot run as failed", "run_id", util.UUIDToString(run.ID), "error", err)
 	}
 }
 
