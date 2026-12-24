@@ -136,11 +136,15 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
-import { PendingDesktopAuthManager } from "./auth-deep-link";
+import {
+  PendingDesktopAuthManager,
+  parseDesktopLoginRequest,
+} from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
   parseNativeNotificationPayload,
+  ShownNotifications,
 } from "./notification-gate";
 
 configureLinuxFileDialogs(app.commandLine);
@@ -227,6 +231,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
 );
 const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
+const shownNotifications = new ShownNotifications<Notification>();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
@@ -1004,6 +1009,16 @@ if (!gotTheLock) {
 
     app.on("browser-window-created", (_, window) => {
       optimizer.watchWindowShortcuts(window);
+      // Preserve even the last standalone issue window on Cancel. Auth
+      // teardown removes its windows from the registry before closing them.
+      if (process.platform !== "darwin") {
+        window.on("close", (event) => {
+          if (windowSessionFrozen || (!mainWindows.has(window) && !entityWindows.has(window))) return;
+          if (BrowserWindow.getAllWindows().length !== 1) return;
+          event.preventDefault();
+          app.quit();
+        });
+      }
     });
 
     // IPC: open URL in default browser (used by renderer for Google login).
@@ -1018,12 +1033,13 @@ if (!gotTheLock) {
     // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
     // the main process. The callback deep link is accepted only if it returns
     // this exact nonce while the login is pending.
-    ipcMain.handle("auth:start-browser-login", () => {
+    ipcMain.handle("auth:start-browser-login", (_event, request: unknown) => {
       if (!runtimeConfigResult.ok) {
         return { ok: false, reason: "no_runtime_config" } as const;
       }
       const { url } = pendingDesktopAuth.beginLogin(
         runtimeConfigResult.config.appUrl,
+        parseDesktopLoginRequest(request),
       );
       void openExternalSafely(url);
       return { ok: true } as const;
@@ -1326,7 +1342,11 @@ if (!gotTheLock) {
         body: payload.body,
       });
       const notificationSessionGeneration = authSessionGeneration;
+      // Not released on "close": Windows also emits it when a banner times out
+      // into the Action Center, where it can still be clicked.
+      shownNotifications.hold(notification);
       notification.on("click", () => {
+        shownNotifications.release(notification);
         // A banner emitted for user A must not navigate after the main window
         // logs out or switches to user B.
         if (notificationSessionGeneration !== authSessionGeneration) return;
@@ -1346,6 +1366,7 @@ if (!gotTheLock) {
         );
       });
       notification.on("failed", (_event, error) => {
+        shownNotifications.release(notification);
         console.warn("Native notification delivery failed:", error);
       });
       notification.on("show", () => console.info("Native notification displayed"));
@@ -1452,6 +1473,7 @@ if (!gotTheLock) {
       () => mainWindows.mostRecent(),
       () => mainWindows.all(),
       {
+        updater: updaterController,
         onStatusChange: (status) => {
           daemonTrayController?.setStatus(status);
         },

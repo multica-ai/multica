@@ -740,15 +740,23 @@ describe("IssueDetail (comment navigation)", () => {
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
       queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
       queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
-      render(
-        <I18nProvider locale="en" resources={TEST_RESOURCES}>
-          <QueryClientProvider client={queryClient}>
-            <IssueDetail issueId="issue-1" highlightRequestPending />
-          </QueryClientProvider>
-        </I18nProvider>,
-      );
-      // Within a frame, well before the hold's upper bound.
-      expect(await screen.findByTestId("comment-composer-shell", {}, { timeout: 200 })).toBeInTheDocument();
+      vi.useFakeTimers();
+      try {
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightRequestPending />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+        expect(screen.queryByTestId("comment-composer-shell")).toBeNull();
+        // A few frames, well before the hold's upper bound. The clock is fake
+        // because rendering the composer can itself outlast a real deadline.
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        expect(screen.getByTestId("comment-composer-shell")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("renders the composer while a deep link's timeline is still loading", async () => {

@@ -990,6 +990,7 @@
       "runtime_reconnect_timeout": "守護程序未及時重新連線",
       "runtime_recovery": "守護程序已重啟",
       "runtime_access_revoked": "執行時訪問已撤銷",
+      "project_access_revoked": "已失去專案存取權限",
       "timeout": "執行超時",
       "cleanup_unconfirmed": "未能確認 AI 代理行程已結束",
       "cleanup_blocked": "上次執行可能未結束，需手動重新執行",

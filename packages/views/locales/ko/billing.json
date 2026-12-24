@@ -530,5 +530,26 @@
     "success": "{{size}}를 확보했습니다",
     "partial": "{{size}}를 확보했습니다. 일부 첨부 파일이 남아 있으니 다시 실행해 나머지를 정리하세요.",
     "error": "공간을 확보하지 못했습니다. 다시 시도하세요."
+  },
+  "autopilot_limit": {
+    "stopped": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "stopped_no_figures": "이번 달 자동화 실행 횟수를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "resumes": "{{date}}에 재개됩니다. 수동 실행은 계속할 수 있습니다.",
+    "stopped_until": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 {{date}}까지 중지되었습니다.",
+    "manual_runs": "수동 실행은 계속할 수 있습니다.",
+    "subscribe_business": "Business 구독",
+    "buy_runs": "실행 횟수 추가 구매",
+    "trial_note": "카드가 필요 없습니다. 체험을 시작하면 바로 재개됩니다.",
+    "subscribe_note": "구독하면 이번 달 사용량이 다시 시작되어 바로 재개됩니다.",
+    "admins_notified": "관리자에게 알렸습니다.",
+    "ask_admin": "실행 횟수를 늘리려면 워크스페이스 관리자에게 요청하세요.",
+    "check_failed": "업그레이드 옵션을 불러오지 못했습니다.",
+    "recovered_title": "자동화가 다시 실행됩니다",
+    "recovered_trial": "Business 체험이 시작되었으며 {{date}}에 종료됩니다. 이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "recovered_body": "이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "missed": "한도에 도달하여 실행되지 않음",
+    "ran_since": "이후 다시 실행됨",
+    "run_missed": "지금 실행",
+    "view_autopilot": "자동화 보기"
   }
 }

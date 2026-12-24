@@ -3,6 +3,7 @@ import {
   indexTargetKey,
   type FetchOp,
   type IndexTarget,
+  type PageState,
   type SearchKind,
   type SearchResultPayload,
   type TabMessage,
@@ -43,6 +44,7 @@ export interface SearchIndexHostDeps {
 interface PortEntry {
   port: PortLike;
   target: IndexTarget | null;
+  page: PageState;
   lastSeen: number;
   /**
    * What the port was attached to when a sweep dropped it. A tab the browser
@@ -89,7 +91,14 @@ export class SearchIndexHost {
 
   /** Registers a tab's port and returns the handler for its messages. */
   connect(port: PortLike): (message: TabMessage) => void {
-    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null };
+    const entry: PortEntry = {
+      port,
+      target: null,
+      // Until the tab reports, sync as if someone is looking and no event arrives.
+      page: { visible: true, live: false },
+      lastSeen: this.now(),
+      suspended: null,
+    };
     this.ports.set(port, entry);
     this.sweepTimer ??= setInterval(() => this.sweep(), Math.min(this.portTimeoutMs, 60_000));
     port.postMessage({ type: "hello" });
@@ -129,9 +138,18 @@ export class SearchIndexHost {
       case "close":
         this.disconnect(entry.port);
         return;
-      case "poke":
-        if (entry.target) this.indexes.get(indexTargetKey(entry.target))?.index.requestSync();
+      case "page-state":
+        entry.page = message.state;
         return;
+      case "poke": {
+        const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+        if (!indexEntry) return;
+        if (message.now) indexEntry.index.syncNow();
+        // Nobody searches a hidden tab, and showing one pokes with `now`, so
+        // a change noticed meanwhile needs no record of its own.
+        else if ([...indexEntry.ports].some((port) => port.page.visible)) indexEntry.index.requestSync();
+        return;
+      }
       case "ping":
         return;
       case "search":
@@ -176,6 +194,7 @@ export class SearchIndexHost {
       };
       created.index = new WorkspaceIndex(key, this.deps.createStore(target), this.fetcherFor(key), {
         ...this.deps.indexOptions,
+        isRealtimeLive: () => [...created.ports].every((port) => port.page.live),
         onChange: () => this.broadcastServing(key),
       });
       indexEntry = created;

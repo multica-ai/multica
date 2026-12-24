@@ -93,22 +93,14 @@
     "quick_create_failed_body": "O agente não criou a tarefa desta vez. Seu texto está salvo abaixo, então você pode enviá-lo de novo.",
     "technical_details": "Detalhes técnicos",
     "resubmit": "Enviar novamente",
-    "autopilot_quota_exceeded_body": "Este espaço de trabalho atingiu o limite de {{limit}} execuções de automação no período atual. Novas execuções de automação não serão iniciadas até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou compre mais execuções.",
     "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as {{limit}} chamadas de apps deste mês. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
     "app_tool_calls_quota_action": "Gerenciar faturamento",
     "project_owner_joined_body": "{{name}} é proprietário do espaço de trabalho e adicionou a si mesmo a este projeto privado. Agora pode ver suas tarefas, comentários e anexos.",
     "open_project": "Abrir projeto",
     "open_app": "Abrir app",
-    "autopilot_quota_upgrade": "Ver opções",
     "archive": "Arquivar",
     "unarchive": "Desarquivar",
-    "open_doc": "Abrir documento",
-    "autopilot_quota_upgrade_action": "Atualizar plano",
-    "autopilot_quota_addon_action": "Comprar mais execuções",
-    "autopilot_quota_portal_action": "Gerenciar faturamento",
-    "autopilot_quota_contact_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para atualizar o plano.",
-    "autopilot_quota_contact_addon": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções.",
-    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano."
+    "open_doc": "Abrir documento"
   },
   "types": {
     "issue_assigned": "Atribuída",
@@ -161,7 +153,8 @@
     "created_with_agent": "Criada com agente: {{identifier}}",
     "autopilot_quota_blocked": "Execução bloqueada porque o limite foi atingido",
     "app_tool_calls_quota_blocked": "Os agentes não podem mais executar ferramentas de apps neste mês",
-    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas"
+    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
+    "autopilot_quota_not_run": "{{title}} não foi executada"
   },
   "toasts": {
     "source_context_retry_started": "Nova tentativa iniciada com o contexto original",

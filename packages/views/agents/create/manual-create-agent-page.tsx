@@ -15,7 +15,7 @@ import { usePaidFeatureAccess } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
 import type { RuntimeDevice } from "@multica/core/types";
-import { agentListOptions } from "@multica/core/workspace/queries";
+import { agentDetailOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useBackOrReplace, useNavigation } from "../../navigation";
@@ -80,10 +80,10 @@ export function ManualCreateAgentPage() {
   const form = useCreateAgentForm({
     runtimeSeed: { ready: !needsRuntime, runtimeId: runtimeParam ?? "" },
   });
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const duplicateAgent = duplicateId
-    ? agents.find((agent) => agent.id === duplicateId) ?? null
-    : null;
+  // A copy starts from the agent itself: its row in the agent list has no
+  // instructions. Disabled when this is not a duplicate.
+  const duplicateQuery = useQuery(agentDetailOptions(wsId, duplicateId ?? ""));
+  const duplicateAgent = duplicateQuery.data ?? null;
 
   // A new agent has no member list yet, so a locked plan is "unavailable".
   const invocationMembers = usePaidFeatureAccess(wsId, "agent_invocation_members", {
@@ -99,7 +99,9 @@ export function ManualCreateAgentPage() {
   const [duplicateSeeded, setDuplicateSeeded] = useState(false);
 
   useDuplicateDraftSeed({
-    source: duplicateAgent,
+    // Seeding happens once. A copy kept from an earlier visit may predate an
+    // edit made since, so wait for its refetch rather than seed from it.
+    source: duplicateQuery.isFetching ? null : duplicateAgent,
     // `buildDuplicateDraft` decides whether the copy can stay on the source
     // runtime by looking it up in this list. An error is a decidable answer
     // (the runtime cannot be confirmed, so the fallback is right); a pending

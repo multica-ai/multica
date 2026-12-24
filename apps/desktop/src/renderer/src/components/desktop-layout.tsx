@@ -11,7 +11,7 @@ import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import {
   useNavigationInputBindings,
@@ -257,6 +257,14 @@ function DesktopV1TopBar() {
   const { toolbarLeadingInset, hasTitleBarOverlay } = useWindowChrome();
   const compactControlsWidth = toolbarLeadingInset + V1_TOP_CONTROLS_WIDTH;
   const alignToSidebar = open && !isCompact;
+  const reduceMotion = useReducedMotion();
+  // Move the controls and tabs together without resizing the tab strip
+  // every frame. Dragging still follows the live width directly.
+  const slide = {
+    layout: reduceMotion ? false : "position",
+    layoutDependency: alignToSidebar,
+    transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+  } as const;
 
   return (
     <header
@@ -272,7 +280,7 @@ function DesktopV1TopBar() {
       <div
         data-slot="desktop-v1-top-left"
         data-sidebar-resize-consumer=""
-        className="flex h-full shrink-0 items-center justify-end pr-2 transition-[width,padding-left] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none"
+        className="flex h-full shrink-0 items-center justify-end pr-2"
         style={{
           paddingLeft: toolbarLeadingInset,
           minWidth: compactControlsWidth,
@@ -281,7 +289,8 @@ function DesktopV1TopBar() {
             : `${compactControlsWidth}px`,
         }}
       >
-        <div
+        <motion.div
+          {...slide}
           className="relative z-10 flex shrink-0 items-center gap-1"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
         >
@@ -299,14 +308,15 @@ function DesktopV1TopBar() {
             style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
           />
           <WindowHistoryButtons gapClassName="gap-1" />
-        </div>
+        </motion.div>
       </div>
-      <div
+      <motion.div
+        {...slide}
         data-slot="main-top-bar-content"
         className="relative z-10 flex h-full min-w-0 max-w-full items-center"
       >
         <TabBar v1 />
-      </div>
+      </motion.div>
     </header>
   );
 }

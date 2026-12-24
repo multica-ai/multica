@@ -51,33 +51,39 @@ describe("animated right sidebar state", () => {
     });
 
     expect(result.current.open).toBe(true);
-    expect(result.current.visualOpen).toBe(true);
-    expect(result.current.motionEnabled).toBe(false);
   });
 
-  it("enables motion only for an explicit toggle window", () => {
-    vi.useFakeTimers();
-    try {
-      const { result } = renderHook(() => useAnimatedRightSidebarState(false));
+  it("toggles the panel immediately without resetting its initial size on reversal", () => {
+    const { result, rerender } = renderHook((initial) => useAnimatedRightSidebarState(initial), {
+      initialProps: true,
+    });
+    let collapsed = false;
+    const panel = {
+      collapse: vi.fn(() => { collapsed = true; }),
+      expand: vi.fn(() => { collapsed = false; }),
+      isCollapsed: () => collapsed,
+      resize: vi.fn(),
+      getSize: () => ({ inPixels: 380, asPercentage: 38 }),
+    };
+    result.current.panelRef.current = panel;
+    const content = document.createElement("div");
+    Object.defineProperty(content, "offsetWidth", { value: 380 });
+    result.current.contentRef.current = content;
 
-      expect(result.current.motionEnabled).toBe(false);
+    act(() => result.current.toggle());
+    expect(panel.collapse).toHaveBeenCalledOnce();
+    expect(content.style.getPropertyValue("--exit-width")).toBe("380px");
+    expect(result.current.open).toBe(false);
+    rerender(false);
+    expect(result.current.defaultOpen).toBe(true);
 
-      act(() => {
-        result.current.beginToggle(true);
-      });
+    act(() => result.current.toggle());
+    expect(panel.expand).toHaveBeenCalledOnce();
+    expect(result.current.open).toBe(true);
 
-      expect(result.current.open).toBe(true);
-      expect(result.current.visualOpen).toBe(true);
-      expect(result.current.motionEnabled).toBe(true);
-
-      act(() => {
-        vi.runAllTimers();
-      });
-
-      expect(result.current.motionEnabled).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
+    // A drag immediately after a toggle must still win.
+    act(() => result.current.handleResize({ inPixels: 0, asPercentage: 0 }));
+    expect(result.current.open).toBe(false);
   });
 });
 

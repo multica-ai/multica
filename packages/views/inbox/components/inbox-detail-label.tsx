@@ -156,7 +156,13 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       return <span>{typeLabels[item.type]}</span>;
     }
     case "autopilot_quota_exceeded":
-      return <span>{t(($) => $.labels.autopilot_quota_blocked)}</span>;
+      return (
+        <span>
+          {details.autopilot_title
+            ? t(($) => $.labels.autopilot_quota_not_run, { title: details.autopilot_title })
+            : t(($) => $.labels.autopilot_quota_blocked)}
+        </span>
+      );
     case "app_tool_calls_quota_exceeded":
       return <span>{t(($) => $.labels.app_tool_calls_quota_blocked)}</span>;
     case "children_done": {

@@ -125,6 +125,11 @@ const (
 	// member list changed (MUL-8472).
 	EventProjectMembersChanged = "project:members_changed"
 
+	// EventProjectAccessRevoked carries {project_id} to one member who can no
+	// longer see that project. The project's own events stop reaching them, so
+	// this is what tells their open pages to refresh.
+	EventProjectAccessRevoked = "project:access_revoked"
+
 	// Label events
 	EventLabelCreated       = "label:created"
 	EventLabelUpdated       = "label:updated"

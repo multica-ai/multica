@@ -164,7 +164,7 @@ func (s *AutopilotService) resolveChatTurnTarget(
 	if err := guardRunProjectsAccess(ctx, s.TaskSvc.Queries, ap.WorkspaceID, leadAgent, principal, leadAgent.OwnerID, project.ID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return out, &errDispatchSkipped{
-				reason: "the person this run acts for or the project's Lead Agent owner cannot access the private project",
+				reason: "the person this run acts for or the project's Lead Agent owner cannot access the project",
 				code:   dispatch.ReasonProjectAccessBlocked,
 			}, nil
 		}

@@ -720,8 +720,10 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	h.decorateCommentReplyActions(r, uuidToString(issue.WorkspaceID), resp)
 
 	// Content already spells out a question card and its answer, so a reader
-	// that wants less gets their state without the structured second copy.
-	if compact || summary {
+	// that asks for compact comments gets their state without the structured
+	// second copy. summary keeps it: that projection clips Content, which makes
+	// the card the only whole copy of the options and the answer.
+	if compact {
 		for i := range resp {
 			resp[i].Question, resp[i].QuestionAnswer = nil, nil
 		}

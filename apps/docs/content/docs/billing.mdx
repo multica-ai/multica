@@ -75,7 +75,7 @@ Existing members always stay.
 - Counted per workspace and reset at the start of each UTC calendar month. On Pro and Business the monthly allowance grows with seats; on Scale it is fixed for the whole workspace.
 - Counted: runs an autopilot starts on a schedule or webhook, and **Run now** used by an agent on someone's behalf.
 - Not counted: **Run now** clicked by a member, and anything you start yourself by assigning an issue, chatting, or mentioning an agent.
-- Over the limit, each scheduled run is skipped and recorded as `quota_exceeded`. The autopilot is not paused, so its schedules run again once runs are available. A webhook delivery returns HTTP 200 with status `ignored` and `reason_code` `quota_exceeded`, and no run is created. `owner` and `admin` get an inbox notification.
+- Over the limit, each scheduled run is skipped and recorded as `quota_exceeded`. The autopilot is not paused, so its schedules run again once runs are available. A webhook delivery returns HTTP 200 with status `ignored` and `reason_code` `quota_exceeded`, and no run is created. `owner` and `admin` get an inbox notification, and the Autopilots page shows when runs resume. From either one they can get more runs right away, then run what was missed.
 - With an active Pro, Business, or Scale subscription (not during a trial), `owner` and `admin` can buy 1,000 extra runs from **Settings → Billing**. Extra runs count only in the UTC month you buy them and don't carry over.
 
 ### App calls [#app-calls]

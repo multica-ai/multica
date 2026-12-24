@@ -959,7 +959,12 @@ export function CreateIssuePanel({
       <DialogTitle className="sr-only">{t(($) => $.create_issue.sr_dialog)}</DialogTitle>
 
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1 px-4 pt-3 pb-2 shrink-0">
+      <div
+        data-mc="issue-form-section"
+        data-section="header"
+        data-expanded={isExpanded || !!sourceContextExpanded}
+        className="flex flex-wrap items-center justify-between gap-y-1 px-4 pt-3 pb-2 shrink-0"
+      >
         <div className="flex items-center gap-1.5 text-caption">
           <span className="text-muted-foreground">{workspaceName}</span>
           <ChevronRight className="size-3 text-faint-foreground" />
@@ -1033,7 +1038,11 @@ export function CreateIssuePanel({
       </div>
 
       {/* Unified "Assign to" quick-switch bar: members, agents, squads, and unassigned */}
-      <div className="px-4 pt-1 pb-2 max-sm:pb-3 shrink-0">
+      <div
+        data-mc="issue-form-section"
+        data-section="assignees"
+        className="px-4 pt-1 pb-2 max-sm:pb-3 shrink-0"
+      >
         <QuickAssigneeBar
           assigneeType={assigneeType}
           assigneeId={assigneeId}
@@ -1042,7 +1051,12 @@ export function CreateIssuePanel({
       </div>
 
       {/* Optional Title (required only when server predates auto-title) */}
-      <div className="px-4 pb-2 max-sm:pb-3 shrink-0 max-sm:max-h-24 max-sm:overflow-y-auto" onFocusCapture={voice.onFocusCapture}>
+      <div
+        data-mc="issue-form-section"
+        data-section="title"
+        className="px-4 pb-2 max-sm:pb-3 shrink-0 max-sm:max-h-24 max-sm:overflow-y-auto"
+        onFocusCapture={voice.onFocusCapture}
+      >
         <TitleEditor
           key={formResetKey}
           ref={titleEditorRef}
@@ -1063,6 +1077,8 @@ export function CreateIssuePanel({
       {/* Primary Description editor — focused by default when auto-title is supported */}
       <div
         {...descDropZoneProps}
+        data-mc="issue-form-section"
+        data-section="description"
         ref={(node) => {
           descriptionScroll.current = node;
           voice.rootRef(node);
@@ -1142,7 +1158,11 @@ export function CreateIssuePanel({
       )}
 
       {/* Unified property toolbar (Assignee lives in the top QuickAssigneeBar) */}
-      <div className="flex items-center gap-1.5 px-4 py-2 shrink-0 sm:flex-wrap max-sm:[--button-height-xs:2rem]">
+      <div
+        data-mc="issue-form-section"
+        data-section="properties"
+        className="flex items-center gap-1.5 px-4 py-2 shrink-0 sm:flex-wrap max-sm:[--button-height-xs:2rem]"
+      >
         <div
           ref={fieldScroll}
           style={fieldFade}
@@ -1513,7 +1533,11 @@ export function CreateIssuePanel({
 
       {/* Clean unified footer — no mode-switch button */}
       <VoiceDialogFooter voice={voice}>
-        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 shrink-0">
+        <div
+          data-mc="issue-form-section"
+          data-section="footer"
+          className="flex flex-wrap items-center gap-2 border-t px-4 py-3 shrink-0"
+        >
           <div className="flex min-h-7 items-center gap-2 mr-auto">
             <FileUploadButton
               multiple

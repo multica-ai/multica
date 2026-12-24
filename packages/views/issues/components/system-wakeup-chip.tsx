@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "@multica/ui/icons";
 import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SystemWakeup } from "@multica/core/types";
@@ -247,8 +248,12 @@ function InstructionEditor({
         try {
           await onSave({ enabled: rule.enabled, instruction });
           setEditing(false);
-        } catch {
-          setError(t(($) => $.wakeups.system.save_error));
+        } catch (err) {
+          setError(
+            err instanceof ApiError && err.status === 403
+              ? t(($) => $.wakeups.system.instruction_denied)
+              : t(($) => $.wakeups.system.save_error),
+          );
         }
       }}
     >

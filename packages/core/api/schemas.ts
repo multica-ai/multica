@@ -137,6 +137,8 @@ import type {
   WorkspaceMcpServer,
   AccountDeletionBlocker,
   AccountDeletionPreflight,
+  TwoFactorChallenge,
+  TwoFactorStatus,
 } from "../types";
 import type { CreateFeedbackResponse } from "../feedback/types";
 
@@ -1180,6 +1182,10 @@ export interface AppConfigResponse {
    * /api/theme-store. Off when the operator turned it off, and absent on older
    * servers, so the app shows no Browse entry and makes no store requests. */
   theme_store_enabled?: boolean;
+  /** Whether the sign-in page can offer signing in with a passkey alone
+   * (POST /auth/passkey/*). Absent on older servers and when the server has it
+   * off, so the page offers nothing. */
+  passkey_sign_in_available?: boolean;
   server_version?: string;
 }
 
@@ -1590,6 +1596,7 @@ export const AppConfigSchema = z.object({
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
+  passkey_sign_in_available: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
 }).loose();
 
@@ -1619,6 +1626,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
   theme_store_enabled: false,
+  passkey_sign_in_available: false,
   feature_flags: {},
 };
 
@@ -3879,6 +3887,148 @@ export function parseAccountDeletionBlockers(body: unknown): AccountDeletionBloc
   return result.success ? (result.data.blockers as AccountDeletionBlocker[]) : null;
 }
 
+// Two-step verification (`/auth/two-factor`, `/api/me/two-factor/*`,
+// MUL-11964). Lenient like the rest, with one rule on top: an answer that
+// cannot be read never turns into a state the account is not in. A status
+// that fails to parse reads as "not available" and the settings section stays
+// hidden; a sign-in, setup or recovery-code answer that fails to parse is an
+// error, never an empty session, QR code or code list.
+
+export const TwoFactorPasskeySchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().catch(""),
+    created_at: z.string().catch(""),
+    last_used_at: z.string().nullable().catch(null),
+  })
+  .loose();
+
+// A server from before passkeys says nothing about methods. What it does say
+// then covers the authenticator app, the only method it has: offered when the
+// feature is, and on when two-step verification is.
+export const TwoFactorStatusSchema = z
+  .object({
+    available: z.boolean(),
+    enabled: z.boolean().default(false),
+    enabled_at: z.string().nullable().default(null),
+    recovery_codes_remaining: z.number().int().nonnegative().catch(0),
+    totp_available: z.boolean().optional(),
+    totp_enabled: z.boolean().optional(),
+    totp_enabled_at: z.string().nullable().optional(),
+    passkeys_available: z.boolean().catch(false).default(false),
+    // One unreadable passkey leaves the list empty rather than partly shown:
+    // which methods remain decides what may be removed.
+    passkeys: z.array(TwoFactorPasskeySchema).catch([]).default([]),
+  })
+  .loose()
+  .transform((status) => ({
+    ...status,
+    totp_available: status.totp_available ?? status.available,
+    totp_enabled: status.totp_enabled ?? status.enabled,
+    totp_enabled_at:
+      status.totp_enabled_at === undefined ? status.enabled_at : status.totp_enabled_at,
+  }));
+
+/** Feature off, or a server that does not have it: nothing is shown. */
+export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
+  available: false,
+  enabled: false,
+  enabled_at: null,
+  recovery_codes_remaining: 0,
+  totp_available: false,
+  totp_enabled: false,
+  totp_enabled_at: null,
+  passkeys_available: false,
+  passkeys: [],
+};
+
+/** What a successful turn-off means, should its answer not parse. */
+export const TWO_FACTOR_TURNED_OFF: TwoFactorStatus = {
+  available: true,
+  enabled: false,
+  enabled_at: null,
+  recovery_codes_remaining: 0,
+  totp_available: true,
+  totp_enabled: false,
+  totp_enabled_at: null,
+  passkeys_available: false,
+  passkeys: [],
+};
+
+export const TwoFactorTotpSetupSchema = z
+  .object({
+    secret: z.string().min(1),
+    otpauth_url: z.string().min(1),
+    expires_in: z.number().positive().catch(900),
+  })
+  .loose();
+
+export const TwoFactorRecoveryCodesSchema = z
+  .object({
+    recovery_codes: z.array(z.string().min(1)).min(1),
+  })
+  .loose();
+
+// Adding a method answers with recovery codes only when that turned two-step
+// verification on, so an empty or missing list is a real answer here. A list
+// that is there but unreadable is still an error: its codes are shown once.
+export const TwoFactorNewRecoveryCodesSchema = z
+  .object({
+    recovery_codes: z.array(z.string().min(1)).default([]),
+  })
+  .loose();
+
+// `options` is the browser's WebAuthn input and is handed over as it is. It
+// only has to be an object that carries the challenge.
+export const PasskeyCeremonySchema = z
+  .object({
+    ceremony: z.string().min(1),
+    options: z.object({ challenge: z.string().min(1) }).loose(),
+    expires_in: z.number().positive().catch(300),
+  })
+  .loose();
+
+export const PasskeyRegistrationSchema = z
+  .object({
+    passkey: TwoFactorPasskeySchema,
+    recovery_codes: z.array(z.string().min(1)).default([]),
+  })
+  .loose();
+
+/** The session a completed second step returns; same shape as the first step's. */
+export const TwoFactorLoginResponseSchema = z
+  .object({
+    token: z.string().min(1),
+    user: UserSchema,
+  })
+  .loose();
+
+const TWO_FACTOR_DEFAULT_METHODS = ["totp", "recovery_code"];
+
+const TwoFactorRequiredBodySchema = z
+  .object({
+    code: z.literal("two_factor_required"),
+    challenge: z.string().min(1),
+    // A list that is missing or unreadable offers the two code methods rather
+    // than none. An empty or unknown-only list is kept as sent: the server
+    // did say what it accepts, and this client cannot provide it.
+    methods: z.array(z.string()).catch(TWO_FACTOR_DEFAULT_METHODS),
+    expires_in: z.number().positive().nullable().catch(null),
+  })
+  .loose();
+
+/**
+ * The challenge a 403 `two_factor_required` from `POST /auth/verify-code` or
+ * `POST /auth/google` carries: the first step passed, and the account asks for
+ * a second one before any session exists. Null for any other error body.
+ */
+export function parseTwoFactorRequired(body: unknown): TwoFactorChallenge | null {
+  const result = TwoFactorRequiredBodySchema.safeParse(body);
+  if (!result.success) return null;
+  const { challenge, methods, expires_in } = result.data;
+  return { challenge, methods, expiresIn: expires_in };
+}
+
 // Cross-workspace unread inbox summary (`/api/inbox/unread-summary` GET).
 // One entry per workspace the user belongs to that has unread items; the
 // sidebar derives the workspace-switcher dot from it. Lenient per the usual
@@ -3923,11 +4073,12 @@ export const EMPTY_ISSUE_UNREAD_PAGE: { items: IssueUnread[]; next_cursor: strin
   next_cursor: null,
 };
 
-// Reading one issue's notifications (`/api/inbox/issues/{id}/read` POST).
-// `count` is how many rows the write read; the client refreshes its inbox
-// caches only when it is above zero. A body without a usable count cannot say
-// that nothing changed, so the client treats it as unknown and refreshes.
-export const IssueInboxReadSchema = z
+// Reading one notification (`/api/inbox/{id}/read` POST) or one issue's
+// notifications (`/api/inbox/issues/{id}/read` POST). `count` is how many rows
+// the write read; zero lets the client skip refreshing its inbox caches. A body
+// without a usable count cannot say that nothing changed, so the client treats
+// it as unknown and refreshes.
+export const InboxReadSchema = z
   .object({
     count: z.number().int().nonnegative(),
   })
@@ -4424,6 +4575,11 @@ export const WorkspaceSubscriptionSummarySchema = z
       .nullable()
       .optional()
       .catch(null),
+    // Absent on an older cloud; unknown then, and the trial is not offered as
+    // a way out of a used-up allowance.
+    autopilot_trial_runs: z.number().int().nonnegative().nullish().catch(null),
+    // Absent on an older cloud; the usage is then taken as current.
+    autopilot_period_start: z.string().nullish().catch(null),
     // Absent on an older cloud, and a malformed value reads as no hold: the
     // server still refuses the operations a hold blocks.
     plan_change: z
@@ -4523,6 +4679,8 @@ export const WorkspaceSubscriptionSummarySchema = z
           value.available_actions.purchase_autopilot_runs ?? false,
         startTrial: value.available_actions.start_trial ?? false,
       },
+      autopilotTrialRuns: value.autopilot_trial_runs ?? null,
+      autopilotPeriodStart: value.autopilot_period_start ?? null,
       autopilotAddon: value.autopilot_addon
         ? {
             purchasedRuns: value.autopilot_addon.purchased_runs,

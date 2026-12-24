@@ -28,7 +28,7 @@ import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
 import { refreshSubscribedIssues, subscribedIssueKeys } from "../issues/subscribed";
 import { refreshProjectActivity } from "../projects/activity-refresh";
-import { projectKeys } from "../projects/queries";
+import { dropRevokedProject, projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
@@ -1661,6 +1661,15 @@ export function useRealtimeSync(
       ["project_resource:created", "project_resource:updated", "project_resource:deleted"] as const
     ).map((type) => ws.on(type, refreshProjectResources));
 
+    // Its issues, inbox items, runs and autopilots went with the project, and
+    // nothing else tells this member that they did.
+    const unsubProjectAccessRevoked = ws.on("project:access_revoked", (payload) => {
+      const wsId = getCurrentWsId();
+      const projectId = (payload as { project_id?: unknown } | null)?.project_id;
+      if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
+      invalidateWorkspaceScopedQueries(qc);
+    });
+
     const unsubGitHubInstallationCreated = ws.on("github_installation:created", (payload) => {
       useGitHubConnectionStore.getState().complete(payload);
     });
@@ -2736,6 +2745,7 @@ export function useRealtimeSync(
       unsubAny();
       unsubChatWakeupChanged();
       for (const unsub of unsubProjectResourceEvents) unsub();
+      unsubProjectAccessRevoked();
       unsubGitHubInstallationCreated();
       unsubRuntimeRateLimitsUpdated();
       unsubIssueUpdated();

@@ -125,6 +125,7 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventProjectAccessRevoked:       true,
 	protocol.EventTaskOwnerCompleted:         true,
 }
 
