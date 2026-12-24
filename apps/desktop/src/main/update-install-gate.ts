@@ -1,12 +1,10 @@
 export type DaemonInstallPrep =
   | { kind: "ready" }
   | { kind: "busy"; activeTasks: number }
-  | { kind: "defer" }
   | { kind: "timeout" };
 
 export interface DaemonInstallProbe {
   alive: boolean;
-  idle?: boolean;
   pid?: number;
   activeTasks: number;
   externallyManaged: boolean;
@@ -22,7 +20,6 @@ export interface DaemonInstallGateDeps {
 
 export interface DaemonInstallGateOptions {
   interruptActiveTasks: boolean;
-  automatic?: boolean;
   timeoutMs?: number;
 }
 
@@ -36,7 +33,6 @@ export async function prepareDaemonForInstall(
   const prepare = async (): Promise<DaemonInstallPrep> => {
     const initial = await deps.probe();
     if (signal.aborted) return { kind: "timeout" };
-    if (options.automatic && !initial?.idle) return { kind: "defer" };
     if (!initial?.alive || initial.externallyManaged) return { kind: "ready" };
     if (!options.interruptActiveTasks && initial.activeTasks > 0) {
       return { kind: "busy", activeTasks: initial.activeTasks };

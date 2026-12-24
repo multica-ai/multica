@@ -11,6 +11,13 @@ export function isIdle(activity: QuitActivity): boolean {
   return activity.runs === 0 && activity.environments === false;
 }
 
+const canStop = (activity: QuitActivity) => !activity.external && !activity.absent;
+
+/** An approval never covers work, or a stoppable daemon, that appeared after it. */
+export function needsNewApproval(approved: QuitActivity, current: QuitActivity): boolean {
+  return (isIdle(approved) && !isIdle(current)) || (!canStop(approved) && canStop(current));
+}
+
 interface QuitDependencies {
   loadPrefs: () => Promise<Pick<DaemonPrefs, "autoStop" | "confirmQuitWhenIdle">>;
   activity: () => Promise<QuitActivity>;
@@ -19,7 +26,11 @@ interface QuitDependencies {
   update: () => "manual" | "automatic" | undefined;
   pause: () => void;
   resume: (restoreDesired: boolean) => void;
-  stop: () => Promise<void>;
+  /**
+   * Re-reads activity right before stopping. Returns it without stopping when
+   * the approval no longer covers it, and rejects if the stop is unconfirmed.
+   */
+  stop: (approved: QuitActivity, install: boolean) => Promise<QuitActivity | undefined>;
   confirmIgnore: (error: unknown) => Promise<boolean>;
   quit: (install: boolean) => void;
 }
@@ -44,39 +55,39 @@ export function createDaemonQuitHandler(deps: QuitDependencies) {
           deps.quit(false);
           return;
         }
-        if (prefs.autoStop) {
+        let install = update === "automatic";
+        if (prefs.autoStop || install) {
           deps.pause();
           paused = true;
         }
-        const initial = await deps.activity();
-        const idle = isIdle(initial);
-        let install = update === "automatic" && idle;
-        let stop = (prefs.autoStop || install) && !initial.external && !initial.absent;
+        let activity = await deps.activity();
         let remember = false;
-        // Explicit restart already has its own confirmation. Preserve the
-        // existing interruption warning if auto-stop could affect local work.
-        const ask = manual ? stop && !idle : !idle || prefs.confirmQuitWhenIdle;
-        if (ask) {
-          const choice = await deps.confirm(initial, stop);
-          if (choice.response !== 1) return;
-          remember = idle && choice.checkboxChecked === true;
-        }
-        // Work can start while the dialog is open. An idle approval never
-        // authorizes interrupting newly active or unverifiable work.
-        if (idle && (prefs.autoStop || install)) {
-          const current = await deps.activity();
-          if (!isIdle(current)) install = false;
-          stop = (prefs.autoStop || install) && !current.external && !current.absent;
-          if (!isIdle(current) || ((initial.absent || initial.external) && stop)) {
-            if ((await deps.confirm(current, stop)).response !== 1) return;
+        let reconfirm = false;
+        for (;;) {
+          const idle = isIdle(activity);
+          // Once work appears, the update waits for a later quit.
+          install &&= idle;
+          const stopping = (prefs.autoStop || install) && canStop(activity);
+          // Explicit restart already has its own confirmation. Preserve the
+          // existing interruption warning if auto-stop could affect local work.
+          const ask = manual ? stopping && !idle : !idle || prefs.confirmQuitWhenIdle;
+          if (ask || reconfirm) {
+            const choice = await deps.confirm(activity, stopping);
+            if (choice.response !== 1) return;
+            remember ||= idle && choice.checkboxChecked === true;
           }
-        }
-        if (stop && !install) {
+          if (!prefs.autoStop && !install) break;
           try {
-            await deps.stop();
+            const changed = await deps.stop(activity, install);
+            if (!changed) break;
+            activity = changed;
+            reconfirm = true;
           } catch (error) {
             restoreDesired = false;
             if (!await deps.confirmIgnore(error)) return;
+            // The daemon may still lock its executable.
+            install = false;
+            break;
           }
         }
         if (remember) await deps.skipIdleConfirmation();

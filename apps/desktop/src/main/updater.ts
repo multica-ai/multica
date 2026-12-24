@@ -68,7 +68,6 @@ const INSTALL_QUIT_WATCHDOG_MS = 10_000;
 export interface UpdaterDaemonGate {
   prepare: (options: {
     interruptActiveTasks: boolean;
-    automatic?: boolean;
   }) => Promise<DaemonInstallPrep>;
   resumeAfterAbortedInstall: () => void;
   confirmInstallWhileBusy: (activeTasks: number) => Promise<boolean>;
@@ -459,7 +458,7 @@ export function setupAutoUpdater(
   let finishing = false;
   let appQuitting = false;
 
-  const finish = (install: boolean, manual: boolean): void => {
+  const finish = (install: boolean): void => {
     finishing = true;
     const previousAutoInstall = autoUpdater.autoInstallOnAppQuit;
     if (!install) autoUpdater.autoInstallOnAppQuit = false;
@@ -470,33 +469,31 @@ export function setupAutoUpdater(
       autoUpdater.autoInstallOnAppQuit = previousAutoInstall;
       daemonGate?.resumeAfterAbortedInstall();
     }, INSTALL_QUIT_WATCHDOG_MS);
-    if (install && manual) autoUpdater.quitAndInstall(false, true);
+    if (install) autoUpdater.quitAndInstall(false, true);
     else app.quit();
   };
 
   // All entry points join this promise. Once stopping starts, nobody cancels
   // or replaces its PID wait, and no other flow can resume the daemon.
-  const installWithDaemonGate = (manual: boolean): Promise<void> => {
+  const installWithDaemonGate = (): Promise<void> => {
     if (installFlow) return installFlow;
     if (finishing || !daemonGate) return Promise.resolve();
     installFlow = (async () => {
       let install = true;
       try {
-        const prep = await daemonGate.prepare({ interruptActiveTasks: false, automatic: !manual });
-        if (!manual && prep.kind !== "ready") install = false;
+        const prep = await daemonGate.prepare({ interruptActiveTasks: false });
         if (prep.kind === "busy") {
-          install = manual && await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
+          install = await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
           if (install) await daemonGate.prepare({ interruptActiveTasks: true });
         }
       } catch (err) {
-        // Only an explicit install may proceed without verified readiness.
-        install = manual;
-        console.error("[updater] daemon preparation failed:", err);
+        // Preserve the existing installer fallback if preparation fails.
+        console.error("[updater] daemon preparation failed; installing anyway:", err);
       }
-      if (install) finish(true, manual);
+      if (install) finish(true);
       else {
         daemonGate.resumeAfterAbortedInstall();
-        if (quitRequested) finish(false, false);
+        if (quitRequested) finish(false);
       }
     })().finally(() => { installFlow = null; });
     return installFlow;
@@ -635,7 +632,7 @@ export function setupAutoUpdater(
       autoUpdater.quitAndInstall(false, true);
       return;
     }
-    await installWithDaemonGate(true);
+    await installWithDaemonGate();
   };
 
   ipcMain.handle("updater:install", installUpdate);
@@ -716,14 +713,10 @@ export function setupAutoUpdater(
       return daemonGate && updateReadyToInstall && autoUpdater.autoInstallOnAppQuit ? "automatic" : undefined;
     },
     quitAfterConfirmation: (install) => {
-      if (daemonGate && install) {
-        quitRequested = true;
-        void installWithDaemonGate(false);
-      } else {
-        // Also exclude a Windows download that completed during the prompt.
-        if (daemonGate) autoUpdater.autoInstallOnAppQuit = false;
-        app.quit();
-      }
+      // The quit flow already stopped the daemon for an approved install. Also
+      // exclude a Windows download that completed during the prompt.
+      if (daemonGate && !install) autoUpdater.autoInstallOnAppQuit = false;
+      app.quit();
     },
     checkForUpdates: runManualUpdateCheck,
     installUpdate,

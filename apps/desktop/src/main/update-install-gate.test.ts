@@ -24,13 +24,6 @@ describe("prepareDaemonForInstall", () => {
     },
   );
 
-  it("defers an automatic install if the final probe can no longer verify idle", async () => {
-    const deps = makeDeps();
-    await expect(prepareDaemonForInstall(deps, { interruptActiveTasks: false, automatic: true }))
-      .resolves.toEqual({ kind: "defer" });
-    expect(deps.stop).not.toHaveBeenCalled();
-  });
-
   it("requires permission before stopping active tasks", async () => {
     const deps = makeDeps();
     vi.mocked(deps.probe).mockResolvedValue({ ...running, activeTasks: 2 });

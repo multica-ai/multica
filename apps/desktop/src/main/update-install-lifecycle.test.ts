@@ -16,6 +16,9 @@ const ctx = vi.hoisted(() => ({
   updaterListeners: new Map<string, Handler[]>(),
   ipc: new Map<string, IpcHandler>(),
   health: null as Health | null,
+  reads: 0,
+  busyFromRead: Infinity,
+  stopFails: false,
   processAlive: true,
   autoStop: false,
   quits: 0,
@@ -92,7 +95,10 @@ vi.mock("fs/promises", () => ({
   stat: vi.fn(),
 }));
 vi.mock("./daemon-port", () => ({
-  probeProfileHealth: vi.fn(async () => ctx.health),
+  probeProfileHealth: vi.fn(async () => {
+    if (++ctx.reads >= ctx.busyFromRead && ctx.health) ctx.health.active_task_count = 1;
+    return ctx.health && { ...ctx.health };
+  }),
   readDaemonPortRecord: vi.fn(async () => null),
 }));
 vi.mock("child_process", () => ({
@@ -100,6 +106,7 @@ vi.mock("child_process", () => ({
     if (args[0] === "version") cb(null, '{"version":"0.7.0"}');
     else if (args[0] === "daemon" && args[1] === "stop") {
       ctx.stops++;
+      if (ctx.stopFails) return cb(new Error("stop refused"), "");
       ctx.health = null;
       // CLI success and /health disappearing do not prove that PID 4242 exited.
       cb(null, "");
@@ -158,6 +165,8 @@ beforeEach(() => {
   ctx.updaterListeners.clear();
   ctx.ipc.clear();
   ctx.autoStop = false;
+  ctx.busyFromRead = Infinity;
+  ctx.stopFails = false;
   ctx.quits = 0;
   ctx.stops = 0;
   ctx.starts = 0;
@@ -218,6 +227,50 @@ describe("Windows update and daemon lifecycle coordination", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(ctx.quits).toBe(1);
     expect(ctx.stops).toBe(1);
+  });
+
+  // Whichever read first sees the run, stopping requires a dialog that said so.
+  describe.each([
+    { autoStop: true, update: false }, { autoStop: true, update: true }, { autoStop: false, update: true },
+  ])("work arriving during an accepted quit (%o)", ({ autoStop, update }) => {
+    it.each([2, 3, 4])("never interrupts a run first seen on read %i without asking", async (read) => {
+      ctx.autoStop = autoStop;
+      ctx.processAlive = false;
+      await setupRealGate();
+      if (update) downloaded();
+      ctx.reads = 0;
+      ctx.busyFromRead = read;
+      ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+      emitQuit();
+      await vi.advanceTimersByTimeAsync(20_000);
+      const sawRun = ctx.reads >= read && ctx.show.mock.calls.length > 1;
+      if (read === 2) expect(sawRun).toBe(true);
+      if (sawRun) {
+        expect(ctx.show).toHaveBeenCalledTimes(2);
+        expect(ctx.stops).toBe(0);
+        expect(ctx.quits).toBe(0);
+        expect(ctx.health).not.toBeNull();
+      } else {
+        // The run never existed while the daemon was alive.
+        expect(ctx.stops).toBe(1);
+        expect(ctx.reads).toBeLessThan(read);
+        expect(ctx.quits).toBe(1);
+      }
+    });
+  });
+
+  it.each(["command", "process"])("keeps the failure prompt when a quit-time install cannot confirm the %s stop", async (stage) => {
+    ctx.stopFails = stage === "command";
+    await setupRealGate();
+    downloaded();
+    ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+    emitQuit();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(ctx.stops).toBe(1);
+    expect(ctx.show).toHaveBeenCalledTimes(2);
+    expect(ctx.show).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Cancel quit", "Ignore and quit"] }));
+    expect(ctx.quits).toBe(0);
+    expect((await import("electron-updater")).autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
   it("shares an ongoing stop across update clicks and quit, and blocks daemon starts", async () => {

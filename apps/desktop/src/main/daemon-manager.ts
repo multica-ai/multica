@@ -34,7 +34,7 @@ import type {
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
 import { decideVersionAction } from "./version-decision";
-import { createDaemonQuitHandler, isIdle, type QuitActivity } from "./daemon-quit";
+import { createDaemonQuitHandler, needsNewApproval, type QuitActivity } from "./daemon-quit";
 import { quitConfirmationOptions, quitFailureOptions } from "./daemon-quit-dialogs";
 import { getEffectiveDialogLocale } from "./dialog-locale";
 import { getDaemonErrorCopy } from "./daemon-manager-copy";
@@ -1411,7 +1411,8 @@ async function lifecycleBlockedByForeignDaemon(): Promise<boolean> {
 }
 
 async function stopDaemon(
-  options: { force?: boolean; signal?: AbortSignal } = {},
+  // `preflighted`: the caller just read /health and may act on that reading.
+  options: { force?: boolean; signal?: AbortSignal; preflighted?: boolean } = {},
 ): Promise<{ success: boolean; error?: string }> {
   const { signal } = options;
   if (signal?.aborted) return { success: true };
@@ -1422,7 +1423,7 @@ async function stopDaemon(
   // caller (logout, quit, restart, the Runtime card) is covered in one place
   // rather than each remembering to check. Preflighted against live /health so
   // it holds even when no poll ran first. #3916.
-  if (await lifecycleBlockedByForeignDaemon()) return { success: true };
+  if (!options.preflighted && await lifecycleBlockedByForeignDaemon()) return { success: true };
 
   const bin = await resolveCliBinary();
   if (!bin) return { success: false, error: getDaemonErrorCopy(currentLanguage()).cliNotInstalled };
@@ -1757,7 +1758,6 @@ function stopLogTail(): void {
 
 export function prepareDaemonForUpdateInstall(options: {
   interruptActiveTasks: boolean;
-  automatic?: boolean;
 }): Promise<DaemonInstallPrep> {
   desiredRunningBeforeUpdateStop ??= desiredDaemonRunning;
   setDesiredDaemonRunning(false);
@@ -1771,7 +1771,6 @@ export function prepareDaemonForUpdateInstall(options: {
         alive: daemonStatusAlive(health?.status),
         pid: health?.pid,
         activeTasks: health?.active_task_count ?? 0,
-        idle: options.automatic && isIdle(await profileActivity(active, health)),
         externallyManaged: isDaemonExternallyManaged(health?.os, normalizeHostOS(process.platform)),
       };
     },
@@ -1790,6 +1789,15 @@ export function resumeDaemonAfterAbortedUpdateInstall(): void {
   desiredRunningBeforeUpdateStop = null;
   setDesiredDaemonRunning(desired, true);
   startPolling();
+}
+
+// Windows keeps the executable locked until the process itself is gone.
+async function waitForDaemonExit(pid: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (daemonProcessExists(pid)) {
+    if (Date.now() >= deadline) throw new Error(getDaemonErrorCopy(currentLanguage()).couldNotStopDaemon);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 
 async function quitActivity(): Promise<QuitActivity> {
@@ -2047,22 +2055,34 @@ export function setupDaemonManager(
       startPolling();
       if (!getMainWindow()) app.emit("activate");
     },
-    stop: async () => {
+    stop: async (approved, install) => {
       const active = await ensureActiveProfile();
-      if (!active) return;
-      // Reuse the lifecycle queue: an earlier start must finish before stop.
-      // Do not queue behind an unresolved CLI installation during quit.
-      if (!cachedCliBinary) {
-        if ((await quitActivity()).absent) return;
-        throw new Error(getDaemonErrorCopy(currentLanguage()).cliNotAvailable);
-      }
-      const window = getMainWindow();
-      window?.setProgressBar(2);
-      // Make the accepted quit visible even while a prior start or cleanup drains.
-      hideQuitWindows();
-      try {
-        const result = await lifecycleOperations.runForeground(() => stopDaemon({ force: true }));
+      if (!active) return undefined;
+      const stopIfApproved = async (): Promise<QuitActivity | undefined> => {
+        const health = await fetchProfileHealth(active);
+        const current = await profileActivity(active, health);
+        if (needsNewApproval(approved, current)) return current;
+        if (current.absent || current.external) return undefined;
+        if (!cachedCliBinary) throw new Error(getDaemonErrorCopy(currentLanguage()).cliNotAvailable);
+        const result = await stopDaemon({ force: true, preflighted: true });
         if (!result.success) throw new Error(result.error ?? getDaemonErrorCopy(currentLanguage()).couldNotStopDaemon);
+        if (install && health?.pid) await waitForDaemonExit(health.pid);
+        return undefined;
+      };
+      const window = getMainWindow();
+      if (!approved.absent && !approved.external) {
+        window?.setProgressBar(2);
+        // Make the accepted quit visible even while a prior start or cleanup drains.
+        hideQuitWindows();
+      }
+      try {
+        // Reuse the lifecycle queue: an earlier start must finish before stop.
+        // Do not queue behind an unresolved CLI installation during quit.
+        const changed = cachedCliBinary
+          ? await lifecycleOperations.runForeground(stopIfApproved)
+          : await stopIfApproved();
+        if (changed) restoreQuitWindows();
+        return changed;
       } finally {
         if (window && !window.isDestroyed()) window.setProgressBar(-1);
       }
