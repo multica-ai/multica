@@ -62,6 +62,13 @@ type SquadMemberResponse struct {
 	CreatedAt  string `json:"created_at"`
 }
 
+var (
+	errNestedSquadCycle              = errors.New("nested squad would create a cycle")
+	errNestedSquadArchived           = errors.New("nested squad is archived")
+	errNestedSquadNotFound           = errors.New("nested squad not found in this workspace")
+	errNestedSquadLeaderAccessDenied = errors.New("you can only add a squad whose leader you have access to")
+)
+
 // ── Converters ──────────────────────────────────────────────────────────────
 
 func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
@@ -598,7 +605,7 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// All four writes must commit together: a transferred issue whose squad
+	// All writes must commit together: a transferred issue whose squad
 	// was never archived (or an archived squad still owning issues) leaves the
 	// workspace in an inconsistent state that no later request repairs.
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -625,6 +632,21 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := qtx.LockIssueStatusCatalogShared(r.Context(), squad.WorkspaceID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	// Nested-squad additions hold this lock across their cycle check and insert.
+	// Taking it before the squad row preserves the add path's graph -> squad
+	// order, then removes inbound references atomically with the archive.
+	if err := qtx.LockSquadMembershipGraph(r.Context(), squad.WorkspaceID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	parentSquadIDs, err := qtx.DeleteInboundNestedSquadMemberships(r.Context(), db.DeleteInboundNestedSquadMembershipsParams{
+		WorkspaceID: squad.WorkspaceID,
+		SquadID:     squad.ID,
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete squad")
 		return
 	}
@@ -698,6 +720,11 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		"squad_id":  uuidToString(squad.ID),
 		"leader_id": uuidToString(squad.LeaderID),
 	})
+	for _, parentSquadID := range parentSquadIDs {
+		h.publish(protocol.EventSquadUpdated, workspaceID, "member", userID, map[string]any{
+			"squad_id": uuidToString(parentSquadID),
+		})
+	}
 	if movedWorkflows > 0 {
 		h.publishIssueWorkflowChanged(workspaceID, member, "updated")
 	}
@@ -727,9 +754,8 @@ func (h *Handler) ListSquadMembers(w http.ResponseWriter, r *http.Request) {
 
 // SquadMemberStatus is the per-member entry in the squad member status
 // response. Agent members carry a derived working/idle/offline/unstable
-// status plus any active issues; human members are returned with member_type
-// only so the front-end can render them in the same list without
-// reordering.
+// status plus any active issues; human and nested-squad members return no
+// status so the front-end can render them in the same list without reordering.
 type SquadMemberStatusResponse struct {
 	MemberType   string                  `json:"member_type"`
 	MemberID     string                  `json:"member_id"`
@@ -975,8 +1001,8 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.MemberType != "agent" && req.MemberType != "member" {
-		writeError(w, http.StatusBadRequest, "member_type must be 'agent' or 'member'")
+	if req.MemberType != "agent" && req.MemberType != "member" && req.MemberType != "squad" {
+		writeError(w, http.StatusBadRequest, "member_type must be 'agent', 'member', or 'squad'")
 		return
 	}
 	if req.MemberID == "" {
@@ -997,7 +1023,8 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	}
 	var sm db.SquadMember
 	var err error
-	if req.MemberType == "agent" {
+	switch req.MemberType {
+	case "agent":
 		agent, lookupErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
 			ID: memberUUID, WorkspaceID: wsUUID,
 		})
@@ -1013,11 +1040,29 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sm, err = h.Queries.AddSquadMember(r.Context(), params)
-	} else {
+	case "squad":
+		sm, err = h.addNestedSquadMember(r, member, wsUUID, params)
+	default:
 		sm, err = h.addHumanSquadMember(r.Context(), wsUUID, params)
 	}
 
 	if err != nil {
+		if errors.Is(err, errNestedSquadCycle) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, errNestedSquadArchived) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, errNestedSquadNotFound) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, errNestedSquadLeaderAccessDenied) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusBadRequest, "member not found in this workspace")
 			return
@@ -1034,6 +1079,99 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{
 		"squad_id": uuidToString(squad.ID),
 	})
+}
+
+// addNestedSquadMember adds a squad as a member only after proving that doing
+// so cannot make the workspace's squad graph cyclic. The workspace-wide
+// transaction lock serializes all nested-squad writes, so the graph snapshot,
+// cycle proof and insert are one atomic critical section.
+func (h *Handler) addNestedSquadMember(r *http.Request, actor db.Member, workspaceID pgtype.UUID, params db.AddSquadMemberParams) (db.SquadMember, error) {
+	ctx := r.Context()
+	var empty db.SquadMember
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := h.Queries.WithTx(tx)
+	if err := qtx.LockSquadMembershipGraph(ctx, workspaceID); err != nil {
+		return empty, err
+	}
+	child, err := qtx.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          params.MemberID,
+		WorkspaceID: workspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return empty, errNestedSquadNotFound
+	}
+	if err != nil {
+		return empty, err
+	}
+	if child.ArchivedAt.Valid {
+		return empty, errNestedSquadArchived
+	}
+	leader, err := qtx.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID:          child.LeaderID,
+		WorkspaceID: workspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return empty, errNestedSquadNotFound
+	}
+	if err != nil {
+		return empty, err
+	}
+	if !h.memberCanWireAgent(r, actor, leader, uuidToString(workspaceID)) {
+		return empty, errNestedSquadLeaderAccessDenied
+	}
+
+	edges, err := qtx.ListNestedSquadMemberships(ctx, workspaceID)
+	if err != nil {
+		return empty, err
+	}
+	if nestedSquadPathExists(edges, uuidToString(child.ID), uuidToString(params.SquadID)) {
+		return empty, errNestedSquadCycle
+	}
+
+	squadMember, err := qtx.AddSquadMember(ctx, params)
+	if err != nil {
+		return empty, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return empty, err
+	}
+	return squadMember, nil
+}
+
+// nestedSquadPathExists reports whether addEdges can reach target from start.
+// Including start == target catches direct self-containment. The visited set
+// keeps the walk finite even if an older release already left a cycle behind.
+func nestedSquadPathExists(edges []db.ListNestedSquadMembershipsRow, start, target string) bool {
+	if start == target {
+		return true
+	}
+	adjacency := make(map[string][]string, len(edges))
+	for _, edge := range edges {
+		from := uuidToString(edge.SquadID)
+		adjacency[from] = append(adjacency[from], uuidToString(edge.MemberID))
+	}
+	visited := map[string]struct{}{start: {}}
+	queue := []string{start}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, next := range adjacency[current] {
+			if next == target {
+				return true
+			}
+			if _, seen := visited[next]; seen {
+				continue
+			}
+			visited[next] = struct{}{}
+			queue = append(queue, next)
+		}
+	}
+	return false
 }
 
 func (h *Handler) addHumanSquadMember(ctx context.Context, workspaceID pgtype.UUID, params db.AddSquadMemberParams) (db.SquadMember, error) {

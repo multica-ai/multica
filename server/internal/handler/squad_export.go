@@ -271,7 +271,7 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 				agent:      &agCopy,
 				skillIDs:   sids,
 			})
-		} else {
+		} else if rm.MemberType == "member" {
 			displayName := userNameByID[mid]
 			if displayName == "" {
 				displayName = rm.Role
@@ -288,6 +288,9 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 				accessible: true,
 			})
 		}
+		// Nested squads are workspace-local references, not portable agent or
+		// human role slots. The .squad archive cannot preserve that reference,
+		// so omit it rather than exporting a misleading human placeholder.
 	}
 
 	// Sort deterministically: leader first, then non-archived agents, then human

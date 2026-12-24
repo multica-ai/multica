@@ -129,6 +129,44 @@ func (q *Queries) CreateSquad(ctx context.Context, arg CreateSquadParams) (Squad
 	return i, err
 }
 
+const deleteInboundNestedSquadMemberships = `-- name: DeleteInboundNestedSquadMemberships :many
+DELETE FROM squad_member AS sm
+USING squad AS parent
+WHERE sm.squad_id = parent.id
+  AND parent.workspace_id = $1
+  AND sm.member_type = 'squad'
+  AND sm.member_id = $2
+RETURNING sm.squad_id
+`
+
+type DeleteInboundNestedSquadMembershipsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+// Archiving is terminal, so remove references from parent squads in the same
+// workspace. Returning the parent ids lets the handler invalidate their cached
+// rosters after commit.
+func (q *Queries) DeleteInboundNestedSquadMemberships(ctx context.Context, arg DeleteInboundNestedSquadMembershipsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteInboundNestedSquadMemberships, arg.WorkspaceID, arg.SquadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var squad_id pgtype.UUID
+		if err := rows.Scan(&squad_id); err != nil {
+			return nil, err
+		}
+		items = append(items, squad_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteSquadMembersByMember = `-- name: DeleteSquadMembersByMember :exec
 DELETE FROM squad_member AS sm
 USING squad AS s
@@ -255,6 +293,42 @@ func (q *Queries) ListInvolvedSquadIDs(ctx context.Context, arg ListInvolvedSqua
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNestedSquadMemberships = `-- name: ListNestedSquadMemberships :many
+SELECT sm.squad_id, sm.member_id
+FROM squad_member sm
+JOIN squad parent ON parent.id = sm.squad_id
+WHERE parent.workspace_id = $1
+  AND sm.member_type = 'squad'
+`
+
+type ListNestedSquadMembershipsRow struct {
+	SquadID  pgtype.UUID `json:"squad_id"`
+	MemberID pgtype.UUID `json:"member_id"`
+}
+
+// Edges needed for the nested-squad cycle check. The caller holds
+// LockSquadMembershipGraph for the workspace while reading this snapshot and
+// inserting the new edge, so no concurrent write can invalidate the walk.
+func (q *Queries) ListNestedSquadMemberships(ctx context.Context, workspaceID pgtype.UUID) ([]ListNestedSquadMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, listNestedSquadMemberships, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNestedSquadMembershipsRow{}
+	for rows.Next() {
+		var i ListNestedSquadMembershipsRow
+		if err := rows.Scan(&i.SquadID, &i.MemberID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -406,8 +480,9 @@ type ListSquadMemberStatusRowsRow struct {
 
 // Per-row join used to build the squad-members status view. One row per
 // (squad_member × in_flight_task); members with no in-flight task return a
-// single row with NULL task_* columns. Human members and agent members
-// with no agent row also return one row with NULL agent_/runtime_ columns.
+// single row with NULL task_* columns. Human and nested-squad members, plus
+// agent members with no agent row, return one row with NULL agent_/runtime_
+// columns.
 // waiting_local_directory stays in the row set so its issue remains visible,
 // but the handler only treats dispatched/running rows as working because the
 // squad status vocabulary has no queued bucket.
@@ -583,6 +658,21 @@ func (q *Queries) LockSquadForUpdate(ctx context.Context, arg LockSquadForUpdate
 		&i.HandoffMode,
 	)
 	return i, err
+}
+
+const lockSquadMembershipGraph = `-- name: LockSquadMembershipGraph :exec
+SELECT pg_advisory_xact_lock(
+    hashtextextended($1::uuid::text || ':squad_membership_graph', 0)
+)
+`
+
+// Serialize nested-squad edge changes in one workspace so two concurrent adds
+// cannot both pass the cycle check before either commits. The squad graph
+// includes every squad in this workspace, so a workspace-wide lock is the
+// simplest key that protects every possible transitive cycle.
+func (q *Queries) LockSquadMembershipGraph(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockSquadMembershipGraph, workspaceID)
+	return err
 }
 
 const removeSquadMember = `-- name: RemoveSquadMember :execrows

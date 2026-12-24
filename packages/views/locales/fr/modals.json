@@ -114,11 +114,11 @@
     "leader_placeholder": "Sélectionnez un agent chef",
     "members_label": "Membres supplémentaires",
     "members_optional": "(facultatif)",
-    "members_hint": "Le chef peut déléguer des sous-tâches à ces membres.",
-    "members_placeholder": "Ajouter des agents ou des membres de l'espace de travail",
+    "members_hint": "Le chef peut déléguer du travail à ces membres.",
+    "members_placeholder": "Ajouter des agents, des membres ou des squads de l’espace de travail",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Retirer {{name}}",
-    "picker_search_placeholder": "Rechercher des agents et des membres...",
+    "picker_search_placeholder": "Rechercher des agents, des membres et des squads...",
     "group_my_agents": "Mes agents",
     "group_workspace_agents": "Agents de l'espace de travail",
     "group_members": "Membres",
@@ -129,7 +129,8 @@
     "submitting": "Création...",
     "toast_created": "Squad créé",
     "toast_failed": "Échec de la création du squad",
-    "toast_member_add_failed": "Échec de l'ajout de {{name}} : {{error}}"
+    "toast_member_add_failed": "Échec de l'ajout de {{name}} : {{error}}",
+    "group_squads": "Squads"
   },
   "create_project": {
     "title": "Nouveau projet",

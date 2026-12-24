@@ -114,11 +114,11 @@
     "leader_placeholder": "选择一个队长智能体",
     "members_label": "附加成员",
     "members_optional": "（可选）",
-    "members_hint": "队长可向这些成员委派子任务。",
-    "members_placeholder": "添加智能体或工作区成员",
+    "members_hint": "队长可向这些成员委派工作。",
+    "members_placeholder": "添加智能体、工作区成员或小队",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "移除 {{name}}",
-    "picker_search_placeholder": "搜索智能体或成员...",
+    "picker_search_placeholder": "搜索智能体、成员或小队...",
     "group_my_agents": "我的智能体",
     "group_workspace_agents": "工作区智能体",
     "group_members": "成员",
@@ -129,7 +129,8 @@
     "submitting": "创建中...",
     "toast_created": "小队已创建",
     "toast_failed": "创建小队失败",
-    "toast_member_add_failed": "添加 {{name}} 失败：{{error}}"
+    "toast_member_add_failed": "添加 {{name}} 失败：{{error}}",
+    "group_squads": "小队"
   },
   "create_project": {
     "title": "新建项目",

@@ -108,11 +108,11 @@
     "leader_placeholder": "Выберите агента-лидера",
     "members_label": "Дополнительные участники",
     "members_optional": "(необязательно)",
-    "members_hint": "Лидер сможет делегировать подзадачи этим участникам.",
-    "members_placeholder": "Добавьте агентов или участников рабочего пространства",
+    "members_hint": "Лидер сможет делегировать работу этим участникам.",
+    "members_placeholder": "Добавьте агентов, участников рабочего пространства или команды",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Удалить {{name}}",
-    "picker_search_placeholder": "Поиск агентов и участников...",
+    "picker_search_placeholder": "Поиск агентов, участников и команд...",
     "group_my_agents": "Мои агенты",
     "group_workspace_agents": "Агенты рабочего пространства",
     "group_members": "Участники",
@@ -123,7 +123,8 @@
     "submitting": "Создание...",
     "toast_created": "Команда создана",
     "toast_failed": "Не удалось создать команду",
-    "toast_member_add_failed": "Не удалось добавить {{name}}: {{error}}"
+    "toast_member_add_failed": "Не удалось добавить {{name}}: {{error}}",
+    "group_squads": "Команды"
   },
   "create_project": {
     "title": "Новый проект",

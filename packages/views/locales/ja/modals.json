@@ -114,11 +114,11 @@
     "leader_placeholder": "リーダーエージェントを選択",
     "members_label": "追加メンバー",
     "members_optional": "（任意）",
-    "members_hint": "リーダーはこれらのメンバーにサブタスクを委任できます。",
-    "members_placeholder": "エージェントまたはワークスペースメンバーを追加",
+    "members_hint": "リーダーはこれらのメンバーに作業を委任できます。",
+    "members_placeholder": "エージェント、ワークスペースメンバー、スクワッドを追加",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "{{name}} を削除",
-    "picker_search_placeholder": "エージェントとメンバーを検索...",
+    "picker_search_placeholder": "エージェント、メンバー、スクワッドを検索...",
     "group_my_agents": "マイエージェント",
     "group_workspace_agents": "ワークスペースエージェント",
     "group_members": "メンバー",
@@ -129,7 +129,8 @@
     "submitting": "作成中...",
     "toast_created": "スクワッドを作成しました",
     "toast_failed": "スクワッドを作成できませんでした",
-    "toast_member_add_failed": "{{name}} を追加できませんでした: {{error}}"
+    "toast_member_add_failed": "{{name}} を追加できませんでした: {{error}}",
+    "group_squads": "スクワッド"
   },
   "create_project": {
     "title": "新規プロジェクト",

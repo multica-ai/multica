@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "Agent",
-    "member": "Member"
+    "member": "Member",
+    "squad": "Squad"
   },
   "archive_dialog": {
     "title": "Archive this squad?",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "Add member",
-    "description": "Choose workspace members or agents.",
+    "description": "Choose workspace members, agents, or squads.",
     "label_member": "Member",
     "label_role": "Role",
     "label_optional": "(optional)",
     "cancel": "Cancel",
-    "select_target": "Select a member or agent",
-    "search_placeholder": "Search members or agents...",
+    "select_target": "Select a member, agent, or squad",
+    "search_placeholder": "Search members, agents, or squads...",
     "members_section": "Members",
     "agents_section": "Agents",
     "role_placeholder": "e.g. Reviewer, Frontend Lead",
-    "add": "Add"
+    "add": "Add",
+    "squads_section": "Squads"
   },
   "role_editor": {
     "empty": "Add role...",
@@ -60,7 +62,7 @@
     "section_title": "Members",
     "add_member_button": "Add member",
     "empty_title": "No members yet",
-    "empty_description": "Add agents or members, and issues assigned to this squad go to them.",
+    "empty_description": "Add agents, members, or squads, and issues assigned to this squad go to them.",
     "create_agent_button": "Create agent",
     "leader_chip": "Leader",
     "view_agent_tooltip": "Open agent detail",

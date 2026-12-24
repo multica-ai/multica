@@ -114,11 +114,11 @@
     "leader_placeholder": "Select a leader agent",
     "members_label": "Additional members",
     "members_optional": "(optional)",
-    "members_hint": "The leader can delegate sub-issues to these members.",
-    "members_placeholder": "Add agents or workspace members",
+    "members_hint": "The leader can delegate work to these members.",
+    "members_placeholder": "Add agents, workspace members, or squads",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Remove {{name}}",
-    "picker_search_placeholder": "Search agents and members...",
+    "picker_search_placeholder": "Search agents, members, and squads...",
     "group_my_agents": "My agents",
     "group_workspace_agents": "Workspace agents",
     "group_members": "Members",
@@ -129,7 +129,8 @@
     "submitting": "Creating...",
     "toast_created": "Squad created",
     "toast_failed": "Failed to create squad",
-    "toast_member_add_failed": "Failed to add {{name}}: {{error}}"
+    "toast_member_add_failed": "Failed to add {{name}}: {{error}}",
+    "group_squads": "Squads"
   },
   "create_project": {
     "title": "New project",

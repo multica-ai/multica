@@ -10,11 +10,12 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import {
   agentListOptions,
   memberListOptions,
+  squadListOptions,
   workspaceKeys,
 } from "@multica/core/workspace/queries";
 import { AGENT_DESCRIPTION_MAX_LENGTH } from "@multica/core/agents";
 import { isImeComposing } from "@multica/core/utils";
-import type { Agent, MemberWithUser } from "@multica/core/types";
+import type { Agent, MemberWithUser, Squad, SquadMemberType } from "@multica/core/types";
 import {
   Dialog,
   DialogContent,
@@ -46,7 +47,7 @@ import { matchesPinyin } from "../editor/extensions/pinyin-match";
 import { useT } from "../i18n";
 
 type SelectedMember = {
-  type: "agent" | "member";
+  type: SquadMemberType;
   id: string;
   name: string;
 };
@@ -73,10 +74,15 @@ export function CreateSquadModal({
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: wsMembers = [] } = useQuery(memberListOptions(wsId));
+  const { data: squads = [] } = useQuery(squadListOptions(wsId));
 
   const activeAgents = useMemo(
     () => agents.filter((a: Agent) => !a.archived_at && a.runtime_id),
     [agents],
+  );
+  const availableSquads = useMemo(
+    () => squads.filter((s: Squad) => activeAgents.some((a) => a.id === s.leader_id)),
+    [activeAgents, squads],
   );
 
   const [name, setName] = useState("");
@@ -225,6 +231,7 @@ export function CreateSquadModal({
             <AdditionalMembersPicker
               agents={activeAgents}
               members={wsMembers}
+              squads={availableSquads}
               currentUserId={currentUserId}
               leaderId={leaderId}
               value={selectedMembers}
@@ -399,6 +406,7 @@ function LeaderPicker({
 function AdditionalMembersPicker({
   agents,
   members,
+  squads,
   currentUserId,
   leaderId,
   value,
@@ -406,6 +414,7 @@ function AdditionalMembersPicker({
 }: {
   agents: Agent[];
   members: MemberWithUser[];
+  squads: Squad[];
   currentUserId: string | null;
   leaderId: string;
   value: SelectedMember[];
@@ -415,7 +424,7 @@ function AdditionalMembersPicker({
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
 
-  const isSelected = (type: "agent" | "member", id: string) =>
+  const isSelected = (type: SquadMemberType, id: string) =>
     value.some((m) => m.type === type && m.id === id);
 
   const toggle = (m: SelectedMember) => {
@@ -452,12 +461,15 @@ function AdditionalMembersPicker({
     !q || a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q);
   const memberMatches = (m: MemberWithUser) =>
     !q || m.name.toLowerCase().includes(q) || matchesPinyin(m.name, q);
+  const squadMatches = (s: Squad) =>
+    !q || s.name.toLowerCase().includes(q) || matchesPinyin(s.name, q);
 
   const filteredMine = myAgents.filter(agentMatches);
   const filteredOthers = otherAgents.filter(agentMatches);
   const filteredMembers = members.filter(memberMatches);
+  const filteredSquads = squads.filter(squadMatches);
   const anyResults =
-    filteredMine.length + filteredOthers.length + filteredMembers.length > 0;
+    filteredMine.length + filteredOthers.length + filteredMembers.length + filteredSquads.length > 0;
 
   return (
     <div>
@@ -582,6 +594,20 @@ function AdditionalMembersPicker({
                   >
                     <ActorAvatar actorType="member" actorId={m.user_id} size="sm" />
                     <span className="truncate">{m.name}</span>
+                  </PickerItem>
+                ))}
+              </PickerSection>
+            )}
+            {filteredSquads.length > 0 && (
+              <PickerSection label={t(($) => $.create_squad.group_squads)}>
+                {filteredSquads.map((s) => (
+                  <PickerItem
+                    key={s.id}
+                    selected={isSelected("squad", s.id)}
+                    onClick={() => toggle({ type: "squad", id: s.id, name: s.name })}
+                  >
+                    <ActorAvatar actorType="squad" actorId={s.id} size="sm" />
+                    <span className="truncate">{s.name}</span>
                   </PickerItem>
                 ))}
               </PickerSection>

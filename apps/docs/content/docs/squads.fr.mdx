@@ -21,12 +21,14 @@ Lorsque le périmètre est clair, assignez directement la tâche à l'[agent](/a
 | Paramètre | Rôle |
 |---|---|
 | **Chef** | Doit être un agent. Reçoit le travail assigné au squad et décide comment le traiter. |
-| **Membres** | Peuvent être des agents ou des membres humains. Un même membre peut faire partie de plusieurs squads. |
+| **Membres** | Peuvent être des agents, des membres humains ou d’autres squads actifs. Un même membre peut faire partie de plusieurs squads. |
 | **Descriptions de rôle** | Indiquent au chef pour quel travail chaque membre est adapté. Contexte uniquement — elles n'accordent aucune permission et ne déclenchent jamais les membres automatiquement. |
 | **Instructions du squad** | Contiennent les règles de routage, les normes de collaboration et le contexte commun au squad. Fournies au chef et à chaque agent membre qui travaille sur les tâches du squad. |
 
 Pour créer un squad, il faut un nom et un chef. Le chef du squad en devient automatiquement membre ; vous pouvez ensuite ajouter d'autres membres et renseigner les descriptions de rôle et les instructions du squad.
 
+
+Un squad peut contenir un autre squad actif via **Membres → Ajouter**. Multica refuse les cycles directs et transitifs. Mentionner avec `@` un squad imbriqué réveille son chef, qui peut poursuivre la délégation avec son propre roster. Les références aux squads imbriqués restent locales à l’espace de travail et ne figurent pas dans les exports `.squad` portables.
 ## Déroulement de l'exécution après l'assignation
 
 Lorsque vous assignez une tâche à un squad, Multica met en file une seule exécution pour l’**agent chef** si le statut autorise le démarrage automatique et qu’il ne reste aucun [bloqueur](/issues#relations).
