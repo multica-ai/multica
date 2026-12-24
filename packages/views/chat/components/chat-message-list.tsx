@@ -240,6 +240,10 @@ type ChatRenderItem =
   | { key: string; kind: "message"; message: ChatMessage; taskId: string | null }
   | { key: string; kind: "live"; taskId: string };
 
+function isContextCompactedNotice(message: ChatMessage): boolean {
+  return message.message_kind === "project_notice" && message.content.trim() === "Earlier context organized";
+}
+
 /**
  * Row key for a persisted message. Assistant turns carrying a task_id key on
  * the task so they can inherit the live row; everything else keys on its own
@@ -649,17 +653,19 @@ export function ChatMessageList({
     () => (heldBackRows > 0 ? renderItems.slice(heldBackRows) : renderItems),
     [heldBackRows, renderItems],
   );
-  const tailItem = renderItems[renderItems.length - 1];
-  // Follow-up suggestions are next-turn continuations for the current trailing
-  // assistant reply only; once a newer message or live run follows, earlier
-  // suggestions retire instead of cluttering history.
+  // Compaction adds a scrollable divider without starting a new turn. Stop at
+  // any other row, including a live run or a change of project lead.
+  const followUpItem = renderItems.findLast(
+    (item) => item.kind === "live" || !isContextCompactedNotice(item.message),
+  );
   const latestFollowUpMessageId =
-    tailItem?.kind === "message" &&
-    tailItem.message.role === "assistant" &&
-    !tailItem.message.failure_reason &&
-    tailItem.message.message_kind !== "no_response"
-      ? tailItem.message.id
+    followUpItem?.kind === "message" &&
+    followUpItem.message.role === "assistant" &&
+    !followUpItem.message.failure_reason &&
+    followUpItem.message.message_kind !== "no_response"
+      ? followUpItem.message.id
       : null;
+  const tailItem = renderItems[renderItems.length - 1];
   const liveEndKey = tailItem?.key ?? null;
   // Changes when the last row is new or a live reply streamed more output.
   const tailKey = tailItem
@@ -1024,10 +1030,10 @@ const MessageBubble = memo(function MessageBubble({
   // System notices written into a Project main chat (e.g. Lead Agent swap,
   // context rollover divider, or flowback rate-limit degradation) render as a
   // subtle centered divider.
+  if (isContextCompactedNotice(message)) {
+    return <ContextCompactedDivider />;
+  }
   if (message.message_kind === "project_notice") {
-    if (message.content.trim() === "Earlier context organized") {
-      return <ContextCompactedDivider />;
-    }
     return (
       <div
         data-testid="project-chat-notice"
