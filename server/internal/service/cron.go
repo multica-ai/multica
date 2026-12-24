@@ -122,6 +122,43 @@ func CronFiresOnHourOrHalfHour(cronExpr string) bool {
 	return ok && s.spec.Minute&(1<<0|1<<30) != 0
 }
 
+// CronMinMinuteGap returns the minimum spacing in minutes between consecutive
+// matching minutes in cronExpr's minute field, including wrap-around across the
+// hour boundary. Expressions with a single matching minute report 60. An
+// expression that does not parse reports (0, false).
+func CronMinMinuteGap(cronExpr string) (int, bool) {
+	sched, _, err := parseCronSchedule(cronExpr, "UTC")
+	if err != nil {
+		return 0, false
+	}
+	s, ok := sched.(wallClockSchedule)
+	if !ok {
+		return 0, false
+	}
+	// Keep only minutes 0..59, stripping robfig/cron/v3's bit 63 starBit.
+	mask := s.spec.Minute & ((uint64(1) << 60) - 1)
+	if mask == 0 {
+		return 0, false
+	}
+	first, prev := -1, -1
+	minGap := 60
+	for m := 0; m < 60; m++ {
+		if mask&(uint64(1)<<m) == 0 {
+			continue
+		}
+		if first == -1 {
+			first = m
+		} else if gap := m - prev; gap < minGap {
+			minGap = gap
+		}
+		prev = m
+	}
+	if wrap := 60 - prev + first; wrap < minGap {
+		minGap = wrap
+	}
+	return minGap, true
+}
+
 // ValidateTimezone returns an error if the timezone string is not recognized.
 func ValidateTimezone(timezone string) error {
 	_, err := time.LoadLocation(timezone)

@@ -307,6 +307,40 @@ func TestCronFiresOnHourOrHalfHour(t *testing.T) {
 	}
 }
 
+func TestCronMinMinuteGap(t *testing.T) {
+	cases := []struct {
+		expr    string
+		wantGap int
+		wantOK  bool
+	}{
+		{"0 9 * * *", 60, true},
+		{"30 * * * *", 60, true},
+		{"15 9 * * *", 60, true},
+		{"*/30 * * * *", 30, true},
+		{"*/15 * * * *", 15, true},
+		{"*/5 * * * *", 5, true},
+		{"* * * * *", 1, true},
+		{"*/2 * * * *", 2, true},
+		{"0,2 9 * * *", 2, true},
+		{"0,59 * * * *", 1, true},
+		{"5,30 8 * * 1-5", 25, true},
+		{"*/7 * * * *", 4, true}, // 0, 7, ..., 56; wrap 56 -> 0 is 4m
+		{"TZ=America/New_York */5 * * * *", 5, true},
+		{"CRON_TZ=Asia/Tokyo 0 9 * * *", 60, true},
+		{"CRON_TZ=Asia/Tokyo 0,30 9 * * *", 30, true},
+		{"CRON_TZ=Asia/Tokyo 0 9 * *", 0, false},
+		{"TZ=UTC", 0, false},
+		{"not a cron", 0, false},
+		{"", 0, false},
+	}
+	for _, tc := range cases {
+		gap, ok := CronMinMinuteGap(tc.expr)
+		if gap != tc.wantGap || ok != tc.wantOK {
+			t.Errorf("CronMinMinuteGap(%q) = (%d, %v), want (%d, %v)", tc.expr, gap, ok, tc.wantGap, tc.wantOK)
+		}
+	}
+}
+
 // TestNextOccurrencesUTCAcrossDaylightSaving pins cron(8) semantics at DST
 // changes. A schedule with a fixed minute and hour names a wall time, so it
 // fires once when clocks go back over it and still fires (at the change)

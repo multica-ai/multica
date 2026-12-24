@@ -113,6 +113,135 @@ func TestAutopilotScheduleJitterSpreadsTopOfHourTriggers(t *testing.T) {
 	}
 }
 
+func TestAutopilotScheduleOffsetShortCadence(t *testing.T) {
+	id := "0193f1d2-7a4b-7c3d-9e8f-0123456789ab"
+	if got := autopilotScheduleOffset(id, "0 * * * *", testScheduleJitter); got == 0 {
+		t.Fatal("fixture trigger ID has 0 top-of-hour offset; pick another ID")
+	}
+
+	// Sub-5-minute crons run on time even when their minute field includes 0.
+	for _, expr := range []string{"* * * * *", "*/2 * * * *", "0,2 9 * * *", "0,59 * * * *", "*/7 * * * *"} {
+		if got := effectiveAutopilotScheduleJitter(expr, testScheduleJitter); got != 0 {
+			t.Errorf("effectiveAutopilotScheduleJitter(%q, %s) = %s, want 0", expr, testScheduleJitter, got)
+		}
+		if got := autopilotScheduleOffset(id, expr, testScheduleJitter); got != 0 {
+			t.Errorf("autopilotScheduleOffset(%q, %s) = %s, want 0", expr, testScheduleJitter, got)
+		}
+	}
+
+	capCases := []struct {
+		expr   string
+		jitter time.Duration
+		want   time.Duration
+	}{
+		{"*/5 * * * *", 2 * time.Minute, 2 * time.Minute},
+		{"*/5 * * * *", 4 * time.Minute, 2*time.Minute + 30*time.Second},
+		{"*/5 * * * *", 6 * time.Minute, 2*time.Minute + 30*time.Second},
+		{"*/15 * * * *", 4 * time.Minute, 4 * time.Minute},
+		{"*/15 * * * *", 10 * time.Minute, 7*time.Minute + 30*time.Second},
+		{"*/30 * * * *", 4 * time.Minute, 4 * time.Minute},
+		{"*/30 * * * *", 20 * time.Minute, 15 * time.Minute},
+		{"0 * * * *", 4 * time.Minute, 4 * time.Minute},
+		{"0 * * * *", 45 * time.Minute, 30 * time.Minute},
+		{"15 * * * *", 4 * time.Minute, 0},
+		{"0 * * * *", 0, 0},
+	}
+	for _, tc := range capCases {
+		if got := effectiveAutopilotScheduleJitter(tc.expr, tc.jitter); got != tc.want {
+			t.Errorf("effectiveAutopilotScheduleJitter(%q, %s) = %s, want %s", tc.expr, tc.jitter, got, tc.want)
+		}
+	}
+}
+
+// Sub-5-minute crons must not drop occurrences under 30-second ticks when
+// schedule jitter is enabled.
+func TestAutopilotPlansForScopeShortCadenceDoesNotDropOccurrences(t *testing.T) {
+	id := "0193f1d2-7a4b-7c3d-9e8f-0123456789ab"
+	const tick = 30 * time.Second
+
+	for _, tc := range []struct {
+		cron     string
+		interval time.Duration
+		slots    int
+	}{
+		{"* * * * *", time.Minute, 10},
+		{"*/2 * * * *", 2 * time.Minute, 5},
+	} {
+		t.Run(tc.cron, func(t *testing.T) {
+			start := time.Date(2026, 9, 4, 16, 0, 0, 0, time.UTC)
+			latest := LatestPlanInfo{Found: true, PlanTime: start.Add(-tc.interval), Status: "SUCCESS"}
+			end := start.Add(time.Duration(tc.slots-1)*tc.interval + tick)
+
+			var fired []time.Time
+			for now := start; !now.After(end); now = now.Add(tick) {
+				plans := planJitteredAutopilotTrigger(t, id, tc.cron, testScheduleJitter, latest, now)
+				if len(plans) == 0 {
+					continue
+				}
+				if len(plans) != 1 {
+					t.Fatalf("at %s: got %d plans %v, want 1", now.Format(time.TimeOnly), len(plans), plans)
+				}
+				fired = append(fired, plans[0])
+				latest = LatestPlanInfo{Found: true, PlanTime: plans[0], Status: "SUCCESS"}
+			}
+
+			want := make([]time.Time, tc.slots)
+			for i := range want {
+				want[i] = start.Add(time.Duration(i) * tc.interval)
+			}
+			if !equalPlanTimes(fired, want) {
+				t.Fatalf("fired = %v, want %v", fired, want)
+			}
+		})
+	}
+}
+
+// A 5-minute schedule caps jitter at half its period (2m30s) so that even with
+// worst-case 30-second tick lag, each slot fires and AdvanceTriggerNextRun
+// points at the immediate next 5-minute slot without skipping.
+func TestAutopilotScheduleJitterCapsFiveMinuteCadence(t *testing.T) {
+	const (
+		expr    = "*/5 * * * *"
+		capMax  = 2*time.Minute + 30*time.Second
+		tickLag = 30 * time.Second
+	)
+	planTime := time.Date(2026, 9, 4, 16, 0, 0, 0, time.UTC)
+	latest := LatestPlanInfo{Found: true, PlanTime: planTime.Add(-5 * time.Minute), Status: "SUCCESS"}
+	wantNext := planTime.Add(5 * time.Minute)
+
+	var sawAboveTwoMin bool
+	for range 200 {
+		id := uuid.Must(uuid.NewV7()).String()
+
+		smallOffset := autopilotScheduleOffset(id, expr, 2*time.Minute)
+		if smallOffset < 0 || smallOffset >= 2*time.Minute {
+			t.Fatalf("trigger %s with 2m jitter: offset = %s, want within [0, 2m)", id, smallOffset)
+		}
+
+		offset := autopilotScheduleOffset(id, expr, testScheduleJitter)
+		if offset < 0 || offset >= capMax {
+			t.Fatalf("trigger %s with %s jitter: offset = %s, want within [0, %s)", id, testScheduleJitter, offset, capMax)
+		}
+		if offset >= 2*time.Minute {
+			sawAboveTwoMin = true
+		}
+
+		dispatchNow := planTime.Add(offset + tickLag)
+		plans := planJitteredAutopilotTrigger(t, id, expr, testScheduleJitter, latest, dispatchNow)
+		if !equalPlanTimes(plans, []time.Time{planTime}) {
+			t.Fatalf("trigger %s at %s: plans = %v, want [%s]", id, dispatchNow.Format(time.TimeOnly), plans, planTime.Format(time.TimeOnly))
+		}
+		next, ok := advancedNextRun(expr, "UTC", planTime, dispatchNow)
+		if !ok || !next.Equal(wantNext) {
+			t.Fatalf("trigger %s advancedNextRun at %s = (%s, %v), want (%s, true)",
+				id, dispatchNow.Format(time.TimeOnly), next.Format(time.TimeOnly), ok, wantNext.Format(time.TimeOnly))
+		}
+	}
+	if !sawAboveTwoMin {
+		t.Fatal("expected at least one of 200 triggers to receive an offset in [2m, 2m30s)")
+	}
+}
+
 func equalPlanTimes(got, want []time.Time) bool {
 	if len(got) != len(want) {
 		return false

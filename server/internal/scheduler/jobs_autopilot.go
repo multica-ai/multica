@@ -38,6 +38,12 @@ const DefaultAutopilotScheduleTimezone = "UTC"
 // instead of firing at an arbitrary activation time.
 const maxAutopilotScheduleLateness = 5 * time.Minute
 
+// minAutopilotScheduleJitterGapMinutes is the shortest minute-field spacing
+// eligible for schedule jitter. Sub-5-minute crons run on time so jitter
+// combined with the 30-second scheduler tick cannot collapse intermediate slots
+// under CatchUpLatestOnly or skip the next occurrence in AdvanceTriggerNextRun.
+const minAutopilotScheduleJitterGapMinutes = 5
+
 // AutopilotScheduleDispatcher is the narrow contract this job needs
 // from service.AutopilotService. Defined here so unit tests in this
 // package (and the cmd/server integration tests) can stub it without
@@ -376,21 +382,43 @@ func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration)
 	}
 }
 
+// effectiveAutopilotScheduleJitter returns the jitter window to apply to
+// cronExpr given the configured server jitter. Schedules that do not include
+// minute 0 or 30, or whose minute-field cadence is shorter than
+// minAutopilotScheduleJitterGapMinutes, return 0 so they run on time. Eligible
+// schedules cap the window at half their minimum minute gap so a delayed
+// dispatch under a 30-second tick still finishes before the next occurrence.
+func effectiveAutopilotScheduleJitter(cronExpr string, jitter time.Duration) time.Duration {
+	if jitter <= 0 || !service.CronFiresOnHourOrHalfHour(cronExpr) {
+		return 0
+	}
+	minGap, ok := service.CronMinMinuteGap(cronExpr)
+	if !ok || minGap < minAutopilotScheduleJitterGapMinutes {
+		return 0
+	}
+	maxJitter := time.Duration(minGap) * time.Minute / 2
+	if jitter > maxJitter {
+		return maxJitter
+	}
+	return jitter
+}
+
 // autopilotScheduleOffset is how long after each cron occurrence a trigger
 // is dispatched (MUL-11402). Schedules are commonly written for minute 0 or 30
 // ("0 9 * * *", "*/30 * * * *"), so dispatching them exactly on time starts
 // all of their runs in the same scheduler tick. A trigger whose cron fires
-// at minute 0 or 30 gets an offset in [0, jitter) derived from its ID —
-// stable across ticks, restarts, and replicas — and every other trigger
-// keeps running on time, which leaves a minute other than 0 or 30 as the way
-// to ask for an exact start.
+// at minute 0 or 30 and has at least a 5-minute minute-field gap gets an
+// offset in [0, effectiveAutopilotScheduleJitter(cronExpr, jitter)) derived
+// from its ID — stable across ticks, restarts, and replicas — while
+// short-cadence triggers and triggers on other minutes keep running on time.
 func autopilotScheduleOffset(triggerID, cronExpr string, jitter time.Duration) time.Duration {
-	if jitter <= 0 || !service.CronFiresOnHourOrHalfHour(cronExpr) {
+	eff := effectiveAutopilotScheduleJitter(cronExpr, jitter)
+	if eff <= 0 {
 		return 0
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(triggerID))
-	return time.Duration(h.Sum64() % uint64(jitter))
+	return time.Duration(h.Sum64() % uint64(eff))
 }
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
