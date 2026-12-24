@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 Esta página se aplica apenas ao **Multica Cloud**. Instâncias self-hosted não têm planos, faturamento nem limites de uso.
 </Callout>
 
-Cada espaço de trabalho tem seu próprio plano (Free, Pro ou Business), assentos e uso. Consulte os preços e os limites de cada plano na [página de preços](https://multica.ai/pricing).
+Cada espaço de trabalho tem seu próprio plano (Free, Pro, Business ou Scale), assentos e uso. Consulte os preços e os limites de cada plano na [página de preços](https://multica.ai/pricing).
 
 ## Quem gerencia o faturamento [#who-manages-billing]
 
@@ -25,7 +25,9 @@ Nos planos Pro e Business, a cobrança é por assento. Cada assento corresponde 
 - Agentes, runtimes, squads e skills nunca ocupam assento.
 - [Convidados](/members-roles#guests) no Business não ocupam assento.
 
-Na primeira assinatura, você compra um assento para cada membro e cada convite pendente de membro ou administrador. Para adicionar mais, clique em **Adicionar assentos** em **Configurações → Faturamento** ou em **Gerenciar assentos** em **Configurações → Membros**. O Multica mostra primeiro a cobrança proporcional pelo restante do período atual e só cobra seu cartão depois que você confirma.
+O Scale é cobrado por espaço de trabalho: um preço fixo, sem assentos para comprar e sem limite de membros. O restante desta seção vale apenas para o Pro e o Business.
+
+Na primeira assinatura do Pro ou do Business, você compra um assento para cada membro e cada convite pendente de membro ou administrador. Para adicionar mais, clique em **Adicionar assentos** em **Configurações → Faturamento** ou em **Gerenciar assentos** em **Configurações → Membros**. O Multica mostra primeiro a cobrança proporcional pelo restante do período atual e só cobra seu cartão depois que você confirma.
 
 Quando alguém sai, o assento dessa pessoa fica livre para outra pessoa até a renovação. Na renovação, você paga apenas pelos assentos ocupados por membros ou reservados para convites pendentes, até o total de assentos pagos no período anterior. A cada assento que deixa de ser renovado, as cotas de execuções de automação, chamadas de aplicativos e armazenamento de arquivos diminuem na proporção correspondente. Remover um membro no meio do período não gera reembolso.
 
@@ -34,21 +36,24 @@ Quando alguém sai, o assento dessa pessoa fica livre para outra pessoa até a r
 Cada espaço de trabalho pode testar o Business por 14 dias, uma única vez, sem cartão:
 
 - Um novo espaço de trabalho inicia o teste automaticamente ao ser criado.
-- Um espaço de trabalho existente que nunca teve uma assinatura paga o inicia em **Configurações → Faturamento** com **Testar o Business**.
+- Um espaço de trabalho existente que nunca teve uma assinatura paga o inicia em **Configurações → Faturamento** com **Testar o Business**. Um `owner` ou `admin` também pode iniciá-lo onde um limite do Free o impede: **Testar e convidar** quando o limite de membros bloqueia um convite, ou **Testar grátis por 14 dias** quando o limite de armazenamento recusa um envio.
 
-Assinar o Pro ou o Business encerra o teste na hora, e ele não volta se você cancelar depois. Quando um teste termina sem assinatura, o espaço de trabalho passa para o Free:
+Se o teste não estiver mais disponível, o convite não será enviado. Se o envio de um arquivo for bloqueado, você poderá tentar de novo se o editor ainda tiver o arquivo e houver espaço suficiente após a atualização.
+
+Assinar o Pro, o Business ou o Scale encerra o teste na hora, e ele não volta se você cancelar depois. Quando um teste termina sem assinatura, o espaço de trabalho passa para o Free:
 
 - Nada é excluído.
 - Os recursos do Business configurados durante o teste continuam funcionando, e você ainda pode removê-los, mas não pode adicionar mais. Veja [Recursos do Business](#business-features).
 - Os limites do Free passam a valer, incluindo o limite de membros. O uso durante o teste conta para o restante daquele mês.
-- Convites com a função de convidado precisam ser aceitos antes do fim do teste.
+- Convidados com convites pendentes só podem entrar quando o espaço de trabalho tiver o plano Business ou Scale. Entre em contato com quem fez o convite.
 
 ## Upgrade, downgrade e cancelamento [#plan-changes]
 
 - **Primeira assinatura**: ao confirmar o primeiro pagamento, a contagem de execuções de automação e chamadas de aplicativos recomeça do zero para o restante do mês em UTC. Isso acontece uma única vez por espaço de trabalho; mudanças de plano posteriores, assentos adicionados ou uma nova assinatura após um cancelamento não zeram o uso.
-- **Cobrança anual**: novas assinaturas anuais do Pro e do Business recebem um desconto de lançamento no primeiro ano até a data indicada na [página de preços](https://multica.ai/pricing).
+- **Cobrança anual**: novas assinaturas anuais do Pro, do Business e do Scale recebem um desconto de lançamento no primeiro ano até a data indicada na [página de preços](https://multica.ai/pricing).
 - **Upgrade** do Pro para o Business: entra em vigor imediatamente, e a diferença proporcional é cobrada na hora.
-- **Downgrade** do Business para o Pro: entra em vigor imediatamente, e a diferença não utilizada vira crédito na sua próxima fatura. Os recursos do Business seguem as [regras abaixo](#business-features).
+- **Downgrade** do Scale para o Business ou o Pro, ou do Business para o Pro: entra em vigor no fim do período pago, na cobrança mensal ou anual. Você mantém o plano atual até lá, a próxima renovação é cobrada pelo novo plano, e não há reembolso nem crédito. A página de faturamento mostra a data, e até lá você pode optar por manter o plano atual. Depois da mudança, os recursos do Business seguem as [regras abaixo](#business-features).
+- **Mudança para o Scale ou a partir dele**: o preço do Scale não depende do tamanho da equipe. A mudança para o Scale entra em vigor imediatamente, e a diferença proporcional é cobrada na hora ou vira crédito na sua próxima fatura. Ao mudar do Scale para o Pro ou o Business, você volta a pagar um assento para cada membro e cada convite pendente de membro ou administrador, contados no dia em que o novo plano começa; a página de faturamento mostra o número e o valor atuais. Se o total ficar acima do preço do Scale, a mudança entra em vigor imediatamente e a diferença proporcional é cobrada na hora.
 - **Cancelamento** no portal de faturamento: o plano continua ativo até o fim do período pago, e então o espaço de trabalho passa para o Free.
 
 Os reembolsos seguem a política descrita nas [perguntas frequentes de preços](https://multica.ai/pricing).
@@ -61,52 +66,58 @@ Os limites só impedem novas adições. Nada do que você já tem é removido ou
 
 - **Free**: quando membros e convites pendentes atingem o limite do Free, não é possível enviar novos convites nem usar links compartilháveis para entrar. Um convite pendente ainda pode ser aceito, a menos que o espaço de trabalho já tenha tantos membros quanto o limite do Free permite; nesse caso, ele continua pendente até abrir uma vaga ou expirar.
 - **Pro e Business**: os membros ficam limitados aos assentos comprados. Um convite pendente já reserva seu assento, então ele sempre pode ser aceito. Quando todos os assentos estão ocupados, novos convites são bloqueados, e `owner` e `admin` podem comprar um assento e enviar o convite em uma única etapa.
+- **Scale**: não há limite de membros.
 
 Os membros existentes sempre permanecem.
 
 ### Execuções de automação [#autopilot-runs]
 
-- Contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota mensal cresce com os assentos.
+- Contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota mensal cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho.
 - Entram na cota as execuções iniciadas por programação, por webhook ou quando um agente usa **Executar agora** em nome de alguém.
 - Ficam fora da cota as execuções que um membro inicia ao clicar em **Executar agora**, atribuir uma tarefa, conversar no chat ou mencionar um agente.
-- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada.
-- Com uma assinatura Pro ou Business ativa (não durante um teste), `owner` e `admin` podem comprar 1.000 execuções extras em **Configurações → Faturamento**. As execuções extras valem apenas no mês UTC em que foram compradas e não se acumulam para o mês seguinte.
+- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada, e a página de automações mostra quando as execuções voltam. Em qualquer um dos dois, eles podem obter mais execuções na hora e depois executar o que foi perdido.
+- Com uma assinatura Pro, Business ou Scale ativa (não durante um teste), `owner` e `admin` podem comprar 1.000 execuções extras em **Configurações → Faturamento**. As execuções extras valem apenas no mês UTC em que foram compradas e não se acumulam para o mês seguinte.
 
 ### Chamadas de aplicativos [#app-calls]
 
-- As chamadas que agentes fazem em aplicativos conectados são contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota cresce com os assentos.
+- As chamadas que agentes fazem em aplicativos conectados são contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho.
 - Uma chamada conta quando o agente a faz, mesmo se o aplicativo retornar um erro.
 - Acima do limite, as chamadas de aplicativos do agente são rejeitadas. Se assinar pela primeira vez, fazer upgrade ou adicionar assentos deixar chamadas disponíveis, elas voltam a funcionar na hora; caso contrário, voltam quando a contagem for zerada no mês seguinte. Na primeira vez que uma chamada é rejeitada por esse limite, `owner` e `admin` recebem uma notificação na Caixa de entrada.
 
 ### Armazenamento de arquivos [#file-storage]
 
-- Os anexos contam para um limite de armazenamento que não é zerado. No Pro e no Business, ele cresce com os assentos.
+- Os anexos contam para um limite de armazenamento que não é zerado. No Pro e no Business, ele cresce com os assentos; no Scale, é fixo para todo o espaço de trabalho.
 - Acima do limite, o envio de novos arquivos é bloqueado. Os anexos existentes ainda podem ser visualizados e baixados.
 - Não há armazenamento extra para comprar; adicione assentos ou faça upgrade.
+- Se um envio for bloqueado, o editor compara o espaço usado e o tamanho do arquivo com a capacidade após o upgrade. Se o Pro não for suficiente, os planos são exibidos lado a lado. Confira o espaço antes de confirmar o upgrade. Após a limpeza, tente enviar novamente se houver espaço e o arquivo ainda estiver no editor.
 
 ### Histórico de análises [#analytics-history]
 
-Os períodos disponíveis na página [Análises](/analytics) dependem do plano: o Free oferece `1d`, `7d` e `30d`; o Pro adiciona `90d`; o Business adiciona `180d` e `365d`.
+Os períodos disponíveis na página [Análises](/analytics) dependem do plano: o Free oferece `1d`, `7d` e `30d`; o Pro adiciona `90d`; o Business e o Scale adicionam `180d` e `365d`.
 
 ### Convidados [#guests]
 
-Convidados são um recurso do Business, com até 50 por espaço de trabalho. Convites pendentes de convidados também contam para esses 50. Adicionar assentos não aumenta esse limite.
+Convidados estão disponíveis no Business e no Scale, com até 50 por espaço de trabalho. Convites pendentes de convidados também contam para esses 50. Adicionar assentos não aumenta esse limite.
 
 ## Recursos do Business [#business-features]
 
-Estes recursos estão disponíveis no Business e durante o teste do Business:
+Estes recursos estão disponíveis no Business e no Scale, e durante o teste do Business:
 
 - [Projetos privados](/projects#private-projects)
 - [Convidados](/members-roles#guests)
 - [Acesso de agentes para pessoas específicas](/agents#permissions-and-access)
 - [Compartilhamento de runtimes com membros específicos](/daemon-runtimes#private-and-public-runtimes)
+- [Acesso a skills para membros específicos](/skills#access)
 - Contas de aplicativos da equipe
+- [Detecção de segredos em comentários](/comments#publicar-comentários-e-respostas)
 
 Quando o plano do espaço de trabalho não os inclui, por exemplo após o fim de um teste ou um downgrade:
 
 - O que já está configurado continua funcionando.
-- Você ainda pode remover: tirar pessoas de uma lista, tornar um projeto ou runtime visível para todo o espaço de trabalho, ou excluí-lo.
+- Você ainda pode remover: tirar pessoas de uma lista, tornar um projeto, runtime ou skill visível para todo o espaço de trabalho, ou excluí-lo.
 - Você não pode adicionar: criar um novo projeto privado, adicionar pessoas a uma lista, convidar um convidado ou compartilhar mais projetos com um convidado.
+
+A detecção de segredos em comentários é a exceção: a verificação de comentários novos ou editados, incluindo a ocultação automática, fica pausada até o espaço de trabalho voltar ao Business ou ao Scale. As ocorrências existentes ainda podem ser ocultadas ou descartadas.
 
 ## Excluir um espaço de trabalho com assinatura [#delete-workspace]
 

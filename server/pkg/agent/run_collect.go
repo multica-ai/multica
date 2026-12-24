@@ -389,8 +389,9 @@ func (c *collector) finish() {
 		c.errR.Close()
 		// Only now: on Windows closing the job handle is what kills anything
 		// still inside it, so it must not run while the tree could still be
-		// serving output.
-		releaseProcessGroup(c.cmd)
+		// serving output. On Linux and macOS this also stops what left the
+		// group, such as a helper that called setsid (GH #7615).
+		releaseOwnedProcessTree(c.cmd)
 
 		if !treeGone || !drained || !waitReturned {
 			slog.Default().Warn("agent: collect cleanup did not converge",

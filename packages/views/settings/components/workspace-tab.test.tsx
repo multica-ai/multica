@@ -28,6 +28,7 @@ const membersRef = vi.hoisted(() => ({
   ] as { user_id: string; role: "owner" | "admin" | "member"; name?: string }[],
 }));
 
+vi.mock("@multica/core/projects/queries", () => ({ privateProjectOverviewOptions: () => ({}) }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: membersRef.current, isFetched: true }),
   useQueryClient: () => ({
@@ -89,11 +90,6 @@ vi.mock("../../navigation", () => ({
 }));
 
 vi.mock("../../billing/storage-limit-notice", () => ({ useStorageLimitToast: () => () => false }));
-
-vi.mock("./delete-workspace-dialog", () => ({
-  DeleteWorkspaceDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
-    open ? <button onClick={onConfirm}>Confirm delete</button> : null,
-}));
 
 vi.mock("./private-projects-section", () => ({
   PrivateProjectsSection: () => <div data-testid="private-projects" />,
@@ -299,6 +295,24 @@ describe("WorkspaceTab — automatic updates", () => {
     expect(screen.queryByTestId("private-projects") !== null).toBe(shown);
   });
 
+  it("toggles workspace context height with the expand button", async () => {
+    const user = setupUser();
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    const textarea = screen.getByRole("textbox", { name: enSettings.workspace.context_label });
+    const expandBtn = screen.getByRole("button", { name: enCommon.expandable_description.expand });
+    expect(textarea).toHaveAttribute("rows", "4");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(expandBtn);
+    expect(textarea).toHaveAttribute("rows", "12");
+    const collapseBtn = screen.getByRole("button", { name: enCommon.expandable_description.collapse });
+    expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(collapseBtn);
+    expect(textarea).toHaveAttribute("rows", "4");
+  });
+
   it("shows regular members the values read-only, with who to ask", () => {
     membersRef.current = [
       { user_id: "user-1", role: "member" },
@@ -316,6 +330,15 @@ describe("WorkspaceTab — automatic updates", () => {
 describe("WorkspaceTab — deleting the workspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    workspaceRef.current = {
+      id: "workspace-1",
+      name: "Test Workspace",
+      slug: "test-workspace",
+      description: "",
+      context: "",
+      issue_prefix: "TES",
+      repos: [],
+    };
     membersRef.current = [{ user_id: "user-1", role: "owner", name: "Ada" }];
   });
 
@@ -323,7 +346,15 @@ describe("WorkspaceTab — deleting the workspace", () => {
     const user = userEvent.setup();
     render(<WorkspaceTab />, { wrapper: I18nWrapper });
     await user.click(screen.getByRole("button", { name: enSettings.workspace.delete_button }));
-    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    const confirmInput = await screen.findByPlaceholderText("Test Workspace");
+    const confirmButton = screen.getByRole("button", { name: enSettings.delete_workspace_dialog.confirm });
+    expect(confirmButton).toBeDisabled();
+    await user.type(confirmInput, "test workspace");
+    expect(confirmButton).toBeDisabled();
+    await user.clear(confirmInput);
+    await user.type(confirmInput, "Test Workspace");
+    expect(confirmButton).toBeEnabled();
+    await user.click(confirmButton);
   }
 
   it("tells the owner to cancel the subscription when the server refuses for it", async () => {
@@ -337,6 +368,7 @@ describe("WorkspaceTab — deleting the workspace", () => {
     await waitFor(() =>
       expect(mockToastError).toHaveBeenCalledWith(enSettings.workspace.toast_delete_subscription_active),
     );
+    expect(screen.getByPlaceholderText("Test Workspace")).toBeInTheDocument();
   });
 
   it("shows the server's message for other failures", async () => {
@@ -349,5 +381,6 @@ describe("WorkspaceTab — deleting the workspace", () => {
         "workspace deletion is temporarily blocked by another operation, please try again",
       ),
     );
+    expect(screen.getByPlaceholderText("Test Workspace")).toBeInTheDocument();
   });
 });

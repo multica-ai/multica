@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // activeTaskStatuses are the non-terminal states CancelAgentTasksByIssue sweeps
@@ -37,7 +39,7 @@ func insertIssueTaskWithStatus(t *testing.T, agentID, issueID, status string) st
 	`, agentID, status, issueID, startedAt, fireAt, waitReason).Scan(&taskID); err != nil {
 		t.Fatalf("insert %s task: %v", status, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return taskID
 }
 

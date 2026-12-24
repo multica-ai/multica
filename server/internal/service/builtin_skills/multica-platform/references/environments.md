@@ -124,8 +124,5 @@ stop = "docker compose -p env-$MULTICA_PORT down"
 - After writing one, verify it: `multica env start <name>` from the checkout,
   open the URL or `ready` endpoint, read the log, then `multica env stop <name>`
   unless the user wants it kept running.
-- When the repository declares nothing and the user wants a service kept
-  running, start it yourself under the runtime brief's persistent-service
-  rules; the daemon only reports it as a detected server.
 - Do not start environments to test something you can test inside your own
   run. Each one holds ports and keeps running until its TTL.

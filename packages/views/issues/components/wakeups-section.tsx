@@ -189,7 +189,7 @@ function WakeupRow({
             />
           }
         >
-          <span className="flex min-h-7 min-w-0 items-center gap-2.5 px-2">
+          <span className="flex min-h-7 min-w-0 items-center gap-2 px-2">
             <Icon
               className="mt-px size-3.5 shrink-0 text-muted-foreground"
               aria-hidden="true"
@@ -325,7 +325,7 @@ function WakeupRow({
             </div>
           )}
           {detailOpen && <WakeupHistory wakeup={wakeup} />}
-          <div className="flex items-center gap-1 border-t border-border pt-2.5">
+          <div className="flex items-center gap-1 border-t border-border pt-3">
             <WakeupControl
               size="xs"
               wakeup={wakeup}
@@ -463,7 +463,7 @@ export function WakeupsSection({
                 type="button"
                 aria-expanded={historyOpen}
                 onClick={() => setHistoryOpen(!historyOpen)}
-                className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
                   <ChevronRight

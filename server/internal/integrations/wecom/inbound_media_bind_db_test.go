@@ -102,7 +102,7 @@ func seedMediaBindFixture(t *testing.T, pool *pgxpool.Pool) mediaBindFixture {
 			_, _ = pool.Exec(cleanup, testutil.DeleteWorkspaceByID, f.workspaceID)
 		}
 		if f.userID.Valid {
-			_, _ = pool.Exec(cleanup, `DELETE FROM "user" WHERE id = $1`, f.userID)
+			_, _ = pool.Exec(cleanup, testutil.DeleteUserByID, f.userID)
 		}
 	})
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug, description) VALUES ($1, $2, '') RETURNING id`,
@@ -178,6 +178,9 @@ func (*bindTestTasks) EnqueuePreparedChannelChatTaskInTx(context.Context, pgx.Tx
 	return db.AgentTaskQueue{}, nil
 }
 func (*bindTestTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (*bindTestTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
+	return false, nil
+}
 func (b *bindTestTasks) PromoteChannelChatTasksIfMediaReady(context.Context, pgtype.UUID) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

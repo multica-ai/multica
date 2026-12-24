@@ -282,7 +282,7 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM "user" WHERE id = $1`, uuidToString(fresh.ID))
+	dbfx.Cleanup(t, testutil.DeleteUserByID, uuidToString(fresh.ID))
 	if !isNew || uuidToString(fresh.ID) == userID {
 		t.Fatalf("re-signup returned isNew=%v id=%s, want a new account", isNew, uuidToString(fresh.ID))
 	}
@@ -735,9 +735,9 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	dbfx.Member(t, ws, owner, "owner")
 	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": owner})
 	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
-	// A file still in the composer, and one sent with a message: the
-	// message's foreign key still cascades to its files, so this also checks
-	// they are read before the message goes.
+	// A file still in the composer, and one sent with a message: deleting
+	// the message deletes its files, so this also checks they are read
+	// before the message goes.
 	message := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "see attached"})
 	var fileKeys []string
 	for _, messageID := range []any{nil, message} {
@@ -897,7 +897,7 @@ func TestChatRunLogBatchCannotOutliveThePurge(t *testing.T) {
 			return
 		}
 		defer tx.Rollback(ctx)
-		if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
+		if _, err := service.DeleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
 			purged <- err
 			return
 		}

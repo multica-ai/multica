@@ -74,7 +74,9 @@ Avec **Les membres se passent la main**, la tâche revient au chef lorsque :
 - l'exécution d'un membre échoue ;
 - la réponse d'un membre ne désigne pas le responsable suivant, ou aucun des agents et squads qu'elle mentionne ne peut démarrer (par exemple, une mention mal saisie).
 
-Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison.
+Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison. Les limites et ces entrées de la chronologie ne concernent que les tâches assignées au squad.
+
+Dans les deux modes, le premier échec d'un membre réveille le chef, qui peut relancer l'exécution ou choisir quelqu'un d'autre. La reprise automatique s'arrête si le chef confie de nouveau le travail au même membre et que celui-ci échoue encore après un refus de son fournisseur lié au quota ou à l'accès, ou échoue 3 fois pour toute autre raison. Un avis dans la tâche en indique la cause. Corrigez le problème puis relancez manuellement, ou choisissez un autre membre.
 
 ## Règles de redéclenchement du chef
 
@@ -94,7 +96,7 @@ Après la première répartition, le chef est automatiquement réveillé par **l
 La déduplication s'ajoute à ces règles : si le chef a déjà une exécution `queued` ou `dispatched` sur cette tâche, un nouveau déclencheur ne met pas de doublon en file.
 
 <Callout type="info">
-Un commentaire `@membre` / `@all` rédigé par un membre humain ne fait que notifier des personnes. Le résultat d'un agent worker portant les mêmes mentions revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation. Une mention explicite `@agent` / `@squad` ne route que vers les cibles nommées, quel que soit l'auteur du commentaire.
+Un commentaire `@membre` / `@all` rédigé par un membre humain ne fait que notifier des personnes. Le résultat d'un agent worker portant les mêmes mentions revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation. Avec **Les membres se passent la main**, dans les deux cas, le résultat d'un membre du squad qui mentionne une personne attend la réponse de cette personne et ne réveille pas le chef. Une mention explicite `@agent` / `@squad` ne route que vers les cibles nommées, quel que soit l'auteur du commentaire.
 </Callout>
 
 ## Assigner ou @mentionner un squad
@@ -128,16 +130,25 @@ Pour que le travail existant garde un responsable, les tâches, automatisations 
 L'archivage est irréversible.
 </Callout>
 
+## Exporter et importer des squads
+
+Vous pouvez exporter n'importe quel squad accessible dans un paquet `.squad` portable (une archive ZIP standard organisée autour d'un manifeste `SQUAD.md`, de prompts `agents/<handle>.md` et de `skills/` inclus ou référencés par URL). Multica exclut automatiquement les configurations gérées (variables d'environnement, configurations MCP, liaisons de runtime) et les données de profil des membres (comme les e-mails), et convertit les mentions internes en `@handle` portables. Les instructions, fichiers de skill et URL source sont exportés tels quels : vérifiez-les avant de partager et décochez les membres ou skills sensibles si nécessaire.
+
+- **Exporter depuis l'application** : ouvrez **Exporter le squad** depuis le menu d'une ligne ou la page de détail d'un squad pour choisir les membres et skills à inclure, télécharger le fichier `.squad` ou utiliser **Copier vers un espace** afin d'ouvrir directement l'import dans un autre espace de travail.
+- **Importer via un agent** : cliquez sur **+** sur la page Squads puis choisissez **Importer un squad**. Sélectionnez un paquet `.squad`/`.zip`, un dossier local contenant `SQUAD.md` ou une URL GitHub publique, désignez un agent de cet espace et ajoutez vos éventuelles demandes d'adaptation. Multica crée une tâche assignée à cet agent, qui lit le paquet, confirme au besoin les runtimes ou correspondances de rôles, puis reconstruit les skills, les agents et le squad. Choisissez un agent qui vous appartient et tourne sur votre propre runtime : les nouveaux agents appartiennent au propriétaire de ce runtime et sont créés en **Moi uniquement**, sauf si vous demandez un accès plus large.
+
 ## Utiliser le CLI
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
   --member-id <agent-or-member-id> \
   --type agent \
   --role "Responsable de l'implémentation frontend"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 Toutes les commandes dans [Utiliser le CLI](/cli).

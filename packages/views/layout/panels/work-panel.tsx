@@ -72,7 +72,14 @@ export function KeptRowsRelease() {
   // not hold or ghost rows in the live Inbox list.
   const onInbox = pathname === p.inbox();
   const pageKey = onInbox ? searchParams.get("issue") : null;
-  const inboxKey = onInbox && inboxTabFromParam(searchParams.get("view")) === "inbox" ? pageKey : null;
+  const inboxTab = onInbox ? inboxTabFromParam(searchParams.get("view")) : null;
+  const inboxKey = inboxTab === "inbox" ? pageKey : null;
+  const archivedKey = inboxTab === "archived" ? pageKey : null;
+  useLayoutEffect(() => {
+    useInboxSelectionStore.getState().releaseRestoringRow(wsId, archivedKey);
+  }, [wsId, archivedKey]);
+  // Leaving the workspace shell altogether is a move away too.
+  useLayoutEffect(() => () => useInboxSelectionStore.getState().releaseRestoringRow("", null), []);
   const wasOnInbox = useRef(false);
   useLayoutEffect(() => {
     if (wsId && !onInbox) useInboxSelectionStore.getState().clearSectionTabSync(wsId);
@@ -229,6 +236,10 @@ export function WorkPanel() {
     setClickedIssue({ segment: locate.issueId, list: locate.source });
   }, [locate, currentIssueId, setExpanded, setProjectsCollapsed]);
 
+  const inboxReady = !pins.isLoading;
+  const viewsReady = inboxReady && (inboxRows.collapsed || inboxRows.list.load !== "loading");
+  const projectsReady = viewsReady && !viewActions.sidebar.orderLoading;
+
   return (
     <>
       <PanelHeader title={t(($) => $.spaces.work)} />
@@ -238,7 +249,7 @@ export function WorkPanel() {
         <PanelBody onClickCapture={rememberClickedIssue} onAuxClickCapture={rememberClickedIssue}>
           {wsId && <PinnedSection pins={pins} wsId={wsId} />}
 
-          {wsId && (
+          {wsId && inboxReady && (
             <InboxSection
               wsId={wsId}
               rows={inboxRows}
@@ -247,7 +258,7 @@ export function WorkPanel() {
           )}
           {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
 
-          {wsId && (
+          {wsId && viewsReady && (
             <ViewsSection
               wsId={wsId}
               pathname={pathname}
@@ -259,7 +270,7 @@ export function WorkPanel() {
             />
           )}
 
-          {wsId && (
+          {wsId && projectsReady && (
             <ProjectsSection
               wsId={wsId}
               userId={userId}

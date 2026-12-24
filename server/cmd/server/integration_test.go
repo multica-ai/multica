@@ -188,7 +188,7 @@ func cleanupIntegrationTestFixture(ctx context.Context, pool *pgxpool.Pool) erro
 	if _, err := pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, integrationTestWorkspaceSlug); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, integrationTestEmail); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteUserByEmail, integrationTestEmail); err != nil {
 		return err
 	}
 	return nil
@@ -330,7 +330,7 @@ func TestSendCodeAndVerify(t *testing.T) {
 				}
 			}
 		}
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Step 1: Send code
@@ -404,10 +404,10 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
-	testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 
 	// Send code
 	body, _ := json.Marshal(map[string]string{"email": email})
@@ -918,7 +918,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, memberUserID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberUserID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, memberUserID)
 	})
 	memberToken, err := generateTestJWT(memberUserID, "dingtalk-groups-member@example.test", "DingTalk group member")
 	if err != nil {
@@ -1043,7 +1043,7 @@ RETURNING id
 		t.Fatalf("create private Agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, privateAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, privateAgentID)
 	})
 	req, err = http.NewRequest(http.MethodGet, testServer.URL+"/api/agents/"+privateAgentID+"/dingtalk/groups", nil)
 	if err != nil {
@@ -1171,7 +1171,7 @@ func seedArchivedFixtureIssue(t *testing.T, title string) string {
 		t.Fatalf("failed to seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }
@@ -1475,7 +1475,7 @@ func TestInboxUnreadSummaryDedupesByIssue(t *testing.T) {
 	}
 	// Deleting the issue cascades to its inbox_item rows (FK ON DELETE CASCADE).
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Older sibling stays unread; newer sibling is read (the one "opening the

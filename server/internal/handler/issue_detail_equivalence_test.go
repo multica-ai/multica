@@ -39,7 +39,8 @@ func TestGetIssueMatchesLegacyReads(t *testing.T) {
 		return dbfx.Issue(t, marker+" "+title, cols)
 	}
 	secret := issue("secret", 0, testutil.Cols{"project_id": projectID})
-	public := issue("public", 1, nil)
+	specURL := "https://cdn.example.com/" + marker + "/spec.txt"
+	public := issue("public", 1, testutil.Cols{"description": "See [spec.txt](" + specURL + ")"})
 	doneBlocker := issue("done blocker", 2, testutil.Cols{"status": "done"})
 	publicDependent := issue("public dependent", 3, nil)
 	secretDependent := issue("secret dependent", 4, testutil.Cols{"project_id": projectID})
@@ -67,7 +68,7 @@ func TestGetIssueMatchesLegacyReads(t *testing.T) {
 	})
 	dbfx.Insert(t, "attachment", testutil.Cols{
 		"workspace_id": testWorkspaceID, "issue_id": public, "uploader_type": "member", "uploader_id": testUserID,
-		"filename": "spec.txt", "url": "https://cdn.example.com/" + marker + "/spec.txt", "content_type": "text/plain", "size_bytes": 4,
+		"filename": "spec.txt", "url": specURL, "content_type": "text/plain", "size_bytes": 4,
 	})
 	// The public issue was split out of a comment on the secret one.
 	anchor := dbfx.Comment(t, secret, marker+" anchor")

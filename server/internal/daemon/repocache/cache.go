@@ -53,7 +53,7 @@ func gitEnv() []string {
 // gitEnvWithConfig is gitEnv plus extra per-command config entries, appended
 // after safe.directory so they apply to this one Git process only.
 func gitEnvWithConfig(extra [][2]string) []string {
-	base := os.Environ()
+	base := withCMessages(os.Environ())
 
 	// Find the existing GIT_CONFIG_COUNT so we append at the next index
 	// rather than overwriting any env-scoped git config (auth, URL
@@ -80,6 +80,32 @@ func gitEnvWithConfig(extra [][2]string) []string {
 		env = append(env, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
 	}
 	return env
+}
+
+// localeCategories are the locale variables LC_ALL overrides, except
+// LC_MESSAGES.
+var localeCategories = []string{
+	"LC_ADDRESS", "LC_COLLATE", "LC_CTYPE", "LC_IDENTIFICATION",
+	"LC_MEASUREMENT", "LC_MONETARY", "LC_NAME", "LC_NUMERIC",
+	"LC_PAPER", "LC_TELEPHONE", "LC_TIME",
+}
+
+// withCMessages pins git's messages to untranslated English, because the cache
+// matches git output to decide what to do next. Only LC_MESSAGES changes:
+// checkout hooks, smudge filters and credential helpers inherit this
+// environment, and LC_ALL=C would make them treat UTF-8 content as raw bytes.
+//
+// A non-empty LC_ALL overrides LC_MESSAGES, so it is emptied, which counts as
+// unset, and its value is given to every other category. Entries are appended
+// rather than replaced: os/exec keeps the last one, ignoring case on Windows.
+func withCMessages(env []string) []string {
+	if lcAll := os.Getenv("LC_ALL"); lcAll != "" {
+		env = append(env, "LC_ALL=", "LANG="+lcAll)
+		for _, name := range localeCategories {
+			env = append(env, name+"="+lcAll)
+		}
+	}
+	return append(env, "LC_MESSAGES=C")
 }
 
 var agentGitExcludePatterns = []string{
@@ -965,7 +991,8 @@ type WorktreeParams struct {
 	Ref                 string // optional branch, tag, or commit to base the worktree on
 	AgentName           string // for branch naming
 	TaskID              string // for branch naming uniqueness
-	CoAuthoredByEnabled bool   // install prepare-commit-msg hook for Co-authored-by trailer
+	CoAuthoredByEnabled bool   // install prepare-commit-msg hook for non-managed Co-authored-by trailer
+	GitHubPaused        bool   // master github_enabled=false pauses all Co-authored-by trailers (including Managed Bot)
 	// LockWaitTimeout bounds only the wait for another same-repository
 	// operation. Zero preserves the historical unbounded wait for internal and
 	// older callers; retry-aware HTTP checkout requests set a finite value.
@@ -1215,7 +1242,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 			return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
 		}
-		c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+		c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 		if err := ctx.Err(); err != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1251,7 +1278,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		// must actively remove it when disabled — otherwise a previously
 		// installed hook keeps appending the trailer to every commit even
 		// after the user toggles the setting off.
-		c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+		c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 		if err := ctx.Err(); err != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1281,7 +1308,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// Reconcile the Co-authored-by hook and the workspace's recorded setting.
 	// See the existing-worktree branch above for why removal is required when
 	// the setting is disabled.
-	c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+	c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 	if err := ctx.Err(); err != nil {
 		return nil, context.Cause(ctx)
 	}
@@ -2399,13 +2426,15 @@ var daemonInstalledHookSignatures = []string{
 // into the hook file at checkout time (MUL-6921).
 const (
 	coAuthoredByStateFile     = ".multica_co_authored_by"
+	githubEnabledStateFile    = ".multica_github_enabled"
 	coAuthoredByStateEnabled  = "1"
 	coAuthoredByStateDisabled = "0"
 )
 
 // CoAuthoredByStatePath returns the file the prepare-commit-msg hook consults
-// at commit time for a workspace. Empty when the workspace is unknown, which
-// installs a hook with no gate — the pre-MUL-6921 behavior.
+// at commit time for a workspace's non-managed Co-authored-by toggle. Empty
+// when the workspace is unknown, which installs a hook with no gate — the
+// pre-MUL-6921 behavior.
 func (c *Cache) CoAuthoredByStatePath(workspaceID string) string {
 	if workspaceID == "" {
 		return ""
@@ -2413,16 +2442,18 @@ func (c *Cache) CoAuthoredByStatePath(workspaceID string) string {
 	return filepath.Join(c.root, workspaceID, coAuthoredByStateFile)
 }
 
-// WriteCoAuthoredByState publishes the workspace's current setting to every
-// prepare-commit-msg hook the daemon has installed for it, including hooks in
-// checkouts this call knows nothing about. The daemon calls it whenever it
-// refreshes workspace settings, which is what makes the toggle apply without
-// waiting for the repo to be checked out again.
-//
-// The write is atomic (temp file + rename) so a hook running concurrently
-// reads either the old value or the new one, never a half-written file.
-func (c *Cache) WriteCoAuthoredByState(workspaceID string, enabled bool) error {
-	path := c.CoAuthoredByStatePath(workspaceID)
+// GitHubEnabledStatePath returns the file the prepare-commit-msg hook consults
+// for the workspace's master `github_enabled` pause switch. When it holds "0",
+// all Multica Co-authored-by trailers (both Managed Bot triggerer attribution
+// and non-managed `multica-agent`) are suppressed.
+func (c *Cache) GitHubEnabledStatePath(workspaceID string) string {
+	if workspaceID == "" {
+		return ""
+	}
+	return filepath.Join(c.root, workspaceID, githubEnabledStateFile)
+}
+
+func writeAtomicStateFile(path, tmpPattern string, enabled bool) error {
 	if path == "" {
 		return nil
 	}
@@ -2431,69 +2462,34 @@ func (c *Cache) WriteCoAuthoredByState(workspaceID string, enabled bool) error {
 		value = coAuthoredByStateEnabled
 	}
 	if current, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(current)) == value {
-		// Already published. The daemon republishes on every workspace sync so
-		// the file survives cache GC and daemon restarts; skipping the rewrite
-		// keeps that cheap.
 		return nil
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create workspace cache dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, coAuthoredByStateFile+".*")
+	tmp, err := os.CreateTemp(dir, tmpPattern)
 	if err != nil {
-		return fmt.Errorf("create co-authored-by state temp file: %w", err)
+		return fmt.Errorf("create state temp file: %w", err)
 	}
 	tmpName := tmp.Name()
 	if _, err := tmp.WriteString(value + "\n"); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
-		return fmt.Errorf("write co-authored-by state: %w", err)
+		return fmt.Errorf("write state file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("write co-authored-by state: %w", err)
+		return fmt.Errorf("write state file: %w", err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("publish co-authored-by state: %w", err)
+		return fmt.Errorf("publish state file: %w", err)
 	}
 	return nil
 }
 
-// applyCoAuthoredBySettingContext reconciles this checkout's hook file with the
-// workspace setting.
-//
-// It deliberately does NOT publish the state file. params.CoAuthoredByEnabled
-// is a snapshot the handler took before fetch and lock waits, so a checkout can
-// finish long after the value it captured stopped being true; writing that
-// snapshot to the workspace-wide state file would let a slow checkout resurrect
-// a trailer the user has since turned off. The daemon is the only publisher —
-// it holds the ordering between settings updates — and this reads what the
-// daemon published, falling back to the snapshot only when nothing has been
-// published yet (a cache driven without a daemon, or a state file removed under
-// us).
-func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, worktreePath string, params WorktreeParams) {
-	enabled := params.CoAuthoredByEnabled
-	if published, ok := c.readCoAuthoredByState(params.WorkspaceID); ok {
-		enabled = published
-	}
-	if enabled {
-		if err := installCoAuthoredByHookContext(ctx, worktreePath, c.CoAuthoredByStatePath(params.WorkspaceID)); err != nil {
-			c.logger.Warn("repo checkout: install co-authored-by hook failed (non-fatal)", "error", err)
-		}
-		return
-	}
-	if err := removeCoAuthoredByHookContext(ctx, worktreePath); err != nil {
-		c.logger.Warn("repo checkout: remove co-authored-by hook failed (non-fatal)", "error", err)
-	}
-}
-
-// readCoAuthoredByState reports the setting the daemon last published for a
-// workspace. ok is false when nothing has been published — the caller decides
-// what "unknown" means for it.
-func (c *Cache) readCoAuthoredByState(workspaceID string) (enabled, ok bool) {
-	path := c.CoAuthoredByStatePath(workspaceID)
+func readAtomicStateFile(path string) (enabled, ok bool) {
 	if path == "" {
 		return false, false
 	}
@@ -2509,6 +2505,138 @@ func (c *Cache) readCoAuthoredByState(workspaceID string) (enabled, ok bool) {
 	default:
 		return false, false
 	}
+}
+
+// WriteGitHubEnabledState atomically publishes the workspace's master
+// `github_enabled` switch for prepare-commit-msg hooks. Pausing ("0") takes
+// precedence over per-worktree Managed Bot triggerer trailers so paused
+// workspaces never write personal emails into subsequent commits (MUL-11664).
+func (c *Cache) WriteGitHubEnabledState(workspaceID string, enabled bool) error {
+	return writeAtomicStateFile(c.GitHubEnabledStatePath(workspaceID), githubEnabledStateFile+".*", enabled)
+}
+
+// WriteCoAuthoredByState publishes the workspace's current setting to every
+// prepare-commit-msg hook the daemon has installed for it, including hooks in
+// checkouts this call knows nothing about. The daemon calls it whenever it
+// refreshes workspace settings, which is what makes the toggle apply without
+// waiting for the repo to be checked out again.
+//
+// The write is atomic (temp file + rename) so a hook running concurrently
+// reads either the old value or the new one, never a half-written file.
+func (c *Cache) WriteCoAuthoredByState(workspaceID string, enabled bool) error {
+	return writeAtomicStateFile(c.CoAuthoredByStatePath(workspaceID), coAuthoredByStateFile+".*", enabled)
+}
+
+// writeCoAuthoredByStateIfMissing atomically creates the state file only when
+// absent (via temp file + os.Link) so a Managed Bot checkout installing the
+// hook on a workspace with non-managed Co-authored-by disabled never lets a
+// sibling host worktree fall back to the missing-state "enabled" default, while
+// never overwriting a state already published by the daemon.
+func (c *Cache) writeCoAuthoredByStateIfMissing(workspaceID string, enabled bool) error {
+	path := c.CoAuthoredByStatePath(workspaceID)
+	if path == "" {
+		return nil
+	}
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	value := coAuthoredByStateDisabled
+	if enabled {
+		value = coAuthoredByStateEnabled
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create workspace cache dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, coAuthoredByStateFile+".*")
+	if err != nil {
+		return fmt.Errorf("create co-authored-by state temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.WriteString(value + "\n"); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write co-authored-by state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write co-authored-by state: %w", err)
+	}
+	if err := os.Link(tmpName, path); err != nil && !os.IsExist(err) {
+		return fmt.Errorf("seed co-authored-by state: %w", err)
+	}
+	return nil
+}
+
+// applyCoAuthoredBySettingContext reconciles this checkout's hook file with the
+// workspace setting and any active Managed Bot triggerer trailer.
+//
+// In Managed Bot mode (MUL-11664), the human triggerer's Co-authored-by trailer
+// is governed by the user's personal Git identity rather than the workspace's
+// non-managed `multica-agent` toggle. Keep the hook installed whenever either
+// non-managed Co-authored-by is enabled OR this checkout (or a live sibling
+// linked worktree sharing barePath) has an active Managed Bot triggerer trailer.
+//
+// It deliberately does NOT overwrite a daemon-published state file.
+// params.CoAuthoredByEnabled is a snapshot captured before fetch and lock
+// waits; the daemon is the only authoritative publisher, and this reads what
+// the daemon published, falling back to the snapshot only when nothing has
+// been published yet.
+func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, barePath, worktreePath string, params WorktreeParams) {
+	githubEnabled := !params.GitHubPaused
+	if publishedGH, ok := c.readGitHubEnabledState(params.WorkspaceID); ok {
+		githubEnabled = publishedGH
+	}
+	if !githubEnabled {
+		if err := removeCoAuthoredByHookContext(ctx, worktreePath); err != nil {
+			c.logger.Warn("repo checkout: remove co-authored-by hook failed (non-fatal)", "error", err)
+		}
+		return
+	}
+
+	nonManagedEnabled := params.CoAuthoredByEnabled
+	published, hasPublished := c.readCoAuthoredByState(params.WorkspaceID)
+	if hasPublished {
+		nonManagedEnabled = published
+	}
+	needsManagedHook := hasActiveManagedCommitTrailer(params.GitIdentity)
+	if !needsManagedHook && !params.IsolatedGitMetadata {
+		needsManagedHook = bareHasManagedCommitTrailer(barePath)
+	}
+	if nonManagedEnabled || needsManagedHook {
+		if !nonManagedEnabled && !hasPublished {
+			if err := c.writeCoAuthoredByStateIfMissing(params.WorkspaceID, false); err != nil {
+				c.logger.Warn("repo checkout: seed co-authored-by state failed (non-fatal)", "error", err)
+			}
+		}
+		if err := installCoAuthoredByHookContext(
+			ctx,
+			worktreePath,
+			c.CoAuthoredByStatePath(params.WorkspaceID),
+			c.GitHubEnabledStatePath(params.WorkspaceID),
+		); err != nil {
+			c.logger.Warn("repo checkout: install co-authored-by hook failed (non-fatal)", "error", err)
+		}
+		return
+	}
+	if err := removeCoAuthoredByHookContext(ctx, worktreePath); err != nil {
+		c.logger.Warn("repo checkout: remove co-authored-by hook failed (non-fatal)", "error", err)
+	}
+}
+
+// readCoAuthoredByState reports the setting the daemon last published for a
+// workspace. ok is false when nothing has been published — the caller decides
+// what "unknown" means for it.
+func (c *Cache) readCoAuthoredByState(workspaceID string) (enabled, ok bool) {
+	return readAtomicStateFile(c.CoAuthoredByStatePath(workspaceID))
+}
+
+func (c *Cache) readGitHubEnabledState(workspaceID string) (enabled, ok bool) {
+	return readAtomicStateFile(c.GitHubEnabledStatePath(workspaceID))
+}
+
+func (c *Cache) isWorkspaceGitHubPaused(workspaceID string) bool {
+	enabled, ok := c.readGitHubEnabledState(workspaceID)
+	return ok && !enabled
 }
 
 // ReconcileCoAuthoredByHooks brings the hooks in a workspace's bare caches in
@@ -2537,6 +2665,7 @@ func (c *Cache) ReconcileCoAuthoredByHooks(workspaceID string, enabled bool) err
 		return fmt.Errorf("read workspace cache dir: %w", err)
 	}
 
+	paused := c.isWorkspaceGitHubPaused(workspaceID)
 	var firstErr error
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -2546,7 +2675,8 @@ func (c *Cache) ReconcileCoAuthoredByHooks(workspaceID string, enabled bool) err
 		if !isBareRepo(barePath) {
 			continue
 		}
-		if err := c.reconcileHookAt(filepath.Join(barePath, "hooks"), workspaceID, enabled); err != nil && firstErr == nil {
+		preserveForManaged := !paused && bareHasManagedCommitTrailer(barePath)
+		if err := c.reconcileHookAt(filepath.Join(barePath, "hooks"), workspaceID, !paused && enabled, preserveForManaged); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -2570,35 +2700,24 @@ func (c *Cache) ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID st
 	if err != nil || !info.IsDir() {
 		return nil
 	}
-	return c.reconcileHookAt(filepath.Join(gitDir, "hooks"), workspaceID, enabled)
+	paused := c.isWorkspaceGitHubPaused(workspaceID)
+	preserveForManaged := !paused && gitDirHasManagedCommitTrailer(gitDir)
+	return c.reconcileHookAt(filepath.Join(gitDir, "hooks"), workspaceID, !paused && enabled, preserveForManaged)
 }
 
-// reconcileHookAt applies the workspace setting to one hooks directory. It
-// leaves a hook the daemon did not install alone, and never creates a hooks
-// directory it did not find.
-func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled bool) error {
+// writeDaemonManagedHook installs or updates the daemon-owned
+// prepare-commit-msg hook inside hooksDir, sharing the ownership guard across
+// both checkout installation and workspace reconciliation so user or
+// third-party hooks are never overwritten (MUL-11664).
+func writeDaemonManagedHook(hooksDir, want string) error {
 	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
 	current, err := os.ReadFile(hookPath)
 	switch {
 	case err == nil && !isDaemonInstalledHook(current):
-		return nil // user or third-party hook: not ours to reconcile
+		return nil // user or third-party hook: never overwrite
 	case err != nil && !os.IsNotExist(err):
 		return fmt.Errorf("read prepare-commit-msg hook: %w", err)
-	}
-	exists := err == nil
-
-	if !enabled {
-		if !exists {
-			return nil
-		}
-		if err := os.Remove(hookPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove prepare-commit-msg hook: %w", err)
-		}
-		return nil
-	}
-
-	want := prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID))
-	if exists && string(current) == want {
+	case err == nil && string(current) == want:
 		return nil
 	}
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
@@ -2610,31 +2729,71 @@ func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled bool) erro
 	return nil
 }
 
+// reconcileHookAt applies the workspace setting to one hooks directory. It
+// leaves a hook the daemon did not install alone, and preserves (upgrading in
+// place when needed) daemon-installed hooks whenever preserveForManaged is true
+// so Managed Bot triggerer trailers stay independent of the workspace's
+// non-managed multica-agent toggle while still respecting GitHub pause.
+func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled, preserveForManaged bool) error {
+	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
+	if !enabled && !preserveForManaged {
+		current, err := os.ReadFile(hookPath)
+		switch {
+		case err == nil && !isDaemonInstalledHook(current):
+			return nil // user or third-party hook: not ours to remove
+		case os.IsNotExist(err):
+			return nil
+		case err != nil:
+			return fmt.Errorf("read prepare-commit-msg hook: %w", err)
+		}
+		if err := os.Remove(hookPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove prepare-commit-msg hook: %w", err)
+		}
+		return nil
+	}
+
+	want := prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID))
+	return writeDaemonManagedHook(hooksDir, want)
+}
+
 // prepareCommitMsgHook builds the prepare-commit-msg hook script that appends
-// a Co-authored-by trailer for the Multica Agent to every commit message.
+// a Co-authored-by trailer to agent commits:
+//   - Master GitHub pause switch (githubStatePath): "0" exits immediately,
+//     suppressing BOTH Managed Bot triggerer attribution and non-managed
+//     `multica-agent` trailers.
+//   - Managed Bot worktrees (<gitDir>/multica-commit-trailer exists): uses the
+//     human triggerer's personal Git identity trailer (or omits it cleanly for
+//     "__NONE__"), independent of the workspace's non-managed toggle.
+//   - Non-managed / host worktrees: checks statePath on every commit ("0"
+//     means off) and appends `Co-authored-by: multica-agent <github@multica.ai>`
+//     when enabled.
 //
-// The script re-reads statePath on every commit instead of trusting its own
-// presence on disk: the hook is installed in the git common directory and
-// outlives the checkout that created it, so a workspace toggled off after the
-// checkout must still stop the trailer at the very next commit — including
-// commits the daemon never sees, and `git commit --no-verify`, which bypasses
-// pre-commit and commit-msg but not prepare-commit-msg.
-//
-// A missing or unreadable state file keeps the trailer: the hook only exists
-// because a checkout ran with the setting enabled, so "no state recorded" must
-// mean the same thing it meant before the state file existed.
-func prepareCommitMsgHook(statePath string) string {
-	var gate string
-	if statePath != "" {
-		gate = fmt.Sprintf(`# Current workspace setting, refreshed by the daemon. "0" means the
-# Co-authored-by toggle is off — leave the message alone.
-STATE_FILE=%s
-if [ -f "$STATE_FILE" ]; then
-  case "$(cat "$STATE_FILE" 2>/dev/null)" in
+// Missing or unreadable state files default to active so legacy checkouts
+// predating state files keep their prior behavior.
+func prepareCommitMsgHook(statePath, githubStatePath string) string {
+	var pauseGate string
+	if githubStatePath != "" {
+		pauseGate = fmt.Sprintf(`# Master GitHub pause switch, refreshed by the daemon. "0" pauses all
+# Multica Co-authored-by trailers (both Managed Bot and non-managed).
+GITHUB_STATE_FILE=%s
+if [ -f "$GITHUB_STATE_FILE" ]; then
+  case "$(cat "$GITHUB_STATE_FILE" 2>/dev/null)" in
     0) exit 0 ;;
   esac
 fi
 
+`, shellSingleQuoted(filepath.ToSlash(githubStatePath)))
+	}
+	var nonManagedGate string
+	if statePath != "" {
+		nonManagedGate = fmt.Sprintf(`  # Current workspace setting for non-managed repos, refreshed by the daemon.
+  # "0" means the multica-agent Co-authored-by toggle is off — leave the message alone.
+  STATE_FILE=%s
+  if [ -f "$STATE_FILE" ]; then
+    case "$(cat "$STATE_FILE" 2>/dev/null)" in
+      0) exit 0 ;;
+    esac
+  fi
 `, shellSingleQuoted(filepath.ToSlash(statePath)))
 	}
 	return `#!/bin/sh
@@ -2650,11 +2809,10 @@ case "$COMMIT_SOURCE" in
   merge|squash) exit 0 ;;
 esac
 
-` + gate + `TRAILER="Co-authored-by: multica-agent <github@multica.ai>"
-
-# Per-worktree trailer override (MUL-10855): in Managed Bot mode the agent is
-# already the commit author, so the trailer attributes the human triggerer (or
-# "__NONE__" when omitted for unlinked users / unattended autopilot runs).
+` + pauseGate + `# Per-worktree trailer override (Managed Bot mode, MUL-10855 / MUL-11664):
+# The agent is already the commit author, so the trailer attributes the human
+# triggerer (or "__NONE__" when omitted for unlinked users / unattended runs)
+# independently of the workspace's non-managed multica-agent toggle.
 WORKTREE_GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
 if [ -n "$WORKTREE_GIT_DIR" ] && [ -f "$WORKTREE_GIT_DIR/multica-commit-trailer" ]; then
   CUSTOM_TRAILER="$(head -n 1 "$WORKTREE_GIT_DIR/multica-commit-trailer" 2>/dev/null)"
@@ -2662,6 +2820,8 @@ if [ -n "$WORKTREE_GIT_DIR" ] && [ -f "$WORKTREE_GIT_DIR/multica-commit-trailer"
     ""|__NONE__) exit 0 ;;
     *) TRAILER="$CUSTOM_TRAILER" ;;
   esac
+else
+` + nonManagedGate + `  TRAILER="Co-authored-by: multica-agent <github@multica.ai>"
 fi
 
 # Don't add if already present.
@@ -2680,7 +2840,7 @@ func shellSingleQuoted(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func installCoAuthoredByHookContext(ctx context.Context, worktreePath, statePath string) error {
+func installCoAuthoredByHookContext(ctx context.Context, worktreePath, statePath, githubStatePath string) error {
 	out, err := runGitOutputContext(ctx, "-C", worktreePath, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return fmt.Errorf("resolve git common dir: %w", err)
@@ -2691,15 +2851,7 @@ func installCoAuthoredByHookContext(ctx context.Context, worktreePath, statePath
 	}
 
 	hooksDir := filepath.Join(commonDir, "hooks")
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return fmt.Errorf("create hooks dir: %w", err)
-	}
-
-	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
-	if err := writeHookFile(hookPath, prepareCommitMsgHook(statePath)); err != nil {
-		return fmt.Errorf("write prepare-commit-msg hook: %w", err)
-	}
-	return nil
+	return writeDaemonManagedHook(hooksDir, prepareCommitMsgHook(statePath, githubStatePath))
 }
 
 // writeHookFile publishes a hook script by rename. A plain truncate-and-write

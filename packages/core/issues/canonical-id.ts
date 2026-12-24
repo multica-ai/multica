@@ -58,8 +58,6 @@ export interface CanonicalIssue {
    */
   notFound: boolean;
   loadFailed: boolean;
-  /** A successful primary read completed during this mount. */
-  hasLoaded: boolean;
   isRetrying: boolean;
   retry: () => Promise<void>;
 }
@@ -109,7 +107,10 @@ export function useCanonicalIssue(
     enabled: enabled && !!canonicalId && !!wsId,
     // Ignored once the entry holds data, so a row already patched by a realtime
     // event is never overwritten by this older resolution response.
-    initialData: isUuid ? undefined : resolve.data,
+    initialData: !isUuid && resolve.isFetchedAfterMount ? resolve.data : undefined,
+    // Realtime events never patch the identifier-keyed entry. A cached one that
+    // outlived the UUID entry may be outdated, so it only holds the first frame.
+    placeholderData: isUuid ? undefined : resolve.data,
   });
 
   // Mirror the loaded row into its identifier-keyed entry, the reverse of the
@@ -143,9 +144,6 @@ export function useCanonicalIssue(
 
   return {
     canonicalId,
-    hasLoaded:
-      (resolve.isSuccess && resolve.isFetchedAfterMount) ||
-      (detail.isSuccess && detail.isFetchedAfterMount),
     issue: detail.data,
     isResolving: resolveEnabled && !canonicalId && !readState.notFound && !readState.loadFailed,
     ...readState,

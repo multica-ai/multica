@@ -308,11 +308,11 @@ function MockActivityCard({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card px-4 py-3.5 shadow-surface",
+        "rounded-lg border bg-card px-4 py-3 shadow-surface",
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
-        "transition-all duration-200 ease-out will-change-transform",
+        "transition-all duration-200 ease-ui-out will-change-transform motion-reduce:transition-none",
         "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-menu",
         className,
       )}
@@ -329,7 +329,7 @@ function MockActivityCard({
         </span>
       </div>
 
-      <p className="mt-2.5 text-body leading-snug text-foreground">
+      <p className="mt-3 text-body leading-snug text-foreground">
         {content}
       </p>
 

@@ -117,6 +117,77 @@ func (q *Queries) MarkIssueRead(ctx context.Context, arg MarkIssueReadParams) (i
 	return result.RowsAffected(), nil
 }
 
+const markIssueUnreadForSelectedSubscribers = `-- name: MarkIssueUnreadForSelectedSubscribers :many
+INSERT INTO issue_unread (workspace_id, user_id, issue_id, outcome, agent_id, task_id, created_at)
+SELECT i.workspace_id, s.user_id, i.id, $1::text, $2::uuid, $3::uuid, now()
+FROM issue i
+JOIN issue_subscriber s
+  ON s.issue_id = i.id
+ AND s.user_type = 'member'
+ AND s.unsubscribed_at IS NULL
+ AND s.reason <> 'delegated'
+JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = s.user_id
+LEFT JOIN notification_preference np
+  ON np.workspace_id = i.workspace_id AND np.user_id = s.user_id
+WHERE i.id = $4
+  AND (
+      s.user_id = ANY($5::uuid[])
+      OR ($6::boolean AND np.preferences->>'squad_handoffs' = 'all')
+  )
+ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
+SET outcome = EXCLUDED.outcome,
+    agent_id = EXCLUDED.agent_id,
+    task_id = EXCLUDED.task_id,
+    created_at = EXCLUDED.created_at
+RETURNING workspace_id, user_id
+`
+
+type MarkIssueUnreadForSelectedSubscribersParams struct {
+	Outcome              string        `json:"outcome"`
+	AgentID              pgtype.UUID   `json:"agent_id"`
+	TaskID               pgtype.UUID   `json:"task_id"`
+	IssueID              pgtype.UUID   `json:"issue_id"`
+	TargetUserIds        []pgtype.UUID `json:"target_user_ids"`
+	IncludeLiveFollowers bool          `json:"include_live_followers"`
+}
+
+type MarkIssueUnreadForSelectedSubscribersRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+// Marks an issue unread only for explicitly targeted active member subscribers
+// (e.g. directed @member mentions or an addressed agent_question) and
+// subscribers who opted into verbose squad_handoffs ("all"), unless
+// @include_live_followers is false. Quiet bystanders stay undisturbed
+// (MUL-11687).
+func (q *Queries) MarkIssueUnreadForSelectedSubscribers(ctx context.Context, arg MarkIssueUnreadForSelectedSubscribersParams) ([]MarkIssueUnreadForSelectedSubscribersRow, error) {
+	rows, err := q.db.Query(ctx, markIssueUnreadForSelectedSubscribers,
+		arg.Outcome,
+		arg.AgentID,
+		arg.TaskID,
+		arg.IssueID,
+		arg.TargetUserIds,
+		arg.IncludeLiveFollowers,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkIssueUnreadForSelectedSubscribersRow{}
+	for rows.Next() {
+		var i MarkIssueUnreadForSelectedSubscribersRow
+		if err := rows.Scan(&i.WorkspaceID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markIssueUnreadForSubscribers = `-- name: MarkIssueUnreadForSubscribers :many
 INSERT INTO issue_unread (workspace_id, user_id, issue_id, outcome, agent_id, task_id, created_at)
 SELECT i.workspace_id, s.user_id, i.id, $1::text, $2::uuid, $3::uuid, now()

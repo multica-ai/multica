@@ -15,12 +15,21 @@ import {
   RefreshCw,
 } from "@multica/ui/icons";
 import type { IconComponent } from "@multica/ui/icons";
+import {
+  isFlatRatePlan,
+  isPaidPlan,
+  isScaleCheaperThan,
+  planMonthlyTotalMinorAmount,
+  planTotalMinorAmount,
+} from "@multica/core/billing";
 import type { WorkspaceTrialView } from "@multica/core/billing/trial";
 import type {
   PaidFeature,
   WorkspacePlanChangeHold,
+  WorkspaceScheduledPlanChange,
   WorkspaceSubscriptionInterval,
   WorkspaceSubscriptionPaidPlan,
+  WorkspaceSubscriptionPrices,
 } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
@@ -40,7 +49,9 @@ import {
 import { Progress } from "@multica/ui/components/ui/progress";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { formatStripeMinorAmount } from "./billing-format";
 import { flowToken, LocalizedFlowText } from "./billing-number-flow";
+import { isPlanUpgrade } from "./billing-state";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 
 type TrialFeature = Extract<PaidFeature, "private_projects" | "guests">;
@@ -104,15 +115,22 @@ export function BillingPlanCard({
   portalUnavailable,
   portalPending,
   availablePlanChange,
+  availablePlanChangeTargets,
+  prices,
   planChangeHold,
   canCheckPlanChange,
   checkPlanChangePending,
+  scheduledPlanChange,
+  scheduledPlanDate,
+  canKeepCurrentPlan,
+  keepCurrentPlanPending,
   isMutating,
   onChoosePlan,
   onOpenComparePlans,
   onOpenPortal,
   onOpenPlanChange,
   onCheckPlanChange,
+  onKeepCurrentPlan,
   onOpenSeatPurchase,
   planLabel,
 }: {
@@ -140,15 +158,22 @@ export function BillingPlanCard({
   portalUnavailable: boolean;
   portalPending: boolean;
   availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
+  availablePlanChangeTargets?: readonly WorkspaceSubscriptionPaidPlan[];
+  prices?: WorkspaceSubscriptionPrices | null;
   planChangeHold: WorkspacePlanChangeHold | null;
   canCheckPlanChange: boolean;
   checkPlanChangePending: boolean;
+  scheduledPlanChange: WorkspaceScheduledPlanChange | null;
+  scheduledPlanDate: string | null;
+  canKeepCurrentPlan: boolean;
+  keepCurrentPlanPending: boolean;
   isMutating: boolean;
   onChoosePlan?: () => void;
   onOpenComparePlans: () => void;
   onOpenPortal: () => void;
   onOpenPlanChange: (target: WorkspaceSubscriptionPaidPlan) => void;
   onCheckPlanChange: () => void;
+  onKeepCurrentPlan: () => void;
   onOpenSeatPurchase: () => void;
   planLabel: (plan: string) => string;
 }) {
@@ -158,8 +183,67 @@ export function BillingPlanCard({
   const [trialFeaturesOpen, setTrialFeaturesOpen] = useState(false);
 
   const isActiveTrial = trial.kind === "active";
+  const isScalePlan = !isActiveTrial && isFlatRatePlan(plan);
   const showComparePlans =
-    !canUpgrade && (hasSeatCapacity || plan === "pro" || plan === "business");
+    !canUpgrade && (hasSeatCapacity || isPaidPlan(plan));
+
+  const switchTargets =
+    availablePlanChangeTargets ??
+    (availablePlanChange ? [availablePlanChange] : []);
+  const scaleSavings = (() => {
+    if (
+      isActiveTrial ||
+      (plan !== "pro" && plan !== "business") ||
+      !switchTargets.includes("scale") ||
+      !prices?.scale
+    ) {
+      return null;
+    }
+    const seats = Math.max(1, billedSeats ?? actualSeats);
+    const interval = billingInterval ?? "year";
+    if (!isScaleCheaperThan(plan, prices, interval, seats)) return null;
+    const scaleMonthly = planMonthlyTotalMinorAmount("scale", prices, interval, seats);
+    const currentMonthly = planMonthlyTotalMinorAmount(plan, prices, interval, seats);
+    const scaleAmt = scaleMonthly ?? planTotalMinorAmount("scale", prices, interval, seats);
+    const currentAmt = currentMonthly ?? planTotalMinorAmount(plan, prices, interval, seats);
+    if (!scaleAmt || !currentAmt) return null;
+    const scaleFormatted = formatStripeMinorAmount(scaleAmt.amount, scaleAmt.currency, locale);
+    const currentFormatted = formatStripeMinorAmount(currentAmt.amount, currentAmt.currency, locale);
+    if (!scaleFormatted || !currentFormatted) return null;
+    const formatWithCadence = (formatted: string) =>
+      scaleMonthly && currentMonthly
+        ? interval === "year"
+          ? t(($) => $.workspace.upgrade.flat_price_year_monthly, { price: formatted })
+          : t(($) => $.workspace.upgrade.flat_price_month, { price: formatted })
+        : t(($) => $.workspace.upgrade.flat_price_year, { price: formatted });
+    return {
+      members: t(($) => $.workspace.current.member_count, { count: seats }),
+      scalePrice: formatWithCadence(scaleFormatted),
+      currentPrice: formatWithCadence(currentFormatted),
+    };
+  })();
+
+  // What the renewal would bill if it came now. People can join after the
+  // downgrade was confirmed, so the quoted amount may no longer hold.
+  const scheduledRenewal = (() => {
+    const seats = scheduledPlanChange?.seats;
+    if (!scheduledPlanChange || !seats) return null;
+    const total =
+      billingInterval && isPaidPlan(scheduledPlanChange.targetPlan)
+        ? planTotalMinorAmount(
+            scheduledPlanChange.targetPlan,
+            prices,
+            billingInterval,
+            seats,
+          )
+        : null;
+    return [
+      t(($) => $.workspace.seats.seat_count, { count: seats }),
+      total && formatStripeMinorAmount(total.amount, total.currency, locale),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  })();
 
   const sectionTitle = isActiveTrial
     ? t(($) => $.trial.card.title)
@@ -291,21 +375,21 @@ export function BillingPlanCard({
                 <Button
                   type="button"
                   size="sm"
-                  variant={availablePlanChange === "business" ? "default" : "outline"}
+                  variant={isPlanUpgrade(plan, availablePlanChange) ? "default" : "outline"}
                   disabled={isMutating}
                   onClick={() => onOpenPlanChange(availablePlanChange)}
                 >
-                  {availablePlanChange === "business" ? (
+                  {isPlanUpgrade(plan, availablePlanChange) ? (
                     <ArrowUpCircle />
                   ) : (
                     <ArrowDown />
                   )}
-                  {availablePlanChange === "business"
+                  {isPlanUpgrade(plan, availablePlanChange)
                     ? t(($) => $.workspace.actions.upgrade_to, {
-                        plan: planLabel("business"),
+                        plan: planLabel(availablePlanChange),
                       })
                     : t(($) => $.workspace.actions.switch_to, {
-                        plan: planLabel("pro"),
+                        plan: planLabel(availablePlanChange),
                       })}
                 </Button>
               ) : null}
@@ -349,8 +433,86 @@ export function BillingPlanCard({
           </div>
         ) : null}
 
+        {scaleSavings ? (
+          <div
+            data-slot="scale-savings-callout"
+            className="flex flex-wrap items-center justify-between gap-3 bg-brand/5 px-4 py-3 sm:px-5"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-body font-medium">
+                {t(($) => $.workspace.current.scale_savings_title)}
+              </p>
+              <p className="mt-0.5 text-caption leading-5 text-muted-foreground tabular-nums">
+                {t(($) => $.workspace.current.scale_savings_description, {
+                  members: scaleSavings.members,
+                  scalePrice: scaleSavings.scalePrice,
+                  currentPrice: scaleSavings.currentPrice,
+                  plan: planDisplayName,
+                })}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              disabled={isMutating}
+              onClick={() => onOpenPlanChange("scale")}
+            >
+              <ArrowUpCircle />
+              {t(($) => $.workspace.actions.switch_to, {
+                plan: planLabel("scale"),
+              })}
+            </Button>
+          </div>
+        ) : null}
+
+        {scheduledPlanChange && scheduledPlanDate ? (
+          <div
+            data-slot="scheduled-plan-change"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-body font-medium tabular-nums">
+                {t(($) => $.workspace.current.scheduled_change, {
+                  plan: planLabel(scheduledPlanChange.targetPlan),
+                  date: scheduledPlanDate,
+                })}
+              </p>
+              <p className="mt-0.5 text-caption leading-5 text-muted-foreground">
+                {t(($) => $.workspace.current.scheduled_change_description, {
+                  current: planDisplayName,
+                  plan: planLabel(scheduledPlanChange.targetPlan),
+                })}
+              </p>
+              {scheduledRenewal ? (
+                <p className="text-caption leading-5 text-muted-foreground tabular-nums">
+                  {t(($) => $.workspace.current.scheduled_change_renewal, {
+                    renewal: scheduledRenewal,
+                  })}
+                </p>
+              ) : null}
+            </div>
+            {canKeepCurrentPlan ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-busy={keepCurrentPlanPending}
+                disabled={isMutating}
+                onClick={onKeepCurrentPlan}
+              >
+                {keepCurrentPlanPending ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" />
+                ) : null}
+                {t(($) => $.workspace.actions.keep_plan, {
+                  plan: planDisplayName,
+                })}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
         {planChangeHold ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <div className="min-w-0 flex-1">
               <p className="text-body font-medium">
                 {t(($) => $.workspace.current.plan_change_hold)}
@@ -484,7 +646,7 @@ export function BillingPlanCard({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-caption text-muted-foreground tabular-nums">
-              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
@@ -592,6 +754,12 @@ export function BillingPlanCard({
                         count: actualSeats,
                       })}
                     </span>
+                    {isScalePlan ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{t(($) => $.workspace.current.unlimited_members)}</span>
+                      </>
+                    ) : null}
                     <span aria-hidden="true">·</span>
                     <span>{t(($) => $.workspace.seats.agents_free)}</span>
                   </>
@@ -603,7 +771,7 @@ export function BillingPlanCard({
                   <ChevronRight
                     aria-hidden="true"
                     className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out motion-reduce:transition-none",
+                      "size-3.5 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
                       trialFeaturesOpen && "rotate-90",
                     )}
                   />
@@ -615,7 +783,7 @@ export function BillingPlanCard({
             {isActiveTrial ? (
               <CollapsibleContent>
                 <div
-                  className="space-y-3 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+                  className="space-y-3 border-t border-surface-border bg-muted/35 px-4 py-3 sm:px-5"
                   data-slot="billing-trial-features"
                 >
                   <p className="text-caption leading-5 text-muted-foreground">
@@ -625,7 +793,7 @@ export function BillingPlanCard({
                     {TRIAL_FEATURES.map((feature) => {
                       const Icon = TRIAL_FEATURE_ICONS[feature];
                       return (
-                        <div key={feature} className="flex items-start gap-2.5">
+                        <div key={feature} className="flex items-start gap-2">
                           <Icon
                             aria-hidden="true"
                             className="mt-0.5 size-4 shrink-0 text-muted-foreground"

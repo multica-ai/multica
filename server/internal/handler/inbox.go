@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -55,6 +57,9 @@ type InboxItemResponse struct {
 	ActorType         *string         `json:"actor_type"`
 	ActorID           *string         `json:"actor_id"`
 	Details           json.RawMessage `json:"details"`
+	// Set on an archived row that points at no comment of its own: its
+	// details.comment_id is the newest one another row on the issue has.
+	CommentIDBorrowed bool `json:"comment_id_borrowed,omitempty"`
 	// When the issue comes back from a snooze (MUL-9333). In the list it is
 	// always past: the issue came back on its own at that time.
 	SnoozedUntil *string `json:"snoozed_until,omitempty"`
@@ -336,10 +341,9 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The active list is the inbox's heaviest read, so it runs on the read
-	// replica when one is configured. A refetch that reaches the replica before
-	// it replays the change that prompted it returns the list without that
-	// change until the next inbox event refetches it.
-	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	// replica when one is configured. Callers that just committed a change
+	// pass `?fresh=1` to read from the primary instead of racing replica lag.
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:      wsUUID,
 			RecipientType:    "member",
@@ -468,12 +472,16 @@ func (h *Handler) MarkInboxRead(w http.ResponseWriter, r *http.Request) {
 	count := row.SiblingsRead + changedCount(!prev.Read)
 
 	logAgentInboxWrite(r, "read", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	// Repeating a read changes no row, so it must not make every open client
+	// refetch its inbox. The other inbox writes follow the same rule.
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxRead, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -514,12 +522,14 @@ func (h *Handler) MarkInboxUnread(w http.ResponseWriter, r *http.Request) {
 
 	count := changedCount(prev.Read)
 	logAgentInboxWrite(r, "unread", "item_id", uuidToString(item.ID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxUnread, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -581,13 +591,15 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logAgentInboxWrite(r, "archive", "item_id", uuidToString(item.ID), "issue_id", uuidToPtr(item.IssueID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"issue_id":     uuidToPtr(item.IssueID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxArchived, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"issue_id":     uuidToPtr(item.IssueID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -607,32 +619,45 @@ func (h *Handler) UnarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var count int64
 	item, err := h.Queries.UnarchiveInboxItem(r.Context(), prev.ID)
-	if err != nil {
+	switch {
+	case err == nil:
+		count = changedCount(prev.Archived)
+	case errors.Is(err, pgx.ErrNoRows):
+		// Target is a closed agent_question: keep it archived, while still
+		// restoring any eligible siblings on the same issue below.
+		item = prev
+	default:
 		writeError(w, http.StatusInternalServerError, "failed to unarchive")
 		return
 	}
 
-	count := changedCount(prev.Archived)
-	// Restore all sibling inbox items for the same issue (issue-level restore).
+	// Restore all eligible sibling inbox items for the same issue (issue-level restore).
 	if item.IssueID.Valid {
-		siblings, _ := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
+		siblings, err := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,
 			RecipientID:   item.RecipientID,
 			IssueID:       item.IssueID,
 		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to unarchive")
+			return
+		}
 		count += siblings
 	}
 
 	logAgentInboxWrite(r, "unarchive", "item_id", uuidToString(item.ID), "issue_id", uuidToPtr(item.IssueID), "count", count)
-	userID := requestUserID(r)
-	workspaceID := uuidToString(item.WorkspaceID)
-	h.publish(protocol.EventInboxUnarchived, workspaceID, "member", userID, map[string]any{
-		"item_id":      uuidToString(item.ID),
-		"issue_id":     uuidToPtr(item.IssueID),
-		"recipient_id": uuidToString(item.RecipientID),
-	})
+	if count > 0 {
+		userID := requestUserID(r)
+		workspaceID := uuidToString(item.WorkspaceID)
+		h.publish(protocol.EventInboxUnarchived, workspaceID, "member", userID, map[string]any{
+			"item_id":      uuidToString(item.ID),
+			"issue_id":     uuidToPtr(item.IssueID),
+			"recipient_id": uuidToString(item.RecipientID),
+		})
+	}
 
 	resp := h.enrichInboxItemForRequest(r, item)
 	writeJSON(w, http.StatusOK, inboxWriteResponse{resp, count})
@@ -708,10 +733,17 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		boundWorkspace = wsUUID
 	}
 
-	value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
-		// Reads the replica like the inbox list it counts. A refetch fired by
-		// an inbox event can then keep the previous count until the next one.
-		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
+	consistency := inboxReadConsistency(r)
+	summaryKey := userID
+	if consistency == dbreader.StrongConsistency {
+		// Keep primary reads on their own coalescing key so `?fresh=1` never
+		// joins an in-flight replica read started before the write committed.
+		summaryKey = userID + ":primary"
+	}
+	value, err := h.inboxReadGuard().Summary(r.Context(), summaryKey, func(ctx context.Context) (any, error) {
+		// Reads the replica like the inbox list it counts unless `?fresh=1`
+		// requests strong consistency on the primary.
+		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, consistency, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
 			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
 		})
 	})
@@ -766,10 +798,12 @@ func (h *Handler) MarkAllInboxRead(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: mark all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "mark_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchRead, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -859,10 +893,12 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -892,10 +928,12 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("inbox: archive all read", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_all_read", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
@@ -931,10 +969,12 @@ func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) 
 
 	slog.Info("inbox: archive completed", append(logger.RequestAttrs(r), "user_id", userID, "count", count)...)
 	logAgentInboxWrite(r, "archive_completed", "count", count)
-	h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
-		"recipient_id": userID,
-		"count":        count,
-	})
+	if count > 0 {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", userID, map[string]any{
+			"recipient_id": userID,
+			"count":        count,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }

@@ -104,4 +104,15 @@ describe("IssueChip", () => {
       "#f97316",
     );
   });
+
+  it("emphasizes the identifier and fallback label when selected", () => {
+    const { rerender } = render(<IssueChip issueId="issue-1" />);
+    expect(screen.getByText("MUL-3405")).toHaveClass("font-medium", "text-muted-foreground");
+
+    rerender(<IssueChip issueId="issue-1" selected />);
+    expect(screen.getByText("MUL-3405")).toHaveClass("font-semibold", "text-foreground");
+
+    rerender(<IssueChip issueId="missing-issue" fallbackLabel="MUL-99" selected />);
+    expect(screen.getByText("MUL-99")).toHaveClass("font-semibold", "text-foreground");
+  });
 });

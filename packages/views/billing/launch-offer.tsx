@@ -85,29 +85,27 @@ export function resolveLimitsMode(
   return actions.every((action) => action !== undefined) ? "counted" : "unknown";
 }
 
-/**
- * Starts the trial and reports the outcome. Resolves true once the trial
- * started, and also when Cloud refused because the offer was out of date
- * (another manager started it, the workspace paid): either way there is
- * nothing left to offer.
- */
-export function useStartTrialAction(wsId: string) {
+// A stale offer can be dismissed, but it cannot confirm a trial or authorize
+// the next step of a paywall action. The mutation refreshes the summary.
+type TrialStartResult = "started" | "unavailable" | "failed";
+
+export function useStartTrialAction(wsId: string, triggerSource?: string) {
   const { t } = useT("billing");
   const mutation = useStartWorkspaceTrial(wsId);
-  const start = async (): Promise<boolean> => {
+  const start = async (): Promise<TrialStartResult> => {
     try {
-      await mutation.mutateAsync();
+      await mutation.mutateAsync(triggerSource);
       toast.success(t(($) => $.launch.started, { count: LAUNCH_TRIAL_DAYS }));
-      return true;
+      return "started";
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && errorCode(error) === "trial_unavailable") {
         toast(t(($) => $.launch.unavailable_title), {
           description: t(($) => $.launch.unavailable_body),
         });
-        return true;
+        return "unavailable";
       }
       toast.error(t(($) => $.launch.failed));
-      return false;
+      return "failed";
     }
   };
   return { start, isPending: mutation.isPending };
@@ -135,13 +133,13 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const markSeen = () => markSeenKey(launchOfferNoticeKey(wsId, userId));
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
   const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
-  const modalOpen = useModalStore((s) => s.modal !== null || s.limitRecoveryWorkspaceId !== null);
+  const modalOpen = useModalStore((s) => s.modal !== null);
   const blocked = surveyPending || sessionDialogOpen || modalOpen;
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
   const shownTrackedRef = useRef<string | null>(null);
-  const { start, isPending } = useStartTrialAction(wsId);
+  const { start, isPending } = useStartTrialAction(wsId, "launch_offer");
 
   useEffect(() => {
     if (seen || !eligible || blocked) {
@@ -307,7 +305,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
                   hasLaunchDiscount: showDiscount,
                   humanMembers,
                 });
-                if (await start()) markSeen();
+                if ((await start()) !== "failed") markSeen();
               }}
             >
               {t(($) => $.launch.start)}

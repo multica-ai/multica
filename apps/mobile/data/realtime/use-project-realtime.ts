@@ -11,6 +11,7 @@
  *   - project:deleted → drop detail + resources, then fire `onDeleted` so
  *                       the screen pops back instead of stranding the user
  *                       on a 404 page.
+ *   - project:access_revoked → the same: this member lost the project.
  *   - issue:updated/created/deleted → patch the related-issues cache so
  *                       the list under the project stays in sync.
  *                       Listing-level hooks (use-my-issues-realtime) only
@@ -57,18 +58,21 @@ export function useProjectRealtime(
         qc.invalidateQueries({ queryKey: issueListKey });
       };
 
+      const leaveProject = (payload: { project_id: string }) => {
+        if (payload.project_id !== projectId) return;
+        clearProjectDetail(qc, wsId, projectId);
+        removeFromProjectsList(qc, wsId, projectId);
+        onDeleted?.();
+      };
+
       return [
         // Project-level events
         ws.on("project:updated", (payload) => {
           if (payload.project.id !== projectId) return;
           patchProjectDetail(qc, wsId, payload.project);
         }),
-        ws.on("project:deleted", (payload) => {
-          if (payload.project_id !== projectId) return;
-          clearProjectDetail(qc, wsId, projectId);
-          removeFromProjectsList(qc, wsId, projectId);
-          onDeleted?.();
-        }),
+        ws.on("project:deleted", leaveProject),
+        ws.on("project:access_revoked", leaveProject),
 
         // Issue events for issues IN this project — patch the byProject
         // cache directly so the list stays fresh without a refetch.

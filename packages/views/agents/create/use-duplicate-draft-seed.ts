@@ -2,13 +2,13 @@
 
 import { useEffect, useRef } from "react";
 import { buildDuplicateDraft, type AgentDraft } from "@multica/core/agents";
-import type { Agent, RuntimeDevice } from "@multica/core/types";
+import type { AgentDetail, RuntimeDevice } from "@multica/core/types";
 
 /**
  * Seeds the duplicate draft exactly once, and only from a runtime list that has
  * actually answered.
  *
- * The ordering matters: the agent list and the runtime list are independent
+ * The ordering matters: the agent and the runtime list are independent
  * queries, so on a cold start (a direct `?duplicate=<id>` link, or a refresh)
  * the agent can arrive while runtimes are still pending. Seeding then would run
  * `buildDuplicateDraft` against `[]`, read the source runtime as unavailable,
@@ -27,7 +27,7 @@ export function useDuplicateDraftSeed({
   canAddInvocationMembers,
   onSeed,
 }: {
-  source: Agent | null;
+  source: AgentDetail | null;
   /** The runtime query resolved or failed — `false` while it is pending. */
   runtimesSettled: boolean;
   runtimes: RuntimeDevice[];

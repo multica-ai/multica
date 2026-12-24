@@ -31,13 +31,17 @@ import {
   type AgentSortField,
 } from "@multica/core/agents/stores";
 import { useAuthStore } from "@multica/core/auth";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { getV1LatestChatByAgent } from "@multica/core/navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
+import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
@@ -57,6 +61,9 @@ import {
   CollectionScopeItems,
   CollectionSearch,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import { V1AgentSidebarStarCell } from "../../layout/v1-agent-sidebar-toggle";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -66,7 +73,6 @@ import {
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
-import { availabilityConfig } from "../presence";
 import { AgentRowActions } from "./agent-row-actions";
 import { AgentSetupChecklist } from "./agent-setup-checklist";
 import {
@@ -255,37 +261,53 @@ function NameCell({ row }: { row: AgentListRow }) {
   );
 }
 
-// Availability dot + label, with the workload folded in as a suffix
+const AVAILABILITY_BADGE_VARIANT: Record<
+  AgentPresenceDetail["availability"],
+  BadgeProps["variant"]
+> = {
+  online: "success",
+  unstable: "warning",
+  offline: "neutral",
+  archived: "neutral",
+};
+
+// Availability status badge, with active workload folded in beside it
 // ("Online · 2 tasks") — a 0-2 integer doesn't earn its own column.
 function StatusCell({ row }: { row: AgentListRow }) {
   const { t } = useT("agents");
   const { agent, presence } = row;
-  if (agent.archived_at) return <span>{t(($) => $.row.archived)}</span>;
+  if (agent.archived_at) {
+    return (
+      <Badge variant="neutral" size="sm">
+        {t(($) => $.row.archived)}
+      </Badge>
+    );
+  }
   if (!isAgentRuntimeBound(agent)) {
     return (
-      <>
-        <AlertCircle className="size-3.5 shrink-0 text-warning" />
-        <span className="truncate text-warning">
-          {t(($) => $.row.needs_runtime)}
-        </span>
-      </>
+      <Badge variant="warning" size="sm">
+        <AlertCircle />
+        <span className="truncate">{t(($) => $.row.needs_runtime)}</span>
+      </Badge>
     );
   }
   if (!presence) return <CollectionEmptyValue />;
-  const visual = availabilityConfig[presence.availability];
   const active = presence.runningCount + presence.queuedCount;
   return (
     <>
-      <span className={`size-1.5 shrink-0 rounded-full ${visual.dotClass}`} />
-      <span className={`truncate ${visual.textClass}`}>
+      <Badge
+        variant={AVAILABILITY_BADGE_VARIANT[presence.availability]}
+        size="sm"
+        dot
+        live={presence.runningCount > 0}
+      >
         {t(($) => $.availability[presence.availability])}
-        {active > 0 && (
-          <span className="text-muted-foreground">
-            {" · "}
-            {t(($) => $.row.task_count, { count: active })}
-          </span>
-        )}
-      </span>
+      </Badge>
+      {active > 0 && (
+        <span className="truncate text-caption text-muted-foreground tabular-nums">
+          {t(($) => $.row.task_count, { count: active })}
+        </span>
+      )}
     </>
   );
 }
@@ -378,6 +400,9 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
 
   const {
     data: agents = [],
@@ -391,6 +416,14 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: runCountsRaw = [], isPending: runCountsPending } = useQuery(
     agentRunCounts30dOptions(wsId),
+  );
+  const { data: chatSessions = [] } = useQuery({
+    ...chatSessionsOptions(wsId),
+    enabled: v1Enabled && !guest && !!wsId,
+  });
+  const latestChatByAgent = useMemo(
+    () => (v1Enabled && !guest ? getV1LatestChatByAgent(chatSessions) : new Map<string, number>()),
+    [v1Enabled, guest, chatSessions],
   );
   const { byAgent: presenceMap, loading: presenceLoading } =
     useWorkspacePresenceMap(wsId);
@@ -639,8 +672,25 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           </span>
         ),
       },
+      ...(v1Enabled && !guest && scope !== "archived"
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (row: AgentListRow) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "agent", agent: row.agent }}
+                  lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale],
+    [t, locale, v1Enabled, guest, scope, wsId, latestChatByAgent],
   );
 
   const sort: CollectionSort = {
@@ -706,6 +756,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <AgentListFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
@@ -766,6 +817,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               presence={row.presence}
               canManage={row.canManage}
               duplicateHref={duplicateHref(row.agent)}
+              lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
             />
           )}
           sort={sort}

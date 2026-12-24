@@ -205,12 +205,12 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 	workspaceID, cleanup := setupResolverFixture(t, pool)
 	defer cleanup()
 	email := "middleware-capped-role@example.com"
-	_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	_, _ = pool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	var userID string
 	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Capped Owner', $1) RETURNING id`, email).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	defer pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID)
+	defer pool.Exec(ctx, testutil.DeleteUserByID, userID)
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, workspaceID, userID); err != nil {
 		t.Fatalf("insert member: %v", err)
 	}

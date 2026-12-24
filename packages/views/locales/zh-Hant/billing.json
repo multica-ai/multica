@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "未知套餐"
+      "unknown": "未知套餐",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "未啟用",
@@ -39,7 +40,8 @@
       "check_status": "檢查狀態",
       "billing_and_invoices": "帳單與發票",
       "compare_plans": "比較方案",
-      "compare_all_plans": "比較所有方案"
+      "compare_all_plans": "比較所有方案",
+      "keep_plan": "保留 {{plan}}"
     },
     "errors": {
       "action_title": "帳單操作失敗",
@@ -100,7 +102,13 @@
       "title_with_seats": "訂閱與席位",
       "renews_on": "{{date}} 續訂",
       "ends_on": "{{date}} 結束",
-      "dashboard_history_meta": "分析歷史記錄 {{days}} 天"
+      "scheduled_change": "{{date}} 變為 {{plan}}",
+      "scheduled_change_description": "在那之前 {{current}} 繼續有效，下次續費按 {{plan}} 收費。",
+      "scheduled_change_renewal": "續費按當天的成員和待接受邀請計算，目前是 {{renewal}}。",
+      "dashboard_history_meta": "分析歷史記錄 {{days}} 天",
+      "unlimited_members": "不數人頭，全公司一口價",
+      "scale_savings_title": "換成 Scale 更省錢",
+      "scale_savings_description": "依 {{members}} 計算，Scale 一口價 {{scalePrice}}，低於 {{plan}} 的 {{currentPrice}}，且不限人數。"
     },
     "upgrade": {
       "title": "升級",
@@ -130,8 +138,25 @@
         "business_app_calls": "應用呼叫每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件儲存",
         "business_dashboard": "365 天分析歷史記錄",
-        "business_secret_scanning": "留言敏感資訊掃描"
-      }
+        "business_secret_scanning": "留言敏感資訊掃描",
+        "business_support": "優先電子郵件支援",
+        "scale_everything": "Business 的全部功能",
+        "scale_members": "成員不限，不數人頭",
+        "scale_autopilots": "每月 {{limit}} 次自動化執行（全員共享）",
+        "scale_app_calls": "每月 {{limit}} 次應用呼叫（全員共享）",
+        "scale_storage": "{{size}} 附件儲存空間（全員共享）",
+        "scale_dashboard": "統計檢視最近 {{days}} 天",
+        "scale_autopilots_fallback": "全員共享每月自動化執行額度",
+        "scale_app_calls_fallback": "全員共享每月應用呼叫額度",
+        "scale_storage_fallback": "全員共享固定附件儲存空間"
+      },
+      "flat_price_month": "每月 {{price}}",
+      "flat_price_year_monthly": "每月 {{price}}，按年付費",
+      "flat_price_year": "每年 {{price}}",
+      "total_for_members": "{{members}}共 {{price}} / 月",
+      "total_for_members_year": "{{members}}共 {{price}} / 年",
+      "members_with_pending": "{{members}} + {{pending}}，",
+      "flat_members_note": "不數人頭，全公司不限人數"
     },
     "management": {
       "title": "訂閱管理",
@@ -257,17 +282,38 @@
       "error_title": "無法更換套餐",
       "success_title": "套餐已更換",
       "success_description": "這個工作區現在使用 {{plan}}。",
+      "scheduled_title": "已安排套餐變更",
+      "scheduled_description": "這個工作區將於 {{date}} 變為 {{plan}}。",
+      "kept_title": "已取消套餐變更",
+      "kept_description": "這個工作區繼續使用 {{plan}}。",
+      "keep_failed": "無法取消已安排的套餐變更，請重試。",
       "unresolved": "上一次套餐變更的結果沒有確認。請先聯絡支援，再更換套餐。",
       "check_failed": "無法檢查套餐變更，請重試。",
       "addon_downgrade_notice": "切換後本月上限變為 {{limit}} 次（含已加購的次數），本月已用 {{used}} 次。",
-      "addon_downgrade_notice_limit_only": "切換後本月上限變為 {{limit}} 次（含已加購的次數）。"
+      "addon_downgrade_notice_limit_only": "切換後本月上限變為 {{limit}} 次（含已加購的次數）。",
+      "unlimited_members": "不限成員",
+      "immediate_description": "立即生效。",
+      "credit_description": "立即生效。未用完的差額將折抵下一期帳單。",
+      "period_end_description": "{{current}} 用到 {{date}}，之後按 {{plan}} 續費。本期不退款，也不抵扣。",
+      "next_invoice_charge_description": "立即生效。本計費週期剩餘時間的差額將計入下一期帳單。",
+      "business_features_retained": "已設定好的 Business 設定繼續生效，仍可移除，但新增需要 Business。",
+      "per_seat_resumes": "之後將依目前成員與待接受邀請恢復按席位計費。",
+      "scale_to_business_note": "所有 Business 功能繼續保留，之後將依目前成員與待接受邀請恢復按席位計費。",
+      "business_features_stay": "所有 Business 功能繼續保留。",
+      "per_seat_at_renewal": "之後恢復按席位計費。續費按當天的成員和待接受邀請計算，在那之前加人，金額會增加。",
+      "scale_flat_note": "包含全部 Business 功能，不數人頭、採一口價計費。",
+      "next_invoice_adjustment": "計入下期帳單"
     },
     "confirm": {
       "title": "前往 Stripe Checkout？",
       "description": "套餐：{{plan}}。付款週期：{{interval}}。席位：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
       "description_members": "套餐：{{plan}}。付款週期：{{interval}}。當前成員：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
       "pending": "待接受的邀請也佔付費席位（目前 {{pending}} 個）。",
-      "held_invite": "另含 1 個付費席位，留給發給 {{email}} 的邀請。付款完成後，在「帳單與套餐」裡發出這份邀請。"
+      "held_invite": "另含 1 個付費席位，留給發給 {{email}} 的邀請。付款完成後，在「帳單與套餐」裡發出這份邀請。",
+      "description_scale": "方案：{{plan}}。付款週期：{{interval}}。整個工作區固定價格，不數人頭，不限成員。",
+      "estimated_total": "依 {{members}} 估算：{{price}}。",
+      "scale_cheaper_hint": "依 {{members}} 計算，Scale 更划算（一口價 {{scalePrice}}，低於 {{planPrice}}）。",
+      "held_invite_scale": "付款完成後，可在「帳單與方案」中寄出給 {{email}} 的邀請。"
     },
     "held_invite": {
       "title": "工作區已升級到 {{plan}}",
@@ -281,7 +327,8 @@
       "title": "比較方案",
       "description": "智能體與執行環境在所有方案中均不限量、不佔席位。",
       "current_badge": "目前方案",
-      "active_plan": "使用中"
+      "active_plan": "使用中",
+      "scheduled": "{{date}} 開始"
     }
   },
   "return_page": {
@@ -355,7 +402,12 @@
       "keep_free": "繼續使用 Free",
       "upgrade": "升級到 Business",
       "member_title": "工作區已切換到 Free",
-      "member_description": "已有的設定照常生效。如需更多功能，請聯絡工作區管理員。"
+      "member_description": "已有的設定照常生效。如需更多功能，請聯絡工作區管理員。",
+      "upgrade_to": "升級至 {{plan}}",
+      "scale_recommended_title": "適合 {{members}} 的推薦方案：Scale · {{scalePrice}}",
+      "scale_recommended_body": "{{members}}全部保留，完整 Business 功能一口價，比 Business（{{businessPrice}}）更划算。",
+      "team_prices_summary": "依 {{members}} 計算：Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "依 {{members}} 計算：Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business 試用",
@@ -412,9 +464,30 @@
     "admin_body": "附件儲存空間已滿（{{used}} / {{limit}}），既有附件不受影響。",
     "admin_body_no_figures": "附件儲存空間已滿，既有附件不受影響。",
     "business_seats": "每增加一個付費席位可增加 {{storage}} 的儲存空間。沒人使用的席位不會續費，續費時這部分容量會隨之減少。",
-    "pro_seats": "也可以改為增加席位：每個付費席位增加 {{storage}}，沒人使用的席位不會續費。",
     "member_body": "附件儲存空間已滿。請聯絡管理員增加容量。",
-    "dismiss": "關閉"
+    "trial_body_other": "免費試用 Business {{count}} 天可獲得更大的儲存空間，不需要綁卡。",
+    "start_trial_other": "免費試用 {{count}} 天",
+    "trial_started_title": "Business 試用已開始",
+    "compare": "已使用 {{used}}，本次還需要 {{size}}。現有附件不受影響。",
+    "fits": "空間足夠",
+    "short": "還差 {{size}}",
+    "cleaned": "已清理 {{freed}}，目前可用 {{available}}。{{filename}}（{{size}}）尚未上傳。",
+    "unverified": "無法確認儲存容量，請關閉視窗後重新查看方案。",
+    "after_upgrade": "升級後的儲存空間",
+    "used": "已使用 {{size}}",
+    "available": "可用 {{size}}",
+    "confirm_fit": "升級後可上傳 {{filename}}（{{size}}）",
+    "insufficient": "升級後仍差 {{size}}，請關閉視窗後選擇其他方案。",
+    "checkout_note": "付款前可在 Stripe 確認席位和最終金額。升級生效後，請返回原處重試。",
+    "space_available": "儲存空間已足夠上傳此檔案",
+    "trial_started_retry_body": "{{filename}} 還沒有上傳，現在可以重新上傳。",
+    "trial_started_body": "重新加入檔案即可上傳。",
+    "trial_started_copy_body": "重新建立子任務即可複製附件。",
+    "retry": "重新上傳",
+    "dismiss": "關閉",
+    "flat_plan": "不限成員",
+    "business_seats_or_scale": "每增加一個付費席位可擴充 {{storage}}（未用席位不會續費），或升級至 Scale 獲得 {{scaleStorage}} 共享空間。",
+    "business_seats_or_scale_priced": "每增加一個付費席位可擴充 {{storage}}（{{seatPrice}}），或升級至 Scale 獲得 {{scaleStorage}} 共享空間（{{scalePrice}}）。"
   },
   "autopilot_addon": {
     "title": "加購自動化執行",
@@ -437,5 +510,46 @@
     "not_paid_description": "沒有扣款，也沒有加上次數。",
     "cancel_title": "已取消付款",
     "cancel_description": "沒有扣款。"
+  },
+  "storage_cleanup": {
+    "action": "清理",
+    "title": "清理附件儲存空間",
+    "description": "依時間一鍵釋放歷史附件空間。",
+    "description_usage": "目前已用 {{used}} / {{limit}}，依時間一鍵釋放歷史附件空間。",
+    "options_label": "清理以下時間之前的附件",
+    "option_days": "{{days}} 天前",
+    "estimate_label": "預計釋放空間",
+    "attachments_count_other": "共 {{count}} 個附件",
+    "issues_count_other": "來自 {{count}} 個已完成或已關閉的任務",
+    "empty": "這個時間範圍內沒有可清理的附件。",
+    "unavailable": "暫時無法計算可釋放空間。",
+    "kept": "未關閉的任務、文件、頭像和聊天檔案會保留；刪除後無法復原。",
+    "cancel": "取消",
+    "confirm": "釋放 {{size}}",
+    "confirm_fallback": "釋放空間",
+    "success": "已釋放 {{size}}",
+    "partial": "已釋放 {{size}}，仍有部分附件未清理，再清理一次即可釋放剩餘空間。",
+    "error": "清理失敗，請重試。"
+  },
+  "autopilot_limit": {
+    "stopped": "本月 {{limit}} 次執行已用完，定時和 Webhook 觸發已停止。",
+    "stopped_no_figures": "本月的執行次數已用完，定時和 Webhook 觸發已停止。",
+    "resumes": "{{date}}恢復，手動執行不受影響。",
+    "stopped_until": "本月 {{limit}} 次執行已用完，定時和 Webhook 觸發已停止，{{date}}恢復。",
+    "manual_runs": "手動執行不受影響。",
+    "subscribe_business": "訂閱 Business",
+    "buy_runs": "加購執行次數",
+    "trial_note": "試用不需要綁卡，開始後立即恢復。",
+    "subscribe_note": "訂閱後本月額度會重新計算，立即恢復。",
+    "admins_notified": "已通知管理員。",
+    "ask_admin": "請聯絡工作區管理員。",
+    "check_failed": "暫時無法載入升級選項。",
+    "recovered_title": "自動化已恢復",
+    "recovered_trial": "Business 試用已開始，{{date}}結束。之後的定時和 Webhook 觸發會照常執行。",
+    "recovered_body": "之後的定時和 Webhook 觸發會照常執行。",
+    "missed": "因額度用完沒有執行",
+    "ran_since": "之後已經執行過",
+    "run_missed": "立即補跑",
+    "view_autopilot": "查看自動化"
   }
 }

@@ -12,10 +12,11 @@ import (
 // MUL-11574: workspace teardown deleted activity, feedback and invitations by
 // workspace_id, which none of those tables indexes, so each statement read its
 // whole table. Activity on an issue is now deleted one page of issues at a time
-// through idx_activity_log_issue_keyset (DeleteWorkspaceIssueFeedBatch), and
-// activity without an issue through the same index's issue_id IS NULL entries.
-// Feedback and invitations have no owner but the workspace, so migrations 904
-// and 905 index them by it. The test explains the statements teardown runs, as
+// through idx_activity_log_issue_keyset (DeleteWorkspaceIssueFeedBatch).
+// Activity without an issue goes through idx_activity_log_unlinked_workspace
+// (migration 963, TestLocalOpenPRAndUnlinkedActivityIndexMigrations), which
+// these fixture tables do not have. Feedback and invitations have no owner but
+// the workspace, so migrations 904 and 905 index them by it. The test explains the statements teardown runs, as
 // the generic plan a cached prepared statement reuses and with the values
 // bound, for an ordinary workspace and a large one, checks that between them
 // they delete exactly the activity the old statement did, and rolls the
@@ -175,7 +176,6 @@ func TestWorkspaceTeardownIndexMigrationsAndPlans(t *testing.T) {
 		}
 	}
 	for _, arm := range []struct{ name, query, table, index string }{
-		{"unlinked activity", unlinkedArm, "activity_log", "idx_activity_log_issue_keyset"},
 		{"feedback", feedbackArm, "feedback", "idx_feedback_workspace"},
 		{"invitations", invitationArm, "workspace_invitation", "idx_workspace_invitation_workspace"},
 	} {

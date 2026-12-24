@@ -1,7 +1,14 @@
 import { useState, useEffect, useCallback, type ReactNode } from "react";
-import { AlertCircle, Info, LogIn } from "@multica/ui/icons";
+import { AlertCircle, ChevronRight, Info, LogIn } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import { Switch } from "@multica/ui/components/ui/switch";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { toast } from "sonner";
@@ -112,12 +119,31 @@ export function DaemonSettingsTab() {
   const [prefs, setPrefs] = useState<DaemonPrefs>({
     autoStart: true,
     autoStop: false,
+    confirmQuitWhenIdle: true,
     showTrayTaskCount: false,
   });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
   const [reauthLoading, setReauthLoading] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
+
+  const handleCopyDiagnostics = useCallback(async () => {
+    const lines = [
+      `State: ${status.state}`,
+      `Uptime: ${status.uptime ? formatUptime(status.uptime) : "—"}`,
+      `PID: ${status.pid ?? "—"}`,
+      `Daemon ID: ${status.daemonId ?? "—"}`,
+      `Profile: ${status.profile || "default"}`,
+      `Server URL: ${status.serverUrl ?? "—"}`,
+      `Device: ${status.deviceName ?? "—"}`,
+      `Workspaces: ${typeof status.workspaceCount === "number" ? status.workspaceCount : "—"}`,
+    ].join("\n");
+    if (await copyText(lines)) {
+      setDiagCopied(true);
+      setTimeout(() => setDiagCopied(false), 1800);
+    }
+  }, [status]);
 
   useEffect(() => {
     window.daemonAPI.getPrefs().then(setPrefs);
@@ -163,6 +189,7 @@ export function DaemonSettingsTab() {
   return (
     <SettingsTab
       title={t(($) => $.desktop.daemon.title)}
+      scope="device"
     >
 
       {status.state === "auth_expired" && (
@@ -201,10 +228,7 @@ export function DaemonSettingsTab() {
       )}
 
       <SettingsCard>
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.auto_start_title)}
-          description={t(($) => $.desktop.daemon.auto_start_description)}
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_start_title)}>
           <Switch
             checked={prefs.autoStart}
             onCheckedChange={(checked) => updatePref("autoStart", checked)}
@@ -212,10 +236,7 @@ export function DaemonSettingsTab() {
           />
         </SettingsRow>
 
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.auto_stop_title)}
-          description={t(($) => $.desktop.daemon.auto_stop_description)}
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_stop_title)}>
           <Switch
             checked={prefs.autoStop}
             onCheckedChange={(checked) => updatePref("autoStop", checked)}
@@ -224,10 +245,7 @@ export function DaemonSettingsTab() {
         </SettingsRow>
 
         {window.desktopAPI?.appInfo?.os === "macos" && (
-          <SettingsRow
-            label={t(($) => $.desktop.daemon.show_tray_task_count_title)}
-            description={t(($) => $.desktop.daemon.show_tray_task_count_description)}
-          >
+          <SettingsRow label={t(($) => $.desktop.daemon.show_tray_task_count_title)}>
             <Switch
               checked={Boolean(prefs.showTrayTaskCount)}
               onCheckedChange={(checked) => updatePref("showTrayTaskCount", checked)}
@@ -236,19 +254,12 @@ export function DaemonSettingsTab() {
           </SettingsRow>
         )}
 
-        <CodexHooksRow key={status.profile} status={status} />
-
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.cli_status)}
-          description={
-            cliInstalled === null
-              ? t(($) => $.desktop.daemon.cli_checking)
-              : cliInstalled
-                ? t(($) => $.desktop.daemon.cli_installed)
-                : t(($) => $.desktop.daemon.cli_missing)
-          }
-        >
-          {cliInstalled === false && (
+        {/* Only a missing CLI needs attention. */}
+        {cliInstalled === false && (
+          <SettingsRow
+            label={t(($) => $.desktop.daemon.cli_status)}
+            description={t(($) => $.desktop.daemon.cli_missing)}
+          >
             <Button
               variant="outline"
               size="sm"
@@ -260,70 +271,91 @@ export function DaemonSettingsTab() {
             >
               {t(($) => $.desktop.daemon.installation_guide)}
             </Button>
-          )}
-          {cliInstalled !== false && <span />}
-        </SettingsRow>
+          </SettingsRow>
+        )}
       </SettingsCard>
 
-      {/* Diagnostics — moved out of the logs panel so the panel can focus
-          on logs. These fields matter for support tickets and bug reports,
-          not for everyday use. */}
-      <SettingsSection
-        title={t(($) => $.desktop.daemon.diagnostics_title)}
-      >
-        <SettingsCard>
-          <div className="px-4 py-2">
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.state)}
-            value={
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    DAEMON_STATE_COLORS[status.state],
-                  )}
+      {/* Rarely needed controls and troubleshooting details, collapsed by default. */}
+      <SettingsSection>
+        <Collapsible>
+          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-label font-medium text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+            />
+            <span>{t(($) => $.desktop.daemon.advanced_title)}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <SettingsCard className="mt-2">
+              <CodexHooksRow key={status.profile} status={status} />
+              <div className="px-4 py-3">
+                <div className="mb-1 flex items-center justify-between gap-3">
+                  <span className="text-label font-medium leading-5">
+                    {t(($) => $.desktop.daemon.diagnostics_title)}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyDiagnostics()}
+                  >
+                    <CopyCheckIcon copied={diagCopied} className="size-3.5" />
+                    <span>{t(($) => $.desktop.daemon.copy_diagnostics)}</span>
+                  </Button>
+                </div>
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.state)}
+                  value={
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          DAEMON_STATE_COLORS[status.state],
+                        )}
+                      />
+                      {daemonStateLabel(status.state, t)}
+                    </span>
+                  }
                 />
-                {daemonStateLabel(status.state, t)}
-              </span>
-            }
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.uptime)}
-            value={status.uptime ? formatUptime(status.uptime) : "—"}
-          />
-          <DiagnosticsRow
-            label="PID"
-            value={status.pid ?? "—"}
-            mono={!!status.pid}
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.daemon_id)}
-            value={status.daemonId ?? "—"}
-            mono={!!status.daemonId}
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.profile)}
-            value={status.profile || "default"}
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.server_url)}
-            value={status.serverUrl ?? "—"}
-            mono={!!status.serverUrl}
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.device_name)}
-            value={status.deviceName ?? "—"}
-          />
-          <DiagnosticsRow
-            label={t(($) => $.desktop.daemon.workspaces)}
-            value={
-              typeof status.workspaceCount === "number"
-                ? status.workspaceCount
-                : "—"
-            }
-          />
-          </div>
-        </SettingsCard>
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.uptime)}
+                  value={status.uptime ? formatUptime(status.uptime) : "—"}
+                />
+                <DiagnosticsRow
+                  label="PID"
+                  value={status.pid ?? "—"}
+                  mono={!!status.pid}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.daemon_id)}
+                  value={status.daemonId ?? "—"}
+                  mono={!!status.daemonId}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.profile)}
+                  value={status.profile || "default"}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.server_url)}
+                  value={status.serverUrl ?? "—"}
+                  mono={!!status.serverUrl}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.device_name)}
+                  value={status.deviceName ?? "—"}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.workspaces)}
+                  value={
+                    typeof status.workspaceCount === "number"
+                      ? status.workspaceCount
+                      : "—"
+                  }
+                />
+              </div>
+            </SettingsCard>
+          </CollapsibleContent>
+        </Collapsible>
       </SettingsSection>
     </SettingsTab>
   );

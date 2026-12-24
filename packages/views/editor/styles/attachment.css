@@ -28,6 +28,7 @@
   width: 100%;
   height: auto;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
 }
 
 /* An image in a list of standalone attachments (the "card" layout): full
@@ -124,6 +125,7 @@
   bottom: 0.5rem;
   padding: 0.125rem 0.4375rem;
   border-radius: var(--radius-sm);
+  corner-shape: var(--surface-corner-shape, round);
   background: var(--primary);
   color: var(--primary-foreground);
   font-size: var(--text-micro);
@@ -184,13 +186,27 @@
   max-width: 100%;
 }
 
+/* In a chat grid the column already supplies a definite width. Using the
+   single-image fallback here would leave space inside each cell until decode. */
+[data-slot="user-message-media"][data-layout="grid"] .image-figure[data-pending] {
+  width: 100%;
+}
+
 .image-figure[data-pending] .image-content {
   width: 100%;
   aspect-ratio: 16 / 10;
 }
 
+/* A local preview usually decodes within a few frames, so an upload holds a
+   small box: a full-size one would flash around every small image. */
+.image-figure[data-pending]:has(> .image-upload-pill) {
+  display: inline-block;
+  width: 12rem;
+}
+
 .image-figure[data-loading] {
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   background-color: var(--muted);
 }
 
@@ -238,6 +254,8 @@
   color: var(--foreground);
   font-size: 0.75rem;
   line-height: 1;
+  /* The image can be narrower than the label. */
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -299,6 +317,7 @@
   background: color-mix(in srgb, black 75%, transparent);
   backdrop-filter: blur(8px);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   opacity: 0;
   pointer-events: none;
   z-index: 30;
@@ -340,6 +359,7 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: calc(var(--radius) - 2px);
+  corner-shape: var(--surface-corner-shape, round);
   color: white;
   transition: background 0.15s;
 }

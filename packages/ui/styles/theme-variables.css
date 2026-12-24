@@ -12,25 +12,25 @@
     --radius-page: var(--page-radius, calc(var(--radius) * 1.5));
     --radius-card: var(--card-radius, calc(var(--radius) * 1.5));
     --radius-menu: var(--menu-radius, calc(var(--radius) * 1.5));
-    --radius-menu-item: var(--menu-item-radius, calc(var(--radius) * 0.75));
-    --radius-popover: var(--popover-radius, var(--radius));
-    --radius-dialog: var(--dialog-radius, calc(var(--radius) * 1.5));
+    --radius-menu-item: var(--menu-item-radius, max(min(0.25rem, var(--menu-radius, calc(var(--radius) * 1.5))), calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem)));
+    --radius-popover: var(--popover-radius, calc(var(--radius) * 1.5));
+    --radius-dialog: var(--dialog-radius, calc(var(--radius) * 2));
     --radius-tooltip: var(--tooltip-radius, var(--radius));
     --radius-input: var(--input-radius, var(--radius));
     --radius-button: var(--button-radius, var(--radius));
     --radius-button-sm: var(--button-radius-sm, calc(var(--radius) * 0.75));
     --radius-avatar: var(--avatar-radius, calc(infinity * 1px));
     --radius-nav-item: var(--nav-item-radius, var(--radius));
-    --radius-rail-item: var(--rail-item-radius, calc(var(--radius) * 1.5));
+    --radius-rail-item: var(--rail-item-radius, var(--radius));
     --radius-label: var(--label-radius, calc(infinity * 1px));
     --radius-issue-group-header: var(--issue-group-header-radius, var(--radius));
-    --radius-board-column: var(--board-column-radius, calc(var(--radius) * 1.5));
+    --radius-board-column: var(--board-column-radius, calc(var(--radius) * 2));
     --radius-board-card: var(--board-card-radius, var(--radius));
 
-    --shadow-page: var(--page-shadow, var(--surface-shadow));
+    --shadow-page: var(--page-shadow, 0 0 #0000);
     --shadow-board-card: var(--board-card-shadow, var(--surface-shadow));
 
-    --color-page-border: var(--page-border-color, var(--surface-border));
+    --color-page-border: var(--page-border-color, color-mix(in oklab, var(--surface-border), var(--foreground) 2%));
     --color-floating-border: var(--floating-border-color, color-mix(in oklab, var(--surface-border), var(--foreground) 6%));
     --color-menu-item-hover: var(--menu-item-hover-background, var(--accent));
     --color-menu-item-hover-foreground: var(--menu-item-hover-color, var(--accent-foreground));
@@ -94,5 +94,5 @@
 /* Icon stroke: only glyphs drawn at the default width follow it, so a call
    site that asks for a specific stroke keeps it. */
 svg.icon[stroke-width="2"] {
-    stroke-width: var(--icon-stroke-width, 2);
+    stroke-width: var(--icon-stroke-width, 1.75);
 }

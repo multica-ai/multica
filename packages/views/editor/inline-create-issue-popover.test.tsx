@@ -4,7 +4,7 @@ import type { Issue } from "@multica/core/types";
 
 const mutateAsyncMock = vi.fn();
 const recordAssigneePickMock = vi.fn();
-const toastCustomMock = vi.fn();
+const toastSuccessMock = vi.fn();
 
 vi.mock("@floating-ui/dom", () => ({
   autoUpdate: vi.fn((_ref: unknown, _el: unknown, update: () => void) => {
@@ -19,7 +19,7 @@ vi.mock("@floating-ui/dom", () => ({
 
 vi.mock("sonner", () => ({
   toast: {
-    custom: (...args: unknown[]) => toastCustomMock(...args),
+    success: (...args: unknown[]) => toastSuccessMock(...args),
     dismiss: vi.fn(),
   },
 }));
@@ -197,7 +197,15 @@ describe("InlineCreateIssuePopover", () => {
 
     expect(recordAssigneePickMock).toHaveBeenCalledWith("agent", "agent-1");
     expect(onCreated).toHaveBeenCalledWith(MOCK_ISSUE);
-    expect(toastCustomMock).toHaveBeenCalledTimes(1);
+    expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "Issue created",
+      expect.objectContaining({
+        description: "MUL-123 – Draft onboarding checklist",
+        duration: 5000,
+        action: expect.objectContaining({ label: "View issue" }),
+      }),
+    );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

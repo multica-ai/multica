@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReducedMotionProvider } from "@multica/ui/lib/reduced-motion";
 import { AnimatedHeight } from "../animated-height";
 import { buttonVariants } from "../button";
@@ -122,5 +122,60 @@ describe("P0 motion & tactile UI primitives", () => {
     const el = screen.getByTestId("ah");
     expect(el).toHaveAttribute("data-slot", "animated-height");
     expect(el).toHaveTextContent("Step body");
+  });
+
+  it("keeps AnimatedHeight at auto on initial mount and restores auto after resize so popovers never jitter", async () => {
+    let observerCb: ResizeObserverCallback | null = null;
+    const OriginalRO = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    try {
+      render(
+        <AnimatedHeight data-testid="ah-mount" duration={0.01}>
+          <p>Content</p>
+        </AnimatedHeight>,
+      );
+      const el = screen.getByTestId("ah-mount");
+      const inner = el.firstElementChild as HTMLElement;
+
+      // Initial mount observation must NOT pin height or toggle overflow.
+      act(() => {
+        observerCb?.(
+          [{ target: inner, borderBoxSize: [{ blockSize: 292.4, inlineSize: 370 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(el.style.height).toBe("");
+      expect(el.style.overflow).toBe("");
+
+      // Actual resize animates with overflow clipped, then returns to auto at rest.
+      act(() => {
+        observerCb?.(
+          [{ target: inner, borderBoxSize: [{ blockSize: 340.6, inlineSize: 370 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(el.style.overflow).toBe("hidden");
+
+      await act(async () => {
+        globalThis.flushRaf();
+        await new Promise((r) => setTimeout(r, 30));
+        globalThis.flushRaf();
+        await new Promise((r) => setTimeout(r, 30));
+        globalThis.flushRaf();
+      });
+      expect(el.style.height).toBe("");
+      expect(el.style.overflow).toBe("");
+    } finally {
+      vi.stubGlobal("ResizeObserver", OriginalRO);
+    }
   });
 });

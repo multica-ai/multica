@@ -160,10 +160,11 @@ announce without requesting work from the assignee.
 
 For AGENT-authored comments, member mentions and `@all` do NOT suppress the
 squad leader fallback, with one exception: when a member of a squad in `direct`
-handoff mode comments on that squad's issue and mentions a person but no agent,
-nobody is woken (see `references/squads.md`, Handoff mode). Otherwise a
-worker's result on a squad-assigned issue still returns to the assigned leader;
-in a guest squad's delegation thread, it still returns to the guest leader.
+handoff mode mentions a person but no agent, on that squad's issue or in reply
+to its leader's delegation as a guest squad, nobody is woken (see
+`references/squads.md`, Handoff mode). Otherwise a worker's result on a
+squad-assigned issue still returns to the assigned leader; in a guest squad's
+delegation thread, it still returns to the guest leader.
 People receive notifications as usual, and the existing leader self-trigger
 protection and pending-run dedup still apply.
 
@@ -303,13 +304,18 @@ answer. It can still be the `--parent` of a reply that continues its thread.
 Against a server that predates this, `comment delete` refuses instead of
 deleting the replies too.
 
+Only a comment's author can edit it. Anyone else — including a workspace
+owner/admin, on a member's or an agent's comment — gets `403` and the comment,
+its runs and its lineage stay as they were; owners/admins moderate by deleting.
+Questions, answers, and messages added to a running turn can't be edited by
+anyone: those return `409` before authorship is checked.
+
 An edit is treated as a fresh action — it re-derives the comment's lineage from
-the editing action. Only the agent author editing its OWN comment re-stamps the
-lineage to the editing task; any other editor — including a workspace owner/admin
-editing an agent's comment — CLEARS it. So editing an old autopilot comment from
-an unrelated issue, or an admin editing an agent's comment (manage rights, not
-invoke rights), fails closed at the deferred completion-reconcile instead of
-reusing the original run's authority.
+the editing action. An agent editing its OWN comment re-stamps the lineage to
+the editing task, so the edit carries that run's authority. A member editing
+their own comment CLEARS the lineage, so the edit runs on the member's own
+rights and the deferred completion-reconcile fails closed instead of reusing an
+earlier run's authority.
 
 ## Steering another agent's running turn
 

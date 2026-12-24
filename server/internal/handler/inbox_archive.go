@@ -233,10 +233,8 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 	}
 	p.HiddenProjectIds = hidden.Param()
 	// Archive pages and per-issue lookups refetch on every inbox event, so they
-	// read the replica when one is configured. A refetch that reaches the
-	// replica before it replays the archive or restore that prompted it shows
-	// the group where it was until the next inbox event refetches it.
-	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
+	// read the replica when one is configured unless `?fresh=1` requests primary.
+	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, inboxReadConsistency(r), "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
 		return q.ListArchivedInboxPage(ctx, p)
 	})
 	if err != nil {
@@ -265,6 +263,9 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 				writeError(w, http.StatusInternalServerError, "invalid archived notification details")
 				return
 			}
+			var own string
+			_ = json.Unmarshal(details["comment_id"], &own)
+			item.CommentIDBorrowed = own == ""
 			details["comment_id"], _ = json.Marshal(row.CommentID)
 			item.Details, _ = json.Marshal(details)
 		}

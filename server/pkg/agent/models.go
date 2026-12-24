@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -614,8 +613,21 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 					}()
 					refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
 					defer cancel()
+					lifecycle, _ := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context)
+					if lifecycle != nil {
+						stop := context.AfterFunc(lifecycle, cancel)
+						defer stop()
+					}
+					// AfterFunc runs asynchronously. Check the lifecycle itself
+					// before starting discovery and accepting its result.
+					stopped := func() bool {
+						return refreshCtx.Err() != nil || (lifecycle != nil && lifecycle.Err() != nil)
+					}
+					if stopped() {
+						return
+					}
 					catalog, err := fn(refreshCtx)
-					if err != nil || len(catalog.Models) == 0 || catalog.Fallback {
+					if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
 						return
 					}
 					storeModelCacheEntry(key, catalog)
@@ -1292,7 +1304,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	for _, request := range requests {
 		if err := encoder.Encode(request); err != nil {
 			_ = stdin.Close()
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			return nil, false
 		}
 	}
@@ -1336,7 +1348,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	// older/forked CLI that ignores EOF or never completes both responses.
 	_ = stdin.Close()
 	_, _ = io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+	if err := waitOwnedProcessLeader(cmd); err != nil && ctx.Err() == nil {
 		return nil, false
 	}
 	if !modelsDone || len(rawModels) == 0 {
@@ -2290,9 +2302,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	// accumulates rather than showing up once.
 	defer func() {
 		_ = stdin.Close()
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-		releaseProcessGroup(cmd)
+		killOwnedProcessTree(cmd)
 	}()
 
 	scanner := bufio.NewScanner(stdout)
@@ -2736,6 +2746,9 @@ func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model
 	defer cancel()
 	cmd := runtimeCmd.exec(runCtx, "models")
 	hideAgentWindow(cmd)
+	// Discovery runs with the daemon's environment (no agent custom_env here),
+	// so the auto-update guard has to be injected explicitly.
+	cmd.Env = antigravityEnv(cmd.Environ())
 	out, err := outputOwned(cmd, runtimeCmd.logger)
 	if err != nil && len(out) == 0 {
 		return nil, nil

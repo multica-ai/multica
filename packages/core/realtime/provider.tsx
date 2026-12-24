@@ -23,10 +23,24 @@ import { useLocalSearchIndexSync } from "../search-index/hooks";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import { createLogger } from "../logger";
 import { useIsGuest } from "../permissions/use-current-member";
+import { issueKeys } from "../issues/queries";
+import {
+  agentTaskSnapshotKeys,
+  workspaceWorkingAgentsKeys,
+} from "../agents/queries";
+import { inboxKeys } from "../inbox/queries";
+import { workspaceKeys } from "../workspace/queries";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 import { WSContext, type WSStatus } from "./context";
 
 const GUEST_REFRESH_MS = 30_000;
+/**
+ * How often active workspace projections (boards, lists, sidebar, working
+ * agents, inbox) refresh while the realtime socket is disconnected. Zero extra
+ * requests when `connected`; starts after one full interval so normal startup
+ * handshakes and short blips never trigger a poll.
+ */
+export const DISCONNECTED_WORKSPACE_REFRESH_MS = 15_000;
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
 
@@ -170,7 +184,7 @@ export function WSProvider({
   useRealtimeSync(wsClient, stores, onToast);
 
   // Keeps this workspace's local search index attached and caught up.
-  useLocalSearchIndexSync(wsClient, user?.id ?? null, wsId, wsSlug);
+  useLocalSearchIndexSync(wsClient, user?.id ?? null, wsId, wsSlug, isGuest);
 
   const subscribe = useCallback(
     (event: WSEventType, handler: EventHandler) => {
@@ -201,6 +215,80 @@ export function WSProvider({
     [wsClient],
   );
 
+  const reconnect = useCallback(() => {
+    wsClient?.probe({ force: true });
+  }, [wsClient]);
+
+  const wsStatus = useSyncExternalStore(
+    subscribeStatus,
+    getStatus,
+    () => "offline" as WSStatus,
+  );
+
+  // Fallback refresh for active workspace views (boards, lists, sidebar,
+  // working-agent indicators, inbox) when a member's realtime socket is stuck
+  // disconnected (e.g. a reverse proxy that does not forward `/ws`). Never
+  // runs while `connected` or `offline`, skips hidden tabs, and never loops
+  // queries that are in an error state.
+  useEffect(() => {
+    if (
+      isGuest ||
+      !wsId ||
+      (wsStatus !== "connecting" && wsStatus !== "reconnecting")
+    ) {
+      return;
+    }
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let missedWhileHidden = false;
+    const nonErrored = { predicate: (query: { state: { status: string } }) => query.state.status !== "error" };
+
+    const refresh = async () => {
+      if (stopped) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        missedWhileHidden = true;
+        return;
+      }
+      missedWhileHidden = false;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: issueKeys.all(wsId), ...nonErrored }),
+        queryClient.invalidateQueries({ queryKey: issueKeys.tasksAll(), ...nonErrored }),
+        queryClient.invalidateQueries({ queryKey: issueKeys.timelineAll(), ...nonErrored }),
+        queryClient.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId), ...nonErrored }),
+        queryClient.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId), ...nonErrored }),
+        queryClient.invalidateQueries({ queryKey: inboxKeys.all(wsId), ...nonErrored }),
+        // Carries the issue prefix that local search names issues with.
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.list(), ...nonErrored }),
+      ]);
+      if (!stopped) {
+        timer = setTimeout(() => void refresh(), DISCONNECTED_WORKSPACE_REFRESH_MS);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (missedWhileHidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        void refresh();
+      }
+    };
+
+    timer = setTimeout(() => void refresh(), DISCONNECTED_WORKSPACE_REFRESH_MS);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [isGuest, wsId, wsStatus, queryClient]);
+
   const subscribeTask = useCallback(
     (taskId: string, onSubscribed: () => void) => {
       if (!wsClient) return () => {};
@@ -219,6 +307,7 @@ export function WSProvider({
         onReconnect: onReconnectCb,
         subscribeStatus,
         getStatus,
+        reconnect,
         subscribeTask,
       }}
     >

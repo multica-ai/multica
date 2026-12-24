@@ -320,7 +320,7 @@ function ScanningView() {
         <span className="font-medium text-foreground">{"Cursor"}</span>
         {t(($) => $.step_runtime.scanning_lede_suffix)}
       </p>
-      <div className="mt-10 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         <SkeletonRuntimeCard />
         <SkeletonRuntimeCard />
       </div>
@@ -368,7 +368,7 @@ function FoundView({
         {t(($) => $.step_runtime.found_headline)}
       </h2>
 
-      <div className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 px-4 py-2.5 text-caption">
+      <div className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 px-4 py-3 text-caption">
         <span className="font-semibold text-foreground">
           {t(($) => $.step_runtime.runtime_count, { count: total })}
         </span>
@@ -441,7 +441,7 @@ function EmptyView({
         {t(($) => $.step_runtime.empty_lede_suffix)}
       </p>
 
-      <div className="mt-10 flex flex-col gap-3.5">
+      <div className="mt-10 flex flex-col gap-3">
         <EmptyCard
           title={t(($) => $.step_runtime.empty_skip_title)}
           subtitle={t(($) => $.step_runtime.empty_skip_subtitle)}

@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} running",
     "running_chip_other": "· {{count}} running",
     "queued_chip_one": "· {{count}} queued",
-    "queued_chip_other": "· {{count}} queued"
+    "queued_chip_other": "· {{count}} queued",
+    "registration_error_title": "Custom runtime failed to register",
+    "registration_error_hint": "Verify the command is installed and on the PATH used by this machine's daemon, then restart the daemon. If the command itself is wrong, a workspace admin can correct it in the custom runtime."
   },
   "detail_page": {
     "not_found_title": "Runtime not found",
@@ -706,7 +708,6 @@
     "reset_since": "Reset since last report",
     "verdict_ahead": "{{pct}}% ahead of pace · runs out in about {{duration}}",
     "verdict_on_pace": "On pace to last until reset",
-    "verdict_limited": "Resumes after the reset",
     "credits": "Credits",
     "credits_balance": "{{balance}} left",
     "credits_unlimited": "Unlimited",
@@ -719,15 +720,17 @@
     "remaining": "{{pct}}% left",
     "remaining_short": "{{pct}}% left",
     "reset_short": "Reset",
-    "bar_trigger": "Quota",
-    "bar_aria": "Runtime remaining quota",
-    "bar_provider_remaining": "{{provider}} {{pct}}% left",
-    "bar_provider_limited": "{{provider}} limit",
     "tab_my_online": "My online",
     "tab_others": "Others",
     "group_my_offline": "My offline runtimes",
     "group_shared": "Shared with workspace",
     "empty_my_online": "No online personal runtimes",
-    "manage_runtimes": "Manage runtimes"
+    "manage_runtimes": "Manage runtimes",
+    "rail_trigger": "Runtime quota",
+    "online_count": "{{count}} online",
+    "short_session_hours": "{{hours}}h",
+    "partial_limit": "Partial limit",
+    "synced_ago": "Synced {{ago}}",
+    "verdict_ahead_short": "Ahead of pace · runs out in ~{{duration}}"
   }
 }

@@ -60,6 +60,8 @@ interface IssueHoverCardProps {
    * so hover assertions don't need to wait out the real delay.
    */
   delay?: number;
+  /** Anchor id of the trigger mention chip, forwarded when opening via Preview. */
+  anchorId?: string;
 }
 
 /**
@@ -93,6 +95,7 @@ export function IssueHoverCard({
   children,
   fallbackLabel,
   delay,
+  anchorId,
 }: IssueHoverCardProps) {
   const peek = useIssuePeekActions();
   // Controlled so Preview can dismiss the card it was chosen from. The peek
@@ -104,7 +107,7 @@ export function IssueHoverCard({
     ? (origin: IssuePeekOrigin) => {
         setHandedOff(true);
         setOpen(false);
-        peek.open(issueId, { origin });
+        peek.open(issueId, anchorId ? { origin, anchorId } : { origin });
       }
     : undefined;
   // Once the issue is open in the peek (Preview, or Shift+Click on the
@@ -310,7 +313,7 @@ function IssueHoverCardDetails({
 
       {preview && <p className="text-caption text-muted-foreground line-clamp-2">{preview}</p>}
 
-      <dl className="-mx-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-border px-3 pt-2.5">
+      <dl className="-mx-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-border px-3 pt-3">
         <PropertyRow icon={UserRound} label={t(($) => $.detail.prop_assignee)}>
           {hasAssignee ? (
             <>
@@ -395,7 +398,7 @@ function IssueHoverCardDetails({
         )}
       </dl>
 
-      <div className="-mx-3 flex min-w-0 items-center gap-1.5 border-t border-border px-3 pt-2.5 text-caption text-muted-foreground">
+      <div className="-mx-3 flex min-w-0 items-center gap-1.5 border-t border-border px-3 pt-3 text-caption text-muted-foreground">
         <ActorAvatar
           actorType={issue.creator_type}
           actorId={issue.creator_id}

@@ -1,15 +1,19 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Download,
   ExternalLink,
   Loader2,
+  Plus,
   Trash2,
+  Upload,
   Users,
 } from "@multica/ui/icons";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
@@ -21,6 +25,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import { useModalStore } from "@multica/core/modals";
 import {
+  useSquadImportHandoffStore,
   useSquadsViewStore,
   SQUAD_SCOPES,
   type SquadColumnKey,
@@ -62,6 +67,12 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import {
+  V1AgentSidebarMenuItem,
+  V1AgentSidebarStarCell,
+} from "../../layout/v1-agent-sidebar-toggle";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -219,7 +230,13 @@ function ArchiveSquadDialog({
   );
 }
 
-function SquadRowActions({ squad }: { squad: Squad }) {
+function SquadRowActions({
+  squad,
+  canManage,
+}: {
+  squad: Squad;
+  canManage: boolean;
+}) {
   const { t } = useT("squads");
   const { t: tCommon } = useT("common");
   const p = useWorkspacePaths();
@@ -227,7 +244,7 @@ function SquadRowActions({ squad }: { squad: Squad }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   return (
     <>
-      <CollectionRowMenu label={t(($) => $.page.row_menu)} contentClassName="w-40">
+      <CollectionRowMenu label={t(($) => $.page.row_menu)} contentClassName="w-44">
         <DropdownMenuItem
           onClick={() =>
             intentNavigate(
@@ -240,21 +257,76 @@ function SquadRowActions({ squad }: { squad: Squad }) {
           <ExternalLink className="size-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        <V1AgentSidebarMenuItem entry={{ kind: "squad", squad }} />
         <DropdownMenuItem
-          variant="destructive"
-          onClick={() => setArchiveOpen(true)}
+          onClick={() =>
+            useModalStore.getState().open("export-squad", {
+              squadId: squad.id,
+              squadName: squad.name,
+            })
+          }
         >
-          <Trash2 className="size-3.5" />
-          {t(($) => $.page.archive_action)}
+          <Download className="size-3.5" />
+          {t(($) => $.page.export_action)}
         </DropdownMenuItem>
+        {canManage ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setArchiveOpen(true)}
+            >
+              <Trash2 className="size-3.5" />
+              {t(($) => $.page.archive_action)}
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </CollectionRowMenu>
-      <ArchiveSquadDialog
-        squad={squad}
-        open={archiveOpen}
-        onOpenChange={setArchiveOpen}
-      />
+      {canManage ? (
+        <ArchiveSquadDialog
+          squad={squad}
+          open={archiveOpen}
+          onOpenChange={setArchiveOpen}
+        />
+      ) : null}
     </>
+  );
+}
+
+function SquadCreateMenu({
+  onCreate,
+  onImport,
+}: {
+  onCreate: () => void;
+  onImport: () => void;
+}) {
+  const { t } = useT("squads");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<CollectionCreateButton label={t(($) => $.page.new_button)} />}
+      />
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuItem onClick={onCreate} className="items-start">
+          <Plus className="mt-0.5" />
+          <span className="min-w-0 flex-1">
+            <span className="block">{t(($) => $.page.create_blank)}</span>
+            <span className="block text-caption text-muted-foreground">
+              {t(($) => $.page.create_blank_desc)}
+            </span>
+          </span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onImport} className="items-start">
+          <Upload className="mt-0.5" />
+          <span className="min-w-0 flex-1">
+            <span className="block">{t(($) => $.page.import_action)}</span>
+            <span className="block text-caption text-muted-foreground">
+              {t(($) => $.page.import_action_desc)}
+            </span>
+          </span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -355,6 +427,9 @@ export function SquadsPage() {
   const wsId = workspace?.id ?? "";
   const p = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
 
   const { data: squads = [], isLoading } = useQuery({
     ...squadListOptions(wsId),
@@ -396,6 +471,21 @@ export function SquadsPage() {
 
   const hasActiveFilters = countActiveFilters(filters) > 0;
   const openCreateSquad = () => useModalStore.getState().open("create-squad");
+  const openImportSquad = () => useModalStore.getState().open("import-squad");
+
+  const workspaceSlug = workspace?.slug;
+  useEffect(() => {
+    if (!workspaceSlug) return;
+    const pending = useSquadImportHandoffStore
+      .getState()
+      .takeForWorkspace(workspaceSlug);
+    if (!pending) return;
+    useModalStore.getState().open("import-squad", {
+      initialFile: pending.file,
+      squadName: pending.squadName,
+      sourceWorkspaceName: pending.sourceWorkspaceName,
+    });
+  }, [workspaceSlug]);
 
   const scopeLabels: Record<SquadsScope, string> = {
     mine: t(($) => $.scope.mine),
@@ -482,16 +572,6 @@ export function SquadsPage() {
     return sorted;
   }, [scopeRows, filters, sortField, sortDirection]);
 
-  // Reserve the row-actions (kebab) track when the current user can manage at
-  // least one visible squad. Workspace admins manage all squads; a regular
-  // member manages the squads they created (MUL-4223).
-  const canManageAnyRow = useMemo(
-    () =>
-      isWorkspaceAdmin ||
-      (!!currentUser && rows.some((s) => s.creator_id === currentUser.id)),
-    [isWorkspaceAdmin, rows, currentUser],
-  );
-
   const canManage = (squad: Squad) =>
     isWorkspaceAdmin || (!!currentUser && squad.creator_id === currentUser.id);
 
@@ -552,8 +632,24 @@ export function SquadsPage() {
           </span>
         ),
       },
+      ...(v1Enabled && !guest
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (squad: Squad) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "squad", squad }}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale, agentsById, membersById],
+    [t, locale, agentsById, membersById, v1Enabled, guest, wsId],
   );
 
   const sort: CollectionSort = {
@@ -582,6 +678,7 @@ export function SquadsPage() {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <SquadFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
@@ -599,16 +696,16 @@ export function SquadsPage() {
               onToggleColumn={(key) => toggleColumn(key as SquadColumnKey)}
               sort={sort}
             />
-            <CollectionCreateButton
-              label={t(($) => $.page.new_button)}
-              onClick={openCreateSquad}
+            <SquadCreateMenu
+              onCreate={openCreateSquad}
+              onImport={openImportSquad}
             />
           </>
         }
       />
 
       {!isLoading && squads.length === 0 ? (
-        <SquadsIntro onCreate={openCreateSquad} />
+        <SquadsIntro onCreate={openCreateSquad} onImport={openImportSquad} />
       ) : (
         <CollectionList
           label={scopeLabels[scope]}
@@ -619,11 +716,9 @@ export function SquadsPage() {
           getRowId={(squad) => squad.id}
           getRowHref={(squad) => p.squadDetail(squad.id)}
           getRowTitle={(squad) => squad.name}
-          rowMenu={
-            canManageAnyRow
-              ? (squad) => (canManage(squad) ? <SquadRowActions squad={squad} /> : null)
-              : undefined
-          }
+          rowMenu={(squad) => (
+            <SquadRowActions squad={squad} canManage={canManage(squad)} />
+          )}
           sort={sort}
           empty={
             <CollectionNoMatches

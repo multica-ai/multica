@@ -16,14 +16,14 @@ func TestDelegatedFailureRecoveryFallbackAndExhaustionContentHaveNoUUIDs(t *test
 	if got := formatDelegatedFailureRecoveryFallback("Lambda", "", "Xeon"); got != "Lambda's delegated run failed; Xeon was notified to resume." {
 		t.Fatalf("same-issue fallback content = %q", got)
 	}
-	if got := formatDelegatedFailureExhaustionFallback("Lambda", "", "Xeon"); !strings.Contains(got, "stopped after 3") || strings.Contains(got, util.UUIDToString(failedID)) {
+	if got := formatDelegatedFailureStop(delegatedRecoveryUndelivered, "Lambda", "", "Xeon"); !strings.Contains(got, "stopped after 3") || strings.Contains(got, util.UUIDToString(failedID)) {
 		t.Fatalf("same-issue exhaustion content = %q", got)
 	}
 
 	if got := formatDelegatedFailureRecoveryFallback("Lambda", "MUL-10855", "Xeon"); got != "Lambda's run on MUL-10855 failed; Xeon was notified to resume." {
 		t.Fatalf("cross-issue fallback content = %q", got)
 	}
-	if got := formatDelegatedFailureExhaustionFallback("Lambda", "MUL-10855", "Xeon"); !strings.Contains(got, "MUL-10855") || strings.Contains(got, util.UUIDToString(sourceID)) {
+	if got := formatDelegatedFailureStop(delegatedRecoveryUndelivered, "Lambda", "MUL-10855", "Xeon"); !strings.Contains(got, "MUL-10855") || strings.Contains(got, util.UUIDToString(sourceID)) {
 		t.Fatalf("cross-issue exhaustion content = %q", got)
 	}
 

@@ -36,7 +36,7 @@ export function NewChatPreview({
 
   return (
     <div className="rounded-xl border bg-background px-4 pt-6 pb-4">
-      <div className="flex flex-col items-center gap-3.5 text-center">
+      <div className="flex flex-col items-center gap-3 text-center">
         <ActorAvatar
           name={name}
           initials=""

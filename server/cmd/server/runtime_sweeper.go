@@ -586,7 +586,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		}
 		return result, fmt.Errorf("teardown runtime: %w", err)
 	}
-	if err := qtx.DeleteAgentRuntime(ctx, runtimeID); err != nil {
+	if err := service.DeleteAgentRuntime(ctx, qtx, runtimeID); err != nil {
 		return result, fmt.Errorf("delete runtime: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -81,14 +81,15 @@ import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enInvite from "../locales/en/invite.json";
+import zhInvite from "../locales/zh-Hans/invite.json";
 import { InvitationsPage, type InvitationsPageProps } from "./invitations-page";
 
-const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite } };
+const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite }, "zh-Hans": { invite: zhInvite } };
 
-function renderPage(props: InvitationsPageProps = {}) {
+function renderPage(props: InvitationsPageProps = {}, locale: "en" | "zh-Hans" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale={locale} resources={TEST_RESOURCES}>
       <QueryClientProvider client={client}>
         <InvitationsPage {...props} />
       </QueryClientProvider>
@@ -263,13 +264,28 @@ describe("InvitationsPage", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("identifies a guest and explains how to join when the plan no longer includes guests", async () => {
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", { role: "guest" })]);
+    acceptInvitation.mockRejectedValue(
+      new ApiError("server fallback", 403, "Forbidden", { code: "feature_locked", feature: "guests" }),
+    );
+    renderPage({}, "zh-Hans");
+    await screen.findByText("Alice 邀请你以访客身份加入");
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "加入" }));
+
+    await screen.findByText("Acme 需要恢复 Business 套餐才能添加访客。请联系邀请你的人。");
+    expect(screen.queryByText("server fallback")).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(markOnboardingComplete).not.toHaveBeenCalled();
+  });
+
   it("explains a join the workspace's guest limit refused", async () => {
-    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", { role: "guest" })]);
     acceptInvitation.mockRejectedValue(
       new ApiError("server fallback", 403, "Forbidden", { code: "guest_limit_reached" }),
     );
     renderPage();
-    await waitFor(() => screen.getByText("Acme"));
+    await screen.findByText("Alice invited you as a guest");
 
     fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
 

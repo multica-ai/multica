@@ -887,6 +887,20 @@ describe("Attachment — lazy images and reserved box (MUL-8182)", () => {
     expect(img.hasAttribute("data-loaded")).toBe(true);
   });
 
+  it("holds the placeholder for an uploading image until its preview loads", () => {
+    renderWithQuery(
+      <Attachment
+        attachment={{ kind: "url", url: "blob:local", filename: "in-flight.png", uploading: true, forceKind: "image" }}
+        editable
+      />,
+    );
+    const img = document.querySelector("img")!;
+    const figure = img.closest(".image-figure") as HTMLElement;
+    expect(figure.hasAttribute("data-pending")).toBe(true);
+    fireEvent.load(img);
+    expect(figure.hasAttribute("data-pending")).toBe(false);
+  });
+
   it("restores the placeholder when a reused image changes source", () => {
     const att = makeRecord();
     const client = new QueryClient({

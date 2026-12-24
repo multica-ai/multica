@@ -21,4 +21,8 @@ type ProcessGroup struct {
 	// is left when the leader exits first.
 	Members []ProcessIdentity `json:"members,omitempty"`
 	Boot    string            `json:"boot,omitempty"`
+	// Scope is the run scope token the group's processes inherited, which
+	// also names those that left the group. Empty in records written before
+	// run scopes existed.
+	Scope string `json:"scope,omitempty"`
 }

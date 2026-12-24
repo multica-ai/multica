@@ -63,6 +63,11 @@ type AppConfig struct {
 	// so the app shows no Browse entry and makes no store requests.
 	ThemeStoreEnabled bool `json:"theme_store_enabled,omitempty"`
 
+	// PasskeySignInAvailable tells the sign-in page that POST /auth/passkey/*
+	// exists and is on, so it can offer signing in with a passkey. Omitted
+	// when it is off, and by older servers, so the page offers nothing.
+	PasskeySignInAvailable bool `json:"passkey_sign_in_available,omitempty"`
+
 	// PostHog public config for the frontend. The key is the same Project
 	// API Key the backend uses; returning it here (instead of baking it
 	// into the frontend bundle via NEXT_PUBLIC_*) means self-hosted
@@ -107,6 +112,17 @@ type AppConfig struct {
 	IssueCreatePropertiesSupported bool `json:"issue_create_properties_supported"`
 	IssueBlockersSupported         bool `json:"issue_blockers_supported"`
 
+	// IssueAutoTitleSupported tells clients that POST /api/issues and
+	// POST /api/comments/{id}/sub-issues accept an empty title with
+	// auto_title=true when description is non-empty. Older servers reject
+	// blank titles with 400, so clients gate optional-title UX on this flag.
+	IssueAutoTitleSupported bool `json:"issue_auto_title_supported"`
+	// IssueAutoTitleLLMEnabled reports whether the deployment's assist LLM is
+	// configured (MULTICA_LLM_API_KEY / MULTICA_LLM_BASE_URL) so the unified
+	// create dialog can describe honestly whether empty titles are summarized
+	// by the assist model or derived from the first sentence. Omitted when false.
+	IssueAutoTitleLLMEnabled bool `json:"issue_auto_title_llm_enabled,omitempty"`
+
 	// CommentDeleteKeepRepliesSupported tells clients that deleting a comment
 	// removes only that comment and keeps its replies (#8296), and that
 	// DELETE /api/comments/{id}/keep-replies exists. Older servers deleted the
@@ -141,6 +157,8 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		WebhookPayloadConditionsSupported:  true,
 		IssueCreatePropertiesSupported:     true,
 		IssueBlockersSupported:             true,
+		IssueAutoTitleSupported:            true,
+		IssueAutoTitleLLMEnabled:           h.LLM != nil && h.LLM.Enabled(),
 		CommentDeleteKeepRepliesSupported:  true,
 		IssueBatchOpsSupported:             true,
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",
@@ -160,6 +178,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config.DaemonSetupTarget = "self_host"
 	config.VCSIntegrationAvailable = h.cfg.VCSIntegrationEnabled
 	config.ThemeStoreEnabled = h.ThemeStore != nil
+	config.PasskeySignInAvailable = h.passkeySignInAvailable(r.Context())
 	config.FeatureFlags = featureflags.EvaluateFrontendPublicFlags(r.Context(), h.FeatureFlags)
 	config.FeatureFlags[WorkspaceGuestsConfigKey] = h.guestsReleased(r.Context())
 	config.FeatureFlags[SkillMemberAccessConfigKey] = h.skillAccessReleased(r.Context())

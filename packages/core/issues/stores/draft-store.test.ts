@@ -8,9 +8,6 @@ import { defaultStorage } from "../../platform/storage";
 
 const flush = () => new Promise((resolve) => queueMicrotask(() => resolve(null)));
 
-// Node 25 ships a partial `localStorage` shim under jsdom that's missing
-// `clear`/`removeItem`; replace it with a real in-memory Storage so persist
-// can round-trip values.
 beforeAll(() => {
   if (typeof globalThis.localStorage?.clear !== "function") {
     const values = new Map<string, string>();
@@ -29,135 +26,50 @@ beforeAll(() => {
 
 const RESET_STATE = {
   draft: {
-    shared: {
-      projectId: undefined,
-      priority: "none" as const,
-      dueDate: null,
-      attachments: [],
-    },
-    manual: {
-      title: "",
-      description: "",
-      status: "todo" as const,
-      startDate: null,
-      assigneeType: undefined,
-      assigneeId: undefined,
-      labelIds: [],
-      propertyValues: {},
-    },
-    agent: {
-      prompt: "",
-      actorType: undefined,
-      actorId: undefined,
-    },
-    activeMode: "manual" as const,
+    title: "",
+    description: "",
+    status: "todo" as const,
+    priority: "none" as const,
+    startDate: null,
+    dueDate: null,
+    assigneeType: undefined,
+    assigneeId: undefined,
+    assigneePick: undefined,
+    projectId: undefined,
+    labelIds: [],
+    propertyValues: {},
+    attachments: [],
   },
   lastAssigneeType: undefined,
   lastAssigneeId: undefined,
+  isolatedDraftBackup: undefined,
   batchContinuationBaseline: undefined,
 };
 
-describe("issue draft store — last assignee", () => {
+describe("issue draft store — last assignee & reset", () => {
   beforeEach(() => {
     useIssueDraftStore.setState(RESET_STATE);
   });
 
-  it("clearDraft prefills the next manual draft with the remembered assignee", () => {
-    const { setManual, setLastAssignee, clearDraft } =
-      useIssueDraftStore.getState();
+  it("clearDraft prefills the next draft with the remembered assignee", () => {
+    const { setDraft, setLastAssignee, clearDraft } = useIssueDraftStore.getState();
 
-    setManual({ title: "first", assigneeType: "member", assigneeId: "alice" });
+    setDraft({ title: "first", assigneeType: "member", assigneeId: "alice" });
     setLastAssignee("member", "alice");
     clearDraft();
 
     const { draft } = useIssueDraftStore.getState();
-    expect(draft.manual.title).toBe("");
-    expect(draft.manual.assigneeType).toBe("member");
-    expect(draft.manual.assigneeId).toBe("alice");
+    expect(draft.title).toBe("");
+    expect(draft.assigneeType).toBe("member");
+    expect(draft.assigneeId).toBe("alice");
   });
 
-  it("clearDraft resets status for a fresh create", () => {
-    const { setManual, clearDraft } = useIssueDraftStore.getState();
-    setManual({ status: "done" });
-    clearDraft();
-
-    expect(useIssueDraftStore.getState().draft.manual.status).toBe("todo");
-  });
-
-  it("persists todo for an untouched batch continuation but keeps an explicitly edited draft", async () => {
-    setCurrentWorkspace("batch", "ws_batch");
-    await flush();
-    await flush();
-
-    const storedStatus = () =>
-      JSON.parse(localStorage.getItem("multica_issue_draft:batch") ?? "{}").state.draft.manual.status;
-
-    const store = useIssueDraftStore.getState();
-    // "Create another" resets the form but carries the submitted status and
-    // assignee into the next issue, so the reset itself is not user input.
-    store.setManual({ status: "in_progress", assigneeType: "member", assigneeId: "alice" });
-    store.beginBatchContinuation();
-    expect(storedStatus()).toBe("todo");
-
-    // A field the user changed IS input, even before a title is typed.
-    useIssueDraftStore.getState().setManual({ status: "done" });
-    expect(storedStatus()).toBe("done");
-
-    // As is a started next issue.
-    useIssueDraftStore.getState().setManual({ title: "Unfinished next issue" });
-    expect(storedStatus()).toBe("done");
-    setCurrentWorkspace(null, null);
-  });
-
-  it("persists an explicitly selected status on a fresh create before any title is typed", async () => {
-    setCurrentWorkspace("status-only", "ws_status");
-    await flush();
-    await flush();
-
-    useIssueDraftStore.getState().setManual({ status: "in_progress" });
-
-    const stored = JSON.parse(localStorage.getItem("multica_issue_draft:status-only") ?? "{}");
-    expect(stored.state.draft.manual.status).toBe("in_progress");
-    setCurrentWorkspace(null, null);
-  });
-
-  it("rehydrates an explicitly selected status that never got a title", async () => {
-    setCurrentWorkspace("status-rehydrate", "ws_status");
-    await flush();
-    await flush();
-
-    useIssueDraftStore.getState().setManual({ status: "in_progress" });
-    expect(
-      JSON.parse(localStorage.getItem("multica_issue_draft:status-rehydrate") ?? "{}")
-        .state.draft.manual.status,
-    ).toBe("in_progress");
-
-    // Leave and come back to the workspace: the persisted selection returns.
-    setCurrentWorkspace(null, null);
-    await flush();
-    setCurrentWorkspace("status-rehydrate", "ws_status");
-    await flush();
-    await flush();
-
-    expect(useIssueDraftStore.getState().draft.manual.status).toBe("in_progress");
-    setCurrentWorkspace(null, null);
-  });
-
-  it("clearDraft yields an empty assignee when none has ever been remembered", () => {
-    const { setManual, clearDraft } = useIssueDraftStore.getState();
-
-    setManual({ title: "first" });
-    clearDraft();
-
-    const { draft } = useIssueDraftStore.getState();
-    expect(draft.manual.assigneeType).toBeUndefined();
-    expect(draft.manual.assigneeId).toBeUndefined();
-  });
-
-  it("clearDraft removes persisted shared attachments", () => {
-    const { setShared, clearDraft } = useIssueDraftStore.getState();
-
-    setShared({
+  it("clearDraft resets status, project, attachments, and custom properties", () => {
+    const { setDraft, clearDraft } = useIssueDraftStore.getState();
+    setDraft({
+      status: "done",
+      projectId: "project-1",
+      propertyValues: { "property-1": "option-1" },
       attachments: [
         {
           clientUploadId: "11111111-2222-3333-4444-555555555555",
@@ -187,49 +99,70 @@ describe("issue draft store — last assignee", () => {
     });
     clearDraft();
 
-    expect(useIssueDraftStore.getState().draft.shared.attachments).toEqual([]);
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.status).toBe("todo");
+    expect(draft.projectId).toBeUndefined();
+    expect(draft.propertyValues).toEqual({});
+    expect(draft.attachments).toEqual([]);
   });
 
-  it("clearDraft removes persisted custom property values", () => {
-    const { setManual, clearDraft } = useIssueDraftStore.getState();
+  it("persists todo for an untouched batch continuation but keeps an explicitly edited draft", async () => {
+    setCurrentWorkspace("batch", "ws_batch");
+    await flush();
+    await flush();
 
-    setManual({ propertyValues: { "property-1": "option-1" } });
-    clearDraft();
+    const storedDraft = () =>
+      JSON.parse(localStorage.getItem("multica_issue_draft:batch") ?? "{}").state.draft;
 
-    expect(useIssueDraftStore.getState().draft.manual.propertyValues).toEqual({});
+    const store = useIssueDraftStore.getState();
+    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice", projectId: "batch-project" });
+    store.beginBatchContinuation();
+    expect(storedDraft().status).toBe("todo");
+    expect(storedDraft().projectId).toBeUndefined();
+
+    useIssueDraftStore.getState().setDraft({ status: "done" });
+    expect(storedDraft().status).toBe("done");
+
+    useIssueDraftStore.getState().setDraft({ title: "Unfinished next issue" });
+    expect(storedDraft().status).toBe("done");
+    expect(storedDraft().projectId).toBe("batch-project");
+    setCurrentWorkspace(null, null);
+  });
+
+  it("rehydrates an explicitly selected status that never got a title", async () => {
+    setCurrentWorkspace("status-rehydrate", "ws_status");
+    await flush();
+    await flush();
+
+    useIssueDraftStore.getState().setDraft({ status: "in_progress" });
+    expect(
+      JSON.parse(localStorage.getItem("multica_issue_draft:status-rehydrate") ?? "{}")
+        .state.draft.status,
+    ).toBe("in_progress");
+
+    setCurrentWorkspace(null, null);
+    await flush();
+    setCurrentWorkspace("status-rehydrate", "ws_status");
+    await flush();
+    await flush();
+
+    expect(useIssueDraftStore.getState().draft.status).toBe("in_progress");
+    setCurrentWorkspace(null, null);
   });
 
   it("isolates a source-context create draft and restores the ordinary draft", () => {
     const store = useIssueDraftStore.getState();
-    store.setManual({ title: "ordinary draft" });
+    store.setDraft({ title: "ordinary draft" });
     const ordinary = useIssueDraftStore.getState().draft;
 
     store.beginIsolatedDraft();
-    expect(useIssueDraftStore.getState().draft.manual.title).toBe("");
-    useIssueDraftStore.getState().setManual({ title: "source-only draft" });
-    expect(useIssueDraftStore.getState().draft.manual.title).toBe("source-only draft");
+    expect(useIssueDraftStore.getState().draft.title).toBe("");
+    useIssueDraftStore.getState().setDraft({ title: "source-only draft" });
+    expect(useIssueDraftStore.getState().draft.title).toBe("source-only draft");
 
     useIssueDraftStore.getState().endIsolatedDraft();
     expect(useIssueDraftStore.getState().draft).toEqual(ordinary);
     expect(useIssueDraftStore.getState().isolatedDraftBackup).toBeUndefined();
-  });
-
-  it("clearDraft removes the persisted project selection", () => {
-    const { setShared, clearDraft } = useIssueDraftStore.getState();
-
-    setShared({ projectId: "project-1" });
-    clearDraft();
-
-    expect(useIssueDraftStore.getState().draft.shared.projectId).toBeUndefined();
-  });
-
-  it("clearDraft removes the persisted agent prompt", () => {
-    const { setAgent, clearDraft } = useIssueDraftStore.getState();
-
-    setAgent({ prompt: "Investigate the regression" });
-    clearDraft();
-
-    expect(useIssueDraftStore.getState().draft.agent.prompt).toBe("");
   });
 
   it("setLastAssignee(undefined) lets the user opt back out of a default", () => {
@@ -237,12 +170,12 @@ describe("issue draft store — last assignee", () => {
 
     setLastAssignee("member", "alice");
     clearDraft();
-    expect(useIssueDraftStore.getState().draft.manual.assigneeId).toBe("alice");
+    expect(useIssueDraftStore.getState().draft.assigneeId).toBe("alice");
 
     setLastAssignee(undefined, undefined);
     clearDraft();
-    expect(useIssueDraftStore.getState().draft.manual.assigneeId).toBeUndefined();
-    expect(useIssueDraftStore.getState().draft.manual.assigneeType).toBeUndefined();
+    expect(useIssueDraftStore.getState().draft.assigneeId).toBeUndefined();
+    expect(useIssueDraftStore.getState().draft.assigneeType).toBeUndefined();
   });
 });
 
@@ -251,30 +184,28 @@ describe("issue draft store — keep-open batch continuation", () => {
     useIssueDraftStore.setState(RESET_STATE);
   });
 
-  // Stands in for `resetForNextIssue` in the create dialog: the batch reset
-  // writes the carried values, then marks the result as the baseline.
   function beginContinuation() {
     const store = useIssueDraftStore.getState();
-    store.setManual({ status: "in_progress", assigneeType: "member", assigneeId: "alice" });
+    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice", projectId: "batch-project" });
     store.beginBatchContinuation();
   }
 
   it("does not treat an untouched continuation's inherited fields as a draft", () => {
     beginContinuation();
-
     expect(useIssueDraftStore.getState().hasDraft()).toBe(false);
   });
 
   it.each([
-    ["priority", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setShared({ priority: "high" })],
-    ["project", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setShared({ projectId: "project-1" })],
-    ["due date", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setShared({ dueDate: "2026-10-01" })],
-    ["start date", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ startDate: "2026-10-01" })],
-    ["labels", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ labelIds: ["label-1"] })],
-    ["status", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ status: "done" })],
-    ["assignee", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ assigneeId: "bob" })],
-    ["custom properties", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ propertyValues: { "property-1": "option-1" } })],
-    ["title", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setManual({ title: "Next issue" })],
+    ["priority", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ priority: "high" })],
+    ["project", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ projectId: "project-1" })],
+    ["due date", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ dueDate: "2026-10-01" })],
+    ["start date", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ startDate: "2026-10-01" })],
+    ["labels", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ labelIds: ["label-1"] })],
+    ["status", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ status: "done" })],
+    ["assignee", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ assigneeId: "bob" })],
+    ["custom properties", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ propertyValues: { "property-1": "option-1" } })],
+    ["title", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ title: "Next issue" })],
+    ["description", (s: ReturnType<typeof useIssueDraftStore.getState>) => s.setDraft({ description: "Next body" })],
   ])("keeps a %s-only edit recoverable after a keep-open reset", (_field, edit) => {
     beginContinuation();
     expect(useIssueDraftStore.getState().hasDraft()).toBe(false);
@@ -284,152 +215,30 @@ describe("issue draft store — keep-open batch continuation", () => {
     expect(useIssueDraftStore.getState().hasDraft()).toBe(true);
   });
 
-  it("does not treat a mode switch on an untouched continuation as an edit", () => {
-    beginContinuation();
-
-    // `switchToAgent` commits the manual form's shared fields, flips the active
-    // mode and (on a blank form) leaves the agent slot empty. None of that is
-    // user intent, so the continuation is still untouched.
-    const store = useIssueDraftStore.getState();
-    store.setShared({ projectId: undefined, priority: "none", dueDate: null });
-    store.setActiveMode("agent");
-
-    expect(useIssueDraftStore.getState().hasDraft()).toBe(false);
-  });
-
-  it("persists todo for a continuation that was only switched to agent mode", async () => {
-    setCurrentWorkspace("mode-switch", "ws_mode");
-    await flush();
-    await flush();
-
-    const storedStatus = () =>
-      JSON.parse(localStorage.getItem("multica_issue_draft:mode-switch") ?? "{}").state.draft.manual.status;
-
-    beginContinuation();
-    expect(storedStatus()).toBe("todo");
-
-    const store = useIssueDraftStore.getState();
-    store.setShared({ projectId: undefined, priority: "none", dueDate: null });
-    store.setActiveMode("agent");
-
-    // A mode switch is not an edit: the batch's status must not survive into
-    // the next fresh create through storage either.
-    expect(storedStatus()).toBe("todo");
-    setCurrentWorkspace(null, null);
-  });
-
-  it("does not treat a mode switch's agent assist-init as an edit", () => {
-    const store = useIssueDraftStore.getState();
-    // A batch that inherited an agent assignee: `switchToAgent` hands it to the
-    // agent slot so the next issue can be filed by the same agent.
-    store.setManual({ status: "in_progress", assigneeType: "agent", assigneeId: "agent-1" });
-    useIssueDraftStore.getState().beginBatchContinuation();
-
-    const switching = useIssueDraftStore.getState();
-    switching.setShared({ projectId: undefined, priority: "none", dueDate: null });
-    switching.setAgent({ actorType: "agent", actorId: "agent-1" });
-    switching.setActiveMode("agent");
-
-    // The agent slot belongs to the other form, so filling it is not an edit of
-    // the continuation the manual form left behind.
-    expect(useIssueDraftStore.getState().hasDraft()).toBe(false);
-  });
-
-  it("keeps an edited draft and its status recoverable across a mode switch", async () => {
-    setCurrentWorkspace("switch-edit", "ws_switch");
-    await flush();
-    await flush();
-
-    const storedDraft = () =>
-      JSON.parse(localStorage.getItem("multica_issue_draft:switch-edit") ?? "{}").state.draft ?? {};
-
-    beginContinuation();
-    // A real selection for the next issue, re-committed by the switch along
-    // with the mode flip.
-    const store = useIssueDraftStore.getState();
-    store.setShared({ priority: "high" });
-    store.setShared({ projectId: undefined, priority: "high", dueDate: null });
-    store.setActiveMode("agent");
-
-    expect(useIssueDraftStore.getState().hasDraft()).toBe(true);
-    expect(storedDraft().shared?.priority).toBe("high");
-    expect(storedDraft().manual?.status).toBe("in_progress");
-    setCurrentWorkspace(null, null);
-  });
-
-  it("ends an untouched continuation by normalizing only its inherited status", () => {
+  it("ends an untouched continuation by dropping inherited status and project", () => {
     beginContinuation();
     useIssueDraftStore.getState().endBatchContinuation();
 
     const state = useIssueDraftStore.getState();
-    expect(state.draft.manual.status).toBe("todo");
-    // Closing is not a fresh create: the rest of the reset — the carried
-    // assignee, the shared slot — is left exactly as it was.
-    expect(state.draft.manual.assigneeId).toBe("alice");
-    expect(state.draft.shared.priority).toBe("none");
+    expect(state.draft.status).toBe("todo");
+    expect(state.draft.assigneeId).toBe("alice");
+    expect(state.draft.priority).toBe("none");
+    expect(state.draft.projectId).toBeUndefined();
     expect(state.batchContinuationBaseline).toBeUndefined();
   });
 
   it("keeps an edited continuation as it is, inherited status included", () => {
     beginContinuation();
-    const store = useIssueDraftStore.getState();
-    store.setShared({ priority: "high" });
-    store.setAgent({ prompt: "audit the flaky test" });
+    useIssueDraftStore.getState().setDraft({ priority: "high", description: "audit the flaky test" });
 
     useIssueDraftStore.getState().endBatchContinuation();
 
     const state = useIssueDraftStore.getState();
-    expect(state.draft.shared.priority).toBe("high");
-    // Agent-side content is a real draft, not continuation bookkeeping.
-    expect(state.draft.agent.prompt).toBe("audit the flaky test");
-    // An edited continuation is the user's unfinished next issue, so the
-    // status the batch inherited stays with it.
-    expect(state.draft.manual.status).toBe("in_progress");
+    expect(state.draft.priority).toBe("high");
+    expect(state.draft.description).toBe("audit the flaky test");
+    expect(state.draft.projectId).toBe("batch-project");
+    expect(state.draft.status).toBe("in_progress");
     expect(state.batchContinuationBaseline).toBeUndefined();
-  });
-
-  it("keeps a status the user picked in the continuation", () => {
-    beginContinuation();
-    useIssueDraftStore.getState().setManual({ status: "done" });
-
-    useIssueDraftStore.getState().endBatchContinuation();
-
-    expect(useIssueDraftStore.getState().draft.manual.status).toBe("done");
-  });
-
-  it("normalizes a mode-only continuation's status and keeps its seeded agent prompt", () => {
-    const store = useIssueDraftStore.getState();
-    store.setManual({ status: "in_progress", assigneeType: "agent", assigneeId: "agent-1" });
-    useIssueDraftStore.getState().beginBatchContinuation();
-
-    // `switchToAgent` commits the unchanged shared fields, seeds the agent slot
-    // from the manual form and flips the mode — none of it a manual edit.
-    const switching = useIssueDraftStore.getState();
-    switching.setShared({ projectId: undefined, priority: "none", dueDate: null });
-    switching.setAgent({ prompt: "audit the flaky test", actorType: "agent", actorId: "agent-1" });
-    switching.setActiveMode("agent");
-
-    useIssueDraftStore.getState().endBatchContinuation();
-
-    const state = useIssueDraftStore.getState();
-    // Only the inherited status is dropped; the agent side is left intact.
-    expect(state.draft.manual.status).toBe("todo");
-    expect(state.draft.agent.prompt).toBe("audit the flaky test");
-    expect(state.draft.agent.actorId).toBe("agent-1");
-    expect(state.draft.activeMode).toBe("agent");
-    expect(state.batchContinuationBaseline).toBeUndefined();
-  });
-
-  it("leaves the restored ordinary draft alone when the snapshot is already gone", () => {
-    // The source-context wrapper restores the ordinary draft and drops the
-    // snapshot before the manual panel's close cleanup runs.
-    useIssueDraftStore.getState().setShared({ priority: "high" });
-    useIssueDraftStore.getState().setManual({ status: "backlog" });
-    const ordinary = useIssueDraftStore.getState().draft;
-
-    useIssueDraftStore.getState().endBatchContinuation();
-
-    expect(useIssueDraftStore.getState().draft).toBe(ordinary);
   });
 
   it("stops tracking a continuation once the draft is cleared", () => {
@@ -437,45 +246,9 @@ describe("issue draft store — keep-open batch continuation", () => {
     useIssueDraftStore.getState().clearDraft();
     expect(useIssueDraftStore.getState().batchContinuationBaseline).toBeUndefined();
 
-    // The fresh draft is judged on content alone again — and its status is the
-    // reset todo, not whatever the batch had submitted.
-    useIssueDraftStore.getState().setManual({ status: "in_progress" });
-    expect(useIssueDraftStore.getState().draft.manual.status).toBe("in_progress");
+    useIssueDraftStore.getState().setDraft({ status: "in_progress" });
+    expect(useIssueDraftStore.getState().draft.status).toBe("in_progress");
     expect(useIssueDraftStore.getState().hasDraft()).toBe(false);
-  });
-
-  it("drops the continuation snapshot when an isolated draft session starts", () => {
-    beginContinuation();
-    const isolated = useIssueDraftStore.getState();
-    isolated.beginIsolatedDraft();
-    expect(useIssueDraftStore.getState().batchContinuationBaseline).toBeUndefined();
-
-    useIssueDraftStore.getState().endIsolatedDraft();
-    expect(useIssueDraftStore.getState().batchContinuationBaseline).toBeUndefined();
-  });
-});
-
-describe("issue draft store — mode switch preserves both sides", () => {
-  beforeEach(() => {
-    useIssueDraftStore.setState(RESET_STATE);
-  });
-
-  it("keeps the manual slot untouched when the agent slot is filled and vice versa", () => {
-    const { setManual, setAgent, setShared } = useIssueDraftStore.getState();
-
-    setManual({ title: "Manual title", description: "Manual body" });
-    setShared({ projectId: "project-1", priority: "high" });
-    // Switching to agent seeds the agent slot but must not clear manual.
-    setAgent({ prompt: "Agent prompt", actorType: "agent", actorId: "agent-1" });
-
-    const { draft } = useIssueDraftStore.getState();
-    expect(draft.manual.title).toBe("Manual title");
-    expect(draft.manual.description).toBe("Manual body");
-    expect(draft.agent.prompt).toBe("Agent prompt");
-    expect(draft.agent.actorId).toBe("agent-1");
-    // Shared fields are visible to both sides.
-    expect(draft.shared.projectId).toBe("project-1");
-    expect(draft.shared.priority).toBe("high");
   });
 });
 
@@ -489,36 +262,7 @@ describe("issue draft store — legacy rehydrate", () => {
     setCurrentWorkspace(null, null);
   });
 
-  it("drops obsolete status and stage preferences from persisted state", async () => {
-    localStorage.setItem(
-      "multica_issue_draft:legacy-pref",
-      JSON.stringify({
-        state: {
-          draft: { manual: { status: "todo" } },
-          lastStatus: "done",
-          lastStage: 3,
-          lastStageParentIssueId: "parent-a",
-        },
-        version: 0,
-      }),
-    );
-
-    setCurrentWorkspace("legacy-pref", "ws_pref");
-    await flush();
-    await flush();
-
-    const state = useIssueDraftStore.getState();
-    expect("lastStatus" in state).toBe(false);
-    expect("lastStage" in state).toBe(false);
-    expect("lastStageParentIssueId" in state).toBe(false);
-    state.setManual({ title: "new draft" });
-    const stored = JSON.parse(localStorage.getItem("multica_issue_draft:legacy-pref") ?? "{}");
-    expect(stored.state).not.toHaveProperty("lastStatus");
-    expect(stored.state).not.toHaveProperty("lastStage");
-    expect(stored.state).not.toHaveProperty("lastStageParentIssueId");
-  });
-
-  it("migrates a pre-MUL-5181 flat draft into the shared/manual slots", async () => {
+  it("migrates a pre-MUL-5181 flat draft cleanly", async () => {
     localStorage.setItem(
       "multica_issue_draft:acme",
       JSON.stringify({
@@ -533,7 +277,6 @@ describe("issue draft store — legacy rehydrate", () => {
             dueDate: "2026-08-01",
             labelIds: ["label-1"],
             propertyValues: { "property-1": "option-1" },
-            // no `attachments` — written by a build that predates the field
           },
         },
         version: 0,
@@ -545,32 +288,26 @@ describe("issue draft store — legacy rehydrate", () => {
     await flush();
 
     const { draft } = useIssueDraftStore.getState();
-    // Manual-only fields land in the manual slot.
-    expect(draft.manual.title).toBe("legacy");
-    expect(draft.manual.description).toBe("body");
-    expect(draft.manual.status).toBe("todo");
-    expect(draft.manual.labelIds).toEqual(["label-1"]);
-    expect(draft.manual.propertyValues).toEqual({ "property-1": "option-1" });
-    // Shared fields land in the shared slot, with attachments backfilled.
-    expect(draft.shared.projectId).toBe("project-1");
-    expect(draft.shared.priority).toBe("high");
-    expect(draft.shared.dueDate).toBe("2026-08-01");
-    expect(draft.shared.attachments).toEqual([]);
-    // A legacy draft had no agent prompt (it lived in a separate store).
-    expect(draft.agent.prompt).toBe("");
-    expect(draft.activeMode).toBe("manual");
+    expect(draft.title).toBe("legacy");
+    expect(draft.description).toBe("body");
+    expect(draft.status).toBe("todo");
+    expect(draft.labelIds).toEqual(["label-1"]);
+    expect(draft.propertyValues).toEqual({ "property-1": "option-1" });
+    expect(draft.projectId).toBe("project-1");
+    expect(draft.priority).toBe("high");
+    expect(draft.dueDate).toBe("2026-08-01");
+    expect(draft.attachments).toEqual([]);
   });
 
-  it("backfills missing sub-fields on an already-nested persisted draft", async () => {
+  it("migrates a MUL-5181 dual-slot agent draft without losing prompt or actor", async () => {
     localStorage.setItem(
       "multica_issue_draft:beta",
       JSON.stringify({
         state: {
           draft: {
-            // A build that shipped the nested shape but predated a later field.
             shared: { projectId: "project-2", priority: "urgent" },
-            manual: { title: "kept" },
-            agent: { prompt: "keep me" },
+            manual: { title: "" },
+            agent: { prompt: "keep my agent prompt", actorType: "squad", actorId: "squad-1" },
             activeMode: "agent",
           },
         },
@@ -583,17 +320,287 @@ describe("issue draft store — legacy rehydrate", () => {
     await flush();
 
     const { draft } = useIssueDraftStore.getState();
-    expect(draft.shared.projectId).toBe("project-2");
-    expect(draft.shared.priority).toBe("urgent");
-    expect(draft.shared.dueDate).toBeNull();
-    expect(draft.shared.attachments).toEqual([]);
-    expect(draft.manual.title).toBe("kept");
-    expect(draft.manual.status).toBe("todo");
-    expect(draft.agent.prompt).toBe("keep me");
-    expect(draft.activeMode).toBe("agent");
+    expect(draft.projectId).toBe("project-2");
+    expect(draft.priority).toBe("urgent");
+    expect(draft.description).toBe("keep my agent prompt");
+    expect(draft.assigneeType).toBe("squad");
+    expect(draft.assigneeId).toBe("squad-1");
+    expect(draft.title).toBe("");
+    expect(draft.status).toBe("todo");
   });
 
-  it("normalizes pre-L2 shared attachments and drops stale uploading placeholders", async () => {
+  it("restores extended agent prompt and squad when user switched Manual -> Agent and appended requirements", async () => {
+    localStorage.setItem(
+      "multica_issue_draft:both-agent",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { projectId: "proj-1", priority: "high", dueDate: null, attachments: [] },
+            manual: {
+              title: "Fix login contrast",
+              description: "Footer text is unreadable in dark mode.",
+              status: "todo",
+              assigneeType: "member",
+              assigneeId: "alice",
+              assigneePick: { type: "member", id: "alice" },
+              startDate: null,
+              labelIds: ["lbl-1"],
+              propertyValues: {},
+            },
+            agent: {
+              prompt:
+                "Fix login contrast\n\nFooter text is unreadable in dark mode.\n\nAlso verify mobile narrow viewport.",
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-agent", "ws_ba");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.title).toBe("");
+    expect(draft.description).toBe(
+      "Fix login contrast\n\nFooter text is unreadable in dark mode.\n\nAlso verify mobile narrow viewport.",
+    );
+    expect(draft.assigneeType).toBe("squad");
+    expect(draft.assigneeId).toBe("jsquad");
+    // Stale manual hand-pick must not leak onto the migrated squad assignee.
+    expect(draft.assigneePick).toBeUndefined();
+    expect(draft.projectId).toBe("proj-1");
+    expect(draft.labelIds).toEqual(["lbl-1"]);
+  });
+
+  it("preserves unique text and attachment references from both slots when activeMode is agent", async () => {
+    const attA = "https://app.example.test/api/attachments/aaaaaaaa-1111-2222-3333-444444444444/download";
+    const attB = "https://app.example.test/api/attachments/bbbbbbbb-1111-2222-3333-444444444444/download";
+    localStorage.setItem(
+      "multica_issue_draft:both-divergent-agent",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: {
+              attachments: [
+                {
+                  clientUploadId: "a",
+                  status: "uploaded",
+                  filename: "a.png",
+                  size: 10,
+                  attachment: { id: "aaaaaaaa-1111-2222-3333-444444444444", filename: "a.png", url: attA, markdown_url: attA },
+                },
+                {
+                  clientUploadId: "b",
+                  status: "uploaded",
+                  filename: "b.png",
+                  size: 20,
+                  attachment: { id: "bbbbbbbb-1111-2222-3333-444444444444", filename: "b.png", url: attB, markdown_url: attB },
+                },
+              ],
+            },
+            manual: {
+              title: "Manual title only",
+              description: `Manual notes ![a.png](${attA})`,
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: `Agent prompt ![b.png](${attB})`,
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-divergent-agent", "ws_bda");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.assigneeType).toBe("squad");
+    expect(draft.assigneeId).toBe("jsquad");
+    expect(draft.title).toBe("Manual title only");
+    expect(draft.description).toBe(`Agent prompt ![b.png](${attB})\n\n---\n\nManual notes ![a.png](${attA})`);
+    expect(draft.attachments).toHaveLength(2);
+  });
+
+  it("preserves unique agent prompt and attachment references when activeMode is manual, without duplicating unchanged assist-init copies", async () => {
+    const attA = "https://app.example.test/api/attachments/aaaaaaaa-1111-2222-3333-444444444444/download";
+    const attB = "https://app.example.test/api/attachments/bbbbbbbb-1111-2222-3333-444444444444/download";
+    localStorage.setItem(
+      "multica_issue_draft:both-divergent-manual",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: {
+              attachments: [
+                {
+                  clientUploadId: "a",
+                  status: "uploaded",
+                  filename: "a.png",
+                  size: 10,
+                  attachment: { id: "aaaaaaaa-1111-2222-3333-444444444444", filename: "a.png", url: attA, markdown_url: attA },
+                },
+                {
+                  clientUploadId: "b",
+                  status: "uploaded",
+                  filename: "b.png",
+                  size: 20,
+                  attachment: { id: "bbbbbbbb-1111-2222-3333-444444444444", filename: "b.png", url: attB, markdown_url: attB },
+                },
+              ],
+            },
+            manual: {
+              title: "Manual title",
+              description: `Manual body ![a.png](${attA})`,
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: `Separate agent note ![b.png](${attB})`,
+              actorType: "agent",
+              actorId: "bot-1",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-divergent-manual", "ws_bdm");
+    await flush();
+    await flush();
+
+    const divergent = useIssueDraftStore.getState().draft;
+    expect(divergent.assigneeType).toBe("member");
+    expect(divergent.assigneeId).toBe("alice");
+    expect(divergent.title).toBe("Manual title");
+    expect(divergent.description).toBe(`Manual body ![a.png](${attA})\n\n---\n\nSeparate agent note ![b.png](${attB})`);
+    expect(divergent.attachments).toHaveLength(2);
+
+    // Unchanged assist-init round-trip (Manual -> Agent -> Manual) must not duplicate.
+    localStorage.setItem(
+      "multica_issue_draft:roundtrip-manual",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { attachments: [] },
+            manual: {
+              title: "Roundtrip title",
+              description: "Roundtrip body",
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: "Roundtrip title\n\nRoundtrip body",
+              actorType: "agent",
+              actorId: "bot-1",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+    setCurrentWorkspace("roundtrip-manual", "ws_rm");
+    await flush();
+    await flush();
+
+    const roundtrip = useIssueDraftStore.getState().draft;
+    expect(roundtrip.title).toBe("Roundtrip title");
+    expect(roundtrip.description).toBe("Roundtrip body");
+    expect(roundtrip.assigneeType).toBe("member");
+    expect(roundtrip.assigneeId).toBe("alice");
+  });
+
+  it("keeps manual unassigned when user picked a squad in agent mode then switched to manual and cleared assignee", async () => {
+    localStorage.setItem(
+      "multica_issue_draft:manual-cleared-assignee",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { projectId: "proj-1", priority: "medium", dueDate: null, attachments: [] },
+            manual: {
+              title: "Draft without assignee",
+              description: "Wait before assigning",
+              status: "todo",
+              assigneeType: null,
+              assigneeId: null,
+              startDate: null,
+              labelIds: [],
+              propertyValues: {},
+            },
+            agent: {
+              prompt: "",
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("manual-cleared-assignee", "ws_mca");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.title).toBe("Draft without assignee");
+    expect(draft.description).toBe("Wait before assigning");
+    expect(draft.assigneeType).toBeUndefined();
+    expect(draft.assigneeId).toBeUndefined();
+    expect(draft.assigneePick).toBeUndefined();
+
+    // Same invariant in reverse: activeMode === "agent" with no agent actor must
+    // not backfill a stale manual assignee.
+    localStorage.setItem(
+      "multica_issue_draft:agent-empty-actor",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { attachments: [] },
+            manual: {
+              title: "",
+              description: "",
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: "Draft prompt without picked actor",
+              actorType: undefined,
+              actorId: undefined,
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("agent-empty-actor", "ws_aea");
+    await flush();
+    await flush();
+
+    const agentEmpty = useIssueDraftStore.getState().draft;
+    expect(agentEmpty.description).toBe("Draft prompt without picked actor");
+    expect(agentEmpty.assigneeType).toBeUndefined();
+    expect(agentEmpty.assigneeId).toBeUndefined();
+    expect(agentEmpty.assigneePick).toBeUndefined();
+  });
+
+  it("normalizes pre-L2 nested attachments and drops stale uploading placeholders", async () => {
     localStorage.setItem(
       "multica_issue_draft:gamma",
       JSON.stringify({
@@ -601,7 +608,6 @@ describe("issue draft store — legacy rehydrate", () => {
           draft: {
             shared: {
               attachments: [
-                // Pre-L2 build persisted a bare Attachment row.
                 {
                   id: "att-1",
                   filename: "old.png",
@@ -609,7 +615,6 @@ describe("issue draft store — legacy rehydrate", () => {
                   size_bytes: 7,
                   content_type: "image/png",
                 },
-                // An upload that was still in flight when the app closed.
                 {
                   clientUploadId: "c-flight",
                   status: "uploading",
@@ -631,17 +636,21 @@ describe("issue draft store — legacy rehydrate", () => {
     await flush();
     await flush();
 
-    const { attachments } = useIssueDraftStore.getState().draft.shared;
-    // The legacy row is adopted; the in-flight one is dropped — it can neither
-    // resume nor be shown, so keeping it would only bloat the draft.
+    const { attachments } = useIssueDraftStore.getState().draft;
     expect(attachments.map((u) => u.status)).toEqual(["uploaded"]);
     expect(attachments[0]?.filename).toBe("old.png");
   });
 });
 
-describe("issue draft store — hasDraft upload semantics", () => {
+describe("issue draft store — hasDraft upload semantics & logout cleanup", () => {
   beforeEach(() => {
+    localStorage.clear();
+    setCurrentWorkspace(null, null);
     useIssueDraftStore.setState(RESET_STATE);
+  });
+
+  afterEach(() => {
+    setCurrentWorkspace(null, null);
   });
 
   const placeholder = (status: "uploading" | "uploaded" | "failed" | "interrupted") =>
@@ -662,64 +671,37 @@ describe("issue draft store — hasDraft upload semantics", () => {
     }) as never;
 
   it("counts uploaded and uploading entries as recoverable draft intent", () => {
-    const { setShared, hasDraft } = useIssueDraftStore.getState();
-    setShared({ attachments: [placeholder("uploading")] });
+    const { setDraft, hasDraft } = useIssueDraftStore.getState();
+    setDraft({ attachments: [placeholder("uploading")] });
     expect(hasDraft()).toBe(true);
-    setShared({ attachments: [placeholder("uploaded")] });
+    setDraft({ attachments: [placeholder("uploaded")] });
     expect(hasDraft()).toBe(true);
   });
 
   it("ignores failed/interrupted remnants so they cannot pin the sidebar dot", () => {
-    const { setShared, hasDraft } = useIssueDraftStore.getState();
-    setShared({ attachments: [placeholder("failed"), placeholder("interrupted")] });
+    const { setDraft, hasDraft } = useIssueDraftStore.getState();
+    setDraft({ attachments: [placeholder("failed"), placeholder("interrupted")] });
     expect(hasDraft()).toBe(false);
   });
-});
 
-describe("issue draft store — logout cleanup", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    setCurrentWorkspace(null, null);
-    useIssueDraftStore.setState(RESET_STATE);
-  });
-
-  afterEach(() => {
-    setCurrentWorkspace(null, null);
-  });
-
-  it("registered reset wipes the last-assignee preference, not just the draft", () => {
-    const { setManual, setLastAssignee } = useIssueDraftStore.getState();
-    setManual({ title: "wip", assigneeType: "member", assigneeId: "alice" });
-    setLastAssignee("member", "alice");
-
-    resetAllRegisteredDrafts();
-
-    const state = useIssueDraftStore.getState();
-    expect(state.lastAssigneeType).toBeUndefined();
-    expect(state.lastAssigneeId).toBeUndefined();
-    // clearDraft() would have re-seeded the manual slot from lastAssignee —
-    // the logout reset must not hand the next login a previous user's pick.
-    expect(state.draft.manual.assigneeType).toBeUndefined();
-    expect(state.draft.manual.assigneeId).toBeUndefined();
-  });
-
-  it("logout sequence (reset in-memory, then clear storage) leaves no persisted key", async () => {
+  it("registered reset wipes the last-assignee preference and leaves no persisted key", async () => {
     setCurrentWorkspace("acme", "ws_a");
     await flush();
     await flush();
 
-    const { setManual, setLastAssignee } = useIssueDraftStore.getState();
-    setManual({ title: "secret wip" });
+    const { setDraft, setLastAssignee } = useIssueDraftStore.getState();
+    setDraft({ title: "secret wip", assigneeType: "member", assigneeId: "alice" });
     setLastAssignee("member", "alice");
     expect(localStorage.getItem("multica_issue_draft:acme")).not.toBeNull();
 
-    // use-logout's order: reset first (each reset is a setState, and persist
-    // writes the new state back to storage under the still-active slug), THEN
-    // remove the keys. The reverse order resurrects the key with the previous
-    // user's lastAssignee inside.
     resetAllRegisteredDrafts();
     clearWorkspaceStorage(defaultStorage, "acme");
 
+    const state = useIssueDraftStore.getState();
+    expect(state.lastAssigneeType).toBeUndefined();
+    expect(state.lastAssigneeId).toBeUndefined();
+    expect(state.draft.assigneeType).toBeUndefined();
+    expect(state.draft.assigneeId).toBeUndefined();
     expect(localStorage.getItem("multica_issue_draft:acme")).toBeNull();
   });
 });

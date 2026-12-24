@@ -249,7 +249,7 @@ function CopyButton({ text, ariaLabel }: { text: string; ariaLabel: string }) {
 
 function CommandRow({ cmd, copyAria }: { cmd: string; copyAria: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2.5 font-mono text-body">
+    <div className="flex items-start gap-2 rounded-lg bg-muted p-3 font-mono text-body">
       <Terminal
         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
         aria-hidden
@@ -372,7 +372,7 @@ function TroubleshootingDetails({ tokenCmd }: { tokenCmd: string }) {
         {t(($) => $.connect.troubleshooting)}
       </CollapsibleTrigger>
       <CollapsibleContent keepMounted>
-        <div className="space-y-2 border-t px-3 pt-2.5 pb-3 text-micro leading-[1.55] text-muted-foreground">
+        <div className="space-y-2 border-t px-3 py-3 text-micro leading-[1.55] text-muted-foreground">
           <p>{t(($) => $.connect.trouble_intro)}</p>
           <CommandStep n={2} label={t(($) => $.connect.step2_label)}>
             <CommandRow
@@ -425,7 +425,7 @@ function LiveListening() {
   const { t } = useT("runtimes");
   return (
     <div
-      className="flex items-center gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5 text-caption"
+      className="flex items-center gap-2 rounded-lg border bg-muted/40 p-3 text-caption"
       role="status"
       aria-live="polite"
     >

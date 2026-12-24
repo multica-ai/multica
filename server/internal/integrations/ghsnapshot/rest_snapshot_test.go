@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -453,5 +454,103 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 				t.Fatalf("workflow runs calls = %d, want fetch %v", workflowCalls, tc.wantFetch)
 			}
 		})
+	}
+}
+
+// A concurrent 401 elsewhere on the installation empties the token cache while
+// this snapshot is between requests. The Actions permission check must wait
+// for the shared replacement instead of reading the empty cache as "no
+// permission" and keeping a superseded cancelled run in the rollup.
+func TestFetchPRSnapshotRESTActionsPermissionDuringTokenRenewal(t *testing.T) {
+	runs := []map[string]any{
+		{"id": 1, "head_sha": "sha1", "name": "test", "status": "completed", "conclusion": "cancelled", "check_suite": map[string]any{"id": 10}, "app": map[string]any{"slug": "github-actions"}},
+		{"id": 2, "head_sha": "sha1", "name": "test", "status": "completed", "conclusion": "success", "check_suite": map[string]any{"id": 20}, "app": map[string]any{"slug": "github-actions"}},
+	}
+	workflowRuns := []map[string]any{
+		{"id": 100, "head_sha": "sha1", "workflow_id": 1, "event": "pull_request", "check_suite_id": 10, "status": "completed", "conclusion": "cancelled"},
+		{"id": 200, "head_sha": "sha1", "workflow_id": 1, "event": "pull_request", "check_suite_id": 20, "status": "completed", "conclusion": "success"},
+	}
+	var c *Client
+	var mints atomic.Int32
+	minting, release := make(chan struct{}), make(chan struct{})
+	other := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		auth := r.Header.Get("Authorization")
+		switch {
+		case r.URL.Path == "/app/installations/1/access_tokens":
+			if mints.Add(1) == 1 {
+				close(minting)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "new", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+				"permissions": map[string]string{"pull_requests": "read", "checks": "read", "statuses": "read", "actions": "read"},
+			})
+		case auth != "Bearer old" && auth != "Bearer new":
+			t.Errorf("unexpected credentials for %s", r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/repos/o/r/pulls/6":
+			// Another PR on the installation sees the old token rejected.
+			if auth == "Bearer old" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			writeTestPR(w, "sha6", true, "clean")
+		case r.URL.Path == "/repos/o/r/pulls/5":
+			writeTestPR(w, "sha1", true, "clean")
+		case r.URL.Path == "/repos/o/r/commits/sha1/check-runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+		case r.URL.Path == "/repos/o/r/commits/sha1/status":
+			// The old token was accepted for this request; before its response
+			// arrives, the other PR's 401 evicts the token and starts a renewal.
+			otherDone := make(chan struct{})
+			go func() {
+				_, err := c.restGet(context.Background(), 1, "/repos/o/r/pulls/6")
+				other <- err
+				close(otherDone)
+			}()
+			select {
+			case <-minting:
+			case <-otherDone:
+				t.Error("other PR finished without renewing the token")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			case <-r.Context().Done():
+				return
+			}
+			// Hold the renewal until this snapshot has had time to check the
+			// Actions permission against the emptied cache.
+			time.AfterFunc(100*time.Millisecond, func() { close(release) })
+			_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+		case r.URL.Path == "/repos/o/r/actions/runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(workflowRuns), "workflow_runs": workflowRuns})
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c = newTestClient(t, srv.URL)
+	c.tokens[1] = cachedToken{token: "old", expiry: time.Now().Add(time.Hour),
+		permissions: map[string]string{"pull_requests": "read", "checks": "read", "statuses": "read", "actions": "read"}}
+
+	snap, err := FetchPRSnapshot(context.Background(), c, 1, "o", "r", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-other; err != nil {
+		t.Fatalf("other PR refresh: %v", err)
+	}
+	if snap.RollupState != "SUCCESS" || len(snap.Contexts) != 1 {
+		t.Fatalf("rollup = %q contexts = %+v, want SUCCESS with the replacement run only", snap.RollupState, snap.Contexts)
+	}
+	if mints.Load() != 1 {
+		t.Fatalf("token mints = %d, want 1", mints.Load())
 	}
 }

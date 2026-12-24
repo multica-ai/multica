@@ -68,8 +68,8 @@ func seedInboxRelayFixture(t *testing.T, pool *pgxpool.Pool) inboxRelayFixture {
 	clean := func() {
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_user_binding WHERE workspace_id = $1`, inboxRelayWS)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE workspace_id = $1`, inboxRelayWS)
-		_, _ = pool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1`, inboxRelayWS)
-		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, inboxRelayUser)
+		_, _ = pool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1"), inboxRelayWS)
+		_, _ = pool.Exec(ctx, testutil.DeleteUserByID, inboxRelayUser)
 		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, inboxRelayWS)
 	}
 	clean()

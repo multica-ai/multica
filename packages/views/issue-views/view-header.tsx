@@ -45,7 +45,7 @@ import { cn } from "@multica/ui/lib/utils";
 import type { CreateIssueViewRequest, IssueView } from "@multica/core/api/schemas";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
 import type { IssueViewScope } from "@multica/core/issue-views/queries";
 import {
@@ -75,6 +75,7 @@ import {
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/filter-tree";
 import type { Project } from "@multica/core/types";
+import { useAppShell } from "../layout/app-shell-context";
 import { PageHeader } from "../layout/page-header";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -144,8 +145,9 @@ export function IssueViewHeader({
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled === true;
   // A guest (MUL-9420) cannot create issues.
-  const guest = useIsGuest(wsId);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const paths = useWorkspacePaths();
   const viewScope = viewScopeOf(base);
   const { activeView, setActive, missing } = useActiveIssueView(wsId, viewScope);
@@ -212,13 +214,19 @@ export function IssueViewHeader({
   }, [activeView, editViewId, needsSetup, stopEdit]);
   const activeBuiltin = isFilteredBuiltinViewKey(activeView?.id) ? activeView.id : null;
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
-  const starId = activeBuiltin
-    ? builtinViewItemId(activeBuiltin)
-    : activeView
+  // Under Multica 1.0, built-in issue views are fixed by the Issues sidebar
+  // section (no individual star/unstar); only custom saved views toggle.
+  const starId = v1Enabled
+    ? activeView && !activeBuiltin
       ? savedViewItemId(activeView.id)
-      : builtinKey
-        ? builtinViewItemId(builtinKey)
-        : null;
+      : null
+    : activeBuiltin
+      ? builtinViewItemId(activeBuiltin)
+      : activeView
+        ? savedViewItemId(activeView.id)
+        : builtinKey
+          ? builtinViewItemId(builtinKey)
+          : null;
   const starred = starId ? actions.sidebar.isStarred(starId) : false;
   const renaming =
     !!activeView && renameTarget?.surface === "header" && renameTarget.viewId === activeView.id;
@@ -553,7 +561,10 @@ export function IssueViewHeader({
               compact
             />
           )}
-          <IssueDisplayControls
+          {/* Keep space for both icon buttons while membership resolves.
+              A narrow project header shares this row with its tabs. */}
+          {!hideCreate && roleLoading && <span aria-hidden="true" className="h-7 w-15" />}
+          {(hideCreate || !roleLoading) && <IssueDisplayControls
             hideFilter
             scopedIssues={controller.surfaceIssues}
             allowGantt={controller.allowGantt}
@@ -561,8 +572,8 @@ export function IssueViewHeader({
             tableFacetCounts={controller.tableFacetCounts}
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
-          />
-          {!hideCreate && !guest && (
+          />}
+          {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton
               label={t(($) => $.views.new_issue)}
               shortcut={<ActionShortcutKeycaps action="createIssue" />}

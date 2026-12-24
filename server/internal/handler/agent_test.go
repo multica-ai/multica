@@ -98,7 +98,7 @@ func TestListWorkspaceAgentTaskSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, id := range insertedIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, id)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, id)
 		}
 	})
 
@@ -281,7 +281,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		t.Fatalf("insert outsider user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, outsiderUserID)
+		testPool.Exec(ctx, testutil.DeleteUserByID, outsiderUserID)
 	})
 
 	var outsiderAgentID string
@@ -301,7 +301,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		t.Fatalf("insert outsider agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, outsiderAgentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, outsiderAgentID)
 	})
 
 	insertedSquadIDs := make([]string, 0, 3)
@@ -352,7 +352,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, squadID := range insertedSquadIDs {
-			testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+			testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 		}
 	})
 
@@ -434,7 +434,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	)
 	t.Cleanup(func() {
 		for _, issueID := range insertedIssueIDs {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 	})
 	chatSessionID := createHandlerTestChatSession(t, workingAgentID)
@@ -492,7 +492,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, taskID := range insertedTaskIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		}
 	})
 
@@ -699,7 +699,7 @@ func TestListWorkspaceWorkingAgentsParentScope(t *testing.T) {
 	unrelatedIssueID := insertIssue("working-agents-parent-unrelated", nil)
 	t.Cleanup(func() {
 		for _, issueID := range insertedIssueIDs {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 	})
 
@@ -726,7 +726,7 @@ func TestListWorkspaceWorkingAgentsParentScope(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, taskID := range insertedTaskIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		}
 	})
 
@@ -840,7 +840,7 @@ func TestCreateAgent_RejectsDuplicateName(t *testing.T) {
 	// Clean up any agents created by this test.
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name = $2`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"),
 			testWorkspaceID, "duplicate-name-test-agent",
 		)
 	})
@@ -920,7 +920,7 @@ func TestAgentName_ArchivedAgentFreesItsName(t *testing.T) {
 	}
 	createdID, _ := created["id"].(string)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, createdID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, createdID)
 	})
 
 	const renameName = "archived-frees-name-rename"
@@ -1020,7 +1020,7 @@ func TestCreateAgent_AssignsAvatarDefault(t *testing.T) {
 			agentName := "avatar-default-test-" + tt.name
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(),
-					`DELETE FROM agent WHERE workspace_id = $1 AND name = $2`,
+					testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"),
 					testWorkspaceID, agentName,
 				)
 			})
@@ -1778,7 +1778,7 @@ func insertHandlerTestTask(t *testing.T, agentID string) string {
 		t.Fatalf("insert test task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

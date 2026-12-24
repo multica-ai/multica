@@ -147,7 +147,7 @@ func TestUpdateIssueParentRacingReverseParentDoesNotCycle(t *testing.T) {
 
 // Both directions through the handler at once: one wins, the other is told
 // it would make a cycle. Neither may fail on a deadlock between the parent
-// lock and the parent foreign key's lock on the other issue's row.
+// lock and the write's key-share lock on the other issue's row.
 func TestUpdateIssueReverseParentsAtOnceOneWins(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -214,7 +214,7 @@ func TestUpdateIssueLocksParentTreeBeforeDuplicateRows(t *testing.T) {
 	default:
 	}
 
-	// Waiting for the parent tree must leave both rows available to foreign-key checks.
+	// Waiting for the parent tree must leave both rows free for a key-share lock.
 	for _, id := range []string{issue, original} {
 		if _, err := testPool.Exec(ctx, `SELECT id FROM issue WHERE id = $1 FOR KEY SHARE NOWAIT`, id); err != nil {
 			t.Fatalf("issue %s was already locked while the update waited for the parent tree: %v", id, err)

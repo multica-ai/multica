@@ -46,6 +46,10 @@
     },
     "build": {
       "dependsOn": ["^build", "mdx", "typegen"],
+      // Forward the CI-only typecheck skip flag through Turbo's strict env
+      // mode and include it in the build hash so local builds (unset) never
+      // replay a CI build artifact produced with NEXT_SKIP_TYPECHECK=1.
+      "env": ["NEXT_SKIP_TYPECHECK"],
       // No explicit `inputs`: turbo's default (every git-tracked file in the
       // package) is the only safe hash source now that the cache is actually
       // restored in CI. The previous narrow glob list matched neither

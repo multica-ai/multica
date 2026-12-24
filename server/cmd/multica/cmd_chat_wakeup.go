@@ -52,8 +52,10 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("instruction", "", "What to do when you wake up (required)")
 		f.String("instruction-file", "", "Read the instruction from a UTF-8 file")
 		f.String("until-issue", "", "Condition: issue ISSUE reaches --state (or --status)")
-		f.String("state", "", "With --until-issue: done (default), ended (done or cancelled), in_review or blocked")
-		f.String("status", "", "With --until-issue: one exact status key instead of --state")
+		f.String("until-issues", "", "Condition: comma-separated issues (IDs or identifiers, up to 50) all reach --state (or --status)")
+		f.Bool("wake-on-blocked", true, "With --until-issues: wake early if any watched issue enters blocked or awaiting_decision")
+		f.String("state", "", "With --until-issue / --until-issues: ready (in_review or a done/closed category), done, ended (done or cancelled), in_review or blocked. Default: done with --until-issue, ready with --until-issues")
+		f.String("status", "", "With --until-issue / --until-issues: one exact status key instead of --state")
 		f.String("until-children-done", "", "Condition: every sub-issue of ISSUE is closed (or those up to --stage)")
 		f.Int32("stage", 0, "With --until-children-done: this stage and earlier ones")
 		f.String("until-pr", "", "Condition: owner/repo#N[:merged|closed|checks] (GitHub; default merged)")
@@ -101,8 +103,24 @@ func newChatWakeupCommand() *cobra.Command {
 		}}
 	cancelCmd := &cobra.Command{Use: "cancel <wakeup-id>", Args: cobra.ExactArgs(1), Short: "Stop a wakeup (when the user no longer needs it)",
 		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupAction(cmd, args[0], "cancel", nil) }}
-	finish := &cobra.Command{Use: "finish <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a check (--every) because what it watched for happened",
-		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupAction(cmd, args[0], "finish", nil) }}
+	finish := &cobra.Command{Use: "finish <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a wakeup (use --silent --note to close quietly without replying)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			silent, _ := cmd.Flags().GetBool("silent")
+			note, _ := cmd.Flags().GetString("note")
+			if silent {
+				if strings.TrimSpace(note) == "" {
+					return fmt.Errorf("--note is required when using --silent")
+				}
+				if err := runChatWakeupAction(cmd, args[0], "finish", map[string]any{"silent": true, "note": note}); err != nil {
+					return err
+				}
+				fmt.Fprintln(os.Stderr, "Finished silently; this turn's reply will not be sent.")
+				return nil
+			}
+			return runChatWakeupAction(cmd, args[0], "finish", nil)
+		}}
+	finish.Flags().Bool("silent", false, "End this wakeup quietly without posting a reply (requires --note)")
+	finish.Flags().String("note", "", "Brief reason for silent dismissal (required with --silent, up to 500 characters)")
 	checkin := &cobra.Command{Use: "checkin <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a check turn quietly: nothing is sent to the user",
 		Long: "Run this from a turn a check (--every) started, when nothing needs the user's attention yet. The note is shown on the wakeup, this turn's reply is not delivered, and the next check runs on schedule.",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -213,8 +231,10 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 	}
 	state, _ := cmd.Flags().GetString("state")
 	status, _ := cmd.Flags().GetString("status")
-	if v, _ := cmd.Flags().GetString("until-issue"); v != "" {
-		id, err := issueID(v)
+	untilIssue, _ := cmd.Flags().GetString("until-issue")
+	untilIssues, _ := cmd.Flags().GetString("until-issues")
+	if untilIssue != "" {
+		id, err := issueID(untilIssue)
 		if err != nil {
 			return nil, err
 		}
@@ -230,8 +250,44 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 			c["state"] = "done"
 		}
 		conditions = append(conditions, c)
-	} else if state != "" || status != "" {
-		return nil, fmt.Errorf("--state and --status require --until-issue")
+	}
+	if untilIssues != "" {
+		rawRefs := strings.Split(untilIssues, ",")
+		ids := make([]string, 0, len(rawRefs))
+		for _, raw := range rawRefs {
+			ref := strings.TrimSpace(raw)
+			if ref == "" {
+				continue
+			}
+			id, err := issueID(ref)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return nil, fmt.Errorf("--until-issues requires at least one issue identifier or UUID")
+		}
+		wakeOnBlocked, _ := cmd.Flags().GetBool("wake-on-blocked")
+		c := map[string]any{
+			"type":            "issues",
+			"issue_ids":       ids,
+			"wake_on_blocked": wakeOnBlocked,
+		}
+		switch {
+		case state != "" && status != "":
+			return nil, fmt.Errorf("use --state or --status, not both")
+		case status != "":
+			c["status"] = status
+		case state != "":
+			c["state"] = state
+		default:
+			c["state"] = "ready"
+		}
+		conditions = append(conditions, c)
+	}
+	if untilIssue == "" && untilIssues == "" && (state != "" || status != "") {
+		return nil, fmt.Errorf("--state and --status require --until-issue or --until-issues")
 	}
 	stage, _ := cmd.Flags().GetInt32("stage")
 	if v, _ := cmd.Flags().GetString("until-children-done"); v != "" {

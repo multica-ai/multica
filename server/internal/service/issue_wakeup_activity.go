@@ -36,6 +36,9 @@ const (
 	wakeupConditionEventType = "condition.met"
 )
 
+// A member changed the instruction of the platform's sub-issue rule.
+const wakeupActivityInstructionUpdated = "wakeup_instruction_updated"
+
 // wakeupPreview is the rule snapshot stored with timeline entries, so the
 // entry still reads correctly after the rule changes or is deleted.
 func wakeupPreview(w db.IssueWakeup) map[string]any {

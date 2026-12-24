@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -112,7 +113,7 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	var taskID string
@@ -228,5 +229,32 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	}
 	if len(batch) != 1 || util.UUIDToString(batch[0].ID) != taskID {
 		t.Fatalf("batch reclaimed %d tasks, want task %s", len(batch), taskID)
+	}
+}
+
+func TestTaskAwaitsRuntimeFollowsRuntimeStatus(t *testing.T) {
+	ctx := context.Background()
+	pool := sharedTestPool(t)
+	_, _, agentID, _ := seedAttributionFixture(t, pool)
+	svc := &TaskService{Queries: db.New(pool)}
+	var task db.AgentTaskQueue
+	if err := pool.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, agentID).Scan(&task.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		status string
+		want   bool
+	}{{"online", false}, {"offline", true}} {
+		if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = $2 WHERE id = $1`, task.RuntimeID, tt.status); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.TaskAwaitsRuntime(ctx, task)
+		if err != nil || got != tt.want {
+			t.Errorf("runtime %s: awaits = %v, err = %v, want %v", tt.status, got, err, tt.want)
+		}
+	}
+
+	if _, err := svc.TaskAwaitsRuntime(ctx, db.AgentTaskQueue{RuntimeID: util.MustParseUUID("00000000-0000-0000-0000-000000000001")}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("missing runtime: err = %v, want no rows", err)
 	}
 }

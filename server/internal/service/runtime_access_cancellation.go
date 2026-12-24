@@ -18,6 +18,18 @@ import (
 // after commit. That single idempotent finalizer owns transcript messages,
 // attachment detachment and persisted draft restores for disconnected clients.
 func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, tasks []db.AgentTaskQueue) ([]pgtype.UUID, error) {
+	return prepareRuntimeAccessCancellation(ctx, qtx, tasks, true)
+}
+
+// PrepareRuntimeAccessCancellationDeferredAutopilot runs
+// PrepareRuntimeAccessCancellation without locking autopilot_run /
+// autopilot_quota_period so composite callers (such as member removal across
+// multiple shared runtimes) can settle all autopilot runs once before commit.
+func PrepareRuntimeAccessCancellationDeferredAutopilot(ctx context.Context, qtx *db.Queries, tasks []db.AgentTaskQueue) ([]pgtype.UUID, error) {
+	return prepareRuntimeAccessCancellation(ctx, qtx, tasks, false)
+}
+
+func prepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, tasks []db.AgentTaskQueue, settleAutopilot bool) ([]pgtype.UUID, error) {
 	taskIDs := make([]pgtype.UUID, 0, len(tasks))
 	for _, task := range tasks {
 		taskIDs = append(taskIDs, task.ID)
@@ -27,7 +39,7 @@ func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 	if err := qtx.WithdrawChatTaskSupplementsByTasks(ctx, taskIDs); err != nil {
 		return nil, err
 	}
-	if err := SettleTerminalTaskState(ctx, qtx, tasks...); err != nil {
+	if err := SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, tasks...); err != nil {
 		return nil, err
 	}
 	var ready []pgtype.UUID
@@ -37,6 +49,9 @@ func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 		}
 		if err := qtx.AdvanceCancelledChatSessionPointer(ctx, task.ID); err != nil {
 			return nil, fmt.Errorf("advance cancelled chat pointer: %w", err)
+		}
+		if err := qtx.AdvanceCancelledChatSessionAgentState(ctx, task.ID); err != nil {
+			return nil, fmt.Errorf("advance cancelled chat agent state: %w", err)
 		}
 		if _, err := qtx.MarkChatFinalizeDeferred(ctx, task.ID); err != nil {
 			return nil, fmt.Errorf("mark revoked chat for settlement: %w", err)
@@ -57,6 +72,11 @@ func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 			}
 		}
 		ready = append(ready, task.ID)
+	}
+	if settleAutopilot && len(tasks) > 0 {
+		if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, tasks...); err != nil {
+			return nil, err
+		}
 	}
 	return ready, nil
 }

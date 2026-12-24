@@ -10,6 +10,7 @@ export {
   shortcutFromEvent,
   shortcutChordEquals,
   shortcutMatchesEvent,
+  shortcutModifiersMatchEvent,
   isPlainShortcut,
   formatShortcut,
   isEditableShortcutTarget,

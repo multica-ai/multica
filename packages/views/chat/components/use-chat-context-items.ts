@@ -1,9 +1,11 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useMemo } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
+import { docDetailOptions } from "@multica/core/docs";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import type { Issue, Project } from "@multica/core/types";
@@ -66,12 +68,22 @@ function hydrateRecentEntry(entry: RecentContextEntry, data: Issue | Project | u
     : projectToMentionItem(data as Project, "recent");
 }
 
-export function parseCurrentContextRoute(pathname: string, searchParams: URLSearchParams): { type: "issue" | "project"; id: string } | null {
+export function parseCurrentContextRoute(pathname: string, searchParams: URLSearchParams): { type: "issue" | "project" | "doc"; id: string } | null {
   const issueMatch = pathname.match(/^\/[^/]+\/issues\/([^/]+)$/);
   if (issueMatch?.[1]) return { type: "issue", id: decodeURIComponent(issueMatch[1]) };
 
   const projectMatch = pathname.match(/^\/[^/]+\/projects\/([^/]+)$/);
   if (projectMatch?.[1]) return { type: "project", id: decodeURIComponent(projectMatch[1]) };
+
+  const docMatch = pathname.match(/^\/[^/]+\/docs\/([^/]+)$/);
+  if (docMatch?.[1]) {
+    try {
+      const id = decodeURIComponent(docMatch[1]);
+      if (id !== "folders" && !id.includes("/")) return { type: "doc", id };
+    } catch {
+      return null;
+    }
+  }
 
   const inboxMatch = pathname.match(/^\/[^/]+\/inbox$/);
   const inboxIssueId = searchParams.get("issue");
@@ -80,7 +92,21 @@ export function parseCurrentContextRoute(pathname: string, searchParams: URLSear
   return null;
 }
 
-export function useChatContextItems(wsId: string): MentionItem[] {
+function isMissingContext(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+function isInaccessible(error: unknown): boolean {
+  return isMissingContext(error) || (error instanceof ApiError && error.status === 403);
+}
+
+/**
+ * When the document read that the server later refused was cached. Kept per
+ * query, not per component: the floating chat unmounts on the Chat page.
+ */
+const refusedReads = new WeakMap<Query, number>();
+
+export function useChatContextItems(wsId: string, loadRecent: boolean): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
   const currentRoute = parseCurrentContextRoute(pathname, searchParams);
   const recentEntries = useRecentContextStore(selectRecentContexts(wsId));
@@ -99,19 +125,53 @@ export function useChatContextItems(wsId: string): MentionItem[] {
     enabled: currentRoute?.type === "project",
   });
 
+  // DocPage fetches the full document. Observe its cache without starting another read.
+  const docOptions = docDetailOptions(wsId, currentRoute?.type === "doc" ? currentRoute.id : "");
+  const doc = useQuery({ ...docOptions, enabled: false });
+  // A refresh that fails in passing keeps the cached document, as DocPage does:
+  // dropping it here would silently detach it from the message being written.
+  // A refused one rules out the read it was cached from until a later read
+  // succeeds, since the next passing failure would replace the refusal.
+  const docQuery = useQueryClient().getQueryCache().find({ queryKey: docOptions.queryKey, exact: true });
+  const refused = isInaccessible(doc.error);
+  useEffect(() => {
+    if (docQuery && refused) refusedReads.set(docQuery, doc.dataUpdatedAt);
+  }, [docQuery, refused, doc.dataUpdatedAt]);
+  const readRefused = refused || (!!docQuery && refusedReads.get(docQuery) === doc.dataUpdatedAt);
+  const currentDoc = currentRoute?.type === "doc" && !readRefused ? doc.data : undefined;
+
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({
       ...(entry.type === "issue"
         ? issueDetailOptions(wsId, entry.id)
         : projectDetailOptions(wsId, entry.id)),
+      // Hidden composers stay mounted. Observe in-flight results for cleanup
+      // without starting new reads or detaching the current page from a draft.
+      enabled: loadRecent,
       staleTime: 30_000,
     })),
   });
+
+  // A saved visit can outlive the issue or project, e.g. after deletion
+  // on another device. Only discard it once the shared retry policy has
+  // settled on a 404 for the read bound to this workspace.
+  useEffect(() => {
+    visibleRecentEntries.forEach((entry, index) => {
+      const query = recentQueries[index];
+      if (query?.fetchStatus === "idle" && isMissingContext(query.error)) {
+        useRecentContextStore.getState().forgetContext(wsId, entry);
+      }
+    });
+  }, [recentQueries, visibleRecentEntries, wsId]);
 
   return useMemo(() => {
     const currentItems: MentionItem[] = [];
     if (currentIssue) currentItems.push(issueToMentionItem(currentIssue, "current"));
     if (currentProject) currentItems.push(projectToMentionItem(currentProject, "current"));
+    // Current items also appear in @ suggestions. Match the editor's doc visibility rules.
+    if (currentDoc?.title.trim() && currentDoc.visibility === "workspace") {
+      currentItems.push({ id: currentDoc.id, label: currentDoc.title, type: "doc", group: "current" });
+    }
 
     const hidden = new Set(currentItems.map(mentionKey));
     const recentItems = visibleRecentEntries
@@ -120,6 +180,6 @@ export function useChatContextItems(wsId: string): MentionItem[] {
       .slice(0, MAX_RECENT_MENTION_ITEMS);
 
     return [...currentItems, ...recentItems];
-  }, [currentIssue, currentProject, recentQueries, visibleRecentEntries]);
+  }, [currentIssue, currentProject, currentDoc, recentQueries, visibleRecentEntries]);
 }
 

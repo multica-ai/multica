@@ -227,6 +227,7 @@
       "mode_preview": "Просмотр",
       "mode_edit": "Редактирование",
       "mode_raw": "Обычный текст",
+      "link_unavailable": "В этом навыке нет связанного файла.",
       "supporting_few": "Дополнительные {{count}}",
       "supporting_many": "Дополнительные {{count}}"
     },

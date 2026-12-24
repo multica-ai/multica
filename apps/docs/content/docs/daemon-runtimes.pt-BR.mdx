@@ -61,7 +61,7 @@ Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerram
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada.
 
-Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Se uma ferramenta acabou de ser instalada ou autenticada, reinicie o daemon para detectá-la.
+Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Enquanto está em execução, o daemon procura novas ferramentas a cada dois minutos. Para verificar imediatamente, reinicie o daemon.
 
 O daemon precisa detectar pelo menos uma ferramenta de código com IA nativa compatível antes de iniciar. Os métodos de instalação e nomes dos executáveis estão em [Instalar ferramentas de código com IA](/install-agent-runtime).
 
@@ -142,7 +142,11 @@ Quando um limite é atingido, novas execuções continuam entrando na fila. Ajus
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
-Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. Você pode conferir a cota restante na barra de status inferior (**Cota** — seus runtimes online por padrão, e os runtimes offline ou compartilhados em **Outros**), na lista de runtimes ou na página de detalhes do runtime. O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
+Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido.
+
+Na Web e no aplicativo Desktop, clique em **Cota dos ambientes** na parte inferior da barra de navegação à esquerda. Quando as duas abas aparecem, **Meus online** mostra seus runtimes online e **Outros** reúne seus runtimes offline e os compartilhados. Você também pode consultar a cota na lista de runtimes ou na página de detalhes, inclusive na Web móvel.
+
+O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
 
 ## Configuração local de MCP [#local-mcp]
 
@@ -172,6 +176,8 @@ O Cursor armazena logins OAuth de MCP por diretório de projeto, e cada execuç�
 
 Quando o agente tem uma configuração de MCP, cada execução recebe seu próprio diretório de dados do Cursor, e o `mcp-auth.json` da execução lá dentro é a cópia. Quando não tem nenhuma, a execução usa o seu próprio diretório de dados do Cursor (`~/.cursor`, ou `CURSOR_DATA_DIR` do daemon) e os servidores MCP configurados lá; o daemon apenas substitui o `mcp-auth.json` que o Cursor mantém para o diretório da execução em `projects/` por uma cópia do arquivo do agente. A cópia é removida quando o diretório da execução é limpo.
 
+Se o Cursor associar a configuração MCP gerenciada ou um login a um repositório Git superior, o daemon inicializa um repositório Git vazio no próprio diretório de execução ou de login para isolar essas configurações. Para executar no local com MCP gerenciado, selecione a raiz do repositório. Para iniciar em um subdiretório, use o modo worktree.
+
 Sem uma configuração de MCP, dois tipos de execução não recebem cópia, porque o projeto Cursor deles é um em que você também trabalha e a cópia substituiria seu próprio login ali: execuções que trabalham diretamente no diretório local de um projeto e execuções cujo diretório está contido dentro de um repositório Git, como um repositório de dotfiles na sua pasta pessoal, já que o Cursor trata esse repositório como o projeto. Essas execuções usam o login que o Cursor já mantém para aquele diretório, e a transcrição delas não mostra comando de login; faça login executando `cursor-agent mcp login <server>` você mesmo naquele diretório.
 
 Se um servidor ainda precisar de login, a transcrição da execução informa qual servidor e fornece o comando para executar no computador do runtime. Para um agente com configuração de MCP, por exemplo:
@@ -189,6 +195,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Ambos os comandos rodam em uma pasta de login mantida ao lado do arquivo de login do agente, então continuam funcionando mesmo depois que o diretório da própria execução tiver sido limpo.
 
 O login passa a valer a partir da próxima execução do agente, que o coleta da pasta de login antes de iniciar; a execução atual não o aproveita. Para usar um arquivo de login seu em vez disso, defina `CURSOR_MCP_AUTH_SOURCE` nas variáveis de ambiente do agente com o caminho absoluto para um `mcp-auth.json` ou para o diretório de projeto do Cursor que o contém; ele tem prioridade sobre o arquivo por agente. Duas execuções de um mesmo agente que renovem o mesmo token exatamente no mesmo instante ainda podem desconectar uma à outra; faça login novamente se isso acontecer.
+
+### Logins MCP do Codex [#codex-mcp-login]
+
+O local onde o Codex guarda um login OAuth de MCP depende do computador do runtime:
+
+- **Chaveiro do sistema** (macOS, e Linux com um chaveiro): as execuções usam o mesmo login do seu próprio Codex quando o servidor tem o mesmo nome e a mesma URL nos dois. Um único login vale para todos os agentes Codex naquele computador.
+- **Arquivo** (Windows, Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. O arquivo não é criptografado, então quem puder lê-lo pode usar o login; no Windows, o seu próprio Codex continua criptografando os logins dele.
+
+Nos dois casos, execuções disparadas por outros membros também usam o login.
+
+Se um servidor da configuração do agente ainda precisar de login, a transcrição da execução informa qual servidor e fornece o comando para executar no computador do runtime, por exemplo:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`. No Windows, `mcp_oauth_credentials_store = "keyring"` na sua configuração do Codex impede que as execuções compartilhem um login; remova essa configuração ou defina-a como `"auto"`.
 
 ## Limpeza e retenção [#cleanup]
 
@@ -230,7 +253,17 @@ Novos nomes de diretório de cache usam até 16 caracteres ASCII do nome do repo
 
 Um cache só é removido quando as três condições se cumprem: nenhum espaço de trabalho ou projeto referencia mais o repositório, nenhum worktree permanece e nenhuma execução fez checkout dele nos últimos 30 dias. Ele é clonado novamente quando necessário. Novos caches usam clone parcial `--filter=blob:none` por padrão (`MULTICA_REPO_PARTIAL_CLONE`, com fallback automático para clone completo quando não suportado), e os fetches executam `git fetch --prune origin` para remover branches remotos excluídos. Após remover branches obsoletos de agentes, o daemon executa `git reflog expire --expire=7.days --all` e `git gc --prune=7.days` (configurável via `MULTICA_GC_REPO_PRUNE_AGE`) por repositório sempre que aquele repositório não tiver worktree ativo nem ambiente local em execução, com preempção automática se chegar trabalho em primeiro plano.
 
-Repositórios também podem declarar diretórios de dependências ignorados pelo Git em `.multica/worktree.toml` (`cow`, `shared` e `copy_budget` opcional) ou `.worktreeinclude` para que novos worktrees reaproveitem caches pesados sem reinstalar do zero. Entradas `cow` clonam via copy-on-write (`clonefile` no APFS do macOS, `FICLONE` em Btrfs/XFS no Linux) com fallback para cópia limitada por orçamento (`2 GiB` / `50.000` entradas por padrão); entradas `shared` criam links simbólicos (ou junções de diretório no Windows) desvinculados com segurança antes da remoção do worktree. Apenas caminhos relativos ao repositório, ignorados pelo Git e não rastreados são materializados.
+Repositórios também podem declarar diretórios de dependências ignorados pelo Git em `.multica/worktree.toml` (`cow`, `shared` e `copy_budget` opcional) ou `.worktreeinclude` para que novos worktrees reaproveitem caches pesados sem reinstalar do zero. Entradas `cow` clonam via copy-on-write (`clonefile` no APFS do macOS, `FICLONE` em Btrfs/XFS no Linux) com fallback para cópia limitada por orçamento (`2 GiB` / `50.000` entradas por padrão); entradas `shared` criam links simbólicos (ou junções de diretório no Windows) desvinculados com segurança antes da remoção do worktree. No modo `worktree` de um diretório local, essa etapa para após 60 segundos e a execução começa sem os caminhos restantes. Apenas caminhos relativos ao repositório, ignorados pelo Git e não rastreados são materializados.
+
+### Processos iniciados por uma execução [#run-processes]
+
+Quando uma execução termina, o daemon encerra todos os processos que ela iniciou, inclusive os separados com `&`, `nohup` ou `setsid` e os comandos que uma ferramenta iniciou em um grupo de processos próprio. Eles recebem `SIGTERM` e dois segundos para sair antes do `SIGKILL`; uma execução cancelada ou que atingiu o tempo limite pula esses dois segundos. O resultado da execução não muda. Um processo que ainda estiver rodando após dez segundos é registrado no log e encerrado de novo na próxima inicialização do daemon. No Windows, o Job Object em que cada execução inicia já encerra todos os seus processos.
+
+Para manter um servidor de desenvolvimento ou outro serviço rodando depois da execução, declare-o em `.multica/environments.toml` e inicie-o com `multica env start`. O daemon o supervisiona fora da execução; veja [Ambientes](/environments).
+
+Um processo do Claude Code ou do Codex mantido aquecido para a próxima execução sobrevive à execução. Quando o daemon o mantém, ele encerra o que a execução deixou para trás e mantém os filhos do próprio processo, como servidores MCP, até o processo sair. Terminais ACP que um agente nunca liberou são encerrados quando a sessão dele termina.
+
+No Linux e no macOS, o daemon reconhece os processos de uma execução pelo grupo de processos do runtime e por um valor `MULTICA_RUN_SCOPE` que eles herdam. O macOS oculta o ambiente dos próprios programas do sistema, como `/bin/sh` e `sleep`, então lá o daemon também acompanha os processos que uma execução inicia, à medida que iniciam. Um processo ainda pode escapar se sair do grupo de processos e limpar o ambiente ou, no macOS, se for um programa do sistema cujo pai sai antes de o daemon vê-lo. Para encerrar apenas o grupo de processos do runtime, como nas versões anteriores, defina `MULTICA_AGENT_PROCESS_CLEANUP=group` para o daemon.
 
 ### Sessões, memória e diretórios temporários
 
@@ -241,6 +274,7 @@ Repositórios também podem declarar diretórios de dependências ignorados pelo
 | Registros de sessão do Hermes | `hermes-sessions/` no diretório de configuração do Multica (padrão `~/.multica`; `~/.multica/profiles/<name>` para um perfil nomeado) | Removidos após 14 dias sem uso |
 | Memória do Hermes (uma por agente) | `hermes-state/` no mesmo diretório | Removida após 90 dias sem uso |
 | Logins MCP do Cursor (um por agente) | `cursor-mcp-auth/` no mesmo diretório | Mantidos |
+| Logins MCP do Codex (um por agente) | `.codex-mcp-auth/` na raiz dos workspaces | Mantidos |
 | Diretório temporário privado de cada execução (`TMPDIR`) | `multica-task-*` no diretório temporário do sistema | Removido quando a execução termina; se o daemon foi encerrado à força, uma limpeza posterior o remove |
 
 Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa como um `HERMES_HOME` isolado, com um `state.db` regular e seus journals SQLite dentro dele. Isso funciona tanto com ACP em processo quanto com Hermes via gateway. Armazenamentos de sessão existentes são reutilizados, e o histórico local da execução é migrado antes de a próxima execução começar.
@@ -255,7 +289,7 @@ Subagentes nativos do Codex também vêm desativados por padrão: o Multica cons
 
 ### Hooks do usuário do Codex [#codex-hooks]
 
-No Desktop, acesse **Configurações → Daemon → Herdar hooks do usuário do Codex** e reinicie o daemon quando estiver ocioso. Só o perfil atual do Desktop é alterado. Para um perfil nomeado no terminal, acrescente `--profile <nome>` ao comando abaixo.
+No Desktop, acesse **Configurações → Daemon → Avançado → Herdar hooks do usuário do Codex** e reinicie o daemon quando estiver ocioso. Só o perfil atual do Desktop é alterado. Para um perfil nomeado no terminal, acrescente `--profile <nome>` ao comando abaixo.
 
 Execute `multica config set codex_inherit_user_hooks true` e reinicie o daemon para herdar os hooks do usuário em todas as tarefas do Codex. Em runtimes compartilhados, tarefas de outros membros também podem acionar seus comandos locais. Desativado por padrão. Para desativar, defina `false` no perfil e reinicie. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` tem prioridade sobre o perfil.
 
@@ -276,7 +310,7 @@ Somente o proprietário pode torná-lo **público**. Administradores do espaço 
 Na página de uma máquina, cada linha da sua lista **Runtimes** mostra a visibilidade atual. O proprietário pode alternar entre **Privado**, **Público** e **Membros específicos** diretamente pelo controle de visibilidade na linha ou na página de detalhes do runtime. Para compartilhar com pessoas selecionadas, escolha **Membros específicos…** na lista (ou **Membros** na página de detalhes), selecione um ou mais membros do espaço de trabalho e clique em **Salvar**. Esses membros podem selecionar o runtime e criar agentes nele. Apenas o proprietário pode alterar a lista, e estar nela não permite renomear, excluir nem administrar o runtime.
 
 <Callout type="info">
-**Multica Cloud**: compartilhar com **Membros específicos** exige o plano Business. Sem o Business, as listas existentes continuam funcionando e você pode remover membros ou tornar o runtime **Privado** ou **Público**, mas não pode adicionar membros. Veja [Planos e faturamento](/billing#business-features).
+**Multica Cloud**: compartilhar com **Membros específicos** exige o plano Business ou Scale. Sem um deles, as listas existentes continuam funcionando e você pode remover membros ou tornar o runtime **Privado** ou **Público**, mas não pode adicionar membros. Veja [Planos e faturamento](/billing#business-features).
 </Callout>
 
 Na própria página **Runtimes**, abra o menu **⋯** de uma linha de máquina (ou clique com o botão direito na linha) para escolher **Abrir em nova aba** ou ir direto para a página de configurações de qualquer runtime daquela máquina em **Configurações do runtime**, sem precisar abrir a página da máquina antes (runtimes personalizados pendentes que ainda não têm página de configurações são omitidos; uma linha conectada do Qoder Cloud Agents oferece apenas **Abrir em nova aba**).
@@ -420,6 +454,8 @@ Na página do Qoder Cloud Agents, administradores podem editar a conexão e os r
 ### Como as execuções funcionam
 
 Execuções além do limite de concorrência aguardam na fila. Uma continuação na mesma tarefa retoma a sessão anterior do agente no Qoder quando ela estiver ociosa. Um agente pode definir um repositório padrão, usado quando o projeto da tarefa não tiver nenhum. O agente recebe instruções para enviar um branch com o identificador da tarefa e colocar esse identificador como prefixo no título do pull request, para que o pull request fique vinculado à tarefa.
+
+Excluir uma tarefa ou um chat arquiva as sessões do Qoder criadas por suas execuções; o servidor faz essa limpeza de forma assíncrona e tenta novamente em caso de falhas temporárias.
 
 Esta primeira versão suporta execuções de tarefas, chat, líderes de squad, criação de tarefas com agente, relato de progresso, cancelamento e recuperação a partir de um diário de execução persistido. Configure modelos, ferramentas e skills no Qoder. Arquivos e imagens anexados a tarefas e mensagens de chat chegam à sessão, incluindo PDFs e documentos do Office, até 5 MB por arquivo; arquivos maiores não são encaminhados, e o agente é avisado de que eles existem. Diretórios locais e criação de agentes no Qoder Cloud Agents a partir do Multica não são suportados. A página Runtimes separa runtimes remotos de computadores conectados. No chat, arquivos que o agente entrega com DeliverArtifacts, de até 10 MB cada, são anexados à resposta dele.
 

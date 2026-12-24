@@ -227,7 +227,7 @@ export function CliRestartSection({
         </div>
       }
     >
-      <ObjectSectionCard className="divide-y-0 px-3 py-2.5 text-caption">
+      <ObjectSectionCard className="divide-y-0 p-3 text-caption">
         {children}
         <AnimatedHeight role="status" aria-live="polite">
           {note && (

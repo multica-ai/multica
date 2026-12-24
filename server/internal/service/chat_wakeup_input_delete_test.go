@@ -4,19 +4,26 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // A silent wakeup turn's hidden input row is deleted with whatever names it,
-// without the attachment foreign key's cascade (MUL-11572).
+// without the attachment foreign key's cascade (MUL-11572; migration 971
+// dropped the key).
 func TestSilentChatWakeupInput_DeletesItsAttachmentsWithoutForeignKey(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.IsolatedDB(t, sharedTestPool(t).Config().ConnString())
+	pool := sharedTestPool(t)
 	seed := testutil.New(pool, "", "")
-	userID := seed.User(t, "Wakeup Owner", "wakeup-owner@multica.ai")
-	workspaceID := seed.Workspace(t, "Wakeup", "wakeup-input-delete")
+	ref := testutil.Reference{Table: "attachment", Column: "chat_message_id", Parent: "chat_message"}
+	if name := seed.ForeignKey(t, ref); name != "" {
+		t.Fatalf("%s is still enforced by %s, whose cascade would do the cleanup this test checks", ref, name)
+	}
+	suffix := uuid.NewString()
+	userID := seed.User(t, "Wakeup Owner", "wakeup-owner-"+suffix+"@multica.test")
+	workspaceID := seed.Workspace(t, "Wakeup", "wakeup-input-delete-"+suffix)
 	fx := testutil.New(pool, workspaceID, userID)
 	runtimeID := fx.Runtime(t, "Wakeup Runtime")
 	agentID := fx.Agent(t, "Wakeup Agent", runtimeID)
@@ -37,9 +44,6 @@ func TestSilentChatWakeupInput_DeletesItsAttachmentsWithoutForeignKey(t *testing
 	}
 	attachment(wakeupInput)
 	attachment(kept)
-
-	ref := testutil.Reference{Table: "attachment", Column: "chat_message_id", Parent: "chat_message"}
-	fx.DropForeignKeys(t, ref)
 
 	q := db.New(pool)
 	task, err := q.GetAgentTask(ctx, util.MustParseUUID(taskID))

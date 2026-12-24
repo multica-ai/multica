@@ -170,6 +170,20 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
+	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
+	"1032_project_channel_session":                              "project_channel_session_idx",
+	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
+	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
+	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
+	"985_qoder_session_cleanup_dedupe_idx":                      "uq_qoder_session_cleanup_session",
+	"983_activity_log_project_feed_idx":                         "idx_activity_log_project_feed",
+	"982_agent_task_queue_agent_completed_activity_idx":         "idx_agent_task_queue_agent_completed_activity",
+	"951_issue_wakeup_pr_checks_index":                          "idx_issue_wakeup_pr_checks_issue",
 	"905_workspace_invitation_workspace_idx":                    "idx_workspace_invitation_workspace",
 	"904_feedback_workspace_idx":                                "idx_feedback_workspace",
 	"873_inbox_archived_by_issue_idx":                           "idx_inbox_archived_by_issue",
@@ -532,6 +546,10 @@ var concurrentIndexCleanups = map[string]string{
 	"482_agent_task_queue_telemetry_started_index":              "idx_agent_task_queue_telemetry_started",
 	"484_issue_triage_state_index":                              "idx_issue_triage_state",
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
+	"954_project_chat_session_index":                            "idx_project_chat_session",
+	"955_project_checkin_due_index":                             "idx_project_checkin_due",
+	"962_github_pr_local_open_workspace_index":                  "idx_github_pull_request_local_open_workspace",
+	"963_activity_log_unlinked_workspace_index":                 "idx_activity_log_unlinked_workspace",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

@@ -18,9 +18,14 @@ import {
   type NavigationGesture,
 } from "../shared/navigation-gestures";
 import {
+  NAVIGATE_ENTITY_WINDOW_CHANNEL,
+  OPEN_ENTITY_WINDOW_CHANNEL,
+  OPEN_IN_MAIN_WINDOW_CHANNEL,
   readDesktopWindowContext,
+  REPORT_ENTITY_WINDOW_PATH_CHANNEL,
+  type EntityWindowRequest,
   type IssueWindowRequest,
-} from "../shared/issue-window";
+} from "../shared/entity-window";
 import {
   AUTH_SESSION_STATE_CHANNEL,
   type DesktopAuthCallbackRejection,
@@ -53,6 +58,7 @@ import {
 } from "../shared/github-star";
 import type {
   CodexHookSetting,
+  DaemonPrefs,
   DaemonStatus,
   LocalRuntimeProbe,
   StorageCleanRequest,
@@ -265,10 +271,15 @@ const desktopAPI = {
   },
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
-  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
-  startBrowserLogin: (): Promise<
-    { ok: true } | { ok: false; reason: "no_runtime_config" }
-  > => ipcRenderer.invoke("auth:start-browser-login"),
+  /**
+   * Initiate browser-based Desktop sign-in with a main-owned one-time nonce.
+   * `method: "passkey"` says the person chose a passkey, so the browser asks
+   * before handing over a session it already has.
+   */
+  startBrowserLogin: (request?: {
+    method?: "passkey";
+  }): Promise<{ ok: true } | { ok: false; reason: "no_runtime_config" }> =>
+    ipcRenderer.invoke("auth:start-browser-login", request),
   /** Download a file by URL through Electron's native download system.
    *  Shows a save dialog and saves to disk. Unlike openExternal, this
    *  avoids browser rendering of HTML files on Linux.
@@ -459,9 +470,28 @@ const desktopAPI = {
     ),
   /** Ask the main process to close the window (used after closing the last tab). */
   closeWindow: () => ipcRenderer.send("window:close"),
+  /** Open a validated issue or doc route in a dedicated native window. */
+  openEntityWindow: (request: EntityWindowRequest) =>
+    ipcRenderer.invoke(OPEN_ENTITY_WINDOW_CHANNEL, request),
   /** Open a validated issue-detail route in a dedicated native window. */
   openIssueWindow: (request: IssueWindowRequest) =>
     ipcRenderer.invoke("window:open-issue", request),
+  /** Hand an in-app workspace path from a dedicated window back to a main window. */
+  openInMainWindow: (path: string) =>
+    ipcRenderer.invoke(OPEN_IN_MAIN_WINDOW_CHANNEL, path),
+  /** Report the live route of a dedicated entity window for dedupe & deep-link routing. */
+  reportEntityWindowPath: (path: string) =>
+    ipcRenderer.send(REPORT_ENTITY_WINDOW_PATH_CHANNEL, path),
+  /** Listen for in-window route updates when a deduplicated entity window is refocused. */
+  onEntityWindowNavigate: (callback: (path: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, path: unknown) => {
+      if (typeof path === "string") callback(path);
+    };
+    ipcRenderer.on(NAVIGATE_ENTITY_WINDOW_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(NAVIGATE_ENTITY_WINDOW_CHANNEL, handler);
+    };
+  },
   /** Tell main which workspace this main window shows (null while none). */
   reportWindowWorkspace: (workspaceSlug: string | null) =>
     ipcRenderer.send(WINDOW_WORKSPACE_REPORT_CHANNEL, workspaceSlug),
@@ -588,9 +618,9 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:reauthenticate", token, userId),
   isCliInstalled: (): Promise<boolean> =>
     ipcRenderer.invoke("daemon:is-cli-installed"),
-  getPrefs: (): Promise<{ autoStart: boolean; autoStop: boolean }> =>
+  getPrefs: (): Promise<DaemonPrefs> =>
     ipcRenderer.invoke("daemon:get-prefs"),
-  setPrefs: (prefs: Partial<{ autoStart: boolean; autoStop: boolean }>): Promise<{ autoStart: boolean; autoStop: boolean }> =>
+  setPrefs: (prefs: Partial<DaemonPrefs>): Promise<DaemonPrefs> =>
     ipcRenderer.invoke("daemon:set-prefs", prefs),
   autoStart: (): Promise<void> =>
     ipcRenderer.invoke("daemon:auto-start"),

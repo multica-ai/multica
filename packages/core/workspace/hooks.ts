@@ -93,16 +93,16 @@ export function buildActorNameResolver(directories: {
 
 export function useActorName() {
   const wsId = useWorkspaceId();
-  const { data: memberData } = useQuery(memberListOptions(wsId));
-  const { data: agentData } = useQuery(agentListOptions(wsId));
-  const { data: squadData } = useQuery(squadListOptions(wsId));
+  const { data: memberData, isLoading: memberLoading } = useQuery(memberListOptions(wsId));
+  const { data: agentData, isLoading: agentLoading } = useQuery(agentListOptions(wsId));
+  const { data: squadData, isLoading: squadLoading } = useQuery(squadListOptions(wsId));
   const members = memberData ?? EMPTY_MEMBERS;
   const agents = agentData ?? EMPTY_AGENTS;
   const squads = squadData ?? EMPTY_SQUADS;
   // Only for naming a plugin-authored row. Gated on the flag so a workspace
   // without plugins does not fetch a list it can never render an author from.
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-  const { data: pluginData } = useQuery({
+  const { data: pluginData, isLoading: pluginLoading } = useQuery({
     ...pluginInstallationsOptions(wsId),
     enabled: pluginsEnabled && wsId.length > 0,
   });
@@ -147,6 +147,13 @@ export function useActorName() {
     return null;
   }, [agents, members, squads]);
 
+  const isActorLoading = useCallback((type: string) => {
+    if (type === "member") return memberLoading;
+    if (type === "agent") return agentLoading;
+    if (type === "squad") return squadLoading;
+    return type === "plugin" && pluginLoading;
+  }, [agentLoading, memberLoading, pluginLoading, squadLoading]);
+
   const hasActor = useCallback(
     (type: string, id: string): boolean | undefined => {
       // undefined means the relevant directory has not produced an
@@ -183,6 +190,7 @@ export function useActorName() {
       getActorInitials,
       getActorAvatarUrl,
       hasActor,
+      isActorLoading,
     }),
     [
       getActorAvatarUrl,
@@ -192,6 +200,7 @@ export function useActorName() {
       getMemberName,
       getSquadName,
       hasActor,
+      isActorLoading,
     ],
   );
 }

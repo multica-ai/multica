@@ -28,11 +28,21 @@ func runInboxRead[T any](ctx context.Context, h *Handler, operation string, quer
 	return runInboxReadOn(ctx, h, operation, h.TxStarter, query)
 }
 
+// inboxReadConsistency honors `?fresh=1` so callers that just committed a
+// state change (such as answering or dismissing an agent question) can read
+// from the primary instead of racing a lagging read replica.
+func inboxReadConsistency(r *http.Request) dbreader.Consistency {
+	if r.URL.Query().Get("fresh") == "1" {
+		return dbreader.StrongConsistency
+	}
+	return dbreader.EventualConsistency
+}
+
 // runInboxReplicaRead runs an inbox read under the same guard on the read
-// replica when one is configured, falling back to primary when the replica is
-// unavailable. Opt in only for reads whose result may briefly lag a commit.
-func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
-	return dbreader.ReadTx(ctx, h.ReadSelector, business, dbreader.EventualConsistency, h.TxStarter,
+// replica when one is configured and consistency is eventual, falling back to
+// primary when the replica is unavailable or strong consistency is requested.
+func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, consistency dbreader.Consistency, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
+	return dbreader.ReadTx(ctx, h.ReadSelector, business, consistency, h.TxStarter,
 		func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
 			return runInboxReadOn(ctx, h, operation, starter, query)
 		})

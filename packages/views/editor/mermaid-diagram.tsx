@@ -33,6 +33,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -184,10 +185,10 @@ function getMermaidLayout(svg: string): Size | null {
 export const MERMAID_SKELETON_HEIGHT_PX = 280;
 const MERMAID_LAYOUT_CACHE_PREFIX = "multica:mermaid:layout:";
 
-// `.mermaid-diagram` padding, top plus bottom (1rem each).
+// `.mermaid-diagram` padding, top plus bottom (1rem each) in standalone mode.
 const DIAGRAM_PADDING_Y_PX = 32;
-// The framed preview also reserves a 28px zoom row below the scroll box.
-const FRAMED_INSET_Y_PX = DIAGRAM_PADDING_Y_PX + 28;
+// Framed preview inset: 12px top + 4px bottom + 2px gap + 22px compact zoom row.
+const FRAMED_INSET_Y_PX = 40;
 
 /**
  * Tallest the inline preview draws a fitted diagram: the frame's collapse
@@ -382,6 +383,8 @@ export interface MermaidFrameBinding {
   viewerOpen: boolean;
   onViewerOpenChange: (open: boolean) => void;
   onErrorChange: (error: string | null) => void;
+  /** Signals once the rendered SVG has mounted and measured its inline height. */
+  onReadyChange?: (ready: boolean) => void;
   /** The frame's fullscreen button; focus returns there when the viewer closes. */
   finalFocusRef: RefObject<HTMLButtonElement | null>;
 }
@@ -389,9 +392,12 @@ export interface MermaidFrameBinding {
 export function MermaidDiagram({
   chart,
   frame,
+  skeletonHeightPx,
 }: {
   chart: string;
   frame?: MermaidFrameBinding;
+  /** Override loading skeleton height (e.g. hold generating height until SVG lands). */
+  skeletonHeightPx?: number;
 }) {
   const { t } = useT("editor");
   const reactId = useId();
@@ -418,6 +424,7 @@ export function MermaidDiagram({
   const viewerOpen = frame ? frame.viewerOpen : ownViewerOpen;
   const setViewerOpen = frame ? frame.onViewerOpenChange : setOwnViewerOpen;
   const onErrorChange = frame?.onErrorChange;
+  const onReadyChange = frame?.onReadyChange;
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -500,6 +507,9 @@ export function MermaidDiagram({
     scrollRef,
   });
   usePreviewReady(rendered !== null);
+  useLayoutEffect(() => {
+    onReadyChange?.(rendered !== null);
+  }, [rendered, onReadyChange]);
 
   // Record the fitted height once the column has been measured, so the next
   // mount of this chart reserves exactly the space it will take. `rendered`
@@ -562,7 +572,14 @@ export function MermaidDiagram({
   const cachedHeight = frame ? framedHeight : previewHeightOf;
   const containerStyle: CSSProperties | undefined = rendered
     ? undefined
-    : { minHeight: skeletonLayout ? cachedHeight(skeletonLayout) : MERMAID_SKELETON_HEIGHT_PX };
+    : {
+        minHeight:
+          skeletonHeightPx != null
+            ? skeletonHeightPx
+            : skeletonLayout
+              ? cachedHeight(skeletonLayout)
+              : MERMAID_SKELETON_HEIGHT_PX,
+      };
 
   return (
     <div
@@ -655,7 +672,7 @@ function MermaidZoomControls({ zoom }: { zoom: InlineZoom }) {
   const { t } = useT("editor");
 
   return (
-    <div className="mermaid-diagram-zoom">
+    <div className="mermaid-diagram-zoom" data-zoomed={!zoom.fitted ? "" : undefined}>
       <TooltipHint label={t(($) => $.canvas.zoom_out)}>
         <button
           type="button"

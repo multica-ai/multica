@@ -54,6 +54,19 @@ func TestParseMentions(t *testing.T) {
 			want:    []Mention{{Type: "agent", ID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}},
 		},
 		{
+			name:    "one UUID in several spellings",
+			content: "[@A](mention://member/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://member/abcdef01-AAAA-aaaa-aaaa-aaaaaaaaaaaa) [@A](mention://agent/ABCDEF01-aaaa-aaaa-aaaa-aaaaaaaaaaaa)",
+			want: []Mention{
+				{Type: "member", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+				{Type: "agent", ID: "abcdef01-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+			},
+		},
+		{
+			name:    "an ID that is not a UUID is left as written",
+			content: "[@A](mention://member/DEADBEEF) look",
+			want:    []Mention{{Type: "member", ID: "DEADBEEF"}},
+		},
+		{
 			name:    "no mentions",
 			content: "just a plain comment",
 			want:    nil,
@@ -433,6 +446,14 @@ func TestHasMentionAll(t *testing.T) {
 				t.Errorf("HasMentionAll() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPlainMentions(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	got := PlainMentions("Ask [@Nova](mention://agent/" + id + ") or [@all](mention://all/all) about [MUL-1](mention://issue/" + id + ").")
+	if want := "Ask @Nova or @all about [MUL-1](mention://issue/" + id + ")."; got != want {
+		t.Errorf("PlainMentions() = %q, want %q", got, want)
 	}
 }
 

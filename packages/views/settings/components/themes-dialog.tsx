@@ -33,29 +33,57 @@ import { openExternal } from "../../platform/open-external";
 import { ThemePreview, useAppliedMode, useThemeLabel } from "./theme-swatch";
 
 /**
- * Settings → Appearance → Manage: the themes installed on this device and,
- * when the server serves the community theme store (beta), the store's
- * themes. Built-in themes are only in the theme picker. A deployment that
- * turned the store off makes no store requests, and with nothing installed
- * there is nothing to manage.
+ * Settings → Appearance → Theme store / Manage: the themes installed on this
+ * device and, when the server serves the theme store (beta), the store's
+ * themes. Default is only in the theme picker. A deployment that turned the
+ * store off makes no store requests, and with nothing installed there is
+ * nothing to manage.
  */
-export function ThemesButton() {
+export function ThemesButton({
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   const { t } = useT("settings");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = controlledOnOpenChange ?? setUncontrolledOpen;
   const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
   const hasInstalled = useInstalledThemesStore((s) => s.themes.length > 0);
   if (!storeEnabled && !hasInstalled && !open) return null;
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {t(($) => $.appearance.store.manage)}
+        {storeEnabled ? t(($) => $.appearance.store.open) : t(($) => $.appearance.store.manage)}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[min(44rem,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          {open ? <Themes /> : null}
-        </DialogContent>
-      </Dialog>
+      <ThemeStoreModal open={open} onClose={() => setOpen(false)} />
     </>
+  );
+}
+
+export function ThemeStoreModal({
+  open,
+  onClose,
+  onOpenChangeComplete,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      onOpenChangeComplete={onOpenChangeComplete}
+    >
+      <DialogContent className="flex max-h-[min(44rem,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        {open ? <Themes /> : null}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -204,7 +232,7 @@ function Themes() {
           </p>
         ) : (
           <>
-            <p className="mb-2.5 text-caption text-muted-foreground">
+            <p className="mb-3 text-caption text-muted-foreground">
               {t(($) => $.appearance.store.showing, { count: shown.length })}
             </p>
             <ul className="grid gap-3 sm:grid-cols-3">
@@ -268,7 +296,7 @@ function ThemeCard({
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-lg border border-surface-border bg-surface">
       <div className="relative">{preview}</div>
-      <div className="flex flex-1 flex-col gap-0.5 px-3 pt-2 pb-2.5">
+      <div className="flex flex-1 flex-col gap-0.5 px-3 pt-2 pb-3">
         <div className="flex min-h-[var(--button-height-xs)] min-w-0 items-center gap-1.5">
           <h3 className="truncate text-label font-medium">{name}</h3>
           {badge}

@@ -22,7 +22,7 @@ func createPermissionTestMember(t *testing.T, email string) string {
 	`, email, email).Scan(&userID); err != nil {
 		t.Fatalf("create member user %s: %v", email, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
 	`, testWorkspaceID, userID); err != nil {
@@ -56,7 +56,7 @@ func TestCreateAgent_LegacyVisibilityMapsToPermission(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, resp.ID) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, resp.ID) })
 		return resp
 	}
 
@@ -113,7 +113,7 @@ func TestMigrationBackfill_VisibilityToPermission(t *testing.T) {
 	`, testWorkspaceID, runtimeID, testUserID).Scan(&agentID); err != nil {
 		t.Fatalf("insert pre-migration agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID) })
 
 	// Exact backfill statements from migration 130 (idempotent).
 	if _, err := testPool.Exec(ctx, `UPDATE agent SET permission_mode = 'public_to' WHERE visibility = 'workspace'`); err != nil {
@@ -176,7 +176,7 @@ func TestCanInvokeAgent_PublicToMemberWhitelist(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&agent); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agent.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, agent.ID) })
 
 	// Derived legacy visibility for a member-only public_to agent must be
 	// "private" so old clients never treat it as workspace-wide.
@@ -193,8 +193,8 @@ func TestCanInvokeAgent_PublicToMemberWhitelist(t *testing.T) {
 			"assignee_id":   agent.ID,
 		}))
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agent.ID)
-			testPool.Exec(context.Background(), `DELETE FROM issue WHERE workspace_id = $1 AND title = 'assign to member-scoped agent'`, testWorkspaceID)
+			testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agent.ID)
+			testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = 'assign to member-scoped agent'`), testWorkspaceID)
 		})
 		return rec.Code
 	}
@@ -228,7 +228,7 @@ func createPublicToAgentWithTargets(t *testing.T, name string, targets []map[str
 	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, resp.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, resp.ID) })
 	return resp.ID
 }
 
@@ -399,7 +399,7 @@ func TestCreateAgent_EmptyPublicToNormalizesToWorkspace(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, resp.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, resp.ID) })
 
 	if resp.PermissionMode != "public_to" {
 		t.Errorf("permission_mode = %q, want public_to", resp.PermissionMode)
@@ -625,7 +625,7 @@ func createPermissionTestAdmin(t *testing.T, email string) string {
 	if err := testPool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`, email, email).Scan(&userID); err != nil {
 		t.Fatalf("create admin user %s: %v", email, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, testWorkspaceID, userID); err != nil {
 		t.Fatalf("add admin %s: %v", email, err)
 	}

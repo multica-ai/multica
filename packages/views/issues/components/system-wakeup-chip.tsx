@@ -2,8 +2,10 @@
 
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellOff, Pencil } from "@multica/ui/icons";
+import { Pencil } from "@multica/ui/icons";
+import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SystemWakeup } from "@multica/core/types";
@@ -120,11 +122,10 @@ function SystemWakeupChip({
           />
         }
       >
-        {rule.enabled ? (
-          <Bell className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <BellOff className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-        )}
+        <BellToggleIcon
+          active={rule.enabled}
+          className={cn("size-3.5 shrink-0", !rule.enabled && "text-faint-foreground")}
+        />
         <span className="truncate">{label}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto" keepMounted>
@@ -153,7 +154,7 @@ function SystemWakeupChip({
           <dd>{t(($) => $.wakeups.system.source)}</dd>
         </dl>
         <InstructionEditor rule={rule} pending={update.isPending} onSave={save} />
-        <div className="flex items-center gap-2 border-t border-border pt-2.5">
+        <div className="flex items-center gap-2 border-t border-border pt-3">
           <span className="flex-1 text-caption">{t(($) => $.wakeups.system.enable)}</span>
           <Switch
             checked={rule.enabled}
@@ -247,8 +248,12 @@ function InstructionEditor({
         try {
           await onSave({ enabled: rule.enabled, instruction });
           setEditing(false);
-        } catch {
-          setError(t(($) => $.wakeups.system.save_error));
+        } catch (err) {
+          setError(
+            err instanceof ApiError && err.status === 403
+              ? t(($) => $.wakeups.system.instruction_denied)
+              : t(($) => $.wakeups.system.save_error),
+          );
         }
       }}
     >

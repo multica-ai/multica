@@ -1,8 +1,19 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronsUpDown } from "@multica/ui/icons";
+import {
+  Calendar,
+  Check,
+  ChevronsUpDown,
+  CircleDot,
+  Clock,
+  Flag,
+  Folder,
+  Globe,
+  Tag,
+} from "@multica/ui/icons";
 import { toast } from "sonner";
+import { Button } from "@multica/ui/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -11,7 +22,6 @@ import {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Popover,
   PopoverContent,
@@ -37,81 +47,101 @@ import {
   type IssueOpenMode,
 } from "@multica/core/issues/stores/issue-opening-store";
 import {
-  MANUAL_CREATE_FIELDS,
-  QUICK_CREATE_FIELDS,
+  DEFAULT_ISSUE_CREATE_FIELDS,
+  ISSUE_CREATE_FIELDS,
   useIssueCreateSettingsStore,
-  type ManualCreateField,
-  type QuickCreateField,
+  type IssueCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { api } from "@multica/core/api";
+import { cn } from "@multica/ui/lib/utils";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
+  SETTINGS_ANCHOR_ATTR,
   SettingsCard,
   SettingsRow,
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
 
+const ISSUE_FIELD_ICON: Record<IssueCreateField, React.ComponentType<{ className?: string }>> = {
+  status: CircleDot,
+  priority: Flag,
+  labels: Tag,
+  project: Folder,
+  due_date: Calendar,
+  start_date: Clock,
+};
+
 /**
- * Preferences on one page. The settings here are stored in three different
- * places — the account (language, timezone), this device (composer, chat,
- * opening issues) and this device for the current workspace (create-dialog
- * fields) — so each section carries a scope badge instead of splitting them
- * into tabs. Theme, style and frame colour live on the Appearance page.
- * Changes apply immediately; only failures are announced.
+ * Personal preferences organized into four clear mental-model groups:
+ * Language & time, Chat & agents, Comments & discussion, and Issues.
+ * Appearance stays exclusively on the Appearance page and personal bio stays
+ * exclusively on Profile — zero cross-page duplication.
  */
 export function PreferencesTab() {
   const { t } = useT("settings");
+  const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
+  const setFieldVisible = useIssueCreateSettingsStore((s) => s.setIssueCreateFieldVisible);
+  const fieldsAreDefault =
+    fields.length === DEFAULT_ISSUE_CREATE_FIELDS.length &&
+    DEFAULT_ISSUE_CREATE_FIELDS.every((f) => fields.includes(f));
+
+  const resetIssueFields = () => {
+    for (const field of ISSUE_CREATE_FIELDS) {
+      setFieldVisible(field, DEFAULT_ISSUE_CREATE_FIELDS.includes(field));
+    }
+  };
+
   return (
     <SettingsTab title={t(($) => $.page.tabs.preferences)}>
-      <SettingsSection
-        title={t(($) => $.preferences.region_title)}
-        scope="account"
-        anchor="region"
-      >
+      <SettingsSection title={t(($) => $.preferences.region_title)} anchor="region">
         <SettingsCard>
           <LanguageRow />
           <TimezoneRow />
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title={t(($) => $.preferences.comments_title)}
-        scope="device"
-        anchor="comments"
-      >
+      <SettingsSection title={t(($) => $.preferences.chat_agents_title)} anchor="chat-agents">
         <SettingsCard>
-          <StickyCommentBarRow />
+          <div>
+            <FloatingChatRow />
+            <QuickChatAgentRow inset />
+          </div>
           <RunningAgentReplyRow />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t(($) => $.preferences.comments_title)} anchor="comments">
+        <SettingsCard>
           <CommentImageLayoutRow />
           <AutoFoldAgentHandoffsRow />
           <AutoFoldLongCommentsRow />
-          <FloatingChatRow />
-          <QuickChatAgentRow />
+          <StickyCommentBarRow />
         </SettingsCard>
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.issue.opening.title)}
-        scope="device"
+        title={t(($) => $.preferences.issues_section_title)}
         anchor="issue-opening"
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={fieldsAreDefault}
+            onClick={resetIssueFields}
+          >
+            {t(($) => $.preferences.reset_fields)}
+          </Button>
+        }
       >
         <SettingsCard>
           <IssueOpeningRow />
+          <IssueFieldsBlock />
         </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title={t(($) => $.preferences.issue_fields_title)}
-        description={t(($) => $.issue.description)}
-        scope="device-workspace"
-        anchor="issue"
-      >
-        <IssueFieldsMatrix />
       </SettingsSection>
     </SettingsTab>
   );
@@ -159,65 +189,29 @@ function LanguageRow() {
   );
 }
 
-function StickyCommentBarRow() {
-  const { t } = useT("settings");
-  const sticky = useCommentComposerStore((s) => s.sticky);
-  const toggleSticky = useCommentComposerStore((s) => s.toggleSticky);
-
-  return (
-    <SettingsRow
-      anchor="sticky-comment-bar"
-      label={t(($) => $.preferences.sticky_comment_bar.title)}
-    >
-      <Switch
-        checked={sticky}
-        onCheckedChange={() => toggleSticky()}
-        aria-label={t(($) => $.preferences.sticky_comment_bar.title)}
-      />
-    </SettingsRow>
-  );
-}
-
 function RunningAgentReplyRow() {
   const { t } = useT("settings");
   const value = useCommentComposerStore((s) => s.runningAgentReply);
   const setValue = useCommentComposerStore((s) => s.setRunningAgentReply);
-  const options: { value: RunningAgentReply; label: string }[] = [
-    { value: "steer", label: t(($) => $.preferences.running_agent_reply.steer) },
-    { value: "after_run", label: t(($) => $.preferences.running_agent_reply.after_run) },
-  ];
+  const label = t(($) => $.preferences.running_agent_reply.title);
 
   return (
     <SettingsRow
       anchor="running-agent-reply"
-      label={t(($) => $.preferences.running_agent_reply.title)}
+      label={label}
       description={t(($) => $.preferences.running_agent_reply.hint)}
-      size="select"
     >
-      <Select
-        items={options}
-        value={value}
-        onValueChange={(next) => {
-          if (next && next !== value) setValue(next as RunningAgentReply);
-        }}
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-full"
-          aria-label={t(($) => $.preferences.running_agent_reply.title)}
-        >
-          <SelectValue>
-            {options.find((option) => option.value === value)?.label}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent align="end">
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<RunningAgentReply>
+          value={value}
+          onChange={setValue}
+          buttonClassName="px-2.5 py-1 text-caption"
+          options={[
+            ["steer", t(($) => $.preferences.running_agent_reply.steer)],
+            ["after_run", t(($) => $.preferences.running_agent_reply.after_run)],
+          ]}
+        />
+      </div>
     </SettingsRow>
   );
 }
@@ -228,16 +222,12 @@ function CommentImageLayoutRow() {
   const setValue = useCommentComposerStore((s) => s.setImageLayout);
   const label = t(($) => $.preferences.comment_images.title);
   return (
-    <SettingsRow
-      anchor="comment-images"
-      label={label}
-      description={t(($) => $.preferences.comment_images.hint)}
-    >
+    <SettingsRow anchor="comment-images" label={label}>
       <div role="group" aria-label={label}>
         <SegmentedToggle<CommentImageLayout>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-label"
+          buttonClassName="px-3 py-1 text-caption"
           options={[
             ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
             ["full", t(($) => $.preferences.comment_images.full)],
@@ -250,18 +240,19 @@ function CommentImageLayoutRow() {
 
 function AutoFoldAgentHandoffsRow() {
   const { t } = useT("settings");
-  const autoFold = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
-  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
+  const enabled = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
+  const setEnabled = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
   const label = t(($) => $.preferences.auto_fold_agent_handoffs.title);
+
   return (
     <SettingsRow
       anchor="auto-fold-agent-handoffs"
       label={label}
-      description={t(($) => $.preferences.auto_fold_agent_handoffs.hint)}
+      description={t(($) => $.preferences.auto_fold_agent_handoffs.short_hint)}
     >
       <Switch
-        checked={autoFold}
-        onCheckedChange={setAutoFold}
+        checked={enabled}
+        onCheckedChange={setEnabled}
         aria-label={label}
       />
     </SettingsRow>
@@ -270,29 +261,46 @@ function AutoFoldAgentHandoffsRow() {
 
 function AutoFoldLongCommentsRow() {
   const { t } = useT("settings");
-  const autoFold = useCommentComposerStore((s) => s.autoFoldLongComments);
-  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldLongComments);
+  const enabled = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const setEnabled = useCommentComposerStore((s) => s.setAutoFoldLongComments);
   const label = t(($) => $.preferences.auto_fold_comments.title);
+
   return (
     <SettingsRow
       anchor="auto-fold-comments"
       label={label}
-      description={t(($) => $.preferences.auto_fold_comments.hint)}
+      description={t(($) => $.preferences.auto_fold_comments.short_hint)}
     >
       <Switch
-        checked={autoFold}
-        onCheckedChange={setAutoFold}
+        checked={enabled}
+        onCheckedChange={setEnabled}
         aria-label={label}
       />
     </SettingsRow>
   );
 }
 
-/**
- * What a plain click on an issue card or row opens across the issue views.
- * The hint carries the one non-obvious part: Shift+Click opens the other one,
- * so both stay one click away whichever is chosen.
- */
+function StickyCommentBarRow() {
+  const { t } = useT("settings");
+  const sticky = useCommentComposerStore((s) => s.sticky);
+  const toggleSticky = useCommentComposerStore((s) => s.toggleSticky);
+  const label = t(($) => $.preferences.sticky_comment_bar.title);
+
+  return (
+    <SettingsRow
+      anchor="sticky-comment-bar"
+      label={label}
+      description={t(($) => $.preferences.sticky_comment_bar.short_hint)}
+    >
+      <Switch
+        checked={sticky}
+        onCheckedChange={() => toggleSticky()}
+        aria-label={label}
+      />
+    </SettingsRow>
+  );
+}
+
 function IssueOpeningRow() {
   const { t } = useT("settings");
   const value = useIssueOpeningStore((s) => s.openMode);
@@ -308,10 +316,10 @@ function IssueOpeningRow() {
         <SegmentedToggle<IssueOpenMode>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-label"
+          buttonClassName="px-3 py-1 text-caption"
           options={[
-            ["page", t(($) => $.issue.opening.page)],
             ["peek", t(($) => $.issue.opening.peek)],
+            ["page", t(($) => $.issue.opening.page)],
           ]}
         />
       </div>
@@ -319,19 +327,12 @@ function IssueOpeningRow() {
   );
 }
 
-/**
- * When off, the FAB / overlay never mount and Chat is reachable only from its
- * dedicated tab. A persisted client setting, so it applies immediately.
- */
 function FloatingChatRow() {
   const { t } = useT("settings");
   const enabled = useChatStore((s) => s.floatingChatEnabled);
   const setEnabled = useChatStore((s) => s.setFloatingChatEnabled);
   return (
-    <SettingsRow
-      anchor="chat"
-      label={t(($) => $.chat.floating_label)}
-    >
+    <SettingsRow anchor="chat" label={t(($) => $.chat.floating_label)}>
       <Switch
         checked={enabled}
         onCheckedChange={(checked) => setEnabled(checked)}
@@ -341,92 +342,75 @@ function FloatingChatRow() {
   );
 }
 
-/**
- * Which fields each create-issue dialog keeps on its toolbar, as one field ×
- * dialog grid. A field toggled off stays reachable from the dialog's ⋯
- * overflow and re-surfaces while it holds a value, so hiding is never
- * destructive. Quick create supports fewer fields; those cells show a dash.
- */
-function IssueFieldsMatrix() {
+function IssueFieldsBlock() {
   const { t } = useT("settings");
-  const quickFields = useIssueCreateSettingsStore((s) => s.quickCreateFields);
-  const setQuickVisible = useIssueCreateSettingsStore(
-    (s) => s.setQuickCreateFieldVisible,
+  const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
+  const setFieldVisible = useIssueCreateSettingsStore(
+    (s) => s.setIssueCreateFieldVisible,
   );
-  const manualFields = useIssueCreateSettingsStore((s) => s.manualCreateFields);
-  const setManualVisible = useIssueCreateSettingsStore(
-    (s) => s.setManualCreateFieldVisible,
-  );
-  const quickLabel = t(($) => $.preferences.issue_fields.quick);
-  const manualLabel = t(($) => $.preferences.issue_fields.manual);
 
   return (
-    <SettingsCard>
-      <table className="w-full text-body">
-        <thead>
-          <tr className="border-b border-surface-border bg-muted/20 text-caption font-medium text-muted-foreground">
-            <th scope="col" className="px-4 py-2 text-left font-medium">
-              {t(($) => $.preferences.issue_fields.field)}
-            </th>
-            <th scope="col" className="w-32 px-4 py-2 text-center font-medium">
-              {quickLabel}
-            </th>
-            <th scope="col" className="w-32 px-4 py-2 text-center font-medium">
-              {manualLabel}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-surface-border">
-          {MANUAL_CREATE_FIELDS.map((field: ManualCreateField) => {
-            const fieldLabel = t(($) => $.issue.fields[field]);
-            const quickSupported = (QUICK_CREATE_FIELDS as readonly string[]).includes(field);
-            return (
-              <tr key={field}>
-                <th scope="row" className="px-4 py-2.5 text-left font-normal">
-                  {fieldLabel}
-                </th>
-                <td className="px-4 py-2.5 text-center">
-                  {quickSupported ? (
-                    <Checkbox
-                      checked={quickFields.includes(field as QuickCreateField)}
-                      onCheckedChange={(checked) =>
-                        setQuickVisible(field as QuickCreateField, checked === true)
-                      }
-                      aria-label={`${fieldLabel} · ${quickLabel}`}
-                    />
-                  ) : (
-                    <span
-                      className="text-faint-foreground"
-                      aria-label={t(($) => $.preferences.issue_fields.unsupported)}
-                      title={t(($) => $.preferences.issue_fields.unsupported)}
-                    >
-                      —
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-center">
-                  <Checkbox
-                    checked={manualFields.includes(field)}
-                    onCheckedChange={(checked) =>
-                      setManualVisible(field, checked === true)
-                    }
-                    aria-label={`${fieldLabel} · ${manualLabel}`}
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </SettingsCard>
+    <div
+      {...{ [SETTINGS_ANCHOR_ATTR]: "issue" }}
+      className="scroll-mt-6 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected"
+    >
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-label font-medium text-foreground">
+          {t(($) => $.preferences.issue_fields_title)}
+        </span>
+        <span className="text-caption text-muted-foreground">
+          {t(($) => $.preferences.issue_fields_short_hint)}
+        </span>
+      </div>
+      <div
+        role="group"
+        aria-label={t(($) => $.preferences.issue_fields_title)}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+      >
+        {ISSUE_CREATE_FIELDS.map((field: IssueCreateField) => {
+          const fieldLabel = t(($) => $.issue.fields[field]);
+          const checked = fields.includes(field);
+          const Icon = ISSUE_FIELD_ICON[field];
+          return (
+            <button
+              key={field}
+              type="button"
+              role="switch"
+              aria-checked={checked}
+              aria-label={fieldLabel}
+              onClick={() => setFieldVisible(field, !checked)}
+              className={cn(
+                "flex h-8 min-w-0 items-center justify-between gap-1.5 rounded-lg border px-2.5 text-caption transition-[background-color,border-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none",
+                checked
+                  ? "border-surface-border bg-surface font-medium text-foreground shadow-surface"
+                  : "border-surface-border/70 bg-muted/40 text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{fieldLabel}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex size-3.5 shrink-0 items-center justify-center rounded-xs transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
+                  checked
+                    ? "bg-primary text-primary-foreground"
+                    : "border border-input bg-background",
+                )}
+              >
+                {checked ? <Check className="size-2.5" /> : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
-// Base UI rejects "" as an item value, so route the "no preference" state
-// through this sentinel and translate at the wire boundary.
 const BROWSER_TZ_VALUE = "__browser__";
 
-/** "UTC+8", "UTC-3:30" — the offset right now, for scanning the list. */
 function utcOffset(tz: string): string {
   try {
     const part = new Intl.DateTimeFormat("en-US", {
@@ -450,8 +434,6 @@ function TimezoneRow() {
   const browser = browserTimezone();
   const value = stored ?? BROWSER_TZ_VALUE;
 
-  // The full IANA list (~600 zones) so a user needing a non-curated zone is
-  // not stuck with the common ones — which is why this is searchable.
   const options = useMemo(
     () =>
       timezoneOptions(stored ?? browser).map((tz) => ({
@@ -484,7 +466,6 @@ function TimezoneRow() {
     <SettingsRow
       anchor="timezone"
       label={t(($) => $.preferences.timezone.title)}
-      description={t(($) => $.preferences.timezone.hint)}
       size="select-wide"
     >
       <Popover open={open} onOpenChange={setOpen}>
@@ -493,10 +474,11 @@ function TimezoneRow() {
             <button
               type="button"
               aria-label={t(($) => $.preferences.timezone.title)}
-              className="flex h-7 w-full items-center gap-1.5 rounded-md border border-input bg-transparent pl-2.5 pr-2 text-left text-body outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+              className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-input bg-surface pl-2.5 pr-2 text-left text-label outline-none transition-colors duration-150 ease-ui-out focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/30 dark:hover:bg-input/50 motion-reduce:transition-none"
             />
           }
         >
+          <Globe aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-mono text-caption">
             {current}
             {suffix}
@@ -504,11 +486,9 @@ function TimezoneRow() {
           <span className="shrink-0 text-caption text-muted-foreground">
             {utcOffset(current)}
           </span>
-          <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 overflow-hidden rounded-menu p-0">
-          {/* Plain substring matching: fuzzy ranking puts "Antarctica/Vostok"
-              next to "Asia/Tokyo" for "tok", which reads as a wrong result. */}
           <Command
             filter={(itemValue, search) =>
               itemValue.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) ? 1 : 0

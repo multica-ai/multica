@@ -42,7 +42,7 @@ func TestCreateRetryTaskFireAtControlsDeferral(t *testing.T) {
 		t.Fatalf("insert parent task: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`parent_task_id = $1 OR id = $1`), parentID)
 	})
 
 	cases := []struct {
@@ -65,7 +65,7 @@ func TestCreateRetryTaskFireAtControlsDeferral(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateRetryTask: %v", err)
 			}
-			t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, child.ID) })
+			t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, child.ID) })
 
 			if child.Status != tc.wantStatus {
 				t.Errorf("status = %q, want %q", child.Status, tc.wantStatus)
@@ -123,7 +123,7 @@ func TestRuntimeOfflineRetryWaitsForHealthyRuntime(t *testing.T) {
 		t.Fatalf("insert parent task: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`parent_task_id = $1 OR id = $1`), parentID)
 	})
 
 	svc := NewTaskService(q, pool, nil, events.New())
@@ -316,7 +316,7 @@ func TestFailTaskProviderNetworkBudget(t *testing.T) {
 				t.Fatalf("insert parent task: %v", err)
 			}
 			t.Cleanup(func() {
-				pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+				pool.Exec(context.Background(), testutil.DeleteTasksWhere(`parent_task_id = $1 OR id = $1`), parentID)
 			})
 
 			if _, err := svc.FailTask(ctx, parentID, "API Error: Connection closed mid-response.", "src-session", "/tmp/src-workdir", "", "agent_error.provider_network", false, "", ""); err != nil {
@@ -375,7 +375,7 @@ func TestFailTaskTraeDisconnectNeedsToolHistory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			issue := fx.Issue(t, tc.name)
 			id := fx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "running", "max_attempts": 2})
-			t.Cleanup(func() { fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1`, id) })
+			t.Cleanup(func() { fx.Exec(t, testutil.DeleteTasksWhere(`parent_task_id = $1`), id) })
 			failed, _, err := svc.FailTaskWithTransition(context.Background(), util.MustParseUUID(id), protocol.TaskFailRequest{
 				Error: disconnect, SessionID: "test-session", FailureReason: tc.reason, NoToolCallsStarted: tc.noToolCallsStarted,
 			})

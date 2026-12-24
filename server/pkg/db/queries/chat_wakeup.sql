@@ -62,9 +62,13 @@ LIMIT 50;
 SELECT
     w.*,
     COALESCE(t.status, '')::text AS last_task_status,
-    s.title AS chat_session_title
+    s.title AS chat_session_title,
+    s.project_id AS session_project_id,
+    s.is_project_main AS session_is_project_main,
+    COALESCE(p.title, '')::text AS project_title
 FROM chat_wakeup AS w
 JOIN chat_session AS s ON s.id = w.chat_session_id
+LEFT JOIN project AS p ON p.id = s.project_id
 LEFT JOIN LATERAL (
     SELECT status FROM agent_task_queue
     WHERE chat_session_id = w.chat_session_id
@@ -73,14 +77,14 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) AS t ON w.last_task_id IS NOT NULL
 WHERE w.workspace_id = @workspace_id
-  AND s.creator_id = @owner_id
+  AND s.creator_id = @owner_id AND NOT s.is_project_channel
   AND s.status = 'active'
   AND (w.status = 'active' OR w.ended_at > now() - interval '7 days')
 ORDER BY (w.status = 'active') DESC, w.created_at DESC
 LIMIT 100;
 
--- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT @row_limit;
@@ -98,7 +102,7 @@ UPDATE chat_wakeup
 SET next_eval_at = @next_eval_at,
     last_error = sqlc.narg(last_error),
     updated_at = now()
-WHERE id = @id AND status = 'active';
+WHERE id = @id AND status = 'active' AND updated_at = @expected_updated_at;
 
 -- name: RecordChatWakeupFire :one
 -- One turn was started for this wakeup. A one-shot wakeup ends here; a check
@@ -137,6 +141,29 @@ SET status = @status,
 WHERE id = @id AND status = 'active'
 RETURNING *;
 
+-- name: RestoreChatWakeup :one
+-- Undo of a person's own cancel. Everything the wakeup was waiting on stays as
+-- it was, so one that came due in between runs on the next tick.
+UPDATE chat_wakeup
+SET status = 'active',
+    end_reason = NULL,
+    ended_at = NULL,
+    updated_at = now()
+WHERE id = @id AND status = 'cancelled' AND end_reason = 'cancelled_by_user'
+RETURNING *;
+
+-- name: FailChatWakeup :one
+-- A decision can fail after the row lock is released. Only end the version
+-- that was evaluated, even if a newer version is still active.
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = @end_reason,
+    ended_at = now(),
+    last_error = @last_error,
+    updated_at = now()
+WHERE id = @id AND status = 'active' AND updated_at = @updated_at
+RETURNING *;
+
 -- name: UpdateChatWakeupConfig :one
 UPDATE chat_wakeup
 SET title = @title,
@@ -158,7 +185,43 @@ SET last_check_note = @note,
     last_checked_at = now(),
     last_checkin_task_id = @task_id,
     updated_at = now()
-WHERE id = @id AND kind = 'check'
+WHERE id = @id AND kind = 'check' AND status = 'active'
+  AND last_task_id = @expected_last_task_id
+RETURNING *;
+
+-- name: SilentFinishChatWakeup :one
+-- Ends a wakeup turn quietly (for any kind: condition, at, or check) when the
+-- agent determines nothing needs to interrupt the user (e.g. requester already
+-- handled the watched issue in Inbox). Suppresses reply & cleans up hidden input.
+-- Only transitions active wakeups (checks) or freshly fired one-shot/manual
+-- wakeups — never overwrites cancelled, failed, expired, or already-finished rows.
+UPDATE chat_wakeup
+SET status = 'fired',
+    end_reason = 'silent_dismissed',
+    ended_at = COALESCE(ended_at, now()),
+    last_check_note = @note,
+    last_checked_at = now(),
+    last_checkin_task_id = @task_id,
+    updated_at = now()
+WHERE id = @id
+  AND last_task_id = @expected_last_task_id
+  AND (
+      status = 'active'
+      OR (status = 'fired' AND end_reason IN ('condition', 'time', 'manual', 'silent_dismissed'))
+  )
+RETURNING *;
+
+-- name: LockActiveChatWakeupsForSession :many
+SELECT * FROM chat_wakeup
+WHERE chat_session_id = $1 AND status = 'active'
+ORDER BY id
+FOR UPDATE;
+
+-- name: ReassignChatWakeupAgent :one
+UPDATE chat_wakeup
+SET agent_id = @agent_id,
+    updated_at = now()
+WHERE id = @id AND status = 'active'
 RETURNING *;
 
 -- name: EndActiveChatWakeupsForSession :many
@@ -181,15 +244,22 @@ SET status = 'cancelled',
 WHERE workspace_id = @workspace_id AND requester_id = @requester_id AND status = 'active';
 
 -- name: GetChatWakeupInputForTask :one
--- The hidden wakeup row a turn was started for, if any. $1 is the task's input
--- owner (chat_input_task_id), so an auto-retry finds its root's row.
+-- The hidden wakeup or project check-in row a turn was started for, if any.
+-- $1 is the task's input owner (chat_input_task_id), so an auto-retry finds
+-- its root's row.
 SELECT * FROM chat_message
-WHERE task_id = $1 AND role = 'user' AND message_kind = 'wakeup'
+WHERE task_id = $1 AND role = 'user' AND message_kind IN ('wakeup', 'project_checkin')
 LIMIT 1;
 
 -- name: DeleteChatWakeupInput :exec
 DELETE FROM chat_message
-WHERE id = $1 AND message_kind = 'wakeup';
+WHERE id = $1 AND message_kind IN ('wakeup', 'project_checkin');
+
+-- name: DeleteHiddenSystemChatInputsForTask :exec
+DELETE FROM chat_message
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff');
 
 -- name: GetChatWakeupTaskStatus :one
 -- The status of a wakeup turn, following its auto-retries: they share the
@@ -210,7 +280,7 @@ DELETE FROM chat_wakeup WHERE chat_session_id = $1;
 DELETE FROM chat_wakeup WHERE id = $1;
 
 -- name: DeleteChatWakeupsBySystemRuntimeAgents :exec
--- System agents' sessions cascade away with the agents on runtime teardown;
+-- System agents' sessions are deleted with the agents on runtime teardown;
 -- their wakeups go first, while the join can still find them.
 DELETE FROM chat_wakeup
 WHERE chat_session_id IN (
