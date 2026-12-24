@@ -751,6 +751,22 @@ describe("IssueDetail (comment navigation)", () => {
       expect(await screen.findByTestId("comment-composer-shell", {}, { timeout: 200 })).toBeInTheDocument();
     });
 
+    it.each(["wheel", "input"])("yields to %s while the deep link is waiting for data", async (intent) => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetailWithHighlight("comment-2");
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(hasHighlightedComment(document)).toBe(false);
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+    });
+
     it("renders the composer while a deep link's timeline is still loading", async () => {
       mockApiObj.listTimeline.mockReturnValue(new Promise(() => {}));
       renderIssueDetailWithHighlight("comment-2");

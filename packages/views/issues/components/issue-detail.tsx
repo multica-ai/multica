@@ -287,7 +287,7 @@ import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealPostedComment } from "../utils/reveal-posted-comment";
 import { holdTimelinePosition } from "../utils/hold-timeline-position";
-import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
+import { listenForUserScroll, revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
@@ -1429,7 +1429,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Issue navigation — read from TQ list cache
   const wsId = useWorkspaceId();
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
+  const { data: members = [], isLoading: membersLoading } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   // A guest (MUL-9420) reads and comments; it edits nothing and sees no runs.
   const guest = useIsGuest(wsId);
@@ -2832,7 +2832,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   );
   useEffect(() => {
     const container = scrollContainerEl;
-    if (!readingAnchor || !container || issueLoading || timelineLoading || commentTasksLoading) return;
+    if (!readingAnchor || !container) return;
+    if (issueLoading || timelineLoading || commentTasksLoading) {
+      return listenForUserScroll(container, completeAnchorRestore);
+    }
     let rootId = replyToRoot.get(readingAnchor.commentId) ?? readingAnchor.commentId;
     for (const [threadId, runs] of commentRuns) {
       if (runs.some((run) => run.task.id === readingAnchor.commentId)) { rootId = threadId; break; }
@@ -3344,12 +3347,20 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.
   const issueProjectId = issue?.project_id;
-  const { data: breadcrumbProject = null } = useQuery({
+  const projectQuery = useQuery({
     ...projectDetailOptions(wsId, issueProjectId ?? ""),
     enabled: !!issueProjectId,
   });
+  // A workspace list can already supply the crumb. Only use it during
+  // initial resolution, never after a refused detail read.
+  const { data: knownProjects } = useQuery({ ...projectListOptions(wsId), enabled: false });
+  const breadcrumbProject = projectQuery.data ?? (projectQuery.isPending && issueProjectId
+    ? knownProjects?.find((project) => project.id === issueProjectId)
+    : undefined);
+  const resolvingCrumb = !breadcrumbProject && !inbox && !!issueProjectId && awaitingFirstAnswer(projectQuery);
   const {
     data: childIssues = [],
+    isLoading: childrenLoading,
     isSuccess: childIssuesLoaded,
     isFetching: childIssuesFetching,
     isStale: childIssuesOutdated,
@@ -3357,6 +3368,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     ...childIssuesOptions(wsId, id),
     enabled: !!issue,
   });
+  // Inline replies live after the list. Keep their first mount out of
+  // Virtuoso's zero-height measurement frame. Never unmount a live editor
+  // on a filter change, a background update or an empty-to-populated list.
+  const inlineReady = timelineReady && !childrenLoading && !membersLoading &&
+    (items.length === 0 || timelineMeasured || !!timelineError);
+  const [inlineComposerIssue, setInlineComposerIssue] = useState<string | null>(null);
+  const showComposer = desktopPage || (!landingChromeHeld && (
+    stickyComposer || inlineComposerIssue === id || inlineReady
+  ));
+  useEffect(() => {
+    if (showComposer) setInlineComposerIssue(id);
+  }, [id, showComposer]);
+
   // Whether this issue has sub-issues, as opposed to "we have not looked yet".
   // Opening the issue again reuses the cached list, so isSuccess alone does not
   // mean the list is current: an event, a reconnect or a workspace switch may
@@ -3472,7 +3496,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // ref populates only on the post-loading render, so it's the signal that
   // the timeline (and the deep-link target id) has actually rendered.
   useEffect(() => {
-    if (!highlightCommentId || allItems.length === 0 || timelineLoading || commentTasksLoading) return;
+    if (!highlightCommentId || !scrollContainerEl) return;
     // An explicit replay request (re-click on the already-open notification
     // row): the host cleared the memento entry and bumped the token, so
     // re-arm the landing guard and fall through to the jump.
@@ -3490,6 +3514,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (!resuming && !activeDeliverableJump && highlightConsumedRef.current) {
       didHighlightRef.current = highlightCommentId;
       return;
+    }
+
+    const container = scrollContainerEl;
+    let completed = false;
+    const markUserCancelled = () => {
+      if (completed) return;
+      completed = true;
+      landedCommentIdRef.current = undefined;
+      cancelActiveLandingRef.current = null;
+      interruptedLandingRef.current = null;
+      didHighlightRef.current = highlightCommentId;
+      writeViewState(issueHighlightMementoKey(id), highlightCommentId);
+      onHighlightLandedRef.current?.();
+      setLandingAligned(true);
+      releaseLandingChrome();
+      releaseLandingOverscan();
+    };
+    // The description is already scrollable while the timeline is in
+    // flight. A reader taking over now owns the viewport just as they do
+    // during virtual row measurement and alignment.
+    if (allItems.length === 0 || timelineLoading || commentTasksLoading) {
+      return listenForUserScroll(container, markUserCancelled);
     }
 
     // One-shot filter reset / process-group expansion for an unconsumed deep
@@ -3565,22 +3611,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       threadRootId,
       timelineView.threadReplies.get(threadRootId) ?? EMPTY_REPLIES,
     );
-    const container = scrollContainerEl;
-    if (!container) return;
-    if (targetIdx < 0) return;
-    const markUserCancelled = () => {
-      completed = true;
-      landedCommentIdRef.current = undefined;
-      cancelActiveLandingRef.current = null;
-      interruptedLandingRef.current = null;
-      didHighlightRef.current = highlightCommentId;
-      writeViewState(issueHighlightMementoKey(id), highlightCommentId);
-      onHighlightLandedRef.current?.();
-      setLandingAligned(true);
-      releaseLandingChrome();
-      releaseLandingOverscan();
-    };
-    let completed = false;
+    if (targetIdx < 0) return listenForUserScroll(container, markUserCancelled);
     cancelActiveLandingRef.current = markUserCancelled;
     if (!timelineSized) {
       // Virtuoso measures nothing while the list is below the viewport, and
@@ -4817,7 +4848,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           className="@container/issue-header"
           leading={leadingAction}
           segments={breadcrumbSegments}
-          leaf={
+          leaf={resolvingCrumb ? <Skeleton className="h-4 w-32" /> : (
             // The H1 sits directly below the header, so the leaf is just the
             // identifier until the H1 has scrolled out of the container; then
             // the title fades in next to it.
@@ -4835,7 +4866,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {headerLeaf}
               </TruncatedTooltip>
             )
-          }
+          )}
           actions={
             <>
             {/* What is happening on the issue right now, left of the actions:
@@ -5220,7 +5251,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           </div>
 
           {/* Sub-issues — Linear-style */}
-          {childIssues.length === 0 && !guest && (
+          {(childrenLoading || membersLoading) && <Skeleton className="mt-6 h-6 w-28" />}
+          {!childrenLoading && !membersLoading && childIssues.length === 0 && !guest && (
             <div className="mt-6">
               <button
                 type="button"
@@ -5385,7 +5417,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {childrenLoading || membersLoading ? <Skeleton className={isMobile && showTimelineFilter ? "h-14 w-36" : "h-7 w-36"} /> : (
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
@@ -5429,7 +5462,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              {timelineReady && <div className="flex items-center gap-2">
                 {effectiveTimelineFilter !== "activity" &&
                   autoFoldAgentHandoffs &&
                   handoffFoldIndex.allFoldableIds.length > 0 && (
@@ -5588,8 +5621,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     />
                   </Popover>
                 )}
-              </div>
+              </div>}
             </div>
+            )}
 
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
@@ -5721,7 +5755,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {stickyComposer && (
               <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} jump={jumpToLatestButton} />
             )}
-            {(desktopPage || !landingChromeHeld) && (
+            {showComposer && (
               <ReplyComposer reply={isPeek ? null : imageReply}>
                 <CommentInput
                   key={id}

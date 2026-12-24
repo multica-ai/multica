@@ -23,6 +23,7 @@ import {
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { useCurrentMember } from "@multica/core/permissions";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
@@ -132,6 +133,7 @@ export const BoardColumn = memo(function BoardColumn({
   const status = group.status;
   const wsId = useWorkspaceId();
   const { entryOf } = useIssueStatuses(wsId);
+  const { isLoading: roleLoading } = useCurrentMember(wsId);
   const archived = !!status && !!entryOf(status)?.archived_at;
   const { setNodeRef, isOver: droppableIsOver } = useDroppable({ id: group.id });
   // A dragged card whose project workflow does not list this status cannot
@@ -202,7 +204,7 @@ export const BoardColumn = memo(function BoardColumn({
         childProgress={childProgressMap?.get(issue.id)}
         project={
           issue.project_id && issue.project_id !== projectId
-            ? projectMap?.get(issue.project_id)
+            ? (projectMap ? projectMap.get(issue.project_id) : null)
             : undefined
         }
         disableSorting={!!sortLabel}
@@ -259,7 +261,7 @@ export const BoardColumn = memo(function BoardColumn({
               header per column and almost none of these menus/tooltips are
               ever opened — eagerly mounting them dominated surface mount
               cost (DeferredPopup / DeferredTooltip). */}
-          {status && (
+          {status && !roleLoading && (
             <DeferredPopup
               ariaHasPopup="menu"
               tooltip={tCommon(($) => $.more_actions)}

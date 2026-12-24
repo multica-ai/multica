@@ -15,7 +15,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift"]);
 
 /** Attach user-takeover listeners so programmatic scrolling yields to the reader. */
-function listenForUserScroll(container: HTMLElement, onUserInput: () => void): () => void {
+export function listenForUserScroll(container: HTMLElement, onUserInput: () => void): () => void {
   const doc = container.ownerDocument;
   const onKeyDown = (event: KeyboardEvent) => {
     if (MODIFIER_KEYS.has(event.key)) return;

@@ -280,6 +280,10 @@ function FlatListView({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -1111,6 +1115,10 @@ function StatusAccordionItem({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}

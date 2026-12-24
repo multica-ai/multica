@@ -162,8 +162,8 @@ vi.mock("@dnd-kit/utilities", () => ({
 // jsdom has no layout, so the real Virtuoso measures a 0-height viewport and
 // renders nothing. Render rows inline so the panel's contents are assertable.
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent, defaultItemHeight }: any) => (
-    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight}>
+  Virtuoso: ({ data, itemContent, defaultItemHeight, style }: any) => (
+    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight} style={style}>
       {(data ?? []).map((item: any, i: number) => (
         <div key={i}>{itemContent(i, item)}</div>
       ))}
@@ -288,7 +288,10 @@ describe("ListView status header collapse", () => {
       expect(get).toHaveBeenCalledWith("list");
       expect(seedRows).toBe(30);
       expect(spacerHeight).toBe("calc(70 * var(--issue-row-height))");
-      expect(screen.getByTestId("virtuoso-mock")).toHaveAttribute("data-estimated-height", String(height));
+      const list = screen.getByTestId("virtuoso-mock");
+      expect(list).toHaveAttribute("data-estimated-height", String(height));
+      // The virtualizer's transient 30-row window cannot shrink the scroller.
+      expect(list.style.minHeight).toBe("calc(100 * var(--issue-row-height))");
     } finally {
       styles.remove();
     }

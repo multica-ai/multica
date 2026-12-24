@@ -59,7 +59,8 @@ export const BoardCardContent = memo(function BoardCardContent({
   issue: Issue;
   editable?: boolean;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -116,7 +117,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showStartDate = storeProperties.startDate && issue.start_date;
   const showDueDate = storeProperties.dueDate && issue.due_date;
   const showProject =
-    storeProperties.project && cardGrouping !== "project" && project;
+    storeProperties.project && cardGrouping !== "project" && project !== undefined;
   const showChildProgress = storeProperties.childProgress && childProgress;
   const showLabels = storeProperties.labels && labels.length > 0;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
@@ -244,10 +245,11 @@ export const BoardCardContent = memo(function BoardCardContent({
       {(showCustomStatus || showProject || showLabels || showPullRequests || cardCustomProperties.length > 0) && (
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <CustomStatusChip status={issue.status} />
-          {showProject && (
+          {showProject && !project && <span aria-hidden className="h-[1lh] w-20 rounded-full bg-muted py-0.5 box-content text-micro" />}
+          {showProject && project && (
             <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground max-w-[160px]">
               <ProjectIcon project={project} size="sm" />
-              <span className="truncate">{project!.title}</span>
+              <span className="truncate">{project.title}</span>
             </span>
           )}
           {showLabels && labels.slice(0, 2).map((label) => (
@@ -374,7 +376,8 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
 }: {
   issue: Issue;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
   disableSorting?: boolean;
 }) {
   const p = useWorkspacePaths();
