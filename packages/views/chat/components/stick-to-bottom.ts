@@ -458,20 +458,28 @@ export function useStickToBottom(
   options?: {
     /** Skip waiting for the live-end row when restoring a saved non-bottom offset. */
     initialRestored?: boolean;
+    /**
+     * Open at a row other than the newest: reveal once this reports the row is
+     * in place, instead of waiting for the live end. Read at mount.
+     */
+    hasLanded?: () => boolean;
     /** Suppress automatic bottom-pinning while the reader is quoting or top-anchored. */
     suppressed?: boolean;
   },
 ): StickToBottom {
   const initialRestored = options?.initialRestored ?? false;
+  const hasLandedRef = useRef(options?.hasLanded);
+  hasLandedRef.current = options?.hasLanded;
   const suppressed = options?.suppressed ?? false;
   const suppressedRef = useRef(suppressed);
   suppressedRef.current = suppressed;
 
-  const [followingState, setFollowingState] = useState(!initialRestored);
+  const [initialFollowing] = useState(!initialRestored && !options?.hasLanded);
+  const [followingState, setFollowingState] = useState(initialFollowing);
   const followRef = useRef<ChatBottomFollow | null>(null);
   if (followRef.current === null) {
     followRef.current = createChatBottomFollow({
-      initialFollowing: !initialRestored,
+      initialFollowing,
       onFollowingChange: setFollowingState,
     });
   }
@@ -558,7 +566,7 @@ export function useStickToBottom(
     const poll = (now: number) => {
       if (!activeRef.current) return;
       const height = scrollEl.scrollHeight;
-      const steady = height === lastHeight && isShowingLiveEndRow(scrollEl);
+      const steady = height === lastHeight && (hasLandedRef.current?.() ?? isShowingLiveEndRow(scrollEl));
       lastHeight = height;
       if (!steady) steadySince = null;
       else {

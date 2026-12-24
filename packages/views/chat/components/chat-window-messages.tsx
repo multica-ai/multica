@@ -12,6 +12,7 @@ import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { useChatWakeups } from "./chat-wakeups";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
+import { useHoldForUnread } from "./use-unread-landing";
 import {
   isProjectKickoffTurn,
   isVisibleChatMessage,
@@ -28,6 +29,7 @@ export function ChatWindowMessages({
   availability,
   optimisticMessages = EMPTY_OPTIMISTIC,
   optimisticBaselineById,
+  unreadOnOpen = 0,
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled,
@@ -60,6 +62,8 @@ export function ChatWindowMessages({
   availability: AgentAvailability | undefined;
   optimisticMessages?: readonly ChatMessage[];
   optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Unread replies when this conversation was opened; null while unknown. */
+  unreadOnOpen?: number | null;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
@@ -105,6 +109,8 @@ export function ChatWindowMessages({
   const {
     data,
     isLoading,
+    isFetching,
+    isFetchNextPageError,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -161,8 +167,17 @@ export function ChatWindowMessages({
     onPromptHistoryChange?.(promptHistory);
   }, [onPromptHistoryChange, promptHistory]);
 
+  const holdForUnread = useHoldForUnread({
+    sessionId,
+    unreadOnOpen,
+    messages,
+    isFetching,
+    hasOlder: hasNextPage,
+    olderFailed: isFetchNextPageError,
+    fetchOlder: fetchNextPage,
+  });
   const showSkeleton =
-    !!sessionId && optimisticMessages.length === 0 && (isLoading || pendingTaskLoading);
+    !!sessionId && optimisticMessages.length === 0 && (isLoading || pendingTaskLoading || holdForUnread);
   const visibleMessages = useMemo(
     () => messages.filter(isVisibleChatMessage),
     [messages],
@@ -197,6 +212,7 @@ export function ChatWindowMessages({
           key={sessionId ?? "__new__"}
           active={isPresent}
           revealKey={sessionId}
+          unreadOnOpen={unreadOnOpen}
           enterTransition={sessionReveal.isSwitch ? "fade" : null}
           onRevealed={onReady}
           messages={messages}

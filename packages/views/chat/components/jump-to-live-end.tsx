@@ -173,8 +173,8 @@ export function useJumpToLiveEnd(
   return { visible, hasNewReply, jump };
 }
 
-const FLOATING =
-  "rounded-full border-transparent bg-surface-raised text-foreground shadow-menu ring-1 ring-floating-border hover:bg-surface-hover";
+export const CHAT_FLOATING_BUTTON =
+  "rounded-full border-transparent bg-surface-raised text-foreground shadow-menu ring-1 ring-floating-border hover:bg-surface-hover dark:bg-surface-raised dark:hover:bg-surface-hover";
 
 export function JumpToLiveEndButton({
   hasNewReply,
@@ -206,7 +206,7 @@ export function JumpToLiveEndButton({
       onPointerDown={(e) => e.preventDefault()}
       onClick={onClick}
       className={cn(
-        FLOATING,
+        CHAT_FLOATING_BUTTON,
         "pointer-events-auto gap-0 transition-[padding] duration-150 ease-ui-out motion-reduce:transition-none",
         showPillText ? "h-8 px-3" : "size-8 px-0",
       )}

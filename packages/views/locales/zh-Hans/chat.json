@@ -82,6 +82,7 @@
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
+    "previous_agent_message": "上一条智能体消息",
     "new_reply": "新回复",
     "show_details": "查看详情",
     "replied_in": "用时 {{elapsed}} 回复",

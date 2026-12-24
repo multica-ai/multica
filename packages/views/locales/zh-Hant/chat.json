@@ -82,6 +82,7 @@
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
+    "previous_agent_message": "上一則 AI 代理訊息",
     "new_reply": "新回覆",
     "show_details": "檢視詳情",
     "replied_in": "{{elapsed}} 內回覆",

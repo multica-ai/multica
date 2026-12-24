@@ -85,6 +85,7 @@
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",
+    "previous_agent_message": "Previous agent message",
     "new_reply": "New reply",
     "show_details": "Show details",
     "replied_in": "Replied in {{elapsed}}",
