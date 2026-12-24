@@ -435,9 +435,10 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 		if !h.requireProjectWorkbenchEnabled(w, r) {
 			return db.ChatSession{}, false
 		}
-		targets, err := h.Queries.ListProjectChatActivity(r.Context(), db.ListProjectChatActivityParams{WorkspaceID: session.WorkspaceID, CreatorID: session.CreatorID, TargetSession: session.ID})
-		if err != nil || len(targets) != 1 {
-			writeError(w, http.StatusNotFound, "chat session not found")
+		// Project access only: a session whose project changed leads is not a
+		// notification target, but its owner still reads it and confirms the
+		// new lead from it.
+		if !h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
 			return db.ChatSession{}, false
 		}
 	}

@@ -140,6 +140,9 @@ vi.mock("./update-notification", () => ({
   }),
 }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("@multica/views/projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
