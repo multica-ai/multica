@@ -56,6 +56,7 @@
       "days": "{{count}} j"
     },
     "archived_title": "Archivées",
+    "waiting_title": "En attente",
     "snoozed_title": "Reportés",
     "archived_empty": "Aucune notification archivée",
     "unarchive_tooltip": "Désarchiver",
@@ -64,9 +65,10 @@
     "loading_more": "Chargement…",
     "retry": "Réessayer",
     "needs_me_title": "À traiter",
+    "updates_title": "Mises à jour",
     "working_title": "En cours",
     "needs_me_caught_up": "Rien en attente de votre part",
-    "needs_me_caught_up_hint": "Les tickets reviendront ici une fois les agents terminés",
+    "needs_me_caught_up_hint": "Les questions, mentions et échecs apparaissent ici",
     "working_display_settings": "Paramètres d'affichage",
     "working_settings_title": "Vue en cours",
     "working_compact_label": "Vue compacte",
@@ -136,6 +138,7 @@
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",
+    "question_follow_up": "À suivre",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
@@ -201,6 +204,7 @@
     "unarchive_failed": "Échec du désarchivage",
     "archived_load_failed": "Échec du chargement des notifications archivées",
     "load_failed": "Échec du chargement des notifications",
+    "waiting_load_failed": "Échec du chargement des tâches en attente",
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
@@ -232,6 +236,11 @@
     "subtree_one": "Cette tâche et sa {{count}} sous-tâche",
     "subtree_other": "Cette tâche et ses {{count}} sous-tâches",
     "subtree_unknown": "Cette tâche et ses sous-tâches"
+  },
+  "waiting": {
+    "resumes_at": "Reprend {{time}}",
+    "view_empty": "Rien en attente",
+    "view_empty_description": "Quand un agent attend la fusion d'une PR, la fin de la CI ou une heure précise, la tâche patiente ici."
   },
   "snooze": {
     "action": "Reporter",

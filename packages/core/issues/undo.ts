@@ -82,6 +82,7 @@ export async function revertSingleIssue(
     duplicate_of_issue_id: _duplicateOfIssueId,
     description: _description,
     description_base: _descriptionBase,
+    description_base_revision: _descriptionBaseRevision,
     blocked_by: _blockedBy,
     remove_blocked_by: _removeBlockedBy,
     title_base: _titleBase,

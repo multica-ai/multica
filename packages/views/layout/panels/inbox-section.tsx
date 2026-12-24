@@ -77,7 +77,7 @@ import {
   useArchiveInboxBatchWithUndo,
   useArchiveInboxWithUndo,
   useLeaveInboxRow,
-  useRestoreInbox,
+  useRestoreArchivedInboxRow,
 } from "../../inbox/components/use-leave-inbox-row";
 import { useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import { StatusIcon } from "../../issues/components";
@@ -164,7 +164,6 @@ export function InboxSection({
   const qc = useQueryClient();
   const unread = useInboxUnreadCount(wsId);
   const archive = useArchiveInboxWithUndo();
-  const restoreInbox = useRestoreInbox();
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
   const leave = useLeaveInboxRow();
@@ -258,17 +257,11 @@ export function InboxSection({
   // every navigation that re-renders this section (MUL-9609); the handlers
   // keep one identity and read this render's state when they run.
   const archivedOpenKey = pageTab === "archived" ? pageKey : null;
-  const restoreArchivedItem = (item: InboxItem) => {
-    const key = inboxRowKey(item);
-    if (key === archivedOpenKey) {
-      leaveRow(wsId, key);
-      const next = nextInboxRow(archived.items, key);
-      const nextKey = next ? inboxRowKey(next) : "";
-      recordTransition(wsId, nextKey, "next");
-      replace(inboxTabHref(p, "archived", nextKey || null));
-    }
-    void restoreInbox(item.id);
-  };
+  const restoreArchivedItem = useRestoreArchivedInboxRow({
+    rows: archived.items,
+    openKey: archivedOpenKey,
+    open: (key) => replace(inboxTabHref(p, "archived", key || null)),
+  });
   const markItemRead = (id: string) => {
     useInboxSelectionStore.getState().clearManualUnread(wsId, id);
     markRead.mutate(id, {
@@ -387,7 +380,7 @@ export function InboxSection({
     contextAction: (id: string) => {
       if (contextView === "archived") {
         const target = archived.items.find((item) => item.id === id);
-        if (target) restoreArchivedItem(target);
+        if (target) void restoreArchivedItem(target);
         return;
       }
       const target = all.find((item) => item.id === id);
@@ -532,6 +525,7 @@ export function InboxSection({
             archived={archived}
             limit={limit}
             openKey={archivedOpenKey}
+            onRestore={(item) => void restoreArchivedItem(item)}
           />
         ) : displayed.length > 0 ? (
           displayed.length > VIRTUALIZE_AFTER && scrollRef ? (
@@ -1144,10 +1138,10 @@ const InboxRow = memo(function InboxRow({
           onPointerDown={dismissCard}
           onPointerLeave={() => setCardDismissed(false)}
           onContextMenu={
-            !settled && openContextMenu
+            openContextMenu && (!settled || Boolean(item.issue_id))
               ? (event) => {
                   dismissCard();
-                  openContextMenu(item, event);
+                  openContextMenu(item, event, settled ? { settled: true } : undefined);
                 }
               : undefined
           }
@@ -1552,36 +1546,20 @@ function ArchivedSectionList({
   archived,
   limit,
   openKey,
+  onRestore,
 }: {
   wsId: string;
   archived: ReturnType<typeof useArchivedInboxRows>;
   limit: number;
   openKey: string | null;
+  onRestore: (item: InboxItem) => void;
 }) {
   const { t } = useT("inbox");
-  const p = useWorkspacePaths();
-  const { replace } = useNavigation();
   const { query, items, filters } = archived;
   const filtered = inboxFilterCount(filters) > 0;
   const clearFilters = useInboxFilterStore((state) => state.clearFilters);
-  const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
-  const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
-  const restoreInbox = useRestoreInbox();
   const openIndex = openKey ? items.findIndex((item) => inboxRowKey(item) === openKey) : -1;
   const { shown, more, hidden, expanded, toggle } = useSectionLimit(items, limit, openIndex);
-  // Restoring the open row moves the page on to the next archived one, as
-  // its own bar's restore does.
-  const restore = (item: InboxItem) => {
-    const key = inboxRowKey(item);
-    if (key === openKey) {
-      leaveRow(wsId, key);
-      const next = nextInboxRow(items, key);
-      const nextKey = next ? inboxRowKey(next) : "";
-      recordTransition(wsId, nextKey, "next");
-      replace(inboxTabHref(p, "archived", nextKey || null));
-    }
-    void restoreInbox(item.id);
-  };
   if (items.length === 0) {
     if (query.isError) {
       return (
@@ -1615,7 +1593,7 @@ function ArchivedSectionList({
               key={item.id}
               item={item}
               active={inboxRowKey(item) === openKey}
-              onRestore={() => restore(item)}
+              onRestore={() => onRestore(item)}
             />
           ))}
         </AnimatePresence>

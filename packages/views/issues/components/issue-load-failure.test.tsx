@@ -20,7 +20,7 @@ const scope = vi.hoisted(() => ({ wsId: "ws-synthetic" }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => scope.wsId }));
 vi.mock("@multica/core/paths", async () => {
   const actual = await vi.importActual<typeof import("@multica/core/paths")>("@multica/core/paths");
-  return { ...actual, useCurrentWorkspace: () => ({ id: scope.wsId, slug: "synthetic", name: "Synthetic" }), useWorkspacePaths: () => actual.paths.workspace("synthetic") };
+  return { ...actual, useCurrentWorkspace: () => ({ id: scope.wsId, slug: "synthetic", name: "Synthetic" }), useRequiredWorkspaceSlug: () => "synthetic", useWorkspacePaths: () => actual.paths.workspace("synthetic") };
 });
 
 const uuid = "11111111-1111-4111-8111-111111111111";

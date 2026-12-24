@@ -174,6 +174,16 @@ export function useEnableIssueWakeup(workspaceId: string, issueId: string) {
   });
 }
 
+/** Undoes a cancel and keeps the rule as it was. Enabling starts it over as the caller's. */
+export function useRestoreIssueWakeup(workspaceId: string, issueId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, revision }: { id: string; revision: number }) =>
+      api.restoreIssueWakeup(issueId, id, { revision }),
+    onSettled: () => invalidateIssueWakeups(client, workspaceId, issueId),
+  });
+}
+
 export function useEditWakeupInstruction(workspaceId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({

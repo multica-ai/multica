@@ -3,6 +3,7 @@ import { createAuthStore } from "../auth";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
+import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
 import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
@@ -1247,6 +1248,37 @@ describe("ApiClient Inbox response schemas", () => {
     await expect(
       new ApiClient("https://api.example.test").listInbox(),
     ).resolves.toEqual([]);
+  });
+
+  it("appends fresh=1 when primary consistency is requested for inbox reads", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string) => {
+        urls.push(input);
+        if (input.includes("/archived/page")) {
+          return new Response(JSON.stringify({ items: [], next_cursor: null, has_more: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const client = new ApiClient("https://api.example.test");
+    await client.listInbox(undefined, { fresh: true });
+    await client.getInboxUnreadSummary(undefined, { fresh: true });
+    await client.listArchivedInboxPage(EMPTY_INBOX_FILTERS, { fresh: true });
+
+    expect(urls).toEqual([
+      "https://api.example.test/api/inbox?fresh=1",
+      "https://api.example.test/api/inbox/unread-summary?fresh=1",
+      "https://api.example.test/api/inbox/archived/page?limit=50&fresh=1",
+    ]);
   });
 });
 
@@ -2532,6 +2564,19 @@ describe("ApiClient", () => {
         content: "later", steer: false, preserve_order: true,
       });
       expect(sent.queue_after_task_id).toBe("head");
+    });
+
+    it("sendChatMessage sends only the id of the quoted message", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m2", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await new ApiClient("https://api.example.test").sendChatMessage("session-1", "change this", undefined, {
+        quotedMessage: { id: "m1", role: "assistant", content: "Plan A" },
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "change this", steer: true, quoted_message_id: "m1",
+      });
     });
 
     it("sendChatMessage explicitly opts out of steering for Queue message", async () => {

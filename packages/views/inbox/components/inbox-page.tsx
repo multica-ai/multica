@@ -19,6 +19,7 @@ import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
+import { issueKeys } from "@multica/core/issues/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -76,8 +77,9 @@ import {
   BookCheck,
   ListChecks,
   AlarmClock,
+  Hourglass,
 } from "@multica/ui/icons";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, TimelineEntry } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -118,24 +120,23 @@ import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
 import {
+  buildV1WaitingEntries,
   buildV1WorkingEntries,
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
-  combineV1WorkingIssueIds,
-  countV1NeedsMeUnread,
+  countV1InboxUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
+  placeV1InboxItem,
 } from "./v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "./use-v1-action-required-issue-ids";
-import { useV1WaitingIssues } from "./use-v1-waiting-issues";
+import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
   V1InboxSplitList,
   useV1WorkspaceOthersDisclosure,
 } from "./v1-inbox-split-list";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
+import { WaitingInboxList } from "./waiting-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
 import { useTypeLabels } from "./inbox-detail-label";
 import {
@@ -160,6 +161,7 @@ import {
   collectBatchArchiveIds,
   useArchiveInboxBatchWithUndo,
   useArchiveInboxWithUndo,
+  useRestoreArchivedInboxRow,
   useRestoreInbox,
 } from "./use-leave-inbox-row";
 import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
@@ -182,8 +184,13 @@ export function InboxPage() {
   );
   const { searchParams, replace, push } = useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
-  const urlTab = inboxTabFromParam(searchParams.get("view"));
   const wsPaths = useWorkspacePaths();
+  const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Guests cannot read what agents wait for, so they have no Waiting tab.
+  const hasWaitingTab = v1Enabled && !isGuest;
+  const urlTab = inboxTabFromParam(searchParams.get("view"), hasWaitingTab);
 
   const [selectedKey, setSelectedKeyState] = useState(() => urlIssue);
   const [tab, setTabState] = useState<InboxTab>(() => urlTab);
@@ -208,10 +215,7 @@ export function InboxPage() {
     if (seenUrl.tab !== urlTab) setTabState(urlTab);
   }
 
-  const wsId = useWorkspaceId();
-  const isGuest = useIsGuest(wsId);
   const isCompact = useIsCompact();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const v1PrefsWsId = v1Enabled ? wsId : "";
   const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
   const v1SidebarActions = useV1SidebarActions(v1PrefsWsId);
@@ -226,7 +230,10 @@ export function InboxPage() {
   // The Snoozed tab lists issues, not notifications: what it opens is the
   // issue, with the bar that says when it comes back.
   const isSnoozedView = tab === "snoozed";
-  // Which list a notification row belongs to; the Snoozed tab has none.
+  // The Waiting tab lists issues too.
+  const isWaitingView = tab === "waiting";
+  const listsIssues = isSnoozedView || isWaitingView;
+  // Which list a notification row belongs to; a tab of issues has none.
   const view: InboxView = isArchivedView ? "archived" : "inbox";
   const filters = useInboxFilters(wsId);
   const clearFilters = useInboxFilterStore((state) => state.clearFilters);
@@ -259,7 +266,7 @@ export function InboxPage() {
   );
   const subscribedQuery = useQuery({
     ...subscribedIssueIdsOptions(wsId),
-    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+    enabled: v1Enabled && !isGuest && !!wsId,
   });
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedQuery.data ?? []),
@@ -267,7 +274,7 @@ export function InboxPage() {
   );
   const agentTaskSnapshotQuery = useQuery({
     ...agentTaskSnapshotOptions(wsId),
-    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+    enabled: v1Enabled && !isGuest && !!wsId,
   });
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
@@ -367,7 +374,7 @@ export function InboxPage() {
   // Left the Inbox rather than only the filters, so there is nothing left to act on.
   const settledRow = keptRow && keptRow.reason !== "filtered" ? keptRow : null;
   const selectionItems = useMemo(() => {
-    if (isSnoozedView) return [];
+    if (listsIssues) return [];
     if (opensAnyLiveRow) return settledRow ? [...items, settledRow.item] : items;
     if (!isArchivedView) return pageList.rows;
     if (selectedOnPage) {
@@ -386,7 +393,7 @@ export function InboxPage() {
       ...fallbackLookup,
     ]);
   }, [
-    isSnoozedView,
+    listsIssues,
     opensAnyLiveRow,
     settledRow,
     items,
@@ -403,51 +410,38 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
-  const v1ActionRequiredIssueIds = useV1ActionRequiredIssueIds(
-    wsId,
-    activeRows,
-    v1Enabled,
-  );
   const {
-    waitingByIssueId: v1WaitingByIssueId,
-    waitingIssueIds: v1WaitingIssueIds,
-    isLoading: v1WaitingLoading,
-  } = useV1WaitingIssues(wsId, v1Enabled);
-  const effectiveV1WaitingByIssueId =
-    effectiveFilters.agent === "running" ? undefined : v1WaitingByIssueId;
-  const effectiveV1WaitingIssueIds =
-    effectiveFilters.agent === "running" ? undefined : v1WaitingIssueIds;
-  const v1InFlightIssueIds = useMemo(
-    () => combineV1WorkingIssueIds(activeIssueIds, effectiveV1WaitingIssueIds),
-    [activeIssueIds, effectiveV1WaitingIssueIds],
-  );
-  const v1HeldInNeedsMeIssueIds = useMemo(
-    () =>
-      combineV1NeedsMeHeldIssueIds(
-        v1ActionRequiredIssueIds,
-        collectV1WaitingHeldIssueIds(
-          activeRows,
-          activeIssueIds,
-          effectiveV1WaitingIssueIds,
-        ),
-      ),
-    [v1ActionRequiredIssueIds, activeRows, activeIssueIds, effectiveV1WaitingIssueIds],
-  );
+    placement: v1Placement,
+    waiting: {
+      waitingByIssueId: v1WaitingByIssueId,
+      waitingIssueIds: v1WaitingIssueIds,
+      isLoading: v1WaitingLoading,
+      failed: v1WaitingFailed,
+      retry: retryV1Waiting,
+      retrying: v1WaitingRetrying,
+    },
+  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1Enabled);
   const v1LiveSplit = useMemo(
-    () =>
-      v1Enabled && tab === "inbox"
-        ? partitionV1InboxItems(
-            visibleItems,
-            v1InFlightIssueIds,
-            v1HeldInNeedsMeIssueIds,
-          )
-        : null,
-    [v1Enabled, tab, visibleItems, v1InFlightIssueIds, v1HeldInNeedsMeIssueIds],
+    () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
+    [v1Enabled, tab, visibleItems, v1Placement],
   );
-  const v1NeedsMeIssueIds = useMemo(() => {
+  // The Waiting tab has no filters, and its count shows on every tab, so it is
+  // read from the whole Inbox rather than from the rows the filters leave.
+  const v1WaitingEntries = useMemo(
+    () =>
+      buildV1WaitingEntries({
+        waitingByIssueId: v1WaitingByIssueId,
+        inboxItems: items,
+        placement: v1Placement,
+        subscribedIssueIds,
+        snoozedIssueIds,
+      }),
+    [v1WaitingByIssueId, items, v1Placement, subscribedIssueIds, snoozedIssueIds],
+  );
+  const v1ListedAboveIssueIds = useMemo(() => {
     if (!v1LiveSplit) return undefined;
     const ids = new Set<string>();
-    for (const item of v1LiveSplit.needsMe) {
+    for (const item of [...v1LiveSplit.needsMe, ...v1LiveSplit.updates]) {
       if (item.issue_id) ids.add(item.issue_id);
     }
     return ids;
@@ -461,10 +455,9 @@ export function InboxPage() {
         ? buildV1WorkingEntries({
             workingInboxItems: v1LiveSplit.working,
             activityByIssueId,
-            waitingByIssueId: effectiveV1WaitingByIssueId,
             subscribedIssueIds,
             snoozedIssueIds,
-            excludedIssueIds: v1NeedsMeIssueIds,
+            excludedIssueIds: v1ListedAboveIssueIds,
             includeSubscribedActive: !isGuest && includeSubscribedWorking,
             scope: v1WorkingScope,
           })
@@ -472,10 +465,9 @@ export function InboxPage() {
     [
       v1LiveSplit,
       activityByIssueId,
-      effectiveV1WaitingByIssueId,
       subscribedIssueIds,
       snoozedIssueIds,
-      v1NeedsMeIssueIds,
+      v1ListedAboveIssueIds,
       isGuest,
       includeSubscribedWorking,
       v1WorkingScope,
@@ -498,7 +490,7 @@ export function InboxPage() {
     tab !== "inbox" || hasActiveFilters || liveFailed
       ? -1
       : v1LiveSplit
-        ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+        ? v1LiveSplit.needsMe.length + v1LiveSplit.updates.length + v1WorkingEntries.length
         : visibleItems.length;
   const [prevInboxZeroCount, setPrevInboxZeroCount] = useState(inboxZeroCount);
   const [inboxZeroRises, setInboxZeroRises] = useState(false);
@@ -510,7 +502,26 @@ export function InboxPage() {
   const selectedInView = selectedOnPage ?? (isArchivedView
     ? [...lookupItems, ...presenceItems].find((i) => (i.issue_id ?? i.id) === selectedKey)
     : null);
-  const selectionFilteredOut = isCompact && !isSnoozedView && !!selectedKey && !!selectedInView && !selected;
+  const v1ActivityLoading =
+    v1Enabled &&
+    !isGuest &&
+    (v1Prefs.loading ||
+      subscribedQuery.isLoading ||
+      agentTaskSnapshotQuery.isLoading ||
+      v1WaitingLoading);
+  const selectedIsWaiting =
+    tab === "inbox" && !!selectedKey && v1WaitingEntries.some((entry) => entry.issue_id === selectedKey);
+  // The selected issue may turn out to be one the Waiting tab lists, which
+  // nothing may decide against before the waits have loaded.
+  const selectionTabPending = tab === "inbox" && v1ActivityLoading;
+  const selectionFilteredOut =
+    isCompact &&
+    !listsIssues &&
+    !!selectedKey &&
+    !!selectedInView &&
+    !selected &&
+    !selectionTabPending &&
+    !selectedIsWaiting;
 
   // What the DETAIL pane shows, one React transition behind the click.
   //
@@ -538,15 +549,7 @@ export function InboxPage() {
   const selectedIsV1WorkingIssue =
     selectedIsLiveV1WorkingIssue ||
     (Boolean(selectedKey) && keptV1WorkingIssueKey === selectedKey);
-  const v1WorkingLoading =
-    v1Enabled &&
-    !isGuest &&
-    tab === "inbox" &&
-    includeSubscribedWorking &&
-    (v1Prefs.loading ||
-      subscribedQuery.isLoading ||
-      agentTaskSnapshotQuery.isLoading ||
-      v1WaitingLoading);
+  const v1WorkingLoading = v1ActivityLoading && tab === "inbox" && includeSubscribedWorking;
 
   // Decouple reading an opened non-notification Working issue from the live
   // `Working` list: hold only when entering a live non-notification Working
@@ -592,6 +595,20 @@ export function InboxPage() {
       store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
     }
   }, [v1Enabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
+
+  // The open row stays in the section it was opened in: opening a result reads
+  // it, which alone would move it to the work still going on under the reader.
+  const selectedV1Section =
+    v1LiveSplit && selected && !selectionTabPending ? placeV1InboxItem(selected, v1Placement) : null;
+  useLayoutEffect(() => {
+    useInboxSelectionStore.getState().setOpenRowSection(
+      wsId,
+      selectedV1Section === "needs_me" || selectedV1Section === "updates"
+        ? { key: selectedKey, section: selectedV1Section }
+        : null,
+    );
+  }, [wsId, selectedKey, selectedV1Section]);
+  useEffect(() => () => useInboxSelectionStore.getState().setOpenRowSection(wsId, null), [wsId]);
 
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
@@ -649,6 +666,39 @@ export function InboxPage() {
     if (backInInbox) replace(inboxTabHref(wsPaths, "inbox", selectedKey));
   }, [backInInbox, replace, wsPaths, selectedKey]);
 
+  // A link to a waiting issue opens it on the tab that lists it. Only on
+  // arrival: an issue that starts waiting while it is open stays open where the
+  // user is reading it.
+  const arrivedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (tab !== "inbox" || !selectedKey) {
+      arrivedKeyRef.current = null;
+      return;
+    }
+    if (loading || selectionTabPending || arrivedKeyRef.current === selectedKey) return;
+    arrivedKeyRef.current = selectedKey;
+    if (selectedIsWaiting) {
+      setTabState("waiting");
+      replace(inboxTabHref(wsPaths, "waiting", selectedKey));
+    } else if (!selected && !selectedIsV1WorkingIssue && v1WaitingIssueIds.has(selectedKey)) {
+      // A teammate's: no tab lists it, but it exists. Having read it here before
+      // must not make the fallback below take it for a deleted issue.
+      useInboxSelectionStore.getState().rememberResolvedKey(wsId, "");
+    }
+  }, [
+    tab,
+    selectedKey,
+    loading,
+    selectionTabPending,
+    selectedIsWaiting,
+    selected,
+    selectedIsV1WorkingIssue,
+    v1WaitingIssueIds,
+    replace,
+    wsPaths,
+    wsId,
+  ]);
+
   // Applying a filter can remove the open row from the list. Clear that local
   // selection instead of treating it as a broken deep link and redirecting to
   // the issue page; the notification still exists, it is simply filtered out.
@@ -663,8 +713,16 @@ export function InboxPage() {
     ? archivedLoading
     : isSnoozedView
       ? snoozed.load === "loading"
-      : loading && !liveFailed;
-  const viewError = isArchivedView ? archivedError : isSnoozedView ? snoozed.load === "failed" : liveFailed;
+      : isWaitingView
+        ? (loading && !liveFailed) || v1ActivityLoading
+        : loading && !liveFailed;
+  const viewError = isArchivedView
+    ? archivedError
+    : isSnoozedView
+      ? snoozed.load === "failed"
+      : isWaitingView
+        ? v1WaitingFailed
+        : liveFailed;
   const needsLookup = isArchivedView && !!selectedKey && !selectedOnPage;
   const lookupLoading = needsLookup && (lookup.isLoading || presence.isLoading);
   const lookupError = needsLookup && (lookup.isError || presence.isError) && !selected;
@@ -676,30 +734,32 @@ export function InboxPage() {
   // and `onInboxIssueDeleted` pruned the cache), the issue detail would 404
   // too — clear the selection and stay on /inbox instead.
   useEffect(() => {
-    if (isSnoozedView) return;
-    if (viewLoading || viewError || lookupLoading || lookupError || v1WorkingLoading) return;
+    if (listsIssues) return;
+    if (viewLoading || viewError || lookupLoading || lookupError || selectionTabPending) return;
     if (!selectedKey) return;
     if (selected) return;
-    if (selectedIsV1WorkingIssue) return;
+    if (selectedIsV1WorkingIssue || selectedIsWaiting) return;
     if (selectionFilteredOut) return;
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
     if (store.leftRowKeyByWorkspace[wsId] === selectedKey) return;
+    if (store.restoringRow?.wsId === wsId && store.restoringRow.key === selectedKey) return;
     if (store.lastResolvedKeyByWorkspace[wsId] === selectedKey) {
       setSelectedKey("");
       return;
     }
     replace(wsPaths.issueDetail(cachedIssueRouteRef(queryClient, wsId, selectedKey)));
   }, [
-    isSnoozedView,
+    listsIssues,
     viewLoading,
     viewError,
     lookupLoading,
     lookupError,
-    v1WorkingLoading,
+    selectionTabPending,
     selectedKey,
     selected,
     selectedIsV1WorkingIssue,
+    selectedIsWaiting,
     selectionFilteredOut,
     replace,
     wsPaths,
@@ -709,33 +769,7 @@ export function InboxPage() {
   ]);
 
   const unreadCount = useInboxUnreadCount(wsId);
-  const v1NeedsMeUnread = useMemo(
-    () =>
-      v1Enabled && inboxQuery.data !== undefined
-        ? countV1NeedsMeUnread(
-            items,
-            combineV1WorkingIssueIds(activeIssueIds, v1WaitingIssueIds),
-            combineV1NeedsMeHeldIssueIds(
-              v1ActionRequiredIssueIds,
-              collectV1WaitingHeldIssueIds(
-                activeRows,
-                activeIssueIds,
-                v1WaitingIssueIds,
-              ),
-            ),
-          )
-        : unreadCount,
-    [
-      v1Enabled,
-      inboxQuery.data,
-      items,
-      activeRows,
-      activeIssueIds,
-      v1WaitingIssueIds,
-      v1ActionRequiredIssueIds,
-      unreadCount,
-    ],
-  );
+  const v1Unread = useMemo(() => countV1InboxUnread(items, v1Placement), [items, v1Placement]);
 
   const markReadMutation = useMarkInboxRead();
   const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
@@ -914,10 +948,6 @@ export function InboxPage() {
     });
   };
 
-  // Both archive and unarchive remove the row from the list it was actioned
-  // from, so both have to move the selection off it first. `list` is whichever
-  // list the row came from — the main one for archive, the archived one for
-  // unarchive.
   // The rows in the order the user sees them: on desktop the Work panel
   // section's, which applies the same filters.
   const listedItems = useMemo(
@@ -927,6 +957,7 @@ export function InboxPage() {
         : v1LiveSplit
           ? [
               ...v1LiveSplit.needsMe,
+              ...v1LiveSplit.updates,
               ...orderV1WorkingInboxItems(v1LiveSplit.working, activityByIssueId),
             ]
           : selectionItems,
@@ -952,8 +983,8 @@ export function InboxPage() {
   ): InboxItem | null => {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
-      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1ActionRequiredIssueIds)
-      : nextV1InboxRow(list, key, v1InFlightIssueIds, leaving, v1HeldInNeedsMeIssueIds);
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, v1Placement, leaving)
+      : nextV1InboxRow(list, key, v1Placement, leaving);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
@@ -996,12 +1027,27 @@ export function InboxPage() {
     setSelectedKey(next ? inboxRowKey(next) : "");
   };
 
+  // The notification a row action names. The Waiting tab's rows are issues, so
+  // the one a row still has comes from the Inbox itself, and acting on it
+  // leaves the issue open: it is still waiting.
+  const findActionItem = (id: string) => (isWaitingView ? items : listedItems).find((i) => i.id === id);
+  const leavesOpenRow = (key: string) => !isWaitingView && key === selectedKey;
+
   // Toasts live in these shared handlers so every archive surface confirms alike.
   const handleArchive = (id: string) => {
-    const target = listedItems.find((i) => i.id === id);
+    const target = findActionItem(id);
     const key = target ? inboxRowKey(target) : id;
     const href = target ? inboxRowHref(wsPaths, target) : undefined;
-    const wasSelected = !!target && key === selectedKey;
+    const wasSelected = !!target && leavesOpenRow(key);
+    const settledClosedQuestion = (() => {
+      if (settledRow?.item.id !== id || settledRow.reason !== "archived") return false;
+      if (target?.type !== "agent_question" || !target.issue_id) return false;
+      const commentId = target.details?.comment_id;
+      if (!commentId) return false;
+      const entries = queryClient.getQueryData<TimelineEntry[]>(issueKeys.timeline(target.issue_id));
+      const entry = entries?.find((candidate) => candidate.type === "comment" && candidate.id === commentId);
+      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
+    })();
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
@@ -1009,6 +1055,7 @@ export function InboxPage() {
           key,
           label: clearedLabelForItem(target),
           href: href!,
+          ...(settledClosedQuestion ? { undoable: false } : {}),
           clearedAt: Date.now(),
         }
       : undefined;
@@ -1018,9 +1065,14 @@ export function InboxPage() {
     archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
+  const restoreArchivedRow = useRestoreArchivedInboxRow({
+    rows: listedItems,
+    openKey: isArchivedView ? selectedKey || null : null,
+    open: setSelectedKey,
+  });
   const handleUnarchive = (id: string) => {
-    advanceSelectionPast(id, listedItems);
-    void restoreInbox(id);
+    const target = listedItems.find((item) => item.id === id);
+    if (target) void restoreArchivedRow(target);
   };
 
   // An issue's bar (`IssueInboxBar`) says when its row left the Inbox on its
@@ -1031,14 +1083,14 @@ export function InboxPage() {
   const canMarkDone = useInboxMarkDoneEligible(wsId);
   const markDoneArchive = useMarkDoneArchive();
   const handleMarkDoneArchive = (id: string) => {
-    const item = listedItems.find((i) => i.id === id);
+    const item = findActionItem(id);
     if (!item?.issue_id || !canMarkDone(item)) return;
     const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
     if (!prevStatus) return;
     const label = clearedLabelForItem(item);
     const key = inboxRowKey(item);
     const href = inboxRowHref(wsPaths, item);
-    const wasSelected = key === selectedKey;
+    const wasSelected = leavesOpenRow(key);
     const actionId = markDoneArchive({
       id: item.id,
       issueId: item.issue_id,
@@ -1061,11 +1113,11 @@ export function InboxPage() {
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
-    const item = listedItems.find((i) => i.id === id);
+    const item = findActionItem(id);
     if (!item?.issue_id) return;
     const key = inboxRowKey(item);
     const href = inboxRowHref(wsPaths, item);
-    const wasSelected = key === selectedKey;
+    const wasSelected = leavesOpenRow(key);
     advanceSelectionPast(id, listedItems, {
       kind: "unsubscribed",
       itemId: item.id,
@@ -1082,19 +1134,29 @@ export function InboxPage() {
     );
   };
 
-  // An open issue's E belongs to its bar (`IssueInboxBar`).
+  // The live notification of what is open; on Waiting, the open issue's.
+  const openLiveItem = isWaitingView
+    ? (v1WaitingEntries.find((entry) => entry.issue_id === selectedKey)?.item ?? null)
+    : tab === "inbox"
+      ? selected
+      : null;
+
+  // An open issue's E belongs to its bar (`IssueInboxBar`), which on Waiting
+  // knows only the issue.
   useInboxShortcut(
     "archiveInboxItem",
-    selected && (isArchivedView || !selected.issue_id)
-      ? () => (isArchivedView ? handleUnarchive(selected.id) : handleArchive(selected.id))
-      : null,
+    isArchivedView
+      ? selected && (() => handleUnarchive(selected.id))
+      : openLiveItem && (isWaitingView || !openLiveItem.issue_id)
+        ? () => handleArchive(openLiveItem.id)
+        : null,
   );
 
   // U toggles unread/read on any open live notification (issue-backed or not).
   useInboxShortcut(
     "markInboxUnread",
-    selected && tab === "inbox" && !settledRow
-      ? () => (selected.read === true ? handleMarkUnread(selected.id) : handleMarkRead(selected.id))
+    openLiveItem && !settledRow
+      ? () => (openLiveItem.read === true ? handleMarkUnread(openLiveItem.id) : handleMarkRead(openLiveItem.id))
       : null,
   );
 
@@ -1119,6 +1181,9 @@ export function InboxPage() {
     if (isSnoozedView) {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
+    if (isWaitingView) {
+      return v1WaitingEntries.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
+    }
     if (v1LiveSplit) {
       const visibleWorkingEntries = v1WorkspaceOthers.open
         ? v1WorkingEntries
@@ -1126,7 +1191,10 @@ export function InboxPage() {
             (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
           );
       return [
-        ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
+        ...[...v1LiveSplit.needsMe, ...v1LiveSplit.updates].map((item) => ({
+          key: inboxRowKey(item),
+          issueId: item.issue_id,
+        })),
         ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
       ];
     }
@@ -1135,6 +1203,8 @@ export function InboxPage() {
   }, [
     isSnoozedView,
     snoozed.rows,
+    isWaitingView,
+    v1WaitingEntries,
     v1LiveSplit,
     v1WorkingEntries,
     v1WorkspaceOthers.open,
@@ -1209,7 +1279,7 @@ export function InboxPage() {
       handleArchiveAllRead,
     };
   });
-  const commandBarItem = isArchivedView ? null : selected;
+  const commandBarItem = openLiveItem;
   const commandBarCanMarkDone = !!commandBarItem && !settledRow && canMarkDone(commandBarItem);
   useRegisterCommandBarContext(
     useMemo(
@@ -1242,6 +1312,7 @@ export function InboxPage() {
 
   const tabLabel = {
     inbox: v1Enabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
+    waiting: t(($) => $.list.waiting_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   }[tab];
@@ -1255,7 +1326,8 @@ export function InboxPage() {
           tab={tab}
           onSelect={setTab}
           onPrefetch={prefetchTab}
-          unread={v1Enabled ? v1NeedsMeUnread : unreadCount}
+          unread={v1Enabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
+          waiting={hasWaitingTab ? v1WaitingEntries.length : undefined}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
           inboxLabel={v1Enabled ? t(($) => $.list.needs_me_title) : undefined}
@@ -1264,7 +1336,7 @@ export function InboxPage() {
       }
       leading={<CollapsedNavTrigger />}
     >
-      {!isSnoozedView && (
+      {!listsIssues && (
         <InboxFilterMenu
           wsId={wsId}
           items={filterRows}
@@ -1367,10 +1439,50 @@ export function InboxPage() {
     />
   );
 
+  const waitingLoadFailed = (
+    <LoadFailed
+      icon={<Hourglass className="mb-3 h-8 w-8 text-faint-foreground" />}
+      message={t(($) => $.errors.waiting_load_failed)}
+      retryLabel={t(($) => $.list.retry)}
+      retrying={v1WaitingRetrying}
+      onRetry={retryV1Waiting}
+    />
+  );
+
   const v1MotionScopeKey = useMemo(
     () => `${wsId}:${v1WorkingScope}:${JSON.stringify(effectiveFilters)}`,
     [wsId, v1WorkingScope, effectiveFilters],
   );
+
+  const pageKeptIssueId =
+    tab === "inbox" && pageList.kept?.reason === "archived"
+      ? (pageList.kept.item.issue_id ?? "")
+      : "";
+  const pageKeptActivity = pageKeptIssueId
+    ? activityByIssueId.get(pageKeptIssueId)
+    : undefined;
+  const pageKeptAgents = useMemo(() => {
+    if (!pageKeptActivity) return null;
+    const tasks =
+      pageKeptActivity.runningTasks.length > 0
+        ? pageKeptActivity.runningTasks
+        : pageKeptActivity.queuedTasks;
+    if (tasks.length === 0) return null;
+    const agentIds = [...new Set(tasks.map((task) => task.agent_id))];
+    return {
+      running: pageKeptActivity.isWorking,
+      agentIds,
+      actors: agentIds.map((id) => ({ type: "agent" as const, id })),
+    };
+  }, [pageKeptActivity]);
+  const pageKeptRow =
+    tab === "inbox" && pageList.kept
+      ? {
+          itemId: pageList.kept.item.id,
+          label: keptText.line(pageList.kept, pageKeptAgents),
+          settled: pageList.kept.reason !== "filtered",
+        }
+      : null;
 
   const list = isSnoozedView ? (
     snoozed.load === "failed" ? (
@@ -1386,6 +1498,8 @@ export function InboxPage() {
     ) : (
       <SnoozedInboxList wsId={wsId} rows={snoozed.rows} selectedKey={selectedKey} onSelect={openFromList} />
     )
+  ) : isWaitingView && v1WaitingFailed ? (
+    <div className="flex-1 min-h-0 overflow-y-auto">{waitingLoadFailed}</div>
   ) : isArchivedView && archivedError ? (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <LoadFailed
@@ -1396,7 +1510,7 @@ export function InboxPage() {
         onRetry={() => void archiveQuery.refetch()}
       />
     </div>
-  ) : liveFailed ? (
+  ) : liveFailed && !isWaitingView ? (
     <div className="flex-1 min-h-0 overflow-y-auto">{liveLoadFailed}</div>
   ) : (
     <InboxContextMenuProvider
@@ -1407,17 +1521,22 @@ export function InboxPage() {
         onAction: isArchivedView ? handleUnarchive : handleArchive,
         onMarkDone: handleMarkDoneArchive,
         canMarkDone,
-        onDelete: (id) => setDeleteTarget(selectionItems.find((item) => item.id === id) ?? null),
+        onDelete: (id) =>
+          setDeleteTarget((isWaitingView ? items : selectionItems).find((item) => item.id === id) ?? null),
         onUnsubscribeArchive: handleUnsubscribeArchive,
         canUnsubscribe: unsubscribable,
       }}
     >
-      {v1LiveSplit ? (
+      {isWaitingView ? (
+        <WaitingInboxList wsId={wsId} entries={v1WaitingEntries} selectedKey={selectedKey} onSelect={openFromList} />
+      ) : v1LiveSplit ? (
         <V1InboxSplitList
           wsId={wsId}
           needsMeItems={v1LiveSplit.needsMe}
+          updateItems={v1LiveSplit.updates}
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
@@ -1449,6 +1568,7 @@ export function InboxPage() {
           items={visibleItems}
           view={view}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}
@@ -1498,7 +1618,7 @@ export function InboxPage() {
   const listPanel = (
     <>
       {listHeader}
-      {!isSnoozedView && <InboxFilterChipsBar wsId={wsId} filters={effectiveFilters} />}
+      {!listsIssues && <InboxFilterChipsBar wsId={wsId} filters={effectiveFilters} />}
       {lookupLoading && (
         <p role="status" className="shrink-0 border-b px-3 py-2 text-caption text-muted-foreground">
           {t(($) => $.list.loading_selection)}
@@ -1548,14 +1668,14 @@ export function InboxPage() {
     </PageHeader>
   ) : null;
 
-  // The issue the detail shows: on Snoozed the snoozed issue itself; otherwise
+  // The issue the detail shows: on Waiting and Snoozed the row's own issue; otherwise
   // a live or retained V1 Working issue, the open notification's issue, or a
   // newly selected V1 Working issue when the deferred key is already stale.
   const detailIsV1WorkingIssue =
     Boolean(detailKey) &&
     (v1WorkingIssueKeySet.has(detailKey) ||
       (Boolean(selectedKey) && keptV1WorkingIssueKey === detailKey));
-  const detailIssueId = isSnoozedView
+  const detailIssueId = listsIssues
     ? detailKey || null
     : detailIsV1WorkingIssue
       ? detailKey
@@ -1570,7 +1690,7 @@ export function InboxPage() {
         <IssueInboxBar
           issueId={issueId}
           movingOn={detailSwapping}
-          isSnoozedView={isSnoozedView}
+          issueOnly={listsIssues}
           onOpenMoreMenu={controls?.openMoreMenu}
           registerUnsubscribeShortcut={!controls?.guest}
         />
@@ -1578,14 +1698,14 @@ export function InboxPage() {
     menuItems: () => (
       <IssueInboxMoreMenuItems
         issueId={issueId}
-        isSnoozedView={isSnoozedView}
+        issueOnly={listsIssues}
         isArchivedView={isArchivedView}
       />
     ),
     guestMoreMenu: () => (
       <IssueInboxGuestMoreMenu
         issueId={issueId}
-        isSnoozedView={isSnoozedView}
+        issueOnly={listsIssues}
         isArchivedView={isArchivedView}
       />
     ),
@@ -1636,7 +1756,8 @@ export function InboxPage() {
           }
           // The inbox reads the row it selected itself (see the auto-read
           // effect above), and must keep a row marked unread while it is open.
-          readsInbox={false}
+          // Waiting opens the issue itself, which reads it as its own page does.
+          readsInbox={isWaitingView}
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
           leadingAction={isCompact ? <CollapsedNavTrigger /> : v1Enabled ? false : undefined}
@@ -1927,8 +2048,10 @@ export function InboxPage() {
       <PageHeader leading={v1Enabled ? false : undefined}>
         <h1 className="text-body font-semibold">{tabLabel}</h1>
       </PageHeader>
-      {liveFailed ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-center">{liveLoadFailed}</div>
+      {(isWaitingView ? v1WaitingFailed : liveFailed) ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-center">
+          {isWaitingView ? waitingLoadFailed : liveLoadFailed}
+        </div>
       ) : (
         <InboxEmptyState
           wsId={wsId}
@@ -1936,9 +2059,11 @@ export function InboxPage() {
           visibleCount={
             isSnoozedView
               ? snoozed.rows.length
-              : v1LiveSplit
-                ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
-                : visibleItems.length
+              : isWaitingView
+                ? v1WaitingEntries.length
+                : v1LiveSplit
+                  ? v1LiveSplit.needsMe.length + v1LiveSplit.updates.length + v1WorkingEntries.length
+                  : visibleItems.length
           }
           totalActiveCount={items.length}
           hasActiveFilters={hasActiveFilters}

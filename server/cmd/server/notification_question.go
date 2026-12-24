@@ -63,10 +63,10 @@ func deliverAgentQuestion(
 
 // writeAgentQuestionCards writes one question's cards together, holding the
 // question so it cannot close halfway through: an answer or a dismissal either
-// waits and then archives every card, or came first and is seen here. In the
+// waits and updates existing rows, or came first and is seen here. In the
 // second case the cards are written already archived and nobody is told, which
-// leaves what closing a moment later would have, including a card to bring back
-// if the answer is deleted. Such a card names the answer, because an answer can
+// avoids creating a follow-up for a card nobody received. A card to bring back
+// if the answer is deleted names that answer, because an answer can
 // also be taken back before anyone hears of it, and then these recipients are
 // still waiting for their first notification.
 func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *events.Bus, workspaceID, issueID, questionID pgtype.UUID, cards []inbox.Notification) (map[string]bool, error) {
@@ -141,22 +141,9 @@ func agentQuestionRecipients(ctx context.Context, queries *db.Queries, workspace
 			return []string{util.UUIDToString(parent.AuthorID)}
 		}
 	}
-	var runsAs pgtype.UUID
-	if sourceTaskID != "" {
-		facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
-			OriginTaskID: parseUUID(sourceTaskID), WorkspaceID: ws, ThroughWakeups: true,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("agent question: resolve requester failed", "issue_id", issueID, "task_id", sourceTaskID, "error", err)
-		}
-		if requester, ok := attribution.HumanRequester(attribution.RequesterFacts{
-			Originator:       facts.OriginatorUserID,
-			RootSource:       attribution.Source(facts.RootSource.String),
-			RootMemberWakeup: facts.RootMemberWakeup,
-		}); ok {
-			return []string{util.UUIDToString(requester)}
-		}
-		runsAs = facts.OriginatorUserID
+	requester, runsAs := runRequester(ctx, queries, workspaceID, issueID, optionalUUID(sourceTaskID))
+	if requester != "" {
+		return []string{requester}
 	}
 	issue, err := queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 		ID: parseUUID(issueID), WorkspaceID: ws,
@@ -172,6 +159,29 @@ func agentQuestionRecipients(ctx context.Context, queries *db.Queries, workspace
 		return []string{util.UUIDToString(runsAs)}
 	}
 	return nil
+}
+
+// runRequester resolves the member who asked for a run's work, across agent
+// handoffs and wakeups, and the member the run acts as. An automation's run has
+// no requester: whoever armed the trigger is not waiting for a result.
+func runRequester(ctx context.Context, queries *db.Queries, workspaceID, issueID string, taskID pgtype.UUID) (requester string, runsAs pgtype.UUID) {
+	if !taskID.Valid {
+		return "", pgtype.UUID{}
+	}
+	facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
+		OriginTaskID: taskID, WorkspaceID: parseUUID(workspaceID), ThroughWakeups: true,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("resolve run requester failed", "issue_id", issueID, "task_id", util.UUIDToString(taskID), "error", err)
+	}
+	if member, ok := attribution.HumanRequester(attribution.RequesterFacts{
+		Originator:       facts.OriginatorUserID,
+		RootSource:       attribution.Source(facts.RootSource.String),
+		RootMemberWakeup: facts.RootMemberWakeup,
+	}); ok {
+		requester = util.UUIDToString(member)
+	}
+	return requester, facts.OriginatorUserID
 }
 
 // archiveAnsweredQuestionInbox retires the agent_question items of one

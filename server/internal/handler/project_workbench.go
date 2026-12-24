@@ -57,9 +57,16 @@ func (h *Handler) fillProjectChatOwner(ctx context.Context, resp *ProjectRespons
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	owner := uuidToString(rows[0].CreatorID)
-	if owner != "" {
-		resp.ChatSessionOwnerID = &owner
+	applyProjectChatBinding(resp, rows[0])
+}
+
+func applyProjectChatBinding(resp *ProjectResponse, session db.ListChatSessionCreatorsRow) {
+	resp.ChatSessionOwnerID = uuidToPtr(session.CreatorID)
+	// A channel lead change did not authorize handing over the owner's private
+	// history. Offer the existing owner-only activation picker until the owner
+	// confirms a lead. Keep the stored session for the normal swap transaction.
+	if resp.LeadAgentID != nil && *resp.LeadAgentID != uuidToString(session.AgentID) {
+		resp.ChatSessionID = nil
 	}
 }
 
@@ -77,19 +84,16 @@ func (h *Handler) fillProjectChatOwners(ctx context.Context, resps []ProjectResp
 	if err != nil {
 		return
 	}
-	ownerBySession := make(map[string]string, len(rows))
+	bySession := make(map[string]db.ListChatSessionCreatorsRow, len(rows))
 	for _, row := range rows {
-		if owner := uuidToString(row.CreatorID); owner != "" {
-			ownerBySession[uuidToString(row.ID)] = owner
-		}
+		bySession[uuidToString(row.ID)] = row
 	}
 	for i := range resps {
 		if resps[i].ChatSessionID == nil {
 			continue
 		}
-		if owner, ok := ownerBySession[*resps[i].ChatSessionID]; ok {
-			o := owner
-			resps[i].ChatSessionOwnerID = &o
+		if session, ok := bySession[*resps[i].ChatSessionID]; ok {
+			applyProjectChatBinding(&resps[i], session)
 		}
 	}
 }
@@ -734,7 +738,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
-	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Method == http.MethodPost)
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, status)

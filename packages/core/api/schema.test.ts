@@ -764,6 +764,7 @@ describe("ApiClient schema fallback", () => {
             trigger_kinds: ["schedule", "some_future_kind"],
             next_run_at: "2026-06-13T09:00:00Z",
             last_run_status: "some_future_status",
+            schedules: [{ cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" }, { cron_expression: "0 1 * * *" }],
           },
         ],
         total: 1,
@@ -776,6 +777,18 @@ describe("ApiClient schema fallback", () => {
       ]);
       expect(res.autopilots[0]?.next_run_at).toBe("2026-06-13T09:00:00Z");
       expect(res.autopilots[0]?.last_run_status).toBe("some_future_status");
+      expect(res.autopilots[0]?.schedules).toEqual([
+        { cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" },
+        { cron_expression: "0 1 * * *", timezone: "UTC" },
+      ]);
+    });
+
+    it("keeps the row when its schedules are malformed", async () => {
+      stubFetchJson({ autopilots: [{ ...baseAutopilot, schedules: [{ cron: 5 }] }], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.listAutopilots();
+      expect(res.autopilots).toHaveLength(1);
+      expect(res.autopilots[0]?.schedules).toBeUndefined();
     });
   });
 

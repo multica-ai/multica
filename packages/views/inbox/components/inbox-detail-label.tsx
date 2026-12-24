@@ -48,6 +48,7 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     project_owner_joined: t(($) => $.types.project_owner_joined),
     app_action_requested: t(($) => $.types.app_action_requested),
     agent_question: t(($) => $.types.agent_question),
+    question_follow_up: t(($) => $.types.question_follow_up),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
     app_action_result: t(($) => $.types.app_action_result),

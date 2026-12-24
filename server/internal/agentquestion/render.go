@@ -46,31 +46,40 @@ func RenderQuestion(p Payload) string {
 	return b.String()
 }
 
+// unansweredGuidance tells the agent what an unanswered question means. It
+// travels with the answer, so an agent whose brief predates it still reads it.
+const unansweredGuidance = "For each question marked \"Not answered\", go with your recommended option or your own judgment and say what you chose. " +
+	"Leaving a question unanswered is not approval: ask again before anything that needs a person's go-ahead."
+
 // RenderAnswer returns the body of a member's answer comment. It is the text
 // the asking agent receives as its trigger comment on the next run, so it
 // names every question and both the label and the id of each chosen option,
-// plus any optional card-level supplemental note.
+// says which questions were left unanswered, and ends with any annotations and
+// the optional card-level supplemental note.
 //
-// Every value is escaped: an option label is agent-written and an "other"
-// answer or supplemental note is free text, and none of them may turn into a
-// mention link. The answer is routed to the asking agent only; a mention in it
-// would start someone else.
-func RenderAnswer(p Payload, answers []Answer, note string) string {
-	byID := make(map[string]Answer, len(answers))
-	for _, a := range answers {
+// No value may turn into a mention link: the answer is routed to the asking
+// agent only, and a mention in it would start someone else. Every value is
+// escaped, except an annotation's note, which is Markdown that
+// NormalizeAnnotations already cleared of mention links.
+func RenderAnswer(p Payload, answer AnswerPayload) string {
+	byID := make(map[string]Answer, len(answer.Answers))
+	for _, a := range answer.Answers {
 		byID[a.QuestionID] = a
 	}
 	var b strings.Builder
 	b.WriteString("Answered the question:")
+	unanswered := false
 	for _, q := range p.Questions {
-		a, ok := byID[q.ID]
-		if !ok {
-			continue
-		}
 		// The title stays plain text: this body is also the run's one-line
 		// trigger summary, where Markdown markers would show as-is.
 		b.WriteString("\n\n")
 		b.WriteString(escapeInline(q.Title))
+		a, ok := byID[q.ID]
+		if !ok {
+			unanswered = true
+			b.WriteString("\n- Not answered")
+			continue
+		}
 		labels := make(map[string]string, len(q.Options))
 		for _, o := range q.Options {
 			labels[o.ID] = o.Label
@@ -87,7 +96,20 @@ func RenderAnswer(p Payload, answers []Answer, note string) string {
 			b.WriteString(escapeInline(a.Other))
 		}
 	}
-	if note = strings.TrimSpace(note); note != "" {
+	if unanswered {
+		b.WriteString("\n\n")
+		b.WriteString(unansweredGuidance)
+	}
+	if len(answer.Annotations) > 0 {
+		b.WriteString("\n\nAnnotations:")
+		for _, a := range answer.Annotations {
+			b.WriteString("\n\n")
+			writeQuote(&b, a.Quote)
+			b.WriteString("\n\n")
+			b.WriteString(a.Note)
+		}
+	}
+	if note := strings.TrimSpace(answer.Note); note != "" {
 		b.WriteString("\n\nAdditional note:\n")
 		b.WriteString(escapeMultiline(note))
 	}
@@ -120,6 +142,29 @@ func escapeMultiline(s string) string {
 		escapeMarkdownRunes(&b, strings.TrimRight(line, " \t"))
 	}
 	return b.String()
+}
+
+// writeQuote writes s as a block quote of its literal text. Indentation becomes
+// non-breaking spaces so quoted code does not turn into a code block, where the
+// escapes would show.
+func writeQuote(b *strings.Builder, s string) {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	for i, line := range strings.Split(strings.Trim(s, "\n"), "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("> ")
+		line = strings.TrimRight(line, " \t\r")
+		text := strings.TrimLeft(line, " \t")
+		for _, r := range line[:len(line)-len(text)] {
+			if r == '\t' {
+				b.WriteString("&nbsp;&nbsp;&nbsp;&nbsp;")
+			} else {
+				b.WriteString("&nbsp;")
+			}
+		}
+		escapeMarkdownRunes(b, text)
+	}
 }
 
 func escapeMarkdownRunes(b *strings.Builder, s string) {

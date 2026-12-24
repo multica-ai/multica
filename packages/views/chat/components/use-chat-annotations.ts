@@ -47,7 +47,7 @@ function hasMessage(pages: readonly ChatMessagesPage[] | undefined, messageId: s
 }
 
 /** Page older history in until the message is loaded or history runs out. */
-async function loadOlderUntil(
+export async function loadOlderUntil(
   source: ChatAnnotationPagesSource,
   messageId: string,
 ): Promise<boolean> {

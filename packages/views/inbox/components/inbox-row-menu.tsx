@@ -18,14 +18,16 @@ import type { InboxView } from "./inbox-view";
 export function InboxRowMenu({
   item,
   view,
+  settled = false,
 }: {
   item: InboxItem;
   view: InboxView;
+  settled?: boolean;
 }) {
   const { t } = useT("inbox");
   const actions = useInboxRowActions();
-  const groups = useInboxItemActions(item, view, actions);
-  if (!actions) return null;
+  const groups = useInboxItemActions(item, view, actions, { settled });
+  if (!actions || groups.length === 0) return null;
 
   return <RowActionsMenu label={t(($) => $.list.actions_aria)} groups={groups} />;
 }
