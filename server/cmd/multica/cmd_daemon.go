@@ -1233,6 +1233,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
 	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
 	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
+	cfg.HandoffSuccessor = handoff
 	lock, err = acquireDaemonProfileLock(profile, handoff)
 	if err != nil {
 		return err

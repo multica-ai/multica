@@ -4772,13 +4772,36 @@ func isStartupWorkspaceRetryable(err error) bool {
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
 	d.tryRenewToken(ctx)
-	err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
-	if d.startupMayProceedWithoutRuntimes(err) {
-		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
-			"the runtime registers when it finishes")
-		return nil
+	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
+		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
+		if d.startupMayProceedWithoutRuntimes(err) {
+			d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
+				"the runtime registers when it finishes")
+			return nil
+		}
+		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || !isHandoffStartupRetryable(err) {
+			return err
+		}
+		d.logger.Warn("startup after restart failed; retrying", "error", err, "retry_in", backoff)
+		if sleepErr := retrySleep(ctx, backoff); sleepErr != nil {
+			return sleepErr
+		}
 	}
-	return err
+}
+
+// Backoff between startup attempts of a handoff successor.
+const (
+	handoffRetryMin = 5 * time.Second
+	handoffRetryMax = 30 * time.Second
+)
+
+// isHandoffStartupRetryable reports whether a handoff successor should keep
+// trying. Its predecessor has already exited and nobody is watching the start,
+// so exiting on an outage would leave the machine offline until someone starts
+// the daemon by hand. Registration errors are included because the predecessor
+// had runtimes registered; a rejected token still exits.
+func isHandoffStartupRetryable(err error) bool {
+	return isStartupWorkspaceRetryable(err) || errors.Is(err, errNoWorkspaceRuntimesRegistered)
 }
 
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
@@ -4794,7 +4817,8 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
-// has no reason to believe the answer is coming.
+// has no reason to believe the answer is coming. A handoff successor retries
+// instead; see isHandoffStartupRetryable.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
