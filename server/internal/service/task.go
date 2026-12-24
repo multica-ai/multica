@@ -2876,6 +2876,11 @@ func (s *TaskService) sendDirectChatMessage(
 			if projErr != nil {
 				return fmt.Errorf("reload project for chat send: %w", projErr)
 			}
+			chat, chatErr := ProjectChatForSession(ctx, qtx, proj, currentSession.ID)
+			if chatErr != nil {
+				return fmt.Errorf("resolve project chat for send: %w", chatErr)
+			}
+			proj = chat.Project
 			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
 				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
 				return ErrProjectLeadInactive

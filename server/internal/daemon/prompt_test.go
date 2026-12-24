@@ -525,6 +525,13 @@ func TestBuildChatPromptAttachmentIDsCanBeBoundToCreatedIssues(t *testing.T) {
 			t.Errorf("chat prompt missing %q\n--- output ---\n%s", want, out)
 		}
 	}
+
+	// A project chat's files stay in the chat; an issue gets a copy.
+	task.IsProjectMainChat = true
+	out = BuildPrompt(task, "claude")
+	if strings.Contains(out, "--attachment-id <id>") || !strings.Contains(out, "`--attachment <path>` to `multica issue create`") {
+		t.Errorf("project chat prompt does not ask for a copy\n--- output ---\n%s", out)
+	}
 }
 
 func TestBuildChatPromptChannelAwareness(t *testing.T) {

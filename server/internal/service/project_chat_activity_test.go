@@ -184,6 +184,7 @@ func TestProjectChatConcurrentOwners(t *testing.T) {
 	f.fx.Exec(t, "update agent set permission_mode='public_to' where id=$1", lead.ID)
 	f.fx.Exec(t, "insert into agent_invocation_target(agent_id,target_type,target_id) values($1,'member',$2)", lead.ID, peer)
 	second := f.fx.ChatSession(t, util.UUIDToString(lead.ID), testutil.Cols{"project_id": f.project, "creator_id": peer, "is_project_main": true})
+	f.fx.Exec(t, "insert into project_member_chat(project_id,user_id,workspace_id,lead_agent_id,chat_session_id) values($1,$2,$3,$4,$5)", f.project, peer, f.ws, lead.ID, second)
 	sessions := []pgtype.UUID{f.session, util.MustParseUUID(second)}
 	owners := []pgtype.UUID{f.owner, util.MustParseUUID(peer)}
 	signals := make(chan events.Event, 4)
