@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react";
-import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LocaleBundleProps } from "./i18n/locale-bundle";
 
@@ -55,38 +53,5 @@ describe("WebProviders user timing cap", () => {
     vi.stubEnv("NODE_ENV", "development");
     renderToString(tree);
     expect(installUserTimingCap).not.toHaveBeenCalled();
-  });
-});
-
-describe("WebProviders field save on leave", () => {
-  // Next's router is an ancestor that listens in an effect and redraws at once.
-  function Router({ children }: { children: React.ReactNode }) {
-    const [left, setLeft] = useState(false);
-    useEffect(() => {
-      const onPopState = () => flushSync(() => setLeft(true));
-      window.addEventListener("popstate", onPopState);
-      return () => window.removeEventListener("popstate", onPopState);
-    }, []);
-    return left ? null : children;
-  }
-
-  it("saves the focused field before the router takes it away on browser back", () => {
-    const onSave = vi.fn();
-    render(
-      <Router>
-        <WebProviders locale="en">
-          <input aria-label="Field" onBlur={(e) => onSave(e.currentTarget.value)} />
-        </WebProviders>
-      </Router>,
-    );
-    const field = screen.getByRole("textbox", { name: "Field" });
-    field.focus();
-    fireEvent.change(field, { target: { value: "2" } });
-
-    act(() => {
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(onSave).toHaveBeenCalledExactlyOnceWith("2");
   });
 });

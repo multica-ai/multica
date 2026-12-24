@@ -580,6 +580,31 @@ it("supports inline folder rename and copies shareable link from row menu", asyn
   );
 });
 
+it("saves a rename when the page goes away, but creates no folder from a half-typed name", async () => {
+  apiMock.renameDocFolder.mockResolvedValue({ ...folder("specs", "Product Specs") });
+  renderTree();
+
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Specs" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const input = await screen.findByRole("textbox", { name: "Rename" });
+  await waitFor(() => expect(input).toHaveFocus());
+  fireEvent.change(input, { target: { value: "Product Specs" } });
+  fireEvent(window, new Event("pagehide"));
+  await waitFor(() =>
+    expect(apiMock.renameDocFolder).toHaveBeenCalledExactlyOnceWith("specs", "Product Specs"),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+  const created = await screen.findByRole("textbox", { name: "New folder" });
+  await waitFor(() => expect(created).toHaveFocus());
+  fireEvent.change(created, { target: { value: "Des" } });
+  fireEvent(window, new Event("pagehide"));
+  fireEvent(window, new Event("popstate"));
+  expect(created).toHaveFocus();
+  expect(apiMock.createDocFolder).not.toHaveBeenCalled();
+});
+
 it("settings popover switches sort order, doc counts, and expand/collapse all", async () => {
   qc.setQueryData(docKeys.tree("ws"), {
     folders: [
