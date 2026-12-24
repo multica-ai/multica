@@ -19,11 +19,14 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
               {"id": "all", "label": "All orders", "description": "Built in the background"}]}]}
 ```
 
-- 1–4 related questions per card, 2–6 options each; `type` is `single`
-  (default) or `multiple`; `allow_other` (default true) offers a written
-  answer. Question ids are unique on the card and option ids unique within
-  their question: 1–64 ASCII letters, digits, `_`, `.` or `-`, starting with a
-  letter or digit. `--help` has the full rules.
+- Ask only what changes the result: usually 1–4 related questions per card, and
+  up to 10 when the person asked to be interviewed or to settle many points at
+  once. Leave a question that depends on another answer for the next card.
+- 2–6 options per question; `type` is `single` (default) or `multiple`;
+  `allow_other` (default true) offers a written answer. Question ids are unique
+  on the card and option ids unique within their question: 1–64 ASCII letters,
+  digits, `_`, `.` or `-`, starting with a letter or digit. `--help` has the
+  full rules.
 - Ask under the same `--parent` your reply in that thread would use. A
   comment-triggered run asks under its trigger comment; a run that answers
   several threads asks under the `--parent` listed for that thread.
