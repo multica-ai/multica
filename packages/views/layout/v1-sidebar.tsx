@@ -1821,7 +1821,9 @@ function V1WorkspaceSidebarContent({
 
             <div className="flex items-center gap-0.5">
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its two siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
                     <AppLink
                       href={p.runtimes()}
@@ -1851,9 +1853,9 @@ function V1WorkspaceSidebarContent({
                     </AppLink>
                   </TooltipHint>
                   <div className="flex shrink-0 empty:hidden">
-                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden className="size-7" />} />
+                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="top">
@@ -2399,7 +2401,9 @@ function V1CollapsedRailContent({
               {footerSlot}
 
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its two siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
                     <AppLink
                       href={p.runtimes()}
@@ -2427,9 +2431,9 @@ function V1CollapsedRailContent({
                     </AppLink>
                   </TooltipHint>
                   <div>
-                    <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden className="block size-8" />} />
+                    <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="right">

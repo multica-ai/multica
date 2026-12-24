@@ -118,7 +118,14 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showDueDate = storeProperties.dueDate && issue.due_date;
   const showProject =
     storeProperties.project && cardGrouping !== "project" && project !== undefined;
-  const showChildProgress = storeProperties.childProgress && childProgress;
+  const progress = storeProperties.childProgress && childProgress ? (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <ProgressRing done={childProgress.done} total={childProgress.total} size={14} />
+      <span className="text-micro text-muted-foreground tabular-nums font-medium">
+        {childProgress.done}/{childProgress.total}
+      </span>
+    </span>
+  ) : null;
   const showLabels = storeProperties.labels && labels.length > 0;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = storeProperties.pullRequests && pullRequests.length > 0;
@@ -127,7 +134,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showCustomStatus = useIsCustomStatus(issue.status);
 
   const showAssigneeName = showAssigneeSection && hasAssignee && !showStartDate && !showDueDate;
-  const showUpdatedHint = showAssigneeName && !showChildProgress;
+  const showUpdatedHint = showAssigneeName && !progress;
   const { getActorName } = useActorName();
   const assigneeName =
     showAssigneeName && issue.assignee_type && issue.assignee_id
@@ -202,8 +209,10 @@ export const BoardCardContent = memo(function BoardCardContent({
     )
   ) : null;
 
-  const showMetaRow = showAssigneeSection || showStartDate || showDueDate || showChildProgress;
-  const showRightMeta = !!showStartDate || !!showDueDate || !!showChildProgress || showUpdatedHint;
+  // Progress is fetched separately. When it is the only metadata, use
+  // the existing identifier row so its arrival cannot push down the column.
+  const showMetaRow = showAssigneeSection || showStartDate || showDueDate;
+  const showRightMeta = !!showStartDate || !!showDueDate || !!progress || showUpdatedHint;
 
   return (
     <div
@@ -221,7 +230,10 @@ export const BoardCardContent = memo(function BoardCardContent({
           <IssueParkedMarker className="relative z-10" issue={issue} />
           <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
-        <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
+        <div className="flex shrink-0 items-center gap-2 empty:hidden">
+          {!showMetaRow && progress}
+          <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
+        </div>
       </div>
 
       {/* Row 2: Title */}
@@ -341,14 +353,7 @@ export const BoardCardContent = memo(function BoardCardContent({
                   </span>
                 )
               )}
-              {showChildProgress && (
-                <div className="inline-flex shrink-0 items-center gap-1">
-                  <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                    {childProgress!.done}/{childProgress!.total}
-                  </span>
-                </div>
-              )}
+              {progress}
               {showUpdatedHint && (
                 <span className="shrink-0 text-caption text-muted-foreground">
                   {t(($) => $.card.updated_ago, { time: timeAgo(issue.updated_at) })}
