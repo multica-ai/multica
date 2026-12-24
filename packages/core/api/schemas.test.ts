@@ -282,6 +282,16 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     expect(parsed.issues[0]?.id).toBe(baseIssue.id);
     expect(parsed.issues[0]?.status_name).toBeUndefined();
   });
+  it("drops a malformed sub-issue layout hint without losing the issue", () => {
+    const layout = (value: unknown) =>
+      ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, sub_issue_layout: value }], total: 1 }).issues[0];
+    expect(layout({ total: 5, groups: 2 })).toMatchObject({ sub_issue_layout: { total: 5, groups: 2 } });
+    for (const bad of [null, { total: -1, groups: 0 }, { total: "5" }]) {
+      expect(layout(bad)?.id).toBe(baseIssue.id);
+      expect(layout(bad)?.sub_issue_layout).toBeUndefined();
+    }
+  });
+
   it("keeps the issue while independently dropping a malformed source context", () => {
     const parsed = ListIssuesResponseSchema.parse({
       issues: [{ ...baseIssue, source_context: { snapshot: "bad" } }],

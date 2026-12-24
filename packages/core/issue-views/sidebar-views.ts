@@ -151,6 +151,7 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     items,
     /** Saved views are still loading; built-ins render regardless. */
     viewsPending: viewsQuery.isPending,
+    orderLoading: preferenceQuery.isLoading || viewsQuery.isLoading || pinsQuery.isLoading,
     isStarred: useCallback((id: string) => order.includes(id), [order]),
     star: useCallback((id: string) => {
       if (!order.includes(id)) write([...order, id]);

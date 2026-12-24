@@ -45,7 +45,7 @@ import { cn } from "@multica/ui/lib/utils";
 import type { CreateIssueViewRequest, IssueView } from "@multica/core/api/schemas";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
 import type { IssueViewScope } from "@multica/core/issue-views/queries";
 import {
@@ -147,7 +147,7 @@ export function IssueViewHeader({
   const wsId = useWorkspaceId();
   const v1Enabled = useAppShell()?.v1Enabled === true;
   // A guest (MUL-9420) cannot create issues.
-  const guest = useIsGuest(wsId);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const paths = useWorkspacePaths();
   const viewScope = viewScopeOf(base);
   const { activeView, setActive, missing } = useActiveIssueView(wsId, viewScope);
@@ -561,7 +561,10 @@ export function IssueViewHeader({
               compact
             />
           )}
-          <IssueDisplayControls
+          {/* Keep space for both icon buttons while membership resolves.
+              A narrow project header shares this row with its tabs. */}
+          {!hideCreate && roleLoading && <span aria-hidden="true" className="h-7 w-15" />}
+          {(hideCreate || !roleLoading) && <IssueDisplayControls
             hideFilter
             scopedIssues={controller.surfaceIssues}
             allowGantt={controller.allowGantt}
@@ -569,8 +572,8 @@ export function IssueViewHeader({
             tableFacetCounts={controller.tableFacetCounts}
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
-          />
-          {!hideCreate && !guest && (
+          />}
+          {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton
               label={t(($) => $.views.new_issue)}
               shortcut={<ActionShortcutKeycaps action="createIssue" />}

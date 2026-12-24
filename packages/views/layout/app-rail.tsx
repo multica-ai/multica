@@ -31,7 +31,7 @@ import { useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import {
   RAIL_SPACES,
@@ -431,7 +431,8 @@ export function AppRail({
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id;
   // A guest (MUL-9420) has only the Work space and cannot create issues.
-  const guest = useIsGuest(wsId);
+  const { role, isLoading } = useCurrentMember(wsId ?? "");
+  const guest = role === "guest";
   const badges = useRailBadges(guest);
   const space = shell?.space ?? null;
   const workHref = useInboxReturnHref(shell?.spaceHref("work", p.issues()) ?? p.issues(), wsId);
@@ -509,7 +510,7 @@ export function AppRail({
     >
       {topSlot}
       <RailWorkspaces />
-      <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
+      {!isLoading && <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
         {!guest && (
           <NewIssueButton
             className={RAIL_ICON_BUTTON_CLASS}
@@ -522,8 +523,8 @@ export function AppRail({
           tooltipSide="right"
           tooltipDelay={showLabels ? undefined : 0}
         />
-      </div>
-      {!guest && (
+      </div>}
+      {!isLoading && !guest && (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
