@@ -61,6 +61,25 @@ function subscribeToHash(onStoreChange: () => void): () => void {
   };
 }
 
+/**
+ * Whether `path` is the page on screen with a different query. Workspace pages
+ * are client components that read the query through `useSearchParams`, so the
+ * server has nothing new to send for one: the History API moves the URL without
+ * a route payload request, and Next.js syncs it into its own router state.
+ * Compared with the live location, which a render's `pathname` can trail.
+ * A target with a fragment stays with the router, which scrolls to it.
+ */
+function changesOnlyQuery(path: string): boolean {
+  const { href, origin, pathname, search } = window.location;
+  const target = new URL(path, href);
+  return (
+    target.origin === origin &&
+    target.pathname === pathname &&
+    target.search !== search &&
+    !target.hash
+  );
+}
+
 function NavigationProviderInner({
   children,
 }: {
@@ -77,8 +96,14 @@ function NavigationProviderInner({
   useInternalLinkHandler(router);
 
   const adapter: NavigationAdapter = {
-    push: router.push,
-    replace: router.replace,
+    push: (path: string) => {
+      if (changesOnlyQuery(path)) window.history.pushState(null, "", path);
+      else router.push(path);
+    },
+    replace: (path: string) => {
+      if (changesOnlyQuery(path)) window.history.replaceState(null, "", path);
+      else router.replace(path);
+    },
     back: router.back,
     forward: router.forward,
     canGoBack: canGoBackInApp,
@@ -98,6 +123,7 @@ function NavigationProviderInner({
     // their loading boundary, leaving the click to fetch the rest. Their
     // payload is a small client-component shell, so take all of it (MUL-9538).
     prefetch: (path: string) => {
+      if (changesOnlyQuery(path)) return;
       router.prefetch(path, { kind: PrefetchKind.FULL });
     },
   };
