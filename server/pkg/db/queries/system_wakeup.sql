@@ -11,8 +11,10 @@ RETURNING *;
 
 -- name: CustomizeSystemWakeup :one
 -- A person changed the rule on this issue; it stops following the workspace
--- default. Turning it on clears a platform pause.
+-- default. Turning it on clears a platform pause. Only a changed instruction
+-- takes a new author; turning the rule on or off keeps the last one.
 UPDATE issue_wakeup SET enabled= @enabled,instruction= @instruction,customized_at=clock_timestamp(),
+ instruction_updated_by=CASE WHEN instruction IS DISTINCT FROM @instruction THEN @updated_by ELSE instruction_updated_by END,
  paused_reason=CASE WHEN @enabled::bool THEN NULL ELSE paused_reason END,
  disabled_at=CASE WHEN @enabled::bool THEN NULL ELSE disabled_at END,
  updated_at=clock_timestamp()
@@ -57,6 +59,25 @@ UPDATE issue_child_event SET claimed_at=clock_timestamp()
 WHERE parent_id= @parent_id AND processed_at IS NULL
  AND (claimed_at IS NULL OR claimed_at < clock_timestamp()-interval '5 minutes')
 RETURNING *;
+
+-- name: GetLastClosingChildEvent :one
+-- The newest change on a parent that can satisfy a sub-issue condition. Adding
+-- or reopening a sub-issue satisfies nothing.
+SELECT * FROM issue_child_event
+WHERE parent_id= @parent_id AND kind NOT IN ('attached','reopened')
+ORDER BY created_at DESC,id DESC LIMIT 1;
+
+-- name: ListIssuePullRequestLinkers :many
+-- Who linked a pull request to this issue, including people who have since left
+-- the workspace. by_agent marks a link recorded under an agent: its run had
+-- nobody behind it, or the link predates recording that person.
+SELECT DISTINCT l.linked_by_id::uuid AS linker_id,
+ EXISTS(SELECT 1 FROM agent a WHERE a.id=l.linked_by_id) AS by_agent
+FROM (
+ SELECT p.linked_by_id FROM issue_pull_request p WHERE p.issue_id= @issue_id
+ UNION ALL
+ SELECT v.linked_by_id FROM issue_vcs_pull_request v WHERE v.issue_id= @issue_id
+) l WHERE l.linked_by_id IS NOT NULL;
 
 -- name: ListUnprocessedClosedChildren :many
 -- Sub-issues whose closing is recorded but not processed yet.

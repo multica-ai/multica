@@ -54,6 +54,12 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified" }))).toBe(
       "3 个子任务已全部结束，已通知 Jiayuan",
     );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified", reason: "invocation_not_allowed" }))).toBe(
+      "3 个子任务已全部结束，未唤醒智能体，已通知 Jiayuan",
+    );
+    expect(read(entry("wakeup_instruction_updated", { rule: "child_done" }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "修改了唤醒指令",
+    );
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a", outcome: "merged" }))).toBe(
       "3 个子任务已全部结束，并入了 Emacs 待开始的运行",
     );
