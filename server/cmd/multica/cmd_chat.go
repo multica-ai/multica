@@ -76,7 +76,7 @@ func init() {
 		c.Flags().String("before", "", "Opaque cursor (a next_cursor from a prior page) to read older messages")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
-	chatHistoryCmd.Flags().String("around", "", "Message ID (from `multica chat search`) to center a chronological context window on")
+	chatHistoryCmd.Flags().String("around", "", "Message ID (from multica chat search) to center a chronological context window on")
 	chatHistoryCmd.Flags().Int("window", 0, "Messages to include on each side of --around (default 4, server clamps to 1–10)")
 
 	chatSearchCmd.Flags().Int("limit", 0, "Maximum number of matching messages to return (default 10, server clamps to 1–20)")
