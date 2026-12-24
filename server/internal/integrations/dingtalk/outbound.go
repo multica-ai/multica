@@ -228,6 +228,12 @@ func (o *Outbound) settleTaskReactions(ctx context.Context, taskID, sessionID pg
 			return
 		}
 	}
+	if len(inputs) == 0 && !task.ChatSessionID.Valid {
+		// The chat was deleted, and its messages with it. Nothing in it is
+		// waiting for an answer any more.
+		o.ack.OnSettled(cleanup, sessionID, engine.TypingSettlement{})
+		return
+	}
 	o.ack.onInputsSettled(cleanup, sessionID, inputs)
 }
 

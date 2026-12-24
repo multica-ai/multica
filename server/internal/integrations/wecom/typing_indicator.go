@@ -782,14 +782,19 @@ func (m *TypingIndicatorManager) handleTaskCancelled(e events.Event) {
 		m.relaySeal(sessionID, taskID, sealReasonCancelled)
 		return
 	}
-	dbCtx, cancelDB := context.WithTimeout(context.Background(), taskLookupTimeout)
-	defer cancelDB()
-	switch m.originOf(dbCtx, sessionID, taskID) {
-	case originNotOurs:
-		m.releaseRefusedRound(sessionID, taskID)
-		return
-	case originUnknown:
-		return
+	// Deleting the chat deletes the messages originOf reads. The event then
+	// carries what the run's delivery row said, which only a run asked in the
+	// channel has.
+	if target := e.ChannelReactionTarget; target == nil || target.ChannelType != string(TypeWecom) {
+		dbCtx, cancelDB := context.WithTimeout(context.Background(), taskLookupTimeout)
+		defer cancelDB()
+		switch m.originOf(dbCtx, sessionID, taskID) {
+		case originNotOurs:
+			m.releaseRefusedRound(sessionID, taskID)
+			return
+		case originUnknown:
+			return
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), streamCloseTimeout)

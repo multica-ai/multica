@@ -271,6 +271,26 @@ func TestOutboundTerminalWithoutDeliverySettlesOnlyOwnedInput(t *testing.T) {
 	}
 }
 
+// Deleting a chat cancels its runs, deletes its messages and clears the runs'
+// link to it, so the cancel names a task with no input left to match a receipt.
+func TestOutboundDeletedChatRecallsItsReceipts(t *testing.T) {
+	ack, actions := newTestAckWithMessageIDs(time.Now)
+	sid := sessionUUID(61)
+	inst := engine.ResolvedInstallation{ID: sessionUUID(9)}
+	ack.OnIngested(context.Background(), inst, groupReactionMessage("a"), sid, sid)
+	ack.OnIngested(context.Background(), inst, groupReactionMessage("other"), sessionUUID(62), sessionUUID(62))
+	q := missingDeliveryInputQueries{deliveryOnlyOutboundQueries{
+		task: db.AgentTaskQueue{ChatInputTaskID: sessionUUID(63)},
+	}}
+	bus := events.New()
+	NewOutbound(q, nil, nil, ack, nil).Register(bus)
+	bus.Publish(events.Event{Type: protocol.EventTaskCancelled, TaskID: util.UUIDToString(sessionUUID(63)), ChatSessionID: util.UUIDToString(sid)})
+	want := []string{"add:a:" + emotionAcknowledged, "add:other:" + emotionAcknowledged, "recall:a:" + emotionAcknowledged}
+	if !slices.Equal(*actions, want) {
+		t.Fatalf("actions=%v want=%v", *actions, want)
+	}
+}
+
 func TestOutboundPartialReplyFailureDoesNotMarkDone(t *testing.T) {
 	var sends int
 	client := NewClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

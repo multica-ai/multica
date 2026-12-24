@@ -29,6 +29,8 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // logRecorder keeps what the manager logged. A refusal writes no frame and no
@@ -412,6 +414,39 @@ func TestABrowserRunsCancellationDoesNotSealTheRoomsBubble(t *testing.T) {
 	if got := pushedTexts(t, rig.conn); len(got) != 0 {
 		t.Fatalf("the room was told %q about a cancellation nobody in it performed", got)
 	}
+}
+
+// Deleting a chat cancels its run and takes its messages with it, so the stamp
+// that says "asked in WeCom" is gone by the time the cancel arrives. The delete
+// puts what the run's delivery row said on the event instead, and the bubble
+// has to be sealed on the strength of that.
+//
+// REVERSE VERIFICATION: ask originOf alone in handleTaskCancelled and this
+// fails, with the bubble left open until the platform ends it.
+func TestDeletingTheChatStillSealsTheRoomsBubble(t *testing.T) {
+	t.Parallel()
+	rig := newBoundRoomRig(t)
+	rig.ask(t, "REQ-ROOM")
+	rig.queued(t, "task-1")
+	rig.q.channelIngested = askedInTheWebUI() // what a batch with no messages left reads as
+
+	id := taskUUID(t, "task-1")
+	rig.bus.Publish(events.Event{
+		Type:          protocol.EventTaskCancelled,
+		ChatSessionID: bubbleSession,
+		TaskID:        id,
+		Payload:       map[string]any{"task_id": id, "status": "cancelled"},
+		ChannelReactionTarget: &events.ChannelReactionTarget{
+			ChannelType: string(TypeWecom), InstallationID: util.UUIDToString(rig.instID), MessageID: "MSG-1",
+		},
+	})
+
+	for _, f := range rig.conn.streamFrames(t) {
+		if f["finish"] == true && f["content"] == streamCopyCancelled {
+			return
+		}
+	}
+	t.Fatal("the chat was deleted and its run cancelled, and the room's bubble still says it is being worked on")
 }
 
 // ---------------------------------------------------------------------------
