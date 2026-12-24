@@ -220,6 +220,18 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(machines) == 0 && req.DaemonID != "" {
+		var ready bool
+		err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM desktop_runtime_setup
+			WHERE workspace_id=$1 AND daemon_id=$2 AND owner_id=$3 AND seen_at>now()-interval '2 minutes')`, wsUUID, req.DaemonID, member.UserID).Scan(&ready)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve desktop setup")
+			return
+		}
+		if ready {
+			machines = append(machines, strToText(req.DaemonID))
+		}
+	}
 	if len(machines) != 1 {
 		writeError(w, http.StatusBadRequest, "daemon_id must select a registered local machine; upgrade your client or pass daemon_id explicitly")
 		return
@@ -763,6 +775,18 @@ func (h *Handler) DaemonListRuntimeProfiles(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to resolve runtime profile machine")
 			return
+		}
+		if len(owners) == 0 {
+			var owner pgtype.UUID
+			err := h.DB.QueryRow(r.Context(), `SELECT owner_id FROM desktop_runtime_setup WHERE workspace_id=$1 AND daemon_id=$2`, wsUUID, daemonID).Scan(&owner)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusInternalServerError, "failed to check desktop setup")
+				return
+			}
+			if err == nil && !daemonRuntimeBindingAllowed(r, strToText(daemonID), owner) {
+				writeError(w, http.StatusNotFound, "machine not found")
+				return
+			}
 		}
 		for _, owner := range owners {
 			if !daemonRuntimeBindingAllowed(r, strToText(daemonID), owner.OwnerID) {

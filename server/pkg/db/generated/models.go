@@ -956,6 +956,13 @@ type DataEncryptionKey struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type DesktopRuntimeSetup struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	DaemonID    string             `json:"daemon_id"`
+	OwnerID     pgtype.UUID        `json:"owner_id"`
+	SeenAt      pgtype.Timestamptz `json:"seen_at"`
+}
+
 type DingtalkBotIdentity struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	InstallationID   pgtype.UUID        `json:"installation_id"`

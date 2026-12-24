@@ -900,6 +900,9 @@ deleted_runtimes AS (
 deleted_runtime_rate_limits AS (
     DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1
 ),
+deleted_desktop_runtime_setup AS (
+    DELETE FROM desktop_runtime_setup WHERE desktop_runtime_setup.workspace_id = $1
+),
 deleted_profiles AS (
     DELETE FROM runtime_profile WHERE runtime_profile.workspace_id = $1
 ),
