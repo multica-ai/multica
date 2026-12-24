@@ -77,7 +77,7 @@
     "copy_link": "プロジェクトのリンクをコピー"
   },
   "agent": {
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "assign_issue": "タスクを {{name}} に割り当て...",
     "new_issue": "{{name}} 用の新規タスク",
     "pin_in_chat": "チャットにピン留め",
@@ -145,7 +145,7 @@
   },
   "best": {
     "assign": "{{subject}} を {{name}} に割り当て",
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "new_issue_in": "{{name}} にタスクを作成"
   },
   "types": {

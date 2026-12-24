@@ -495,7 +495,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     <>
       {!isArchived && (
         <IconButton
-          label={t(($) => $.detail.dm)}
+          label={t(($) => $.detail.dm, { name: agent.name })}
           tooltipSide="bottom"
           className="text-muted-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           disabled={permissionsLoading}

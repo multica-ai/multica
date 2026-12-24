@@ -21,7 +21,6 @@ import { toast } from "sonner";
 import { useChatStore } from "@multica/core/chat";
 import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
-import { countUnreadChatMessages } from "@multica/core/chat/unread";
 import {
   deduplicateInboxItems,
   inboxListOptions,
@@ -51,7 +50,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { useAppForeground } from "../common/use-app-foreground";
+import { useChatUnreadCount } from "../chat/use-chat-unread-count";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useT } from "../i18n";
@@ -88,26 +87,10 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
   useInboxSnoozeWake(wsId);
   const inboxBadge = useSidebarTreeStore((s) => s.inboxSettings.railBadge);
 
-  const { data: chatSessions = [] } = useQuery({
-    ...chatSessionsOptions(wsId ?? ""),
-    enabled: !!memberWsId,
-  });
-  // The session the user is reading right now must not count: its row shows 0
-  // (auto mark-read is about to clear it) and a reply landing there would
-  // flash a count with no matching row. "Reading" = a session is active, a
-  // chat surface shows it (the chat route or the floating window), and the
-  // app is in the foreground. Backgrounded, auto mark-read is suppressed
-  // (MUL-4485), so the reply stays unread and must count.
-  const activeChatSessionId = useChatStore((s) => s.activeSessionId);
   const floatingChatOpen = useChatStore((s) => s.isOpen);
-  const appForeground = useAppForeground();
-  const viewedChatSessionId =
-    appForeground && (floatingChatOpen || isPathWithin(pathname, p.chat()))
-      ? activeChatSessionId
-      : null;
-  const chatUnread = useMemo(
-    () => countUnreadChatMessages(chatSessions, viewedChatSessionId),
-    [chatSessions, viewedChatSessionId],
+  const chatUnread = useChatUnreadCount(
+    memberWsId,
+    floatingChatOpen || isPathWithin(pathname, p.chat()),
   );
 
   const { stuck } = useTeamAgentStatus(memberWsId);
