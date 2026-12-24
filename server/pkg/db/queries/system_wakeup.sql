@@ -79,10 +79,6 @@ FROM (
  SELECT v.linked_by_id FROM issue_vcs_pull_request v WHERE v.issue_id= @issue_id
 ) l WHERE l.linked_by_id IS NOT NULL;
 
--- name: ListUnprocessedClosedChildren :many
--- Sub-issues whose closing is recorded but not processed yet.
-SELECT DISTINCT child_id FROM issue_child_event WHERE parent_id= @parent_id AND kind='closed' AND processed_at IS NULL;
-
 -- name: FinishChildEvents :exec
 UPDATE issue_child_event SET processed_at=clock_timestamp() WHERE id=ANY(@ids::uuid[]);
 
