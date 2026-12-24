@@ -236,6 +236,15 @@ func explicitContextOverflow(lower string) bool {
 // failure_reason today and lets per-backend structured upgrades land
 // independently.
 func Classify(rawError string) Reason {
+	if diagnostic, ok := ToolFailureDiagnostic(rawError); ok {
+		if diagnostic == MalformedToolJSONMessage {
+			return ReasonAgentMalformedToolJSON
+		}
+		// Both the echo and V8's inline token excerpt are model input.
+		// Even a rejected diagnostic can contain a fake transport error.
+		rawError, _, _ = strings.Cut(rawError, "\nReceived arguments:")
+		rawError, _, _ = strings.Cut(rawError, ": Unexpected token '")
+	}
 	trimmed := strings.TrimSpace(WithoutCodebuddyProtocolSummary(rawError))
 	if trimmed == "" {
 		// SQL maps NULL/empty to a separate bucket ("empty_error"),

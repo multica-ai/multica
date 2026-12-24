@@ -80,6 +80,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
 
   // The agent process itself produced the failure.
   "agent_error.process_failure": "agent",
+  "agent_error.malformed_tool_json": "agent",
   // Codex could not hand its stored thread back within our transport limits.
   // "agent" rather than "runtime": the daemon is healthy and the provider is
   // fine — it is this backend's own resume path that could not complete.

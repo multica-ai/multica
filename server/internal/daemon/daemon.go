@@ -315,7 +315,7 @@ type terminalTaskReport struct {
 	workDir        string
 	durableWorkDir string
 	failureReason  string
-	// noToolCallsStarted accompanies a verified Trae prompt failure.
+	// noToolCallsStarted requires complete native history for the original prompt.
 	noToolCallsStarted bool
 	// processCleanupCheck: this daemon keeps checking the run's leftover
 	// processes after a cleanup_unconfirmed failure.
@@ -7550,7 +7550,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			// they want to see how far it got.
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
-			noToolCallsStarted:    result.NoToolCallsStarted,
+			noToolCallsStarted:    result.NoToolCallsStarted && ctx.Err() == nil,
 			processCleanupCheck:   result.ProcessCleanupCheck,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
@@ -11427,7 +11427,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	// A later repair or fresh-session turn cannot certify the original prompt.
-	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
+	noToolCallsStarted := result.NoToolCallsStarted && tools == 0 && ctx.Err() == nil
 	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
 		noToolCallsStarted = false
 		firstResult := result

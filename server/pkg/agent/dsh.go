@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 const (
@@ -242,7 +245,9 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		cancel()
 		return nil, fmt.Errorf("dsh stdin pipe: %w", err)
 	}
-	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[dsh:stderr] "), agentStderrTailBytes)
+	// A parse failure can echo raw tool arguments on stderr. Delay logging
+	// until the terminal frame tells us whether the tail is safe to include.
+	stderrBuf := newStderrTail(io.Discard, agentStderrTailBytes)
 	cmd.Stderr = stderrBuf
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		cancel()
@@ -305,10 +310,20 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		defer func() { _ = stdin.Close() }()
 		started := time.Now()
 		state := dshRunState{usage: make(map[string]TokenUsage)}
+		toolFree := opts.ResumeSessionID == ""
 		scanner := newAgentStreamScanner(stdout)
+		scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			advance, token, err := bufio.ScanLines(data, atEOF)
+			// The bridge terminates every JSONL frame, including result.
+			if token != nil && data[advance-1] != '\n' {
+				toolFree = false
+			}
+			return advance, token, err
+		})
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
+				toolFree = false
 				continue
 			}
 			var frame dshFrame
@@ -317,6 +332,9 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 				continue
 			}
 			state.frameCount++
+			// Observe the native stream before the lossy message channel. Even a
+			// fourth frame after a terminal result invalidates this proof.
+			toolFree = toolFree && state.toolFreeFrame(line, frame, requestID)
 			handleDshFrame(frame, requestID, msgCh, &state)
 		}
 		scanErr := scanner.Err()
@@ -348,8 +366,35 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 				result.Error = "dsh exited without a terminal result"
 			}
 		}
-		if result.Error != "" {
-			result.Error = withAgentStderr(result.Error, "dsh", stderrBuf.Tail())
+		tail := stderrBuf.Tail()
+		diagnostic, sensitive := taskfailure.ToolFailureDiagnostic(result.Error)
+		if !sensitive && tail != "" {
+			// A clipped tail may contain only the echo, without the error code.
+			if stderrBuf.TotalBytes() > agentStderrTailBytes {
+				tail = "[truncated DSH diagnostic omitted]"
+			}
+			if safe, found := taskfailure.ToolFailureDiagnostic(tail); found {
+				tail = ""
+				if result.Error != "" {
+					diagnostic, sensitive = safe, true
+				}
+			}
+		}
+		if sensitive {
+			// The v1 bridge exits 1 after flushing a failed turn. A crash, a
+			// cancellation or a partial transcript cannot certify non-execution.
+			var exit *exec.ExitError
+			result.NoToolCallsStarted = toolFree && state.frameCount == 3 && state.invalidFrames == 0 &&
+				scanErr == nil && runCtx.Err() == nil && stderrBuf.TotalBytes() == 0 &&
+				errors.As(exitErr, &exit) && exit.ExitCode() == 1
+			result.Error = diagnostic
+			result.Output = ""
+			result.ResumeRejected = false
+		} else if tail != "" {
+			_, _ = newLogWriter(b.cfg.Logger, "[dsh:stderr] ").Write([]byte(tail))
+			if result.Error != "" {
+				result.Error = withAgentStderr(result.Error, "dsh", tail)
+			}
 		}
 		result.DurationMs = time.Since(started).Milliseconds()
 		b.cfg.Logger.Info("dsh finished", "pid", cmd.Process.Pid, "status", result.Status,
@@ -369,6 +414,85 @@ type dshRunState struct {
 	invalidFrames int
 	usage         map[string]TokenUsage
 	result        *Result
+}
+
+// DSH v1 subscribes to session events before accepting a single execute.
+// A fresh session is announced before followup, every tool/call is forwarded,
+// and result is emitted only after quiescence, flush and disposal. Accept
+// only that minimal failure transcript. Resumed sessions may have descendants
+// outside this stream, and any intervening activity is deliberately excluded.
+func (s *dshRunState) toolFreeFrame(line string, f dshFrame, requestID string) bool {
+	// Bound proof decoding per trimmed JSONL frame, including the encoded
+	// argument echo. Larger frames still go through normal redaction.
+	if f.Version != DshProtocolVersion || len(line) > 4096 {
+		return false
+	}
+	switch s.frameCount {
+	case 1:
+		if f.Type != "ready" || f.Runtime != "dsh" {
+			return false
+		}
+		fields := dshProofFields(line, "v", "type", "runtime", "plugin_version", "capabilities")
+		caps := dshProofFields(string(fields["capabilities"]))
+		var version string
+		return json.Unmarshal(fields["plugin_version"], &version) == nil &&
+			strings.TrimSpace(version) != "" && string(caps["tools"]) == "true"
+	case 2:
+		if f.Type != "session" || f.RequestID != requestID || strings.TrimSpace(f.SessionID) == "" {
+			return false
+		}
+		fields := dshProofFields(line, "v", "type", "request_id", "session_id", "resumed")
+		return string(fields["resumed"]) == "false"
+	case 3:
+		if f.Type != "result" || f.RequestID != requestID || f.SessionID != s.sessionID ||
+			f.Status != "failed" || f.StopReason != "error" || f.Error == nil ||
+			!taskfailure.IsMalformedToolJSON(f.Error.Code, f.Error.Message) {
+			return false
+		}
+		fields := dshProofFields(line, "v", "type", "request_id", "session_id", "status", "stop_reason", "resume_rejected", "output", "error")
+		return string(fields["resume_rejected"]) == "false" && string(fields["output"]) == `""` &&
+			dshProofFields(string(fields["error"]), "code", "message") != nil
+	default:
+		return false
+	}
+}
+
+// The ordinary display decoder tolerates unknown, missing and duplicate
+// fields. A duplicate type could hide a tool call, so proof is stricter.
+func dshProofFields(line string, names ...string) map[string]json.RawMessage {
+	d := json.NewDecoder(strings.NewReader(line))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	fields := make(map[string]json.RawMessage, len(names))
+	for d.More() {
+		tok, err := d.Token()
+		name, ok := tok.(string)
+		if err != nil || !ok || fields[name] != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil || string(value) == "null" {
+			return nil
+		}
+		fields[name] = value
+	}
+	if len(names) > 0 && len(fields) != len(names) {
+		return nil
+	}
+	for _, name := range names {
+		if fields[name] == nil {
+			return nil
+		}
+	}
+	return fields
+}
+
+// Redact before retaining a diagnostic in run state. Trimming first could
+// remove the last newline of the separator when the argument text is empty.
+func dshDiagnostic(code, message string) string {
+	text, _ := taskfailure.ToolFailureDiagnostic(code + ": " + message)
+	return strings.TrimSpace(text)
 }
 
 func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *dshRunState) {
@@ -396,7 +520,9 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 	case "tool_call":
 		input := map[string]any{}
 		if frame.Arguments != "" && json.Unmarshal([]byte(frame.Arguments), &input) != nil {
-			input = map[string]any{"raw": frame.Arguments}
+			// Malformed arguments can include arbitrary secrets. Keep the
+			// activity itself visible without forwarding the raw payload.
+			input = map[string]any{}
 		}
 		trySend(ch, Message{Type: MessageToolUse, Tool: frame.Name, CallID: frame.CallID, Input: input})
 	case "tool_result":
@@ -415,11 +541,18 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			state.usage[key] = usage
 		}
 	case "protocol_error":
-		state.protocolError = strings.TrimSpace(frame.Code + ": " + frame.Message)
+		state.protocolError = dshDiagnostic(frame.Code, frame.Message)
 	case "result":
+		// A second result is a protocol violation. It must not replace a
+		// rejected call with a retryable transport error.
+		if state.result != nil {
+			if _, sensitive := taskfailure.ToolFailureDiagnostic(state.result.Error); sensitive {
+				return
+			}
+		}
 		errorText := ""
 		if frame.Error != nil {
-			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
+			errorText = dshDiagnostic(frame.Error.Code, frame.Error.Message)
 		}
 		state.result = &Result{
 			Status: frame.Status, Output: frame.Output, Error: errorText,
