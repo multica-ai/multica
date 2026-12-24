@@ -739,7 +739,8 @@
       "voice_input": "語音輸入",
       "multica_mcp": "Multica MCP",
       "access": "開發者存取",
-      "taxonomy": "標籤與屬性"
+      "taxonomy": "標籤與屬性",
+      "account_security": "登入與安全"
     },
     "groups": {
       "personal": "個人",
@@ -2797,6 +2798,73 @@
       "issue_labels": "任務標籤",
       "skill_labels": "技能標籤",
       "properties": "自訂屬性"
+    }
+  },
+  "account_security": {
+    "description": "你自己的登入紀錄和帳號安全事件，涵蓋你加入的所有工作區。只有你看得到。",
+    "sign_ins": "最近登入",
+    "sign_ins_empty": "尚無登入紀錄。",
+    "failed_sign_ins": "登入失敗",
+    "failed_sign_ins_empty": "沒有失敗的登入。",
+    "events": "帳號安全事件",
+    "events_empty": "尚無帳號安全事件。",
+    "unknown_client": "未知用戶端",
+    "new_ip": "新 IP",
+    "new_country": "新國家/地區",
+    "private_network": "私有網路",
+    "load_more": "載入更多",
+    "load_failed": "無法載入安全事件。",
+    "retry": "重試",
+    "forbidden": {
+      "title": "只能在已登入的網頁瀏覽器中檢視",
+      "description": "請在網頁瀏覽器中開啟此頁面並登入。桌面端和 API Token 無法檢視。如果已經在瀏覽器中，請登出後重新登入。"
+    },
+    "methods": {
+      "email_code": "電子郵件驗證碼",
+      "google": "Google",
+      "passkey": "通行密鑰",
+      "cli_code": "CLI 登入碼",
+      "session_handoff": "桌面版登入"
+    },
+    "reasons": {
+      "account_disabled": "帳號已停用",
+      "account_deleted": "帳號已刪除",
+      "email_not_allowed": "電子郵件不在允許範圍內",
+      "signup_not_allowed": "不允許註冊",
+      "locked_out": "嘗試次數過多",
+      "no_active_code": "沒有有效的驗證碼",
+      "invalid_code": "驗證碼錯誤",
+      "invalid_oauth_code": "授權碼無效",
+      "no_email": "未提供電子郵件",
+      "user_not_found": "帳號不存在",
+      "second_factor_rejected": "第二步驗證未通過"
+    },
+    "severity": {
+      "high": "高風險",
+      "medium": "需注意",
+      "info": "一般"
+    },
+    "actions": {
+      "auth_logout": "登出",
+      "auth_sessions_revoked_all": "登出了所有工作階段",
+      "http_denied": "請求被拒絕",
+      "credential_pat_created": "建立了個人訪問令牌",
+      "credential_pat_revoked": "撤銷了個人訪問令牌",
+      "credential_mcp_oauth_granted": "授權了 MCP 用戶端",
+      "credential_mcp_oauth_revoked": "撤銷了 MCP 用戶端授權",
+      "credential_daemon_token_issued": "簽發了守護程序令牌",
+      "credential_cli_login_code_created": "建立了 CLI 登入碼",
+      "credential_two_factor_enabled": "開啟了兩步驟驗證",
+      "credential_two_factor_disabled": "關閉了兩步驟驗證",
+      "credential_two_factor_changed": "變更了兩步驟驗證"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "重新產生了復原碼",
+      "recovery_code_used": "使用了一組復原碼",
+      "passkey_added": "新增了通行密鑰",
+      "passkey_removed": "移除了通行密鑰",
+      "authenticator_added": "新增了驗證器應用",
+      "authenticator_removed": "移除了驗證器應用"
     }
   }
 }

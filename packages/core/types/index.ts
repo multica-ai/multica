@@ -529,4 +529,6 @@ export type { WorkspaceWakeup, WorkspaceWakeupPage, WorkspaceWakeupFilters, Wake
 
 export type { WeixinInstallation, ListWeixinInstallationsResponse, WeixinLogin } from "./weixin";
 
+export type { SecurityAuditEvent, SecurityAuditPage, SecurityAuditSeverity } from "./security-audit";
+
 export * from "./doc";

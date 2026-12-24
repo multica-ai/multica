@@ -181,6 +181,7 @@
     "./connected-apps": "./connected-apps/index.ts",
     "./connected-apps/queries": "./connected-apps/queries.ts",
     "./connected-apps/mutations": "./connected-apps/mutations.ts",
+    "./security-audit": "./security-audit/index.ts",
     "./slack": "./slack/index.ts",
     "./slack/queries": "./slack/queries.ts",
     "./dingtalk": "./dingtalk/index.ts",

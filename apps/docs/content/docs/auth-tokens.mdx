@@ -106,6 +106,12 @@ Wait for `Retry-After` before sending the next request; the CLI shows the wait a
 
 If a token may have leaked, revoke it immediately under **Settings → Developer access → API tokens**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
 
+## Review your sign-ins
+
+**Settings → Sign-in & security** lists your own sign-ins, failed sign-ins, and credential changes, with the time, client, and IP address of each. Only you can see it. The page opens only in a web browser you signed in to; the desktop app, the CLI, and personal access tokens are refused.
+
+Events are kept for 365 days. On a self-hosted deployment, the owner of the database tables can change this in the `security_audit_policy` table (30 days minimum).
+
 ## Multica MCP OAuth 2.1 tokens
 
 External MCP clients connected via [Multica MCP](/multica-mcp) OAuth 2.1 receive a 1-hour `moa_` access token and a 30-day rotating `mor_` refresh token (replaying a rotated or revoked refresh token revokes the entire grant family). `moa_` tokens work only on MCP endpoints and are rejected on regular REST and daemon routes. Disconnect a client anytime under **Settings → Developer access → External clients (MCP)** to revoke its grant and tokens immediately.

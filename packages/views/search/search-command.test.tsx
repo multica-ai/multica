@@ -1991,7 +1991,7 @@ describe("SearchCommand", () => {
       const user = userEvent.setup();
       api("searchIssues").mockResolvedValue({ issues: [], comments_incomplete: true });
       renderSearch();
-      await user.type(input(), "login");
+      await user.type(input(), "unmatched");
 
       await waitFor(
         () =>

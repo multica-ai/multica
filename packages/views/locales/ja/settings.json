@@ -739,7 +739,8 @@
       "voice_input": "音声入力",
       "multica_mcp": "Multica MCP",
       "access": "開発者アクセス",
-      "taxonomy": "ラベルとプロパティ"
+      "taxonomy": "ラベルとプロパティ",
+      "account_security": "サインインとセキュリティ"
     },
     "groups": {
       "personal": "個人",
@@ -2797,6 +2798,73 @@
       "issue_labels": "イシューラベル",
       "skill_labels": "スキルラベル",
       "properties": "プロパティ"
+    }
+  },
+  "account_security": {
+    "description": "参加しているすべてのワークスペースにわたる、あなた自身のサインイン記録とアカウントのセキュリティイベントです。あなただけが閲覧できます。",
+    "sign_ins": "最近のサインイン",
+    "sign_ins_empty": "サインインの記録はまだありません。",
+    "failed_sign_ins": "失敗したサインイン",
+    "failed_sign_ins_empty": "失敗したサインインはありません。",
+    "events": "アカウントのセキュリティイベント",
+    "events_empty": "アカウントのセキュリティイベントはありません。",
+    "unknown_client": "不明なクライアント",
+    "new_ip": "新しい IP",
+    "new_country": "新しい国・地域",
+    "private_network": "プライベートネットワーク",
+    "load_more": "さらに読み込む",
+    "load_failed": "セキュリティイベントを読み込めませんでした。",
+    "retry": "再試行",
+    "forbidden": {
+      "title": "サインインした Web ブラウザでのみ表示できます",
+      "description": "Web ブラウザでこのページを開き、そこでサインインしてください。デスクトップアプリや API トークンでは利用できません。すでにブラウザで開いている場合は、一度サインアウトしてから再度サインインしてください。"
+    },
+    "methods": {
+      "email_code": "メール認証コード",
+      "google": "Google",
+      "passkey": "パスキー",
+      "cli_code": "CLI ログインコード",
+      "session_handoff": "デスクトップからのサインイン"
+    },
+    "reasons": {
+      "account_disabled": "アカウントが無効",
+      "account_deleted": "アカウントが削除済み",
+      "email_not_allowed": "許可されていないメールアドレス",
+      "signup_not_allowed": "新規登録は許可されていません",
+      "locked_out": "試行回数の上限",
+      "no_active_code": "有効なコードがありません",
+      "invalid_code": "コードが正しくありません",
+      "invalid_oauth_code": "無効な認可コード",
+      "no_email": "メールアドレスがありません",
+      "user_not_found": "アカウントが存在しません",
+      "second_factor_rejected": "2 段階目の認証に失敗"
+    },
+    "severity": {
+      "high": "高リスク",
+      "medium": "要注意",
+      "info": "通常"
+    },
+    "actions": {
+      "auth_logout": "サインアウトしました",
+      "auth_sessions_revoked_all": "すべてのセッションからサインアウトしました",
+      "http_denied": "リクエストが拒否されました",
+      "credential_pat_created": "パーソナルアクセストークンを作成しました",
+      "credential_pat_revoked": "パーソナルアクセストークンを取り消しました",
+      "credential_mcp_oauth_granted": "MCP クライアントを承認しました",
+      "credential_mcp_oauth_revoked": "MCP クライアントの承認を取り消しました",
+      "credential_daemon_token_issued": "デーモントークンを発行しました",
+      "credential_cli_login_code_created": "CLI ログインコードを作成しました",
+      "credential_two_factor_enabled": "2 段階認証をオンにしました",
+      "credential_two_factor_disabled": "2 段階認証をオフにしました",
+      "credential_two_factor_changed": "2 段階認証を変更しました"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "リカバリーコードを再生成しました",
+      "recovery_code_used": "リカバリーコードを使用しました",
+      "passkey_added": "パスキーを追加しました",
+      "passkey_removed": "パスキーを削除しました",
+      "authenticator_added": "認証アプリを追加しました",
+      "authenticator_removed": "認証アプリを削除しました"
     }
   }
 }

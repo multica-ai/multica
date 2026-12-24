@@ -757,7 +757,8 @@
       "voice_input": "Голосовой ввод",
       "multica_mcp": "Multica MCP",
       "access": "Доступ разработчика",
-      "taxonomy": "Метки и свойства"
+      "taxonomy": "Метки и свойства",
+      "account_security": "Вход и безопасность"
     },
     "groups": {
       "personal": "Личное",
@@ -2866,6 +2867,73 @@
       "issue_labels": "Метки задач",
       "skill_labels": "Метки навыков",
       "properties": "Свойства"
+    }
+  },
+  "account_security": {
+    "description": "Ваши входы и события безопасности аккаунта во всех ваших рабочих пространствах. Видны только вам.",
+    "sign_ins": "Недавние входы",
+    "sign_ins_empty": "Входов пока не было.",
+    "failed_sign_ins": "Неудачные входы",
+    "failed_sign_ins_empty": "Неудачных входов нет.",
+    "events": "События безопасности аккаунта",
+    "events_empty": "Событий безопасности аккаунта нет.",
+    "unknown_client": "Неизвестный клиент",
+    "new_ip": "Новый IP",
+    "new_country": "Новая страна",
+    "private_network": "Частная сеть",
+    "load_more": "Загрузить ещё",
+    "load_failed": "Не удалось загрузить события безопасности.",
+    "retry": "Повторить",
+    "forbidden": {
+      "title": "Доступно только в веб-браузере после входа",
+      "description": "Откройте эту страницу в веб-браузере и войдите в нём. В приложении для компьютера и с API-токенами она недоступна. Если вы уже в браузере, выйдите и войдите снова."
+    },
+    "methods": {
+      "email_code": "Код по почте",
+      "google": "Google",
+      "passkey": "Ключ доступа",
+      "cli_code": "Код входа CLI",
+      "session_handoff": "Вход через Desktop"
+    },
+    "reasons": {
+      "account_disabled": "Аккаунт отключён",
+      "account_deleted": "Аккаунт удалён",
+      "email_not_allowed": "Адрес почты не разрешён",
+      "signup_not_allowed": "Регистрация не разрешена",
+      "locked_out": "Слишком много попыток",
+      "no_active_code": "Нет действующего кода",
+      "invalid_code": "Неверный код",
+      "invalid_oauth_code": "Недействительный код авторизации",
+      "no_email": "Почта не указана",
+      "user_not_found": "Аккаунт не найден",
+      "second_factor_rejected": "Второй этап не пройден"
+    },
+    "severity": {
+      "high": "Высокий риск",
+      "medium": "Требует внимания",
+      "info": "Обычное"
+    },
+    "actions": {
+      "auth_logout": "Выход выполнен",
+      "auth_sessions_revoked_all": "Выход из всех сеансов",
+      "http_denied": "Запрос отклонён",
+      "credential_pat_created": "Создан персональный токен доступа",
+      "credential_pat_revoked": "Отозван персональный токен доступа",
+      "credential_mcp_oauth_granted": "Авторизован клиент MCP",
+      "credential_mcp_oauth_revoked": "Отозван клиент MCP",
+      "credential_daemon_token_issued": "Выдан токен демона",
+      "credential_cli_login_code_created": "Создан код входа для CLI",
+      "credential_two_factor_enabled": "Двухэтапная аутентификация включена",
+      "credential_two_factor_disabled": "Двухэтапная аутентификация отключена",
+      "credential_two_factor_changed": "Двухэтапная аутентификация изменена"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "Коды восстановления созданы заново",
+      "recovery_code_used": "Использован код восстановления",
+      "passkey_added": "Добавлен ключ доступа",
+      "passkey_removed": "Удалён ключ доступа",
+      "authenticator_added": "Добавлено приложение-аутентификатор",
+      "authenticator_removed": "Удалено приложение-аутентификатор"
     }
   }
 }

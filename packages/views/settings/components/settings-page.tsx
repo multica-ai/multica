@@ -10,9 +10,10 @@ import { isImeComposing } from "@multica/core/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
-import { movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
+import { ACCOUNT_SECURITY_TAB, movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
+import { AccountSecurityTab } from "./account-security-tab";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
@@ -92,6 +93,8 @@ function renderTabContent(
       return <KeyboardShortcutsTab />;
     case "access":
       return <DeveloperAccessTab />;
+    case ACCOUNT_SECURITY_TAB:
+      return <AccountSecurityTab />;
     case "voice-input":
       return <VoiceInputTab />;
     case "workspace":

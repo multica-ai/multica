@@ -408,6 +408,7 @@ describe("SettingsPage information architecture", () => {
     const personal = within(nav()).getByRole("region", { name: "Personal" });
     expect(within(personal).getByRole("link", { name: "Preferences" })).toBeInTheDocument();
     expect(within(personal).getByRole("link", { name: "Developer access" })).toBeInTheDocument();
+    expect(within(personal).getByRole("link", { name: "Sign-in & security" })).toBeInTheDocument();
 
     const workspace = within(nav()).getByRole("region", { name: "Acme" });
     expect(within(workspace).getByRole("link", { name: "General" })).toBeInTheDocument();

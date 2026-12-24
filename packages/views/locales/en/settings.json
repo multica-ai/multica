@@ -745,7 +745,8 @@
       "voice_input": "Voice input",
       "multica_mcp": "Multica MCP",
       "access": "Developer access",
-      "taxonomy": "Labels & properties"
+      "taxonomy": "Labels & properties",
+      "account_security": "Sign-in & security"
     },
     "groups": {
       "personal": "Personal",
@@ -2820,6 +2821,73 @@
       "issue_labels": "Issue labels",
       "skill_labels": "Skill labels",
       "properties": "Properties"
+    }
+  },
+  "account_security": {
+    "description": "Your own sign-ins and account security events, across every workspace you belong to. Only you can see them.",
+    "sign_ins": "Recent sign-ins",
+    "sign_ins_empty": "No sign-ins recorded yet.",
+    "failed_sign_ins": "Failed sign-ins",
+    "failed_sign_ins_empty": "No failed sign-ins.",
+    "events": "Account security events",
+    "events_empty": "No account security events.",
+    "unknown_client": "Unknown client",
+    "new_ip": "New IP",
+    "new_country": "New country",
+    "private_network": "Private network",
+    "load_more": "Load more",
+    "load_failed": "Could not load security events.",
+    "retry": "Retry",
+    "forbidden": {
+      "title": "Only available in a web browser you signed in to",
+      "description": "Open this page in a web browser and sign in there. It isn't available in the desktop app or with API tokens. If you're already in a browser, sign out and sign in again."
+    },
+    "methods": {
+      "email_code": "Email code",
+      "google": "Google",
+      "passkey": "Passkey",
+      "cli_code": "CLI login code",
+      "session_handoff": "Desktop sign-in"
+    },
+    "reasons": {
+      "account_disabled": "Account disabled",
+      "account_deleted": "Account deleted",
+      "email_not_allowed": "Email not allowed",
+      "signup_not_allowed": "Sign-up not allowed",
+      "locked_out": "Too many attempts",
+      "no_active_code": "No active code",
+      "invalid_code": "Wrong code",
+      "invalid_oauth_code": "Invalid authorization code",
+      "no_email": "No email provided",
+      "user_not_found": "No such account",
+      "second_factor_rejected": "Second step failed"
+    },
+    "severity": {
+      "high": "High risk",
+      "medium": "Notable",
+      "info": "Routine"
+    },
+    "actions": {
+      "auth_logout": "Signed out",
+      "auth_sessions_revoked_all": "Signed out of all sessions",
+      "http_denied": "Request denied",
+      "credential_pat_created": "Created a personal access token",
+      "credential_pat_revoked": "Revoked a personal access token",
+      "credential_mcp_oauth_granted": "Authorized an MCP client",
+      "credential_mcp_oauth_revoked": "Revoked an MCP client",
+      "credential_daemon_token_issued": "Issued a daemon token",
+      "credential_cli_login_code_created": "Created a CLI login code",
+      "credential_two_factor_enabled": "Turned on two-step verification",
+      "credential_two_factor_disabled": "Turned off two-step verification",
+      "credential_two_factor_changed": "Changed two-step verification"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "Regenerated recovery codes",
+      "recovery_code_used": "Used a recovery code",
+      "passkey_added": "Added a passkey",
+      "passkey_removed": "Removed a passkey",
+      "authenticator_added": "Added an authenticator app",
+      "authenticator_removed": "Removed the authenticator app"
     }
   }
 }
