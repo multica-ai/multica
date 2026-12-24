@@ -60,7 +60,7 @@ func (c *telegramChannel) Capabilities() channel.Capability {
 func (c *telegramChannel) Disconnect(ctx context.Context) error { return nil }
 
 // Send posts an outbound reply with this installation's bot token, reusing
-// the shared sender (Markdown→Telegram HTML, chunking, threading).
+// the shared sender (Markdown→rich message, chunking, threading).
 func (c *telegramChannel) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {
 	return newSender(c.api, c.logger).Send(ctx, out)
 }
