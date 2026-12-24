@@ -11,7 +11,7 @@ import {
   closestCenter,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from "@dnd-kit/sortable";
+import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Archive, ChevronRight, Folder, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -44,6 +44,7 @@ import {
 } from "../panel-nav";
 import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { useDragClickGuard } from "../use-drag-click-guard";
+import { useSortableRow } from "../use-sortable-list";
 import {
   PinnedSectionSettings,
   SECTION_SETTINGS_REVEAL_CLASS,
@@ -305,7 +306,7 @@ function SortablePinItem({
   v1?: boolean;
 }) {
   const { t } = useT("layout");
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pin.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortableRow(pin.id);
 
   const row = (
     <div
