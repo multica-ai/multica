@@ -153,6 +153,7 @@ vi.mock("@multica/core/inbox/queries", async () => {
     deduplicateInboxItems: actual.deduplicateInboxItems,
     deduplicateArchivedInboxItems: actual.deduplicateArchivedInboxItems,
     useInboxUnreadCount: () => 2,
+    isInboxRowKnownRead: () => false,
     findSnoozedInboxIssue: (rows: Array<{ issue_id: string }> | undefined, issueId: string | null) =>
       rows?.find((row) => row.issue_id === issueId),
   };

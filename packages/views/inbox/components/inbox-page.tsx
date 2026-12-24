@@ -29,6 +29,7 @@ import {
   deduplicateInboxItems,
   deduplicateArchivedInboxItems,
   findSnoozedInboxIssue,
+  isInboxRowKnownRead,
   useInboxUnreadCount,
 } from "@multica/core/inbox/queries";
 import {
@@ -792,8 +793,9 @@ export function InboxPage() {
 
 
   // Read once on opening, even if the visible row is already read: older
-  // unread notifications can still be hidden under it. Also read new unread
-  // arrivals while the row stays open. Track the opening separately from the
+  // unread notifications can still be hidden under it. Skip the request only
+  // when the loaded list shows there are none. Also read new unread arrivals
+  // while the row stays open. Track the opening separately from the
   // optimistic cache patch so a read row cannot cause a request loop.
   //
   // An explicit "mark as unread" on the open row records its id in the
@@ -823,6 +825,7 @@ export function InboxPage() {
         });
       }
     }
+    if (isInboxRowKnownRead(queryClient, wsId, selectedId)) return;
     markReadMutate(selectedId, {
       onError: (err) =>
         toast.error(
