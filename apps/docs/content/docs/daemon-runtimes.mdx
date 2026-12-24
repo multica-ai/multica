@@ -276,6 +276,7 @@ On Linux and macOS, the daemon recognizes a run's processes by the runtime's pro
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |
 | Codex MCP logins (one per agent) | `.codex-mcp-auth/` in the workspaces root | Kept |
 | Each run's private temporary directory (`TMPDIR`) | `multica-task-*` in the system temp directory | Removed when the run ends; if the daemon was killed, a later cleanup removes it |
+| Go build cache shared by runs (`GOCACHE`) | `cache/go-build` in `~/.multica` | Least recently used entries are removed once it exceeds 20 GiB (`MULTICA_GC_GO_CACHE_MAX_BYTES`); your own Go build cache is never cleaned |
 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.
 
@@ -349,6 +350,7 @@ The table lists the variables that custom runtimes can use today. It is intentio
 | `MULTICA_TASK_SLOT` | Slot in the daemon-wide concurrency pool; useful for slot-indexed resources such as GPUs | Informational |
 | `MULTICA_REPO_CHECKOUT_MODE` | Set to `isolated` only in Codex runs on Linux and Windows, so `multica repo checkout` creates a standalone clone with `.git` inside the work directory; unset in other runs | Informational |
 | `TMPDIR` | Private temporary directory for the active task; also supplied as `TMP` and `TEMP` except on Windows, where tasks inherit the user's temp paths for Git Bash's shared `/tmp`; Windows Claude Code defaults `CLAUDE_CODE_TMPDIR` to the task temp directory | Informational |
+| `GOCACHE` | Go build cache shared by this daemon's runs, kept under a size cap by the daemon; an agent's custom environment can override it. Not set when you chose a Go build cache yourself or set `MULTICA_GC_GO_CACHE_MAX_BYTES=0` | Informational |
 
 The server determines authorship for requests made with `MULTICA_TOKEN`; writes such as issue comments are attributed to the assigned agent and active task. For the token's complete binding, permissions, attribution, 24-hour maximum lifetime, and cleanup behavior, see [Temporary tokens for agent runs](/auth-tokens#temporary-tokens-for-agent-runs).
 

@@ -277,6 +277,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Cursor 的 MCP 登入（每個 AI 代理一份） | 同一目錄下的 `cursor-mcp-auth/` | 保留 |
 | Codex 的 MCP 登入（每個 AI 代理一份） | 工作區根目錄下的 `.codex-mcp-auth/` | 保留 |
 | 每次執行的私有臨時目錄（`TMPDIR`） | 系統臨時目錄下的 `multica-task-*` | 執行結束後刪除，守護程序被強制結束時由之後的清理補刪 |
+| 各次執行共用的 Go 建置快取（`GOCACHE`） | `~/.multica` 下的 `cache/go-build` | 超過 20 GiB（`MULTICA_GC_GO_CACHE_MAX_BYTES`）時從最久未使用的項目開始刪除；你自己的 Go 建置快取不會被清理 |
 
 Hermes 在任務和聊天中的執行會將會話持久目錄作為隔離的 `HERMES_HOME`，`state.db` 及其 SQLite 日誌檔案均為目錄內的普通檔案。這個佈局同時支援舊版程序內 ACP 和新版由 Gateway 執行的 ACP。已有會話記錄會直接重複使用，舊執行目錄中的會話歷史會在下次執行前遷移。
 
@@ -350,6 +351,7 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 | `MULTICA_TASK_SLOT` | 守護程序全域性併發池中的槽位，可用於 GPU 等按槽位編號的資源 | 僅供參考 |
 | `MULTICA_REPO_CHECKOUT_MODE` | 只在 Linux 和 Windows 的 Codex 執行中設為 `isolated`，讓 `multica repo checkout` 生成 `.git` 在工作目錄內的獨立克隆；其他執行不設定 | 僅供參考 |
 | `TMPDIR` | 當前 task 的私有臨時目錄；也會以 `TMP` 和 `TEMP` 提供，但在 Windows 上 task 會繼承使用者臨時路徑以維持 Git Bash 的共享 `/tmp`；Windows 上的 Claude Code 會將 `CLAUDE_CODE_TMPDIR` 預設設為 task 臨時目錄 | 僅供參考 |
+| `GOCACHE` | 該守護程序各次執行共用的 Go 建置快取，由守護程序控制容量上限；AI 代理的自訂環境變數可以覆寫它。你自己指定了 Go 建置快取或設定 `MULTICA_GC_GO_CACHE_MAX_BYTES=0` 時不設定 | 僅供參考 |
 
 使用 `MULTICA_TOKEN` 發起請求時，作者身份由服務端決定；任務評論等寫入操作會歸屬到被指派的 AI 代理和當前 task。令牌的完整繫結關係、權限、歸屬方式、最長 24 小時的有效期和清理規則見[AI 代理執行的臨時令牌](/auth-tokens#ai-代理執行的臨時令牌)。
 

@@ -41,6 +41,8 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"orphan_ttl", d.cfg.GCOrphanTTL,
 		"artifact_ttl", d.cfg.GCArtifactTTL,
 		"max_bytes", d.cfg.GCMaxBytes,
+		"go_cache_max_bytes", d.cfg.GCGoCacheMaxBytes,
+		"go_cache_dir_managed", d.goCacheDir != "",
 		"repo_ttl", d.cfg.GCRepoTTL,
 		"repo_maintenance_enabled", d.cfg.GCRepoMaintenanceEnabled,
 		"repo_prune_age", d.cfg.GCRepoMaintenancePruneAge,
@@ -87,6 +89,7 @@ type gcStats struct {
 	repoCachesReclaimed           int            // bare repo caches under .repos evicted past their TTL
 	taskTempDirsReclaimed         int            // per-task temp dirs under the temp base reclaimed after their owning execution ended
 	taskRootIndexEntriesReclaimed int            // abandoned stable-root records and unpublished entries reclaimed past the orphan TTL
+	goCacheEntriesReclaimed       int            // least recently used entries evicted from the task Go build cache
 	bytesReclaimed                int64          // total bytes freed in this cycle
 	byPattern                     map[string]int // configured basename or managed path label -> reclaim count
 }
@@ -99,6 +102,15 @@ func (d *Daemon) runGC(ctx context.Context) {
 }
 
 func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
+	dryRun := rc != nil && rc.dryRun
+	stats := &gcStats{byPattern: map[string]int{}}
+	if !dryRun {
+		// Build output is the cheapest thing on the disk to lose, so it goes
+		// before anything a task directory holds. It lives outside
+		// WorkspacesRoot, which neither the walk nor the quota below sees.
+		d.pruneTaskGoCache(ctx, 0, stats)
+	}
+
 	root := d.cfg.WorkspacesRoot
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -112,8 +124,6 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 		return
 	}
 
-	dryRun := rc != nil && rc.dryRun
-	stats := &gcStats{byPattern: map[string]int{}}
 	for _, wsEntry := range entries {
 		// Skip every daemon-internal dot directory, not just .repos. A
 		// workspace directory is always a UUID, so a dot-prefixed entry is one
@@ -221,7 +231,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			}
 		}
 
-		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 {
+		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -238,6 +248,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 				"repo_caches_reclaimed", stats.repoCachesReclaimed,
 				"task_temp_dirs_reclaimed", stats.taskTempDirsReclaimed,
 				"task_root_index_entries_reclaimed", stats.taskRootIndexEntriesReclaimed,
+				"go_cache_entries_reclaimed", stats.goCacheEntriesReclaimed,
 				"bytes_reclaimed", stats.bytesReclaimed,
 				"by_pattern", stats.byPattern,
 			)
