@@ -3295,7 +3295,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 	// previously cached on the workspaceState.
 	registration := protocol.RestartRegistration{Incomplete: true}
 	defer func() { d.recordRestartRegistration(workspaceID, registration) }()
-	profileSig := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
+	profileSig, profileErr := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
 
 	if len(runtimes) == 0 && len(failedProfiles) == 0 {
 		// profileSig is still meaningful even when nothing resolves: the
@@ -3303,6 +3303,11 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
+		if isStartupWorkspaceRetryable(profileErr) {
+			// This host may only have custom runtimes, which an unavailable
+			// server just kept it from learning about.
+			return nil, profileSig, fmt.Errorf("%w: %w", ErrNoRuntimesToRegister, profileErr)
+		}
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
 
@@ -3402,21 +3407,22 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // restart. Returns the empty string when the fetch failed — callers must treat
 // that as "unknown, do not overwrite a previously-stored signature" (otherwise
 // a transient 5xx would silently flip the daemon into thinking the workspace
-// has zero profiles).
-func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) string {
+// has zero profiles). The fetch error is returned alongside so the caller can
+// report it when nothing else was collected; it does not fail registration.
+func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) (string, error) {
 	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Best-effort: never fail registration because profiles couldn't be
 		// fetched. An older server with no profiles route returns 404.
 		d.logger.Info("skip custom runtime profiles: fetch failed (continuing with built-in runtimes)",
 			"workspace_id", workspaceID, "error", err)
-		return ""
+		return "", err
 	}
 	if resp == nil {
 		// Empty payload — same shape as "server has zero profiles". Return
 		// the digest of an empty list so the sync loop can still detect a
 		// later transition (zero → first profile added).
-		return profileSetSignature(nil)
+		return profileSetSignature(nil), nil
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
@@ -3527,7 +3533,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			"profile_id": profile.ID,
 		})
 	}
-	return profileSetSignature(resp.RuntimeProfiles)
+	return profileSetSignature(resp.RuntimeProfiles), nil
 }
 
 // profileSetSignature is a stable content hash of the workspace's custom
@@ -4779,30 +4785,26 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 				"the runtime registers when it finishes")
 			return nil
 		}
-		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || !isHandoffStartupRetryable(err) {
+		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || !isStartupWorkspaceRetryable(err) {
 			return err
 		}
-		d.logger.Warn("startup after restart failed; retrying", "error", err, "retry_in", backoff)
-		if sleepErr := retrySleep(ctx, backoff); sleepErr != nil {
+		// Wait up to a fifth less than the backoff, so machines that restarted
+		// together do not retry together.
+		wait := backoff - time.Duration(rand.Int63n(int64(backoff/5)))
+		d.logger.Warn("startup after restart failed; retrying", "error", err, "retry_in", wait)
+		if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
 			return sleepErr
 		}
 	}
 }
 
-// Backoff between startup attempts of a handoff successor.
+// Backoff between startup attempts of a handoff successor. Its predecessor has
+// already exited and nobody is watching the start, so exiting on an outage
+// would leave the machine offline until someone starts the daemon by hand.
 const (
 	handoffRetryMin = 5 * time.Second
 	handoffRetryMax = 30 * time.Second
 )
-
-// isHandoffStartupRetryable reports whether a handoff successor should keep
-// trying. Its predecessor has already exited and nobody is watching the start,
-// so exiting on an outage would leave the machine offline until someone starts
-// the daemon by hand. Registration errors are included because the predecessor
-// had runtimes registered; a rejected token still exits.
-func isHandoffStartupRetryable(err error) bool {
-	return isStartupWorkspaceRetryable(err) || errors.Is(err, errNoWorkspaceRuntimesRegistered)
-}
 
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
 // nothing may continue anyway.
@@ -4817,8 +4819,8 @@ func isHandoffStartupRetryable(err error) bool {
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
-// has no reason to believe the answer is coming. A handoff successor retries
-// instead; see isHandoffStartupRetryable.
+// has no reason to believe the answer is coming. A handoff successor instead
+// waits out an unreachable server; see preflightAuth.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
@@ -5075,6 +5077,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 
 	var registered int
 	var removed int
+	// registerErr is a transient failure from this round's registrations, kept
+	// so a round that registered nothing can tell an outage from a refusal.
+	var registerErr error
 	for id, info := range apiIDs {
 		name := info.Name
 		if currentIDs[id] {
@@ -5163,6 +5168,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		})
 		if err != nil {
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
+			if isStartupWorkspaceRetryable(err) {
+				registerErr = err
+			}
 			continue
 		}
 
@@ -5213,7 +5221,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	d.publishTrackedCoAuthoredByState()
 
 	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
-		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
+		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
+		if registerErr != nil {
+			err = fmt.Errorf("%w: %w", err, registerErr)
+		}
+		return err
 	}
 	if registered > 0 || removed > 0 {
 		d.logger.Debug("workspace sync done", "registered", registered, "removed", removed, "tracked", len(apiIDs))
