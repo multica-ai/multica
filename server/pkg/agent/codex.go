@@ -804,7 +804,70 @@ func normalizeCodexMcpServerConfig(server map[string]any) map[string]any {
 		}
 	}
 	normalized["experimental_use_rmcp_client"] = true
+	translateCodexEnvHeaders(normalized)
 	return normalized
+}
+
+// codexEnvRefRe matches a header value that is exactly one environment
+// reference, `${NAME}` or `${NAME:-default}`.
+var codexEnvRefRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$`)
+
+// translateCodexEnvHeaders moves `${NAME}` header references into the keys
+// Codex resolves from its environment. The canonical config is written for
+// Claude Code, which expands `${NAME}` in headers; Codex sends `http_headers`
+// verbatim, so a bearer token written that way reaches the server as the
+// literal placeholder and the MCP handshake fails with 401.
+//
+//   - `Authorization: Bearer ${NAME}` becomes `bearer_token_env_var = "NAME"`.
+//   - A value that is exactly `${NAME}` / `${NAME:-default}` becomes an
+//     `env_http_headers` entry; Codex has no default, so the fallback is dropped.
+//   - Anything else, including text mixed with a reference, stays static.
+//
+// Keys the server config already sets explicitly win over a translated one.
+func translateCodexEnvHeaders(server map[string]any) {
+	headers, ok := server["http_headers"].(map[string]any)
+	if !ok || len(headers) == 0 {
+		return
+	}
+	static := make(map[string]any, len(headers))
+	envHeaders := map[string]any{}
+	if existing, ok := server["env_http_headers"].(map[string]any); ok {
+		for k, v := range existing {
+			envHeaders[k] = v
+		}
+	}
+	_, hasBearer := server["bearer_token_env_var"]
+	for name, raw := range headers {
+		value, isString := raw.(string)
+		if !isString {
+			static[name] = raw
+			continue
+		}
+		if !hasBearer && strings.EqualFold(name, "Authorization") {
+			if rest, ok := strings.CutPrefix(value, "Bearer "); ok {
+				if m := codexEnvRefRe.FindStringSubmatch(rest); m != nil {
+					server["bearer_token_env_var"] = m[1]
+					hasBearer = true
+					continue
+				}
+			}
+		}
+		if m := codexEnvRefRe.FindStringSubmatch(value); m != nil {
+			if _, exists := envHeaders[name]; !exists {
+				envHeaders[name] = m[1]
+			}
+			continue
+		}
+		static[name] = raw
+	}
+	if len(static) == 0 {
+		delete(server, "http_headers")
+	} else {
+		server["http_headers"] = static
+	}
+	if len(envHeaders) > 0 {
+		server["env_http_headers"] = envHeaders
+	}
 }
 
 func isMulticaMcpSelectorKey(k string) bool {
