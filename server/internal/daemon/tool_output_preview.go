@@ -4,6 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // toolOutputPreviewBudget keeps the existing byte budget for tool_result
@@ -20,6 +21,9 @@ const toolOutputPreviewBudget = 8192
 // does to fit the preview on screen is a separate, reversible concern.
 func toolOutputPreview(raw string) (preview string, truncated bool) {
 	output := util.SanitizeTextForPostgres(raw)
+	if len(output) > toolOutputPreviewBudget {
+		output = redact.EnvPairs(output)
+	}
 	if len(output) <= toolOutputPreviewBudget {
 		return output, false
 	}

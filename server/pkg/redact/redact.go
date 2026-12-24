@@ -616,6 +616,12 @@ func redactMap(m map[string]any, depth int) map[string]any {
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
+		if k == "value" {
+			if value, ok := v.(string); ok {
+				name, _ := m["name"].(string)
+				v = maskEnvValue(name, value)
+			}
+		}
 		out[k] = redactValue(v, depth+1)
 	}
 	return out
@@ -653,6 +659,9 @@ func redactValue(v any, depth int) any {
 	case map[string]string:
 		out := make(map[string]string, len(t))
 		for k, e := range t {
+			if k == "value" {
+				e = maskEnvValue(t["name"], e)
+			}
 			out[k] = Text(e)
 		}
 		return out
@@ -678,6 +687,7 @@ func Text(s string) string {
 }
 
 func redactText(s string, depth int, prose bool) string {
+	s = EnvPairs(s)
 	for _, p := range patterns {
 		re := p.re
 		if prose && p.proseRe != nil {

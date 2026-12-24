@@ -113,3 +113,16 @@ func BenchmarkToolOutputPreview(b *testing.B) {
 		})
 	}
 }
+
+func TestToolOutputPreviewEnvPairAcrossCut(t *testing.T) {
+	for _, pair := range []string{
+		"- value: fake value\n  name: APP_SECRET",
+		`{"name":"APP_TOKEN","value":"fake value that spans the cut"}`,
+	} {
+		input := strings.Repeat("x", toolOutputPreviewBudget-35) + "\n" + pair + strings.Repeat(" ", 64)
+		got, truncated := toolOutputPreview(input)
+		if !truncated || strings.Contains(got, "fake") || !strings.Contains(got, "[REDA") {
+			t.Errorf("unexpected preview tail %q (truncated=%v)", got[len(got)-34:], truncated)
+		}
+	}
+}
