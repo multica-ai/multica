@@ -883,9 +883,30 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
         </I18nProvider>,
       );
       const placeholder = await screen.findByTestId("sub-issues-placeholder");
-      expect(placeholder.lastElementChild).toHaveStyle({ height: "38px" });
+      expect(placeholder.lastElementChild!.lastElementChild).toHaveStyle({ height: "36px" });
       await act(async () => resolve({ issues: [child] }));
       expect(await screen.findByText("Late child")).toBeInTheDocument();
+      expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
+    });
+
+    it("holds the rows and stage headings the detail read announced, with nothing cached", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 5, groups: 3 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      const list = (await screen.findByTestId("sub-issues-placeholder")).lastElementChild!;
+      expect(list.children).toHaveLength(4);
+      expect(list.lastElementChild).toHaveStyle({ height: "184px" });
+      // The hint reserves space. It must not settle the opt-out scope.
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
+    });
+
+    it("does not take an announced zero for a settled answer", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 0, groups: 0 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
       expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
     });
   });

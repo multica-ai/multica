@@ -3411,9 +3411,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     ...childIssueProgressOptions(wsId),
     enabled: childIssues.length > 0,
   });
-  // A list the reader came from has usually cached the count already. It only
-  // sizes the placeholder; the control below still treats the count as unknown.
-  const expectedChildCount = issue ? subIssueProgress?.get(issue.id)?.total ?? 0 : 0;
+  // The detail read says how tall the list will be; an older server leaves the
+  // count to what another surface cached. It only sizes the placeholder; the
+  // control below still treats the count as unknown.
+  const expectedChildren = issue?.sub_issue_layout ?? {
+    total: issue ? subIssueProgress?.get(issue.id)?.total ?? 0 : 0,
+    groups: 0,
+  };
+  // A list row can stand in for the issue before the detail read answers.
+  const subIssueSpaceKnown = !childrenLoading || !issueQuery.isPlaceholderData;
   // User-level display preference for sub-issue rows (built-in field toggles
   // + opted-in workspace custom properties). `subIssueCustomProps` resolves
   // the persisted ids against this workspace's live, non-archived property
@@ -5250,12 +5256,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           </div>
 
           {/* Sub-issues — Linear-style */}
-          {resolvingSubIssues && (expectedChildCount > 0 ? (
+          {resolvingSubIssues && (expectedChildren.total > 0 ? (
             <div aria-hidden data-testid="sub-issues-placeholder" className="mt-10">
               <Skeleton className="mb-2 h-7 w-28" />
               {!subIssuesCollapsed && (
-                // 36px rows with dividers between them, inside a 1px border.
-                <Skeleton className="w-full rounded-lg" style={{ height: 37 * expectedChildCount + 1 }} />
+                <Skeleton className="divide-y divide-transparent rounded-lg border border-transparent">
+                  {Array.from({ length: expectedChildren.groups }, (_, index) => (
+                    <div key={index} className="box-content h-[1lh] py-1 text-micro" />
+                  ))}
+                  {/* 36px rows with dividers between them. */}
+                  <div style={{ height: 37 * expectedChildren.total - 1 }} />
+                </Skeleton>
               )}
             </div>
           ) : (
@@ -5473,7 +5484,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </div>
                 )}
               </div>
-              {timelineReady && !membersLoading && <div className="flex items-center gap-2">
+              {timelineReady && !membersLoading && subIssueSpaceKnown && <div className="flex items-center gap-2">
                 {effectiveTimelineFilter !== "activity" &&
                   autoFoldAgentHandoffs &&
                   handoffFoldIndex.allFoldableIds.length > 0 && (

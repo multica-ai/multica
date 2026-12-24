@@ -1349,6 +1349,38 @@ func (q *Queries) GetIssueRefInWorkspace(ctx context.Context, arg GetIssueRefInW
 	return i, err
 }
 
+const getSubIssueLayout = `-- name: GetSubIssueLayout :one
+SELECT COUNT(*)::int AS total,
+       COUNT(stage)::int AS staged,
+       COUNT(DISTINCT stage)::int AS stages
+FROM issue
+WHERE workspace_id = $1
+  AND parent_issue_id = $2
+  -- MUL-8472: private projects the caller cannot see.
+  AND ($3::uuid[] IS NULL OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+`
+
+type GetSubIssueLayoutParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ParentIssueID    pgtype.UUID   `json:"parent_issue_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type GetSubIssueLayoutRow struct {
+	Total  int32 `json:"total"`
+	Staged int32 `json:"staged"`
+	Stages int32 `json:"stages"`
+}
+
+// What the issue page needs to reserve its sub-issue list's height: the direct
+// children the caller can see, how many have a stage, and how many stages.
+func (q *Queries) GetSubIssueLayout(ctx context.Context, arg GetSubIssueLayoutParams) (GetSubIssueLayoutRow, error) {
+	row := q.db.QueryRow(ctx, getSubIssueLayout, arg.WorkspaceID, arg.ParentIssueID, arg.HiddenProjectIds)
+	var i GetSubIssueLayoutRow
+	err := row.Scan(&i.Total, &i.Staged, &i.Stages)
+	return i, err
+}
+
 const issueHasDuplicates = `-- name: IssueHasDuplicates :one
 
 SELECT EXISTS (
