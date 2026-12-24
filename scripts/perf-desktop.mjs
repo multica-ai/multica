@@ -99,11 +99,14 @@ function run(command, commandArgs, options) {
 // A child killed by a signal keeps exitCode null and sets signalCode instead.
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
+// SIGTERM would start Desktop's quit flow, which waits on a native
+// confirmation dialog. The app data belongs to the benchmark and every sample
+// resets it, so there is nothing for a clean quit to save. Its daemon, if it
+// started one, is stopped by `make destroy`.
 async function stop(app) {
   if (exited(app)) return;
-  app.kill("SIGTERM");
-  for (let i = 0; i < 40 && !exited(app); i++) await sleep(250);
-  if (!exited(app)) app.kill("SIGKILL");
+  app.kill("SIGKILL");
+  while (!exited(app)) await sleep(50);
 }
 
 async function main() {
