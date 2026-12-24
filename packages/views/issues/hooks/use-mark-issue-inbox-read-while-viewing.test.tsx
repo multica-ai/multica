@@ -52,6 +52,12 @@ function setUnreadSummary(count: number) {
   );
 }
 
+/** The caches a visit to the inbox leaves behind, with nothing snoozed. */
+function setInboxList(rows: Partial<InboxItem>[]) {
+  client.setQueryData(inboxKeys.list("ws-1"), rows);
+  client.setQueryData(inboxKeys.snoozed("ws-1"), []);
+}
+
 beforeEach(() => {
   client = createQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
@@ -82,7 +88,7 @@ describe("useMarkIssueInboxReadWhileViewing", () => {
 
   it("clears hidden legacy unread notifications even when the badge is zero", async () => {
     setUnreadSummary(0);
-    client.setQueryData(inboxKeys.list("ws-1"), [
+    setInboxList([
       { id: "comment", issue_id: "issue-1", read: true, archived: false },
       { id: "assigned", issue_id: "issue-1", read: false, archived: false },
     ]);
@@ -93,6 +99,32 @@ describe("useMarkIssueInboxReadWhileViewing", () => {
     await settle();
 
     expect(api.markIssueInboxRead).toHaveBeenCalledExactlyOnceWith("issue-1");
+  });
+
+  it("sends nothing on opening an issue the inbox list shows as read, but still reads arrivals and reconnects", async () => {
+    setInboxList([
+      { id: "comment", issue_id: "issue-1", read: true, archived: false },
+      { id: "other", issue_id: "issue-3", read: false, archived: false },
+    ]);
+
+    const { rerender } = renderHook(
+      ({ issueId }) => useMarkIssueInboxReadWhileViewing("ws-1", issueId),
+      { wrapper, initialProps: { issueId: "issue-2" } },
+    );
+    await settle();
+    rerender({ issueId: "issue-1" });
+    await settle();
+    expect(api.markIssueInboxRead).not.toHaveBeenCalled();
+
+    // Both reach the hook while the cached list still shows the issue as read.
+    vi.mocked(api.markIssueInboxRead).mockResolvedValue({ count: 0 });
+    deliver(notification("issue-1"));
+    await settle();
+    expect(api.markIssueInboxRead).toHaveBeenCalledTimes(1);
+    reconnect();
+    await settle();
+    expect(api.markIssueInboxRead).toHaveBeenCalledTimes(2);
+    expect(api.markIssueInboxRead).toHaveBeenLastCalledWith("issue-1");
   });
 
   it("reads a notification on the open issue as it arrives, and ignores other issues", async () => {
