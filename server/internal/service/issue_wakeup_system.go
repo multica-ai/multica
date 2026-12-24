@@ -79,18 +79,31 @@ func ChildDoneInstruction(issueInstruction string, settings []byte) string {
 
 func systemRuleText(rule string) pgtype.Text { return pgtype.Text{String: rule, Valid: true} }
 
+// childDoneBaseline is the state of a rule that has already seen what holds. A
+// sub-issue whose closing is still on its way reads as open, so that change
+// wakes the assignee when it arrives.
+func childDoneBaseline(ctx context.Context, tx pgx.Tx, q *db.Queries, rule db.IssueWakeup) (string, error) {
+	met, _, fingerprint, _, err := evaluateChildren(ctx, tx, q, rule, WakeupCondition{EachStage: true}, nil)
+	if err != nil || !met {
+		return "", err
+	}
+	return fingerprint, nil
+}
+
 // baselineChildDone records what already holds for a rule that was just
 // turned on, so facts that became true while it was off do not wake anyone.
+// The caller has handed over the changes recorded until then
+// (handOverChildEvents); the hints this rule holds are dropped, so none of them
+// reaches it afterwards.
 func baselineChildDone(ctx context.Context, tx pgx.Tx, q *db.Queries, rule db.IssueWakeup) error {
-	children, err := loadSubIssues(ctx, tx, q, rule.IssueID, rule.WorkspaceID)
+	if err := q.DiscardWakeupReceipts(ctx, rule.ID); err != nil {
+		return err
+	}
+	state, err := childDoneBaseline(ctx, tx, q, rule)
 	if err != nil {
 		return err
 	}
-	met, fingerprint, _ := stageProgress(children)
-	if !met {
-		fingerprint = ""
-	}
-	return q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: rule.ID, ConditionState: fingerprint})
+	return q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: rule.ID, ConditionState: state})
 }
 
 // EnsureChildDoneRule returns the parent's rule and whether it had to create it.
@@ -107,30 +120,13 @@ func EnsureChildDoneRule(ctx context.Context, tx pgx.Tx, q *db.Queries, parent d
 		return rule, false, err
 	}
 	enabled, _ := SystemWakeupDefault(ws.Settings)
-	children, err := loadSubIssues(ctx, tx, q, parent.ID, parent.WorkspaceID)
+	state, err := childDoneBaseline(ctx, tx, q, db.IssueWakeup{WorkspaceID: parent.WorkspaceID, IssueID: parent.ID})
 	if err != nil {
 		return rule, false, err
-	}
-	closing, err := q.ListUnprocessedClosedChildren(ctx, parent.ID)
-	if err != nil {
-		return rule, false, err
-	}
-	asOpen := make(map[pgtype.UUID]bool, len(closing))
-	for _, id := range closing {
-		asOpen[id] = true
-	}
-	for i := range children {
-		if asOpen[children[i].ID] {
-			children[i].Closed, children[i].Cancelled = false, false
-		}
-	}
-	met, fingerprint, _ := stageProgress(children)
-	if !met {
-		fingerprint = ""
 	}
 	rule, err = q.CreateSystemWakeup(ctx, db.CreateSystemWakeupParams{
 		ID: dbid.NewV7(), WorkspaceID: parent.WorkspaceID, IssueID: parent.ID,
-		EventTypes: []string{"issue.status_changed"}, Condition: childDoneCondition, ConditionState: fingerprint,
+		EventTypes: []string{"issue.status_changed"}, Condition: childDoneCondition, ConditionState: state,
 		Enabled: enabled, SystemRule: systemRuleText(SystemRuleChildDone),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -167,80 +163,16 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 		return err
 	}
 	defer tx.Rollback(ctx)
-	q := s.Tasks.Queries.WithTx(tx)
-	events, err := q.ClaimChildEvents(ctx, parentID)
-	if err != nil || len(events) == 0 {
-		return err
-	}
-	ids := make([]pgtype.UUID, 0, len(events))
-	kinds := map[string]bool{}
-	// The agent runs that made the changes that can satisfy a sub-issue
-	// condition (a sub-issue closing, leaving, or changing stage), when every
-	// such change came from one. Adding or reopening a sub-issue satisfies
-	// nothing, so it does not count.
-	var sources []string
-	allSourced := true
-	for _, e := range events {
-		ids = append(ids, e.ID)
-		kinds[e.Kind] = true
-		if e.Kind == "attached" || e.Kind == "reopened" {
-			continue
-		}
-		if e.SourceTaskID.Valid {
-			sources = append(sources, util.UUIDToString(e.SourceTaskID))
-		} else {
-			allSourced = false
-		}
-	}
-	finish := func() error {
-		if err := q.FinishChildEvents(ctx, ids); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	parent, err := q.GetIssue(ctx, parentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return finish()
-	}
+	rules, created, err := handOverChildEvents(ctx, tx, s.Tasks.Queries.WithTx(tx), parentID)
 	if err != nil {
 		return err
 	}
-	active, err := wakeupIssueActive(ctx, q, parent)
-	if err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	if !active {
-		return finish()
-	}
-	_, created, err := EnsureChildDoneRule(ctx, tx, q, parent)
-	if err != nil {
-		return err
-	}
-	rules, err := q.ListChildConditionWakeups(ctx, parent.ID)
-	if err != nil {
-		return err
-	}
-	changes := make([]string, 0, len(kinds))
-	for kind := range kinds {
-		changes = append(changes, kind)
-	}
-	hint := map[string]any{"changes": changes}
-	if allSourced && len(sources) > 0 {
-		hint["source_task_ids"] = sources
-	}
-	payload, _ := json.Marshal(hint)
-	key := "children:" + util.UUIDToString(events[len(events)-1].ID)
-	for _, w := range rules {
-		if _, err = q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: key, EventType: childChangeHint, Payload: payload}); err != nil {
-			return err
-		}
-	}
-	if err = finish(); err != nil {
-		return err
-	}
-	if created {
+	if created.ID.Valid {
 		// The change that needed the rule was announced before it existed.
-		s.publishWakeupChanged(parent.WorkspaceID, parent.ID)
+		s.publishWakeupChanged(created.WorkspaceID, created.IssueID)
 	}
 	// People's and agents' rules first, so the system rule sees their run and
 	// waits to join it instead of starting a second one for the same fact.
@@ -256,9 +188,87 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 		}
 	}
 	if len(errs) > 0 {
-		slog.Info("sub-issue wakeups: immediate dispatch deferred to the scheduler", "parent_id", util.UUIDToString(parent.ID), "error", errors.Join(errs...))
+		slog.Info("sub-issue wakeups: immediate dispatch deferred to the scheduler", "parent_id", util.UUIDToString(parentID), "error", errors.Join(errs...))
 	}
 	return nil
+}
+
+// handOverChildEvents turns the changes recorded on a parent into one hint for
+// each of its enabled sub-issue rules and returns those rules, system rule
+// last. created is the child_done rule when the parent had none yet. The
+// caller's transaction makes the handoff atomic.
+func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID pgtype.UUID) (rules []db.IssueWakeup, created db.IssueWakeup, err error) {
+	events, err := q.ClaimChildEvents(ctx, parentID)
+	if err != nil || len(events) == 0 {
+		return nil, created, err
+	}
+	ids := make([]pgtype.UUID, 0, len(events))
+	kinds := map[string]bool{}
+	var closed []pgtype.UUID
+	// The agent runs that made the changes that can satisfy a sub-issue
+	// condition (a sub-issue closing, leaving, or changing stage), when every
+	// such change came from one. Adding or reopening a sub-issue satisfies
+	// nothing, so it does not count.
+	var sources []string
+	allSourced := true
+	for _, e := range events {
+		ids = append(ids, e.ID)
+		kinds[e.Kind] = true
+		if e.Kind == "attached" || e.Kind == "reopened" {
+			continue
+		}
+		if e.Kind == "closed" {
+			closed = append(closed, e.ChildID)
+		}
+		if e.SourceTaskID.Valid {
+			sources = append(sources, util.UUIDToString(e.SourceTaskID))
+		} else {
+			allSourced = false
+		}
+	}
+	parent, err := q.GetIssue(ctx, parentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, created, q.FinishChildEvents(ctx, ids)
+	}
+	if err != nil {
+		return nil, created, err
+	}
+	active, err := wakeupIssueActive(ctx, q, parent)
+	if err != nil {
+		return nil, created, err
+	}
+	if !active {
+		return nil, created, q.FinishChildEvents(ctx, ids)
+	}
+	rule, isNew, err := EnsureChildDoneRule(ctx, tx, q, parent)
+	if err != nil {
+		return nil, created, err
+	}
+	if isNew {
+		created = rule
+	}
+	if rules, err = q.ListChildConditionWakeups(ctx, parent.ID); err != nil {
+		return nil, created, err
+	}
+	changes := make([]string, 0, len(kinds))
+	for kind := range kinds {
+		changes = append(changes, kind)
+	}
+	hint := map[string]any{"changes": changes}
+	if len(closed) > 0 {
+		hint["closed_child_ids"] = closed
+	}
+	if allSourced && len(sources) > 0 {
+		hint["source_task_ids"] = sources
+	}
+	payload, _ := json.Marshal(hint)
+	key := "children:" + util.UUIDToString(events[len(events)-1].ID)
+	for _, w := range rules {
+		if _, err = q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: key, EventType: childChangeHint, Payload: payload}); err != nil {
+			return nil, created, err
+		}
+	}
+	return rules, created, q.FinishChildEvents(ctx, ids)
 }
 
 // SweepChildEvents processes changes that were recorded but not handled
@@ -398,14 +408,44 @@ func childDoneFacts(receipts []db.IssueWakeupReceipt) map[string]any {
 	return facts
 }
 
-// closingChangePending reports whether a sub-issue change that can close a
-// stage is recorded but has not reached the rule yet: a change not processed,
-// or a hint that arrived after this pass took its own.
-func closingChangePending(ctx context.Context, tx pgx.Tx, w db.IssueWakeup) (bool, error) {
+// otherChangePending reports whether a sub-issue left or changed stage without
+// the rule having been told yet: a change not processed, or a hint that arrived
+// after this pass took its own. Pending closes do not count; loadSubIssues reads
+// those sub-issues as open.
+func otherChangePending(ctx context.Context, tx pgx.Tx, w db.IssueWakeup) (bool, error) {
 	var pending bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE "+conditionHintSQL+") OR "+
-		"EXISTS(SELECT 1 FROM issue_child_event WHERE parent_id=$2 AND processed_at IS NULL AND kind NOT IN ('attached','reopened'))", w.ID, w.IssueID).Scan(&pending)
+	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE "+conditionHintSQL+
+		" AND payload->'changes' ?| ARRAY['detached','restaged']) OR "+
+		"EXISTS(SELECT 1 FROM issue_child_event WHERE parent_id=$2 AND processed_at IS NULL AND kind IN ('detached','restaged'))", w.ID, w.IssueID).Scan(&pending)
 	return pending, err
+}
+
+// judgePass decides what an evaluated pass means for the rule: whether it wakes
+// anyone, and the state that records the reading.
+//
+// Adding or reopening sub-issues closes nothing: a next stage added after the
+// last one closed reads as a stage boundary, but the assignee was already woken
+// for that close. When sub-issues were only added, reopened or closed, the
+// closes alone decide whether a boundary was reached. A change of the parent
+// itself that arrives with an addition counts only while the state is empty: a
+// parent leaving a parked status may still be owed a wake then.
+func judgePass(ctx context.Context, tx pgx.Tx, w db.IssueWakeup, hints conditionHints, met, crossed bool, fingerprint string) (wakes bool, state string, err error) {
+	changed := fingerprint != w.ConditionState
+	switch {
+	case !met:
+		return false, "", nil
+	case crossed || changed && (hints.other || !hints.added || hints.own && w.ConditionState == ""):
+		return true, fingerprint, nil
+	case changed:
+		// Record the new reading as seen; the next close that reaches a
+		// boundary wakes again. A change this pass already reads but was not
+		// handed keeps the state for that change's pass.
+		pending, err := otherChangePending(ctx, tx, w)
+		if err != nil || pending {
+			return false, w.ConditionState, err
+		}
+	}
+	return false, fingerprint, nil
 }
 
 // dispatchSystem evaluates a system rule and wakes, notifies or records its
@@ -516,17 +556,35 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 	}
 	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) || blocked || staleBlockerUnblock {
-		if _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		hints, err := consumeConditionHints(ctx, tx, w.ID)
+		if err != nil {
 			return err
 		}
 		state := w.ConditionState
-		if blocked || w.SystemRule.String == SystemRuleBlockersDone {
+		switch {
+		case blocked || w.SystemRule.String == SystemRuleBlockersDone:
 			// Dependency completion owns the continuation of a blocked parent.
 			// Retaining old completion inputs would retry the same queue gate.
 			if err = q.DiscardWakeupReceipts(ctx, w.ID); err != nil {
 				return err
 			}
 			state = ""
+		case state != "" && (hints.added || hints.closing):
+			// Follow the sub-issues as an active parent would, but owe the
+			// wake: an empty state fires once the parent leaves the status.
+			// One that is already empty may owe a wake, so it stays.
+			met, crossed, fingerprint, _, err := s.evaluatePass(ctx, tx, q, w, hints)
+			if err != nil {
+				return err
+			}
+			wakes, seen, err := judgePass(ctx, tx, w, hints, met, crossed, fingerprint)
+			if err != nil {
+				return err
+			}
+			state = seen
+			if wakes {
+				state = ""
+			}
 		}
 		return sleep(state)
 	}
@@ -538,7 +596,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err != nil {
 		return err
 	}
-	met, fingerprint, observed, err := s.evaluateCondition(ctx, tx, q, w)
+	met, crossed, fingerprint, observed, err := s.evaluatePass(ctx, tx, q, w, hints)
 	if err != nil {
 		return err
 	}
@@ -583,23 +641,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return err
 	}
-	state := w.ConditionState
-	switch {
-	case met && fingerprint != state && hints.onlyAdded:
-		// Adding or reopening sub-issues closed nothing: a next stage added
-		// after the last one closed reads as a stage boundary, but the
-		// assignee was already woken for that close. Record it as seen; the
-		// next close wakes again. A close this pass already reads but whose
-		// change is still on its way keeps the state for that change's pass.
-		pending, err := closingChangePending(ctx, tx, w)
-		if err != nil {
-			return err
-		}
-		if !pending {
-			state = fingerprint
-		}
-	case met && fingerprint != state:
-		state = fingerprint
+	wakes, state, err := judgePass(ctx, tx, w, hints, met, crossed, fingerprint)
+	if err != nil {
+		return err
+	}
+	if wakes {
 		// Only a run needs permission; a member assignee is just notified.
 		allowed := true
 		if current.Agent.ID.Valid {
@@ -611,27 +657,25 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 				return err
 			}
-			break
+		} else {
+			// No input is recorded, so no run can take this along. The person
+			// responsible is told instead, and can start the agent themselves.
+			facts := systemWakeupFacts(w, []db.IssueWakeupReceipt{conditionMetReceipt(w, observed, nil, now)})
+			facts["target_type"], facts["target_id"] = current.Type, util.UUIDToString(current.ID)
+			facts["outcome"], facts["reason"] = "none", string(dispatch.ReasonInvocationNotAllowed)
+			person, err := s.wakeResponsible(ctx, q, issue, current.Agent)
+			if err != nil {
+				return err
+			}
+			if !person.Valid {
+				facts["reason"] = string(dispatch.ReasonProjectAccessBlocked)
+			} else if err = notify(person, facts); err != nil {
+				return err
+			}
+			if err = note(wakeupActivityTriggered, facts); err != nil {
+				return err
+			}
 		}
-		// No input is recorded, so no run can take this along. The person
-		// responsible is told instead, and can start the agent themselves.
-		facts := systemWakeupFacts(w, []db.IssueWakeupReceipt{conditionMetReceipt(w, observed, nil, now)})
-		facts["target_type"], facts["target_id"] = current.Type, util.UUIDToString(current.ID)
-		facts["outcome"], facts["reason"] = "none", string(dispatch.ReasonInvocationNotAllowed)
-		person, err := s.wakeResponsible(ctx, q, issue, current.Agent)
-		if err != nil {
-			return err
-		}
-		if !person.Valid {
-			facts["reason"] = string(dispatch.ReasonProjectAccessBlocked)
-		} else if err = notify(person, facts); err != nil {
-			return err
-		}
-		if err = note(wakeupActivityTriggered, facts); err != nil {
-			return err
-		}
-	case !met:
-		state = ""
 	}
 	// Issue and dependency writes rearm these rules transactionally. Status
 	// categories are immutable through the API, so waiting needs no polling.
@@ -870,6 +914,15 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 	if err != nil {
 		return out, err
 	}
+	// Changes recorded while the rule is off go to the parent's other rules
+	// now, so turning it on below takes them as seen. This comes before
+	// creating a missing rule, the order processChildEvents locks in. The
+	// scheduler dispatches the hints.
+	if in.Enabled != nil && *in.Enabled {
+		if _, _, err = handOverChildEvents(ctx, tx, q, issue.ID); err != nil {
+			return out, err
+		}
+	}
 	rule, _, err := EnsureChildDoneRule(ctx, tx, q, issue)
 	if err != nil {
 		return out, err
@@ -976,6 +1029,11 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 		}
 		for _, rule := range changed {
 			if *enabled {
+				// As in UpdateChildDoneRule. The rule already counts as on
+				// here and gets a hint too; baselineChildDone drops it.
+				if _, _, err = handOverChildEvents(ctx, tx, q, rule.IssueID); err != nil {
+					return 0, err
+				}
 				if err = baselineChildDone(ctx, tx, q, rule); err != nil {
 					return 0, err
 				}
