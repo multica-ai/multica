@@ -20,6 +20,8 @@ export function createOverviewDraft(qc: QueryClient, wsId: string, id: string) {
   let revision = 0;
   let saving = false;
   let previousBase: string | undefined;
+  /** Text of a save that got no answer, so the server may have it. */
+  let unanswered: string | undefined;
 
   function accept(updated: Project) {
     // A newer realtime revision may already be visible when a PUT resolves.
@@ -44,16 +46,29 @@ export function createOverviewDraft(qc: QueryClient, wsId: string, id: string) {
       while (true) {
         const { text } = draft.getState();
         if (text === null) break;
-        const updated = await api.updateProject(id, {
-          description: text || null,
-          expected_description_revision: revision,
-        });
+        let saved = text;
+        let updated: Project;
+        try {
+          updated = await api.updateProject(id, {
+            description: text || null,
+            expected_description_revision: revision,
+          });
+        } catch (err) {
+          // Having that save makes the server refuse the next one, too.
+          if (err instanceof TypeError) unanswered = text;
+          if (unanswered === undefined) throw err;
+          const latest = await api.getProject(id).catch(() => null);
+          if (!latest || (latest.description ?? "").trim() !== unanswered.trim()) throw err;
+          saved = unanswered;
+          updated = latest;
+        }
+        unanswered = undefined;
         revision = updated.description_revision ?? revision;
         accept(updated);
-        if (draft.getState().text === text) {
+        if (draft.getState().text === saved) {
           // Query observers are batched. Pin the acknowledged text until
           // the parent's props catch up, or the old text clamps the caret.
-          draft.setState({ text, status: "idle", acknowledged: revision });
+          draft.setState({ text: saved, status: "idle", acknowledged: revision });
           break;
         }
       }

@@ -44,9 +44,9 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   const send = (evenIfSaved = false) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const title = evenIfSaved ? latest.current.typed : pending();
+    const { doc: current, typed: shown } = latest.current;
+    const title = evenIfSaved ? (shown ?? current.title) : pending();
     if (!latest.current.enabled || title === null) return;
-    const { doc: current } = latest.current;
     const attempt = ++sequence.current;
     sending.current = title.trim();
     unanswered.current = true;
@@ -106,7 +106,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
         saved.current = null;
       }
     },
-    retry: () => send(),
+    // Also after an undo: the server may have the title it undoes.
+    retry: () => send(true),
     /** Hands over a title typed before live editing turned out to be off. */
     take: (): string | null => {
       const title = typed;

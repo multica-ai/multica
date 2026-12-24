@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
+import { UnansweredError } from "./errors";
 
 function stubFetch() {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
@@ -58,7 +59,7 @@ describe("ApiClient saves sent while the page closes", () => {
 
     window.dispatchEvent(new Event("beforeunload"));
     const save = client.updateIssue("issue-1", { description: "a".repeat(65_000) });
-    const failed = expect(save).rejects.toBeInstanceOf(TypeError);
+    const failed = expect(save).rejects.toBeInstanceOf(UnansweredError);
     await vi.advanceTimersByTimeAsync(10_000);
     await failed;
     // The next one has the whole keepalive allowance again.

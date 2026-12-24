@@ -80,7 +80,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
       });
     };
   }, [saveOnLeave]);
-  useEffect(() => {
+  /** Brings the draft in line with what the server has now. */
+  const settle = (doc: Doc) => {
     const current = useDocDraftStore.getState().draft.entries[key];
     if (!current || saving.current) return;
     // A save sent as the page closed reached the server, but its answer had no
@@ -98,10 +99,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
       current.title === current.baseTitle &&
       current.content === current.baseContent &&
       !(current.sent && current.baseRevision >= doc.revision);
-    if ((landed || behind) && (statusRef.current === "conflict" || statusRef.current === "error")) {
-      statusRef.current = "saved";
-      setStatus("saved");
-    }
+    if ((landed || behind) && (statusRef.current === "conflict" || statusRef.current === "error"))
+      updateStatus("saved");
     if (behind) {
       const { title, content, backup } = current;
       setDocDraft(key, { ...fromDoc(doc), title, content, backup });
@@ -110,7 +109,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
     }
-  }, [doc, key, unanswered]);
+  };
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  useEffect(() => settleRef.current(doc), [doc, key, unanswered]);
   const stored = draft ?? fromDoc(latestDoc);
   const dirty =
     stored.title !== stored.baseTitle || stored.content !== stored.baseContent;
@@ -230,6 +232,23 @@ export function useDocDraft(doc: Doc, enabled = true) {
     // Saving resumes with the next edit, which may have shortened the doc.
     if (statusRef.current === "too_long") updateStatus("saved");
   };
+  const retry = async () => {
+    if (useDocDraftStore.getState().draft.entries[key]?.sent) {
+      // The server may have the save that got no answer: go on from what it has.
+      updateStatus("saving");
+      const latest = await api.getDoc(doc.id).catch(() => null);
+      if (!inScope()) return;
+      if (!latest) {
+        updateStatus("error");
+        return;
+      }
+      savedDoc.current = latest;
+      qc.setQueryData(docKeys.detail(wsId, doc.id), latest);
+      settle(latest);
+    }
+    updateStatus("saved");
+    await save();
+  };
   const reload = async () => {
     try {
       const latest = await api.getDoc(doc.id);
@@ -258,5 +277,5 @@ export function useDocDraft(doc: Doc, enabled = true) {
       backup: { title: current.title, content: current.content },
     });
   };
-  return { draft: value, status, tooLong, dirty, change, retry: save, saveOnLeave, reload, setAside };
+  return { draft: value, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside };
 }

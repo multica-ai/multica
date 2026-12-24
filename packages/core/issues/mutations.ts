@@ -8,6 +8,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { UnansweredError } from "../api/errors";
 import { issueKeys, issueTasksOptions } from "./queries";
 import {
   agentTaskSnapshotKeys,
@@ -396,13 +397,43 @@ export function useCreateCommentSubIssue() {
   }) => api.createCommentSubIssue(anchorCommentId, data));
 }
 
+/**
+ * Saves an issue. When Safari drops the answer to a title or description sent
+ * as the page asked to close, the issue itself tells whether it arrived. If it
+ * did not, and nobody changed the text since, it is sent again. Both copies
+ * name the text they started from, so the later one cannot replace newer text.
+ */
+async function saveIssue(wsId: string, id: string, data: UpdateIssueRequest): Promise<Issue> {
+  const { title, title_base: titleBase, description, description_base_revision: revision } = data;
+  const same = (a: string | null, b: string | null) => (a ?? "").trim() === (b ?? "").trim();
+  let unanswered = false;
+  while (true) {
+    try {
+      return await api.updateIssue(id, data);
+    } catch (error) {
+      const lost = error instanceof UnansweredError;
+      unanswered ||= lost;
+      if (!unanswered || (title === undefined && description === undefined)) throw error;
+      const issue = await api.getIssue(id, { workspace: { workspaceId: wsId } }).catch(() => { throw error; });
+      const landed =
+        (title === undefined || same(title, issue.title)) &&
+        (description === undefined || same(description, issue.description));
+      if (landed) return issue;
+      const untouched =
+        (title === undefined || titleBase === issue.title) &&
+        (description === undefined || (revision !== undefined && revision === issue.description_revision));
+      if (!lost || !untouched) throw error;
+    }
+  }
+}
+
 export function useUpdateIssue() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
     mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return api.updateIssue(id, data);
+      if (!moveIntent) return saveIssue(wsId, id, data);
       const { position: _optimisticPosition, ...target } = data;
       return api.moveIssue(id, { ...target, ...moveIntent });
     },

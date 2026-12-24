@@ -113,6 +113,57 @@ describe("Project overview writer", () => {
     expect(update).toHaveBeenLastCalledWith("p", { description: "revised", expected_description_revision: 1 });
   });
 
+  describe("when a save gets no answer", () => {
+    const lost = () => Promise.reject(new TypeError("No answer"));
+
+    it("goes on from it once the server turns out to have it", async () => {
+      const { draft, initial, edit, update, current } = setup();
+      update.mockImplementationOnce(lost).mockResolvedValueOnce(project(3, "mine, longer"));
+      vi.mocked(api.getProject).mockImplementationOnce(async () => {
+        edit("mine, longer", "base", initial);
+        return project(2, "mine");
+      });
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState().status).toBe("idle"));
+      expect(update).toHaveBeenLastCalledWith("p", { description: "mine, longer", expected_description_revision: 2 });
+      expect(current()).toEqual(project(3, "mine, longer"));
+    });
+
+    it("has nothing left to send when that was the latest text", async () => {
+      const { draft, initial, edit, update, current } = setup();
+      update.mockImplementationOnce(lost);
+      vi.mocked(api.getProject).mockResolvedValueOnce(project(2, "mine"));
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState()).toMatchObject({ status: "idle", acknowledged: 2 }));
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(current()?.description).toBe("mine");
+    });
+
+    it("does not call it a conflict when it arrives before the retry", async () => {
+      const { draft, initial, edit, update, retry } = setup();
+      update.mockImplementationOnce(lost)
+        .mockRejectedValueOnce(new ApiError("stale", 409, "Conflict"))
+        .mockResolvedValueOnce(project(3, "mine, longer"));
+      vi.mocked(api.getProject).mockResolvedValueOnce(project(1, "base")).mockResolvedValueOnce(project(2, "mine"));
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState().status).toBe("error"));
+      edit("mine, longer", "base", initial);
+      await retry("mine, longer");
+      expect(update.mock.calls.map(([, data]) => data.expected_description_revision)).toEqual([1, 1, 2]);
+      expect(draft.getState()).toMatchObject({ status: "idle", acknowledged: 3 });
+    });
+
+    it("still reports what someone else wrote", async () => {
+      const { draft, initial, edit, update, retry } = setup();
+      update.mockImplementationOnce(lost).mockRejectedValueOnce(new ApiError("stale", 409, "Conflict"));
+      vi.mocked(api.getProject).mockResolvedValue(project(2, "theirs"));
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState().status).toBe("error"));
+      await retry("mine");
+      expect(draft.getState()).toMatchObject({ status: "conflict", text: "mine" });
+    });
+  });
+
   it("does not roll back a realtime update that overtook a successful response", async () => {
     const { draft, initial, edit, update, push, current } = setup();
     update.mockResolvedValueOnce(project(2, "mine"));

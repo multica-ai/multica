@@ -21,8 +21,6 @@ import {
 interface SaveQueue {
   sending: UnsavedIssueText;
   next: UnsavedIssueText | null;
-  /** The page asked to close meanwhile, and then stayed. */
-  stayed?: boolean;
 }
 
 // Outside React, so an edit queued behind a running save is still sent, or
@@ -49,15 +47,9 @@ if (typeof window !== "undefined") {
   // stay, as it does for a link to a download, and only then does the timer run.
   window.addEventListener("beforeunload", () => {
     keepAll();
-    setTimeout(() => {
-      pageClosing = false;
-      for (const queue of queues.values()) queue.stayed = true;
-    }, 0);
+    setTimeout(() => { pageClosing = false; }, 0);
   }, { capture: true });
-  window.addEventListener("pagehide", () => {
-    keepAll();
-    for (const queue of queues.values()) queue.stayed = false;
-  }, { capture: true });
+  window.addEventListener("pagehide", keepAll, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
 
@@ -96,9 +88,10 @@ export interface IssueTextSave {
  * keeps the text on this device until it is retried or discarded.
  *
  * The first save of an edit is last-write-wins, as autosave has always been
- * (MUL-6971). One that may arrive late (offline, or after a failure) names the
- * description revision it started from, so the server merges it with what
- * others wrote meanwhile, or refuses it, and never overwrites them.
+ * (MUL-6971). One that may arrive late (offline, after a failure, or from a
+ * closing page) names the description revision it started from, so the server
+ * merges it with what others wrote meanwhile, or refuses it, and never
+ * overwrites them.
  */
 export function useIssueTextSave(issueId: string, field: IssueTextField, issue: Issue | null | undefined): IssueTextSave {
   const wsId = useWorkspaceId();
@@ -144,16 +137,16 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   // Calls itself for what is left once a save settles, which keeps that on this
   // issue however many others the page has shown since.
   const start = useCallback(
-    function start(edit: UnsavedIssueText, { asked = false, again = false }: { asked?: boolean; again?: boolean } = {}) {
-      const late = asked || (!again && !!getUnsavedIssueText(key)) || !onlineManager.isOnline();
-      if (late || again || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
+    function start(edit: UnsavedIssueText, { asked = false }: { asked?: boolean } = {}) {
+      const late = asked || !!getUnsavedIssueText(key) || !onlineManager.isOnline();
+      if (late || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
 
       let revision: number | undefined;
-      if (late && field === "description") {
+      if ((late || pageClosing) && field === "description") {
         const current = serverIssue();
         const untouched = sameText(current?.description, edit.base);
         revision = edit.baseRevision ?? (untouched ? current?.description_revision : undefined);
-        if (revision === undefined && !untouched) {
+        if (late && revision === undefined && !untouched) {
           // Someone else changed it and nothing tells the server from where.
           if (asked) setUnsavedIssueText(key, { ...edit, conflict: true });
           return;
@@ -199,21 +192,17 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         (error: unknown) => {
           if (!settle()) return;
           const online = onlineManager.isOnline();
-          // Safari drops the answers to what is on its way when the page asks to
-          // close and stays. The server may have this one, and would then refuse
-          // the rest for naming an old revision: a first save goes out as one again.
-          const again = online && !late && !!queue.stayed && error instanceof TypeError;
           const kept: UnsavedIssueText = {
             ...(queue.next ?? edit),
             base: edit.base,
             baseRevision: edit.baseRevision,
-            failed: online && !again,
+            failed: online,
             // An autosave never opens the comparison by itself (MUL-6971).
             conflict: edit.conflict || ((asked || field === "title") && CONFLICT_CODES.has(errorCode(error) ?? "")),
           };
           setUnsavedIssueText(key, kept);
           // The connection dropped while sending: wait for it, then send.
-          if ((!online || again) && !kept.conflict) start(kept, { again });
+          if (!online && !kept.conflict) start(kept);
         },
       );
     },

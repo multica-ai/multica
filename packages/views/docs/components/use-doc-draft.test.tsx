@@ -694,6 +694,55 @@ describe("a save sent as the page closed", () => {
       expect(api.updateDoc).toHaveBeenCalledTimes(1);
       expect(view.result.current.status).toBe("error");
     });
+
+    // Nothing else tells this page that the save landed.
+    describe("nor a refreshed doc", () => {
+      it.each(["Second edit", doc.content])("retries from what the server has (%s)", async (next) => {
+        const view = await unanswered(next);
+        await view.fail();
+        vi.mocked(api.getDoc).mockResolvedValueOnce(refreshed);
+        await act(() => view.result.current.retry());
+
+        expect(api.updateDoc).toHaveBeenCalledTimes(2);
+        expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { title: doc.title, content: next, baseRevision: 2 });
+        expect(view.result.current).toMatchObject({ status: "saved", draft: { content: next } });
+      });
+
+      it("goes on saving after an undo of a save that never landed", async () => {
+        const view = await unanswered(doc.content);
+        await view.fail();
+        vi.mocked(api.getDoc).mockResolvedValueOnce(doc);
+        await act(() => view.result.current.retry());
+        expect(api.updateDoc).toHaveBeenCalledTimes(1);
+        expect(view.result.current.status).toBe("saved");
+
+        act(() => view.result.current.change({ content: "Third edit" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+        expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+          title: doc.title, content: "Third edit", baseRevision: 1,
+        });
+      });
+
+      it("keeps the draft when someone else changed the doc", async () => {
+        const view = await unanswered();
+        await view.fail();
+        vi.mocked(api.getDoc).mockResolvedValueOnce({ ...doc, content: "Someone else's edit", revision: 3 });
+        vi.mocked(api.updateDoc).mockRejectedValueOnce(
+          new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+        );
+        await act(() => view.result.current.retry());
+        expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, expect.objectContaining({ baseRevision: 1 }));
+        expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: "Second edit" } });
+      });
+
+      it("offers the retry again when the server cannot be asked", async () => {
+        const view = await unanswered(doc.content);
+        await view.fail();
+        vi.mocked(api.getDoc).mockRejectedValueOnce(new TypeError("Load failed"));
+        await act(() => view.result.current.retry());
+        expect(view.result.current.status).toBe("error");
+      });
+    });
   });
 
   it("settles the conflict when the page came back before the save landed", async () => {

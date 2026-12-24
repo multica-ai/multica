@@ -372,7 +372,7 @@ import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
-import { ApiError, errorCode } from "./errors";
+import { ApiError, errorCode, UnansweredError } from "./errors";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
@@ -1134,7 +1134,7 @@ const KEEPALIVE_ANSWER_TIMEOUT_MS = 10_000;
 async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TypeError("No answer")), KEEPALIVE_ANSWER_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new UnansweredError()), KEEPALIVE_ANSWER_TIMEOUT_MS);
   });
   try {
     return await Promise.race([request, timeout]);

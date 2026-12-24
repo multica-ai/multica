@@ -7,6 +7,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { ApiError, setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
+import { UnansweredError } from "../api/errors";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import { WorkspaceSlugProvider } from "../paths";
 import { defaultStorage } from "../platform/storage";
@@ -45,6 +46,7 @@ let slug: string;
 const conflict = (code: string) => new ApiError("raw server text", 409, "Conflict", { code });
 
 let updateIssue: ReturnType<typeof vi.fn<(id: string, data: UpdateIssueRequest) => Promise<Issue>>>;
+let getIssue: ReturnType<typeof vi.fn<() => Promise<Issue>>>;
 let client: QueryClient;
 /** The issue as the server has it. */
 let server: Issue;
@@ -101,7 +103,8 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(issueKeys.detail("ws-1", "issue-1"), ISSUE);
   updateIssue = vi.fn(async (_id, data) => ({ ...ISSUE, ...text(data), description_revision: 5 }));
-  setApiInstance({ updateIssue, getIssue: vi.fn(async () => server) } as unknown as ApiClient);
+  getIssue = vi.fn(async () => server);
+  setApiInstance({ updateIssue, getIssue } as unknown as ApiClient);
 });
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -294,37 +297,168 @@ describe("useIssueTextSave", () => {
   });
 
   // Safari does not say how a save went that was on its way when the page stayed.
-  it("sends the latest text again when leaving the page cost a save its answer", async () => {
-    const held = holdSaves();
-    const { result } = render();
-    act(() => { window.dispatchEvent(new Event("beforeunload")); });
-    act(() => result.current.save({ text: "One", base: "Saved text" }));
-    await flush();
-    act(() => result.current.save({ text: "One two", base: "Saved text" }));
-    act(() => held[0]!.fail(new TypeError("Load failed")));
-    await waitFor(() => expect(held).toHaveLength(2));
-    // The server may have the first one: a revision would make it refuse this.
-    expect(held[1]!.data).toEqual({ description: "One two", description_base: "Saved text" });
-    expect(result.current.status).toBe("saved");
-    // Still on this device, in case the page does go away.
-    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One two");
-    act(() => held[1]!.land());
-    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
-  });
+  describe("when leaving the page costs a save its answer", () => {
+    /** Applies saves by the server's own rules, when a test says so. */
+    function holdServer() {
+      const held: { data: UpdateIssueRequest; arrive: () => void; answer: () => void; lose: (error?: Error) => void }[] = [];
+      const apply = (data: UpdateIssueRequest) => {
+        if (data.title !== undefined && ![data.title_base, data.title].includes(server.title)) throw conflict("revision_conflict");
+        if (data.description !== undefined && ![undefined, server.description_revision].includes(data.description_base_revision))
+          throw conflict("revision_conflict");
+        server = {
+          ...server,
+          ...text(data),
+          revision: server.revision! + 1,
+          description_revision: server.description_revision! + (data.description === undefined ? 0 : 1),
+        };
+        return server;
+      };
+      updateIssue.mockImplementation((_id, data) => new Promise((resolve, reject) => {
+        held.push({
+          data,
+          arrive: () => { apply(data); },
+          answer: () => { try { resolve(apply(data)); } catch (error) { reject(error as Error); } },
+          lose: (error = new UnansweredError()) => reject(error),
+        });
+      }));
+      return held;
+    }
+    /** Saves "One" as the page asks to close, and types on once it stayed. */
+    async function stay(field: "title" | "description", next?: string) {
+      const held = holdServer();
+      const { result } = render(field);
+      const base = ISSUE[field]!;
+      act(() => {
+        window.dispatchEvent(new Event("beforeunload"));
+        result.current.save({ text: "One", base });
+      });
+      await flush();
+      if (next) act(() => result.current.save({ text: next, base }));
+      return { held, result };
+    }
+    const settled = (status: string) => async (result: { current: { status: string; saving: boolean } }) => {
+      await flush();
+      await waitFor(() => expect(result.current).toMatchObject({ status, saving: false }));
+    };
+    const saved = settled("saved");
+    const failed = settled("failed");
 
-  it("does not send a retry again over what others wrote", async () => {
-    updateIssue.mockRejectedValueOnce(new Error("boom"));
-    const { result } = render();
-    act(() => result.current.save({ text: "One", base: "Saved text" }));
-    await waitFor(() => expect(result.current.status).toBe("failed"));
-    const held = holdSaves();
-    act(() => result.current.retry());
-    await flush();
-    act(() => { window.dispatchEvent(new Event("beforeunload")); });
-    await flush();
-    act(() => held[0]!.fail(new TypeError("Load failed")));
-    await waitFor(() => expect(result.current.status).toBe("failed"));
-    expect(held).toHaveLength(1);
+    it("names the revision it started from, unlike other first saves", async () => {
+      const { held } = await stay("description");
+      expect(held[0]!.data).toMatchObject({ description: "One", description_base_revision: 4 });
+    });
+
+    it.each(["title", "description"] as const)("goes on from the save the server turns out to have (%s)", async (field) => {
+      const { held, result } = await stay(field, "One two");
+      act(() => { held[0]!.arrive(); held[0]!.lose(); });
+      await waitFor(() => expect(held).toHaveLength(2));
+      expect(result.current.status).toBe("saved");
+      // Still on this device, in case the page does go away.
+      expect(getUnsavedIssueText(issueTextKey("acme", "issue-1", field))?.text).toBe("One two");
+      act(() => held[1]!.answer());
+      await saved(result);
+      expect(server[field]).toBe("One two");
+      expect(getUnsavedIssueText(issueTextKey("acme", "issue-1", field))).toBeUndefined();
+    });
+
+    it("sends nothing more when the server has the latest text, and shows that", async () => {
+      const { held, result } = await stay("description");
+      act(() => { held[0]!.arrive(); held[0]!.lose(); });
+      await saved(result);
+      expect(held).toHaveLength(1);
+      expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
+      expect(client.getQueryData<Issue>(issueKeys.detail("ws-1", "issue-1"))?.description).toBe("One");
+    });
+
+    it.each(["title", "description"] as const)("never replaces what someone else saved after it (%s)", async (field) => {
+      const { held, result } = await stay(field);
+      act(() => held[0]!.arrive());
+      server = { ...server, [field]: "Theirs", description_revision: 9 };
+      act(() => held[0]!.lose());
+      await failed(result);
+      expect(held).toHaveLength(1);
+      expect(server[field]).toBe("Theirs");
+      expect(result.current.unsaved?.text).toBe("One");
+      act(() => result.current.retry());
+      await waitFor(() => expect(held).toHaveLength(2));
+      act(() => held[1]!.answer());
+      await waitFor(() => expect(result.current.status).toBe("conflict"));
+      expect(server[field]).toBe("Theirs");
+    });
+
+    it.each(["title", "description"] as const)("keeps the newer text when the lost save arrives after it (%s)", async (field) => {
+      const { held, result } = await stay(field, "One two");
+      act(() => held[0]!.lose());
+      await waitFor(() => expect(held).toHaveLength(2));
+      act(() => held[1]!.answer());
+      await waitFor(() => expect(held).toHaveLength(3));
+      act(() => held[2]!.answer());
+      await saved(result);
+      expect(() => held[0]!.arrive()).toThrow();
+      expect(server[field]).toBe("One two");
+    });
+
+    it.each(["title", "description"] as const)("does not call its own late save someone else's (%s)", async (field) => {
+      const { held, result } = await stay(field, "One two");
+      act(() => held[0]!.lose());
+      await waitFor(() => expect(held).toHaveLength(2));
+      act(() => { held[0]!.arrive(); held[1]!.answer(); });
+      await waitFor(() => expect(held).toHaveLength(3));
+      expect(result.current.status).toBe("saved");
+      act(() => held[2]!.answer());
+      await saved(result);
+      expect(server[field]).toBe("One two");
+    });
+
+    it("offers a retry when the server cannot be asked", async () => {
+      const { held, result } = await stay("description");
+      getIssue.mockRejectedValue(new TypeError("Load failed"));
+      act(() => held[0]!.lose());
+      await failed(result);
+      expect(held).toHaveLength(1);
+      expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One");
+    });
+
+    it("keeps what is typed while it asks", async () => {
+      const { held, result } = await stay("description");
+      let tell = () => {};
+      getIssue.mockImplementation(() => new Promise((resolve) => { tell = () => resolve(server); }));
+      act(() => { held[0]!.arrive(); held[0]!.lose(); });
+      await flush();
+      expect(result.current).toMatchObject({ status: "saved", saving: true });
+      act(() => result.current.save({ text: "One two", base: "Saved text" }));
+      expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One two");
+      expect(held).toHaveLength(1);
+      act(() => tell());
+      await waitFor(() => expect(held).toHaveLength(2));
+      expect(held[1]!.data).toMatchObject({ description: "One two", description_base: "One", description_base_revision: 5 });
+    });
+
+    // An ordinary autosave names no revision: arriving late, it would win.
+    it("offers a retry after an ordinary save that may still arrive", async () => {
+      const held = holdServer();
+      const { result } = render();
+      act(() => result.current.save({ text: "One", base: "Saved text" }));
+      await flush();
+      act(() => { window.dispatchEvent(new Event("beforeunload")); });
+      await flush();
+      act(() => held[0]!.lose(new TypeError("Load failed")));
+      await failed(result);
+      expect(held).toHaveLength(1);
+    });
+
+    // On a reload the timer can run before `pagehide`, as if the page had stayed.
+    it("sends nothing from a page that turns out to be going away", async () => {
+      const { held, result } = await stay("description", "One two");
+      getIssue.mockImplementation(() => new Promise(() => {}));
+      act(() => held[0]!.lose(new TypeError("Load failed")));
+      await flush();
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      await flush();
+      expect(held).toHaveLength(1);
+      expect(result.current.unsaved?.text).toBe("One two");
+      expect(JSON.parse(window.localStorage.getItem(DESCRIPTION)!)).toMatchObject({ text: "One two", base: "Saved text", baseRevision: 4 });
+    });
   });
 
   it("leaves it to the reader when the page comes back with an unanswered save", async () => {

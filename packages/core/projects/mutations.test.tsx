@@ -11,10 +11,11 @@ import {
 } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { ListProjectsResponse, Project } from "../types";
-import { projectKeys } from "./queries";
+import { projectDetailOptions, projectKeys } from "./queries";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
+import { UnansweredError } from "../api/errors";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import {
   getIssueSurfaceViewStore,
@@ -383,5 +384,99 @@ describe("useUpdateProject", () => {
     });
 
     expect(qc.getQueryState(tableKey)?.isInvalidated).toBe(false);
+  });
+
+  // Safari never answers a save sent as the page asks to close and then stays,
+  // so it fails long after it was sent.
+  describe("when a save fails late", () => {
+    const detailKey = projectKeys.detail("ws-1", "p1");
+    const listKey = projectKeys.list("ws-1");
+    const before = { id: "p1", title: "Project", description: "Old" } as Project;
+    const shown = () => [
+      qc.getQueryData<Project>(detailKey)?.description,
+      qc.getQueryData<ListProjectsResponse>(listKey)?.projects[0]?.description,
+    ];
+    const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    let server: Project;
+    let reads: (() => void)[];
+
+    /** The project on screen. Saves and reads settle when a test says so. */
+    function open() {
+      server = before;
+      reads = [];
+      const saves: { land: () => void; fail: (error: Error) => void }[] = [];
+      updateProject.mockImplementation((_id, data) => new Promise((resolve, reject) => {
+        saves.push({ land: () => { server = { ...server, ...data }; resolve(server); }, fail: reject });
+      }));
+      const getProject = () => new Promise<Project>((resolve) => {
+        const read = server;
+        reads.push(() => resolve(read));
+      });
+      setApiInstance({ updateProject, getProject } as unknown as ApiClient);
+      qc.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+      qc.setQueryData(detailKey, before);
+      qc.setQueryData(listKey, { projects: [before], total: 1 });
+      const { result } = renderHook(() => {
+        useQuery(projectDetailOptions("ws-1", "p1"));
+        return useUpdateProject();
+      }, { wrapper: createWrapper(qc) });
+      const save = async (description: string) => {
+        act(() => result.current.mutate({ id: "p1", description }));
+        await flush();
+      };
+      return { saves, save };
+    }
+
+    it.each([
+      ["no answer", new UnansweredError()],
+      ["a refusal", new Error("boom")],
+    ])("keeps the edit sent after it (%s)", async (_, error) => {
+      const { saves, save } = open();
+      await save("A");
+      await save("A and B");
+      act(() => saves[0]!.fail(error));
+      await flush();
+      expect(shown()).toEqual(["A and B", "A and B"]);
+      // Nor does it read a project that does not have that edit yet.
+      expect(reads).toHaveLength(0);
+      act(() => saves[1]!.land());
+      await flush();
+      act(() => reads.forEach((answer) => answer()));
+      await flush();
+      expect(shown()).toEqual(["A and B", "A and B"]);
+    });
+
+    it("keeps the text of a save without an answer to type on, until the project is read again", async () => {
+      const { saves, save } = open();
+      await save("A");
+      server = { ...before, description: "A" };
+      act(() => saves[0]!.fail(new UnansweredError()));
+      await flush();
+      expect(reads).toHaveLength(1);
+      expect(shown()).toEqual(["A", "A"]);
+      await save("A and B");
+      act(() => reads[0]!());
+      await flush();
+      expect(shown()).toEqual(["A and B", "A and B"]);
+    });
+
+    it("shows what the server has when that save never arrived", async () => {
+      const { saves, save } = open();
+      await save("A");
+      act(() => saves[0]!.fail(new UnansweredError()));
+      await flush();
+      act(() => reads[0]!());
+      await flush();
+      expect(shown()[0]).toBe("Old");
+    });
+
+    it("undoes only what it wrote", async () => {
+      const { saves, save } = open();
+      await save("A");
+      act(() => { qc.setQueryData<Project>(detailKey, (old) => ({ ...old!, title: "Renamed" })); });
+      act(() => saves[0]!.fail(new Error("boom")));
+      await flush();
+      expect(qc.getQueryData(detailKey)).toEqual({ ...before, title: "Renamed" });
+    });
   });
 });

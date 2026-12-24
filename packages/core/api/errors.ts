@@ -23,6 +23,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Nobody will say how this request went: the server may have it, or may still
+ * get it. A TypeError, as for any other lost connection.
+ */
+export class UnansweredError extends TypeError {
+  constructor() {
+    super("No answer");
+    this.name = "UnansweredError";
+  }
+}
+
 // errorCode extracts the stable `code` a handler attaches to a failure
 // (writeErrorCode), so a caller can render its own localized sentence instead
 // of toasting the server's English one. Returns undefined for a non-ApiError,

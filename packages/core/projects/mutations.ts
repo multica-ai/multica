@@ -1,5 +1,6 @@
 import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "../api";
+import { UnansweredError } from "../api/errors";
 import { projectKeys } from "./queries";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
@@ -102,11 +103,14 @@ export function useCompactProjectChat(id: string, sessionId: string) {
 export function useUpdateProject() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const mutationKey = ["project-update", wsId];
   return useMutation({
+    mutationKey,
     mutationFn: ({ id, ...data }: { id: string } & UpdateProjectRequest) =>
       api.updateProject(id, data),
     onMutate: ({ id, ...data }) => {
       qc.cancelQueries({ queryKey: projectKeys.list(wsId) });
+      qc.cancelQueries({ queryKey: projectKeys.detail(wsId, id), exact: true });
       const prevList = qc.getQueryData<ListProjectsResponse>(projectKeys.list(wsId));
       const prevDetail = qc.getQueryData<Project>(projectKeys.detail(wsId, id));
       qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
@@ -117,22 +121,37 @@ export function useUpdateProject() {
       );
       return { prevList, prevDetail, id };
     },
-    onError: (err, _vars, ctx) => {
+    onError: (err, { id, ...data }, ctx) => {
+      // The server may have a save that got no answer, and the refetch below
+      // tells. Until then an edit has to build on it, not on the text before.
+      if (err instanceof UnansweredError) return;
       // Undo this project's fields only, and only where it is still cached: a
-      // refused read may have dropped it while the update was in flight.
-      const prevRow = ctx?.prevList?.projects.find((p) => p.id === ctx.id);
+      // refused read may have dropped it while the update was in flight. A field
+      // that changed since is newer than this save.
+      const undo = (now: Project, before: Project): Project => {
+        const fields = (Object.keys(data) as (keyof typeof data & keyof Project)[]).filter((f) => now[f] === data[f]);
+        return { ...now, ...Object.fromEntries(fields.map((f) => [f, before[f]])) };
+      };
+      const prevRow = ctx?.prevList?.projects.find((p) => p.id === id);
       if (prevRow) {
         qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
-          old && { ...old, projects: old.projects.map((p) => (p.id === prevRow.id ? prevRow : p)) },
+          old && { ...old, projects: old.projects.map((p) => (p.id === id ? undo(p, prevRow) : p)) },
         );
       }
-      if (ctx?.prevDetail) {
-        qc.setQueryData<Project>(projectKeys.detail(wsId, ctx.id), (old) => old && ctx.prevDetail);
+      const prevDetail = ctx?.prevDetail;
+      if (prevDetail) {
+        qc.setQueryData<Project>(projectKeys.detail(wsId, id), (old) => old && undo(old, prevDetail));
       }
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {
-      qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
+      // A read now could miss an update still on its way, and show the text from
+      // before it. The last one to settle does the reading.
+      const updates = qc.isMutating({
+        mutationKey,
+        predicate: ({ state }) => (state.variables as { id: string }).id === vars.id,
+      });
+      if (updates <= 1) qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
       qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
       // A project's status is a filter dimension of the issue table, so
       // changing it moves issues in and out of a filtered window. Nothing
