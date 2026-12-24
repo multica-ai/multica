@@ -41,7 +41,7 @@ import {
   squadListOptions,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
-import { getTestResources } from "../test/i18n";
+import { getTestResources, renderWithI18n } from "../test/i18n";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
 import zhHansSearch from "../locales/zh-Hans/search.json";
@@ -1532,6 +1532,28 @@ describe("SearchCommand", () => {
       expect(api("updateIssue")).not.toHaveBeenCalled();
     });
 
+    it("assigns the selection to Wei when pinyin also matches the unassigned option", async () => {
+      const user = userEvent.setup();
+      seed(memberListOptions("ws-test"), [
+        makeMember(ME, "Me Myself", "me@example.com"),
+        makeMember("user-wei", "Wei", "wei@example.com"),
+      ]);
+      api("batchUpdateIssues").mockResolvedValue({ updated: issues.length });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+
+      await user.click(await rowText(zhHansSearch.issue.assign_to));
+      await user.type(screen.getByRole("combobox"), "wei");
+      expect(renderedValues()).toEqual(["assignee:none", "assignee:member:user-wei"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(api("batchUpdateIssues")).toHaveBeenCalledWith(["issue-a", "issue-b", "issue-c"], {
+          assignee_type: "member",
+          assignee_id: "user-wei",
+        }),
+      );
+    });
+
     it("previews the run fan-out before assigning the selection to an agent", async () => {
       const user = userEvent.setup();
       seed(agentListOptions("ws-test"), [makeAgent("agent-lambda", "Lambda")]);
@@ -1585,6 +1607,42 @@ describe("SearchCommand", () => {
       expect(press(key, { shiftKey }).defaultPrevented).toBe(true);
       expect(useSearchStore.getState().open).toBe(true);
       expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent(`MUL-42${page}`);
+    });
+
+    it("moves the issue to the matching project when pinyin also matches the no-project option", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      seed(projectListOptions("ws-test"), { projects: [{ id: "proj-1", title: "物流" }] });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+      press("P", { shiftKey: true });
+
+      await user.type(await screen.findByRole("combobox"), "wu");
+      expect(renderedValues()).toEqual(["project:none", "project:proj-1"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", { project_id: "proj-1" }));
+    });
+
+    it.each([
+      ["a", "unassigned", "assignee:none", { assignee_type: null, assignee_id: null }],
+      ["P", "no project", "project:none", { project_id: null }],
+    ] as const)("requires an explicit choice to clear after searching via %s", async (key, query, value, patch) => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      press(key, { shiftKey: key === "P" });
+
+      const field = await screen.findByRole("combobox");
+      expect(selectedValue()).toBe(value);
+      await user.type(field, query);
+      expect(renderedValues()).toEqual([value]);
+      expect(selectedValue()).toBeNull();
+      await user.keyboard("{Enter}");
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(api("updateIssue")).not.toHaveBeenCalled();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", patch));
     });
 
     it("goes back to the palette root on Backspace", async () => {
