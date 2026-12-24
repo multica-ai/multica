@@ -335,19 +335,45 @@ SET next_run_at = sqlc.narg('next_run_at'),
     updated_at = now()
 WHERE id = $1;
 
--- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
--- Lists schedule triggers in a workspace whose autopilot inherits the
--- workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
--- updating workspace automation_quiet_hours can refresh their next_run_at.
-SELECT t.id, t.cron_expression, t.timezone
-FROM autopilot_trigger t
-JOIN autopilot a ON a.id = t.autopilot_id
-WHERE a.workspace_id = $1
-  AND a.status != 'archived'
-  AND a.quiet_hours IS NULL
-  AND t.kind = 'schedule'
-  AND t.cron_expression IS NOT NULL
-  AND t.cron_expression <> '';
+-- name: RefreshTriggersNextRun :exec
+-- Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
+-- trigger_ids[i]. A row that already holds its value is not written again.
+-- Rows are locked in id order, so two callers refreshing overlapping sets
+-- cannot deadlock.
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE id = ANY(@trigger_ids::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE
+), refreshed AS (
+    SELECT unnest(@trigger_ids::uuid[]) AS id,
+           unnest(@next_run_ats::timestamptz[]) AS next_run_at
+)
+UPDATE autopilot_trigger t
+SET next_run_at = refreshed.next_run_at,
+    updated_at = now()
+FROM locked
+JOIN refreshed ON refreshed.id = locked.id
+WHERE t.id = locked.id
+  AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at;
+
+-- name: ListAutopilotIDsInheritingWorkspaceQuietHours :many
+-- The autopilots a change of the workspace's default quiet hours applies to.
+-- Their triggers are read separately, by autopilot id: autopilot_trigger has no
+-- workspace_id, and a generic plan for the join reads every workspace's rows.
+SELECT id FROM autopilot
+WHERE workspace_id = $1
+  AND status != 'archived'
+  AND quiet_hours IS NULL;
+
+-- name: ListScheduleTriggersForAutopilots :many
+-- Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
+-- idx_autopilot_trigger_autopilot supports ANY($1).
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule'
+  AND cron_expression <> '';
 
 -- name: GetWebhookTriggerByToken :one
 -- Look up a webhook trigger by its public bearer token. Joined to autopilot
