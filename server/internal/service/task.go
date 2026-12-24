@@ -2876,6 +2876,11 @@ func (s *TaskService) sendDirectChatMessage(
 			if projErr != nil {
 				return fmt.Errorf("reload project for chat send: %w", projErr)
 			}
+			chat, chatErr := ProjectChatForSession(ctx, qtx, proj, currentSession.ID)
+			if chatErr != nil {
+				return fmt.Errorf("resolve project chat for send: %w", chatErr)
+			}
+			proj = chat.Project
 			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
 				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
 				return ErrProjectLeadInactive
@@ -6023,6 +6028,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// text we will actually persist (GH #7098). Kept at the service boundary
 	// rather than only in the /fail handler because failClaimedTaskBeforeLaunch
 	// reaches FailTask without going through request decoding.
+	var failureMessage db.ChatMessage
 	errMsg := util.SanitizeTextForPostgres(report.Error)
 	failureReason := report.FailureReason
 
@@ -6391,7 +6397,8 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// empty workbench if it fails — never pollute a brand-new project
 			// conversation with a red failure bubble (MUL-11612).
 			if !IsProjectKickoffTask(t) {
-				if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
+				var err error
+				if failureMessage, err = createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
 					ID:            dbid.NewV7(),
 					ChatSessionID: t.ChatSessionID,
 					Role:          "assistant",
@@ -6434,6 +6441,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
+	if failureMessage.ID.Valid && retried == nil {
+		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
+			s.publishProjectChatActivity(ctx, cs, failureMessage.ID)
+		}
+	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 
 	// The auto-retry child (if any) was created inside the transaction above so
@@ -9165,6 +9177,23 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	return TaskScope{}, nil
 }
 
+// Only the durable, latest unread result can cause a banner. Missed events
+// recover as badges through the same query, never as replayed notifications.
+func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
+	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
+	if owner == "" || !featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+		return
+	}
+	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})
+	if err != nil || len(rows) != 1 || rows[0].Archived || rows[0].MessageID != messageID {
+		return
+	}
+	sid := util.UUIDToString(cs.ID)
+	s.Bus.Publish(events.Event{Type: protocol.EventProjectChatActivity, WorkspaceID: ws, ChatSessionOwnerID: owner, ChatSessionID: sid,
+		Payload: protocol.ProjectChatActivityPayload{WorkspaceID: ws, ChatSessionID: sid, MessageID: util.UUIDToString(messageID)},
+	})
+}
+
 func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQueue, msg *db.ChatMessage, quickActionsPending bool) {
 	scope := s.ResolveTaskScope(ctx, task)
 	workspaceID := scope.WorkspaceID
@@ -9194,11 +9223,15 @@ func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQu
 			origin, originErr := s.Queries.GetTaskChannelOrigin(ctx, task.ID)
 			if sessionErr == nil && originErr == nil && !origin.ChannelIngested &&
 				session.Status == "active" && !session.IsAgentIntro && util.UUIDToString(session.WorkspaceID) == workspaceID {
-				title := strings.TrimSpace(session.Title)
-				if title == "" {
-					title = "Chat reply"
+				if session.IsProjectMain {
+					s.publishProjectChatActivity(ctx, session, msg.ID)
+				} else {
+					title := strings.TrimSpace(session.Title)
+					if title == "" {
+						title = "Chat reply"
+					}
+					payload.Notification = &protocol.ChatReplyNotification{WorkspaceID: workspaceID, Title: title}
 				}
-				payload.Notification = &protocol.ChatReplyNotification{WorkspaceID: workspaceID, Title: title}
 			}
 		}
 	}

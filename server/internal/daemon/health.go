@@ -95,8 +95,12 @@ type HealthResponse struct {
 	// version change on disk but hasn't restarted into it yet — it was busy at
 	// the last barrier check and will retry when idle. Omitted when empty, so
 	// older consumers see no change. Diagnostic only: nothing keys off it.
-	ReloadPendingReason string            `json:"reload_pending_reason,omitempty"`
-	Workspaces          []healthWorkspace `json:"workspaces"`
+	ReloadPendingReason string `json:"reload_pending_reason,omitempty"`
+	// ClaimsPausedReason explains why the daemon is not claiming new tasks
+	// although it is running: the disk it works on is nearly full. Omitted
+	// when empty. Diagnostic only, and it names sizes, never a local path.
+	ClaimsPausedReason string            `json:"claims_paused_reason,omitempty"`
+	Workspaces         []healthWorkspace `json:"workspaces"`
 	// ActiveTasks lists sanitized metadata for in-flight tasks owned by this
 	// daemon so the Desktop menu bar can display live task details across all
 	// workspaces even when no Desktop window is open. Contains no prompts,
@@ -675,6 +679,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 
 			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
+			ClaimsPausedReason:  d.claimsPausedForDisk(),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,

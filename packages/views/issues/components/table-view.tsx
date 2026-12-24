@@ -129,6 +129,7 @@ import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { RelativeTime } from "../../common/relative-time";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { useRestoredScrollOffset, useRestoredScrollRef } from "../../platform";
@@ -689,6 +690,8 @@ export function InlineTitle({
   createSubIssueLabel: string;
 }) {
   const [draft, setDraft] = useState(row.issue.title);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
   const editingRef = useRef(editing);
   editingRef.current = editing;
   // True between the mousedown and the click of ONE gesture when that gesture
@@ -767,6 +770,7 @@ export function InlineTitle({
       <IssueAgentActivityIndicator issueId={row.issue.id} />
       {editing ? (
         <Input
+          ref={inputRef}
           autoFocus
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

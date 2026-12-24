@@ -141,7 +141,7 @@ export interface IssueSurfaceController {
   actions: IssueSurfaceActions;
   selection: IssueSurfaceSelection;
   childProgressMap: Map<string, ChildProgress>;
-  projectMap: Map<string, Project>;
+  projectMap: Map<string, Project> | undefined;
   resolveTableExportLookups: (needs: {
     projects: boolean;
     childProgress: boolean;

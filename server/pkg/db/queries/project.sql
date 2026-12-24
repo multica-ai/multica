@@ -110,10 +110,6 @@ UPDATE project SET
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 
--- name: GetProjectByChatSessionID :one
-SELECT * FROM project
-WHERE workspace_id = $1 AND chat_session_id = $2;
-
 -- name: DeleteProject :exec
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 DELETE FROM project WHERE id = $1 AND workspace_id = $2;
@@ -127,6 +123,8 @@ WITH removed_channel_posts AS (
     DELETE FROM project_channel_post WHERE project_id = @project_id AND workspace_id = @workspace_id
 ), removed_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_id = @project_id AND workspace_id = @workspace_id
+), removed_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_id = @project_id AND workspace_id = @workspace_id
 ), detached_issues AS (
     UPDATE issue SET project_id = NULL
     WHERE issue.project_id = @project_id AND issue.workspace_id = @workspace_id
@@ -341,6 +339,9 @@ RETURNING *;
 SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM project p
     WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+) OR EXISTS (
+    SELECT 1 FROM project_member_chat mc
+    WHERE mc.chat_session_id = @chat_session_id AND mc.checkin_last_silent_task_id = @task_id
 )) AND NOT EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'

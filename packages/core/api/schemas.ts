@@ -2028,6 +2028,11 @@ export const IssueSchema = z.object({
   source_context: IssueSourceContextSchema.optional().catch(undefined),
   // Detail-only lightweight origin metadata for autopilot-created issues.
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
+  // Detail reads only. A malformed hint costs reserved space, not the issue.
+  sub_issue_layout: z
+    .object({ total: z.number().int().nonnegative(), groups: z.number().int().nonnegative() })
+    .optional()
+    .catch(undefined),
 }).loose();
 
 // A list row carries no description text: GET /api/issues sends the key with
@@ -2155,6 +2160,17 @@ export const EMPTY_PROJECT: Project = {
   creator_type: null, creator_id: null, start_date: null, due_date: null,
   created_at: "", updated_at: "", issue_count: 0, done_count: 0, resource_count: 0,
 };
+
+export const ProjectChatActivitySchema = z.array(z.object({
+  project_id: z.string().min(1),
+  title: z.string().min(1),
+  session_id: z.string().min(1),
+  message_id: z.string().nullable(),
+  failed: z.boolean(),
+  unread_failure: z.boolean(),
+  archived: z.boolean(),
+}));
+export type ProjectChatActivity = z.infer<typeof ProjectChatActivitySchema>[number];
 
 export const ListProjectsResponseSchema = z.object({
   projects: z.array(ProjectSchema).default([]),
@@ -4156,6 +4172,7 @@ export const InboxItemListSchema = z.array(
       read: z.boolean(),
       archived: z.boolean(),
       created_at: z.string(),
+      comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
     })

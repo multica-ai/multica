@@ -102,16 +102,23 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     if (useChatStore.getState().activeSessionId) setComposingNew(false);
   }, [c.activeSessionId]);
 
+  // Multica 1.0 opens Chat from many places (sidebar, shortcuts, command bar,
+  // desktop menu). They all link to the bare page, which returns to the chat
+  // this window had open last.
+  const resumesLastChat = v1Enabled && !urlSession && !urlAgent && !urlNew;
+
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (resumesLastChat) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile URL/route changes, not store updates
-  }, [isCurrentChatRoute, workspaceSlug, urlSession]);
+  }, [isCurrentChatRoute, workspaceSlug, urlSession, resumesLastChat]);
 
-  // store → URL: thread selection, "new chat", and sessions created by sending.
+  // store → URL: thread selection, "new chat", sessions created by sending, and
+  // the last chat when a bare link resumes it.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     const live = useChatStore.getState().activeSessionId;
@@ -120,14 +127,14 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       const base = wsPaths.chat();
       replace(live ? `${base}?session=${live}` : base);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
-  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
+  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId, urlSession]);
 
   const listCollapsed = useListColumnCollapsed();
-  // Under Multica 1.0 the outer V1Sidebar replaces the always-on global thread
-  // list so clicking an agent lands cleanly on a focused 1-on-1 conversation
-  // stage; users can still toggle past threads on demand.
-  const [v1HistoryOpen, setV1HistoryOpen] = useState(false);
+  // Keep regular Chat browsable and focus agent conversations until the user toggles history.
+  const [historyOverride, setHistoryOverride] = useState<boolean>();
+  const v1HistoryOpen = historyOverride ?? !(urlSide || c.currentSession?.is_agent_main);
+  const toggleHistory = () => setHistoryOverride(!v1HistoryOpen);
   const effectiveListCollapsed = v1Enabled ? !v1HistoryOpen : listCollapsed;
   const outerTitleBar = useWindowTitleBar();
   const detailTitleBar = useMemo(
@@ -264,7 +271,10 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     <NewChatButton
       agents={c.availableAgents}
       userId={c.user?.id}
-      onStart={startNewChat}
+      onStart={(target) => {
+        if (urlSide) replace(wsPaths.chat());
+        startNewChat(target);
+      }}
       side="bottom"
     />
   );
@@ -291,7 +301,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       size="sm"
       onClick={() => {
         push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}`);
-        setV1HistoryOpen(false);
+        setHistoryOverride(false);
       }}
     >
       <Plus />
@@ -301,7 +311,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
 
   const listHeader = (
     <PanelHeader as="h1" title={v1Enabled ? t(($) => $.bar.history) : t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
-      {v1Enabled && (effectiveListCollapsed || urlSide) ? null : sideAction || newChatButton}
+      {newChatButton}
     </PanelHeader>
   );
 
@@ -311,6 +321,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
         mainLabel={mainLabel}
         sessions={c.sessions}
         agents={c.agents}
+        agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
@@ -359,7 +370,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       data-slot="v1-chat-history-toggle"
       variant={v1HistoryOpen ? "secondary" : "ghost"}
       className="text-muted-foreground"
-      onClick={() => setV1HistoryOpen((open) => !open)}
+      onClick={toggleHistory}
     >
       <History className="h-4 w-4" />
     </IconButton>
@@ -389,8 +400,9 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
               <CollapsedNavTrigger />
             ) : undefined
           }
-          directAction={mainAction || (effectiveListCollapsed && sideAction)}
+          directAction={mainAction || sideAction}
           session={c.currentSession}
+          agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
         />
@@ -545,7 +557,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       <ListColumn
         collapsed={effectiveListCollapsed}
         width={v1Enabled ? "chat" : "list"}
-        onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
+        onToggle={v1Enabled ? toggleHistory : undefined}
       >
         {listHeader}
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>

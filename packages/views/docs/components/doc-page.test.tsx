@@ -79,7 +79,7 @@ vi.mock("@multica/core/paths", async (original) => ({
   }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: () => "Reviewer" }),
+  useActorName: () => ({ getActorName: () => "Reviewer", isActorLoading: () => false }),
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => navMock,
@@ -687,6 +687,20 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     window.dispatchEvent(new Event("pagehide"));
 
     expect(storedBody()).toBe("Steps and the last words");
+  });
+
+  // Safari closes a tab after `beforeunload`, without a `pagehide`.
+  it.each([["beforeunload"], ["pagehide"], ["beforeunload", "pagehide"]])("saves text typed inside the editor's pause when the page goes away (%s %s)", async (...events) => {
+    mount(doc.content);
+    fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });
+    expect(apiMock.updateDoc).not.toHaveBeenCalled();
+
+    for (const type of events) window.dispatchEvent(new Event(type));
+
+    expect(apiMock.updateDoc).toHaveBeenCalledExactlyOnceWith(
+      doc.id,
+      expect.objectContaining({ content: "Steps and the last words" }),
+    );
   });
 
   it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {

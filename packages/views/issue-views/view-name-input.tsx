@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@multica/ui/lib/utils";
+import { useSaveOnLeave } from "../common/use-save-on-leave";
 import { useT } from "../i18n";
 import { isImeComposing } from "@multica/core/utils";
 
@@ -25,6 +26,7 @@ export function ViewNameInput({
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
+  useSaveOnLeave(() => ref.current?.blur());
 
   useEffect(() => {
     ref.current?.focus();

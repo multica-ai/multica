@@ -100,7 +100,7 @@ vi.mock("./components/chat-thread-list", () => ({
   ),
 }));
 const mockCurrentSession = vi.hoisted(() => ({
-  current: null as { id: string; agent_id: string } | null,
+  current: null as { id: string; agent_id: string; is_agent_main?: boolean } | null,
 }));
 
 vi.mock("./components/chat-session-header", () => ({
@@ -846,19 +846,20 @@ describe("ChatPage archive and session transitions", () => {
   });
 });
 
-describe("ChatPage list column width isolation across multica_v1", () => {
-  function renderInShell(v1Enabled: boolean) {
+describe("ChatPage across multica_v1", () => {
+  function renderInShell(v1Enabled: boolean, search = "") {
+    const replace = vi.fn();
     const navigation: NavigationAdapter = {
       push: vi.fn(),
-      replace: vi.fn(),
+      replace,
       back: vi.fn(),
       pathname: "/acme/chat",
-      searchParams: new URLSearchParams(""),
+      searchParams: new URLSearchParams(search),
       hash: "",
       getShareableUrl: (path) => path,
     };
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(
+    const view = render(
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
           <NavigationProvider value={navigation}>
@@ -871,10 +872,52 @@ describe("ChatPage list column width isolation across multica_v1", () => {
         </I18nProvider>
       </QueryClientProvider>,
     );
+    return { ...view, replace };
   }
 
   afterEach(() => {
     localStorage.clear();
+  });
+
+  it("returns a bare Chat link to the last open chat under multica_v1", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBe("session-1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=session-1");
+  });
+
+  it("waits for a choice when a bare link has no chat to return to", () => {
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("chat-input")).toBeNull();
+  });
+
+  it.each(["agent=agent-1", "new=1", "side=agent-1"])("starts fresh on ?%s despite a last open chat", (search) => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true, search);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalledWith("/acme/chat?session=session-1");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+
+  it("keeps the bare link's empty selection in the classic layout", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    renderInShell(false);
+    expect(storeRef.current.activeSessionId).toBeNull();
+  });
+
+  it("shows the thread list by default", () => {
+    const { container } = renderInShell(true, "session=session-1");
+    const column = container.querySelector("[data-slot='list-column']");
+    expect(column).toHaveAttribute("data-state", "expanded");
+    expect(screen.getByText("new-chat-button")).toBeInTheDocument();
+  });
+
+  it("focuses an agent main chat by default", () => {
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1", is_agent_main: true };
+    const { container } = renderInShell(true, "session=session-1");
+    expect(container.querySelector("[data-slot='list-column']")).toHaveAttribute("data-state", "collapsed");
   });
 
   it("keeps reading and writing list_column_width when multica_v1 is disabled", () => {
@@ -908,7 +951,6 @@ describe("ChatPage list column width isolation across multica_v1", () => {
     localStorage.setItem("list_column_width", "424");
 
     const { container } = renderInShell(true);
-    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
 
     const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
     const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;

@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"path"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -687,7 +687,7 @@ func (h *Handler) cloneSourceContext(ctx context.Context, workspaceID, userID, c
 			return service.SourceContextCapture{}, nil, err
 		}
 		cloneID := dbid.NewV7()
-		cloneKey := fmt.Sprintf("workspaces/%s/source-context/%s%s", util.UUIDToString(workspaceID), util.UUIDToString(cloneID), path.Ext(source.Filename))
+		cloneKey := fmt.Sprintf("workspaces/%s/source-context/%s%s", util.UUIDToString(workspaceID), util.UUIDToString(cloneID), storage.KeyExt(source.Filename))
 		if _, err := h.Queries.RecordSourceContextObjectIntent(ctx, db.RecordSourceContextObjectIntentParams{
 			StorageKey: cloneKey, WorkspaceID: workspaceID, SourceContextID: contextID,
 			AttachmentID: cloneID, ObjectUrl: h.Storage.ObjectURL(cloneKey),
@@ -851,6 +851,7 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 	if input.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), result.Issue, "member", uuidToString(userID), true)
 	}
+	h.processChildEvents(r.Context(), result.Issue.ParentIssueID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: response, PRAutoCompleteDisabled: input.PRAutoCompleteDisabled})
 	return nil
 }

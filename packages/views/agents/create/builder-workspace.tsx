@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertDialog,
@@ -217,7 +218,7 @@ export function BuilderWorkspace({
     setDraft(next);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Gated on the restore: merging a reply into the form before the stored
     // configuration lands would be overwritten a tick later, and the merge
     // would have been computed against an empty draft.
@@ -272,9 +273,10 @@ export function BuilderWorkspace({
   // cannot display a binding the server never committed.
   const runtimeResolved = sessionSettled && (session !== undefined || fallbackRuntimeId.length > 0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!restored || form.runtimesLoading) return;
     onRuntimeLabel(selectedRuntime ? runtimeDisplayLabel(selectedRuntime) : null);
-  }, [onRuntimeLabel, selectedRuntime]);
+  }, [onRuntimeLabel, selectedRuntime, restored, form.runtimesLoading]);
 
   const handleRuntimeSelect = async (runtimeId: string) => {
     if (!runtimeResolved) return;
@@ -353,31 +355,33 @@ export function BuilderWorkspace({
                     </p>
                   )}
                 </div>
-                <AgentConfigurationPanel
-                  compact
-                  draft={draft}
-                  onChange={handleDraftChange}
-                  onAutomaticChange={setDraft}
-                  runtimes={form.runtimes}
-                  runtimesLoading={form.runtimesLoading}
-                  members={form.members}
-                  currentUserId={form.currentUserId}
-                  nameError={submit.nameError}
-                  onNameChange={(name) => {
-                    submit.clearNameError();
-                    acknowledgeInvalidDraft();
-                    setDraft((current) => ({ ...current, name }));
-                  }}
-                  onRuntimeSelect={(runtimeId) => {
-                    void handleRuntimeSelect(runtimeId);
-                  }}
-                  runtimeSwitchPending={builder.pending}
-                  // Also locked while the carrier's runtime is unknown, so the
-                  // picker cannot offer a switch it would refuse to perform.
-                  runtimeSwitchInFlight={
-                    builder.switchingRuntime || !runtimeResolved
-                  }
-                />
+                {!restored ? <Skeleton className="h-36 w-full rounded-lg" /> : (
+                  <AgentConfigurationPanel
+                    compact
+                    draft={draft}
+                    onChange={handleDraftChange}
+                    onAutomaticChange={setDraft}
+                    runtimes={form.runtimes}
+                    runtimesLoading={form.runtimesLoading}
+                    members={form.members}
+                    currentUserId={form.currentUserId}
+                    nameError={submit.nameError}
+                    onNameChange={(name) => {
+                      submit.clearNameError();
+                      acknowledgeInvalidDraft();
+                      setDraft((current) => ({ ...current, name }));
+                    }}
+                    onRuntimeSelect={(runtimeId) => {
+                      void handleRuntimeSelect(runtimeId);
+                    }}
+                    runtimeSwitchPending={builder.pending}
+                    // Also locked while the carrier's runtime is unknown, so the
+                    // picker cannot offer a switch it would refuse to perform.
+                    runtimeSwitchInFlight={
+                      builder.switchingRuntime || !runtimeResolved
+                    }
+                  />
+                )}
               </div>
             </div>
           </div>

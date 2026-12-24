@@ -11,10 +11,11 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { SquadsPage } from "./squads-page";
 
 const mocks = vi.hoisted(() => ({
+  v1Enabled: false,
   squads: [] as Squad[],
   openModal: vi.fn(),
   viewState: {
-    scope: "all" as SquadsScope,
+    scope: "all" as SquadsScope | null,
     sortField: "name",
     sortDirection: "asc",
     hiddenColumns: [] as string[],
@@ -61,6 +62,11 @@ vi.mock("@multica/core/squads/stores", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/squads/stores")>()),
   useSquadsViewStore: (select: (s: typeof mocks.viewState) => unknown) => select(mocks.viewState),
 }));
+vi.mock("../../layout/app-shell-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../layout/app-shell-context")>()),
+  useAppShell: () => (mocks.v1Enabled ? { v1Enabled: true } : null),
+}));
+vi.mock("../../layout/v1-section-tabs", () => ({ V1AgentsDirectoryTabs: () => null }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 
 function squad(id: string, name: string, creatorId: string): Squad {
@@ -99,6 +105,7 @@ function renderPage() {
 
 beforeEach(() => {
   mocks.squads = [squad("s1", "Strike Team", "me"), squad("s2", "Design Crew", "someone")];
+  mocks.v1Enabled = false;
   mocks.viewState.scope = "all";
   mocks.viewState.filters = { leaders: [], creators: [] };
   mocks.viewState.setScope.mockReset();
@@ -128,6 +135,16 @@ describe("SquadsPage header", () => {
     expect(screen.getByRole("heading", { level: 1, name: "My squads" })).toBeInTheDocument();
     expect(screen.getByText("Strike Team")).toBeInTheDocument();
     expect(screen.queryByText("Design Crew")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "All squads"],
+    [false, "My squads"],
+  ])("opens on the layout's default until a scope is picked (1.0: %s)", (v1Enabled, title) => {
+    mocks.viewState.scope = null;
+    mocks.v1Enabled = v1Enabled;
+    renderPage();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
   });
 
   it("has no search, and offers Reset only while a filter narrows the list", () => {

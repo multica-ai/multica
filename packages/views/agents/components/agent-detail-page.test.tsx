@@ -58,10 +58,13 @@ vi.mock("./agent-properties-panel", () => ({
   ),
 }));
 vi.mock("./tabs/activity-tab", () => ({
-  AgentWorkSections: ({ onViewAll }: { onViewAll: () => void }) => (
+  AgentWorkSections: ({ onViewAll, children }: React.PropsWithChildren<{ onViewAll: () => void }>) => (
+    <>
     <button type="button" onClick={onViewAll}>
       view all work
     </button>
+    {children}
+    </>
   ),
 }));
 // Reports what the page handed it, so a test can tell the agent's own record
@@ -771,7 +774,7 @@ describe("AgentDetailPage deep links", () => {
 describe("AgentDetailPage DM button", () => {
   it("navigates to the chat deep link when the user can chat with the agent", async () => {
     const { push } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "DM" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^New chat with / }));
     expect(push).toHaveBeenCalledWith("/acme/chat?agent=agent-1");
     expect(mockToastError).not.toHaveBeenCalled();
   });
@@ -785,7 +788,7 @@ describe("AgentDetailPage DM button", () => {
     ];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     const { push } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "DM" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^New chat with / }));
     expect(mockToastError).toHaveBeenCalledWith(
       "You don't have access to chat with this agent.",
     );
@@ -800,7 +803,7 @@ describe("AgentDetailPage DM button", () => {
     const { push } = renderPage();
     // The control is an anchor now, so "disabled" is expressed the only way a
     // link can express it: aria-disabled plus removal from the tab order.
-    const dm = await screen.findByRole("button", { name: "DM" });
+    const dm = await screen.findByRole("button", { name: /^New chat with / });
     expect(dm).toHaveAttribute("aria-disabled", "true");
     expect(dm).toHaveAttribute("tabindex", "-1");
     fireEvent.click(dm);
@@ -815,7 +818,7 @@ describe("AgentDetailPage DM button", () => {
     renderPage();
     // The archived banner is the signal the page has settled past loading.
     await screen.findByText(/This agent is archived/);
-    expect(screen.queryByRole("button", { name: "DM" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^New chat with / })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Assign work" }),
     ).not.toBeInTheDocument();
@@ -840,7 +843,7 @@ describe("AgentDetailPage DM button", () => {
       "advanced:general",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "DM" }));
+    fireEvent.click(screen.getByRole("button", { name: /^New chat with / }));
     expect(mockToastError).toHaveBeenCalledWith(
       "Bind a runtime before running this agent.",
     );

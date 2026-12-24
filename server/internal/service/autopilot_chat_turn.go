@@ -76,6 +76,13 @@ func (s *AutopilotService) resolveChatTurnTarget(
 		}
 		return out, nil, fmt.Errorf("load target project for chat_turn: %w", err)
 	}
+	if ap.TargetChatSessionID.Valid {
+		chat, err := ProjectChatForSession(ctx, s.Queries, project, ap.TargetChatSessionID)
+		if err != nil {
+			return out, nil, fmt.Errorf("resolve project chat for chat_turn: %w", err)
+		}
+		project = chat.Project
+	}
 	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		return out, &errDispatchSkipped{
 			reason: formatAdmissionReason(ap, "target project has no active main chat"),

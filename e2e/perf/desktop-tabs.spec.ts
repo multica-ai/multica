@@ -1,7 +1,7 @@
 /**
  * Desktop benchmark (MUL-9609): switching between tabs, and opening issues
- * from the Work panel's Inbox, in the real Electron app on the "large
- * workspace" dataset of the core-path benchmark.
+ * from the Inbox, in the real Electron app on the "large workspace" dataset of
+ * the core-path benchmark.
  *
  * Tabs exist only on Desktop. Exactly one tab is mounted at a time, so a
  * switch tears down the outgoing page and mounts the incoming one from the
@@ -11,7 +11,8 @@
  *    sizes; the long one read down to a comment 80% of the way), then click
  *    through the tab strip twice.
  * 2. `inbox` — the core-path Inbox scenario, inside Desktop: click twenty
- *    Work panel Inbox rows, then go back and forth between the first five.
+ *    Inbox rows, then go back and forth between the first five. Runs in the
+ *    classic Work panel or on the Multica 1.0 Inbox page, per target.
  *
  * Every step reports the time from the click until the content is in view,
  * the next paint, main-thread task time, and Long Animation Frames, on the
@@ -28,6 +29,7 @@ import {
   attachFrameMetrics, interactionLatency, lastClick, median, pageNow, quantile, settle, stallsBetween,
 } from "./lib/frame-metrics";
 import { ensureDataset, perfApi, resetInbox, type Manifest } from "./lib/core-dataset";
+import { INBOX_ROW, inboxPath, inboxRowTarget, inboxStorage, LAYOUT, parseLayout, waitForInboxRows, type Layout } from "./lib/core-steps";
 
 const scenario = process.env.PERF_SCENARIO ?? "";
 const runTabs = scenario === "desktop" || scenario === "desktop-tabs";
@@ -47,9 +49,15 @@ const DESKTOP_DIR = fileURLToPath(new URL("../../apps/desktop", import.meta.url)
  * commas. Rounds alternate between them. An out dir must sit inside
  * apps/desktop (e.g. apps/desktop/.perf-builds/main) so the main process
  * resolves its externalized dependencies. Defaults to this checkout's build.
+ * `@v1` or `@classic` after the dir picks that target's Inbox layout
+ * (default PERF_LAYOUT), so one run can compare the two.
  */
 const TARGETS = (process.env.PERF_DESKTOP_TARGETS ?? `head=${join(DESKTOP_DIR, "out")}`)
-  .split(",").map((pair) => { const [name, dir] = pair.split("="); return { name: name!, dir: resolve(dir!) }; });
+  .split(",").map((pair) => {
+    const [, name, dir, layout] = pair.match(/^([^=]+)=(.+?)(?:@(\w+))?$/) ?? [];
+    if (!name || !dir) throw new Error(`PERF_DESKTOP_TARGETS: expected name=<dir>[@layout], got "${pair}"`);
+    return { name, dir: resolve(dir), layout: layout ? parseLayout(layout) : LAYOUT };
+  });
 
 test.describe.configure({ mode: "serial" });
 
@@ -76,6 +84,7 @@ test.afterAll(async () => {
       window: `${WINDOW.width}x${WINDOW.height}`, cpu_throttle: CPU_THROTTLE, cpu: cpus()[0]?.model,
       latency_ms: LATENCY_MS, tab_pair: TAB_PAIR, warmup: WARMUP, dwell_ms: SWITCH_DWELL_MS,
       cores: cpus().length, load_1m_end: loadavg()[0], repeats: REPEATS, targets: TARGETS.map((t) => t.name),
+      inbox_layouts: Object.fromEntries(TARGETS.map((t) => [t.name, t.layout])),
     },
     summary: summarize(),
     samples: report,
@@ -94,13 +103,24 @@ interface Desktop {
 let launches = 0;
 
 /**
+ * Ends the app without its quit flow, which asks for confirmation in a native
+ * dialog that nobody is there to answer. Nothing is lost: the app data is
+ * thrown away and no daemon runs.
+ */
+async function quit(app: ElectronApplication): Promise<void> {
+  const closed = app.waitForEvent("close", { timeout: 10_000 });
+  await app.evaluate(({ app }) => app.exit(0)).catch(() => {}); // the reply is lost with the process
+  await closed.catch(() => app.process().kill("SIGKILL"));
+}
+
+/**
  * Launches a signed-in Desktop on the perf workspace. Each launch gets its own
  * app-data directory (DESKTOP_APP_SUFFIX) and HOME, so it never shares a
  * single-instance lock, CLI profile or daemon with an installed Multica or an
  * earlier launch still shutting down, and daemon auto-start is off: no agent
  * daemon runs during a sample.
  */
-async function launchDesktop(outDir: string, label: string): Promise<Desktop> {
+async function launchDesktop(outDir: string, label: string, layout: Layout): Promise<Desktop> {
   const home = mkdtempSync(join(tmpdir(), "multica-perf-desktop-"));
   mkdirSync(join(home, ".multica"));
   writeFileSync(join(home, ".multica", "desktop_prefs.json"), JSON.stringify({ autoStart: false, autoStop: false }));
@@ -119,14 +139,14 @@ async function launchDesktop(outDir: string, label: string): Promise<Desktop> {
   const userData = await app.evaluate(({ app }) => app.getPath("userData"));
   // Only a dev launch takes the suffix; anything else is a real install's data.
   if (!basename(userData).includes(`perf-${label}-`)) {
-    await app.close().catch(() => {});
+    await quit(app);
     rmSync(home, { recursive: true, force: true });
     throw new Error(`refusing to use app data outside this run: ${userData}`);
   }
   const close = async () => {
     // A dev launch registers itself as the multica:// handler; hand it back.
     await app.evaluate(({ app }) => app.removeAsDefaultProtocolClient("multica", process.execPath, [app.getAppPath()])).catch(() => {});
-    await app.close().catch(() => {});
+    await quit(app);
     rmSync(userData, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   };
@@ -144,12 +164,11 @@ async function launchDesktop(outDir: string, label: string): Promise<Desktop> {
       win.setContentSize(size.width, size.height);
       win.center();
     }, WINDOW);
-    // Pin the Inbox section's size and keep Chat closed; a reload applies both
-    // from storage, as for a returning user.
-    await page.evaluate((slug) => {
-      localStorage.setItem(`multica_sidebar_tree:${slug}`, JSON.stringify({ state: { inboxSettings: { limit: 20 } }, version: 0 }));
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, manifest.workspace.slug);
+    // Pin the layout and the Inbox section's size, and keep Chat closed; a
+    // reload applies them from storage, as for a returning user.
+    await page.evaluate((entries) => {
+      for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
+    }, { ...(await inboxStorage(token, manifest.workspace.slug, layout)), "multica:chat:isOpen": "false" });
     // Apply before the workspace loads so idle and hover prefetch pay the
     // same round trip as a navigation. Keep the real API and HTTP cache.
     const cdp = await page.context().newCDPSession(page);
@@ -165,9 +184,9 @@ async function launchDesktop(outDir: string, label: string): Promise<Desktop> {
         apiTtfb.push(response.timing.receiveHeadersEnd);
       }
     });
-    await navigate(page, `/${manifest.workspace.slug}/issues`, "push");
+    await navigate(page, inboxPath(manifest.workspace.slug, layout), "push");
     await page.reload();
-    await expect(page.locator("li[data-inbox-row]").first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(INBOX_ROW[layout]).first()).toBeVisible({ timeout: 60_000 });
     await page.evaluate(() => performance.setResourceTimingBufferSize(5000));
     await attachFrameMetrics(page);
     await cdp.send("Performance.enable");
@@ -310,7 +329,8 @@ test("switch between Desktop tabs", async () => {
   const tabs = tabSet();
   for (let round = -WARMUP; round < REPEATS; round++) {
     for (const target of round % 2 ? TARGETS : [...TARGETS].reverse()) {
-      const desktop = await launchDesktop(target.dir, target.name);
+      // Always classic: `tabSet` describes that layout's pages.
+      const desktop = await launchDesktop(target.dir, target.name, "classic");
       try {
         const { page } = desktop;
         // The launch tab already shows the issue list; open the rest in new tabs.
@@ -382,7 +402,7 @@ test("switch between Desktop tabs", async () => {
   }
 });
 
-test("click Work panel Inbox rows on Desktop", async () => {
+test("click Inbox rows on Desktop", async () => {
   test.skip(!runInbox, "inbox scenario not selected");
   test.setTimeout(3_600_000);
   const sequence: { key: string; phase: "first-visit" | "revisit" }[] = manifest.inbox.slice(0, 20).map((n) => ({ key: n.key, phase: "first-visit" }));
@@ -390,17 +410,18 @@ test("click Work panel Inbox rows on Desktop", async () => {
   for (let round = -WARMUP; round < REPEATS; round++) {
     for (const target of round % 2 ? TARGETS : [...TARGETS].reverse()) {
       await resetInbox(manifest);
-      const desktop = await launchDesktop(target.dir, target.name);
+      const desktop = await launchDesktop(target.dir, target.name, target.layout);
       try {
         const { page } = desktop;
-        const rows = page.locator("li[data-inbox-row]");
-        await expect.poll(() => rows.count(), "the Inbox section shows the twenty measured rows").toBeGreaterThanOrEqual(20);
+        const rows = page.locator(INBOX_ROW[target.layout]);
+        await waitForInboxRows(rows, target.layout);
         await settle(page, 2000);
         const switches: Record<string, unknown>[] = [];
         for (const [step, { key, phase }] of sequence.entries()) {
           const issue = manifest.issues[key]!;
           const tab: TabSpec = { key, path: "", kind: "issue", title: issue.title, commentId: issue.targetCommentId };
-          const result = await measureStep(desktop, () => rows.filter({ hasText: issue.title }).locator("a").first().click(), tab);
+          const row = await inboxRowTarget(page, rows, issue.title, target.layout);
+          const result = await measureStep(desktop, () => row.click(), tab);
           switches.push({ step, phase, issue: key, comments: issue.comments, ...result });
           if (process.env.PERF_SCREENSHOT_DIR && round === 0 && step === 1) {
             await page.screenshot({ path: join(process.env.PERF_SCREENSHOT_DIR, `${target.name}-inbox.png`), scale: "css" });

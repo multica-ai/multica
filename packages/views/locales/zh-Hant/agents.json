@@ -137,7 +137,7 @@
     "archive_failed_toast": "歸檔 AI 代理失敗",
     "agent_restored_toast": "已恢復 AI 代理",
     "restore_failed_toast": "恢復 AI 代理失敗",
-    "dm": "私信",
+    "dm": "與 {{name}} 新建對話",
     "dm_no_permission_toast": "你沒有權限與該 AI 代理聊天。",
     "runtime_required_toast": "請先繫結執行時，再執行該 AI 代理。",
     "assign_work": "分配工作",
