@@ -29,7 +29,11 @@ var agentCmd = &cobra.Command{
 var agentListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List agents in the workspace",
-	RunE:  runAgentList,
+	Long: `List agents in the workspace.
+
+Rows leave out each agent's instructions and the descriptions of its skills.
+Use 'multica agent get <id>' to read them.`,
+	RunE: runAgentList,
 }
 
 var agentGetCmd = &cobra.Command{
