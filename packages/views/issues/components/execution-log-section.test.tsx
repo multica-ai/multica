@@ -162,6 +162,37 @@ describe("subtree execution log", () => {
     expect(screen.getByRole("checkbox", { name: "Include sub-issues" })).toBeChecked();
   });
 
+  it("lets an open dialog follow the sub-issue list until a scope is picked there", () => {
+    useExecutionLogStore.setState({ includeSubIssues: true });
+    const own = makeTask({ id: "own", status: "completed", completed_at: "2026-06-08T08:02:00Z", trigger_summary: "Parent run" });
+    const child = makeTask({ id: "child", issue_id: "child-issue", trigger_summary: "Child run" });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [own]);
+    queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), [own, child]);
+    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], [own]);
+    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], [own, child]);
+    const section = (hasChildren: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" hasChildren={hasChildren} />
+      </QueryClientProvider>
+    );
+    const { rerender } = renderWithI18n(section(false));
+    fireEvent.click(screen.getByRole("button", { name: "Open timeline" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Child run")).not.toBeInTheDocument();
+
+    rerender(section(true));
+    const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
+    expect(toggle).toBeChecked();
+    expect(within(dialog).getByText("Child run")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    rerender(section(false));
+    rerender(section(true));
+    expect(within(dialog).getByRole("checkbox", { name: "Include sub-issues" })).not.toBeChecked();
+    expect(within(dialog).queryByText("Child run")).not.toBeInTheDocument();
+  });
+
   it("keeps descendant scope while using the shared disclosure and scrolling active list", () => {
     const own = makeTask({ id: "own", status: "completed", completed_at: "2026-06-08T08:02:00Z" });
     const descendants = Array.from({ length: 8 }, (_, index) => makeTask({

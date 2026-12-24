@@ -8,7 +8,7 @@ import { COMPOSIO_MCP_APPS_FLAG, PLUGINS_V1_FLAG } from "@multica/core/feature-f
 import { issuePullRequestsOptions } from "@multica/core/github";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueWakeupsOptions } from "@multica/core/issues";
-import { issueDuplicatesOptions, issueEnvironmentsOptions, issueTasksOptions } from "@multica/core/issues/queries";
+import { childIssuesOptions, issueDuplicatesOptions, issueEnvironmentsOptions, issueTasksOptions } from "@multica/core/issues/queries";
 import { useExecutionLogStore, type IssueSidebarSection } from "@multica/core/issues/stores";
 import { pluginInstallationsOptions } from "@multica/core/plugins";
 import { quickActionListOptions } from "@multica/core/quick-actions";
@@ -48,10 +48,21 @@ export function IssueSidebarSectionsInOrder({
   const environments = useQuery({ ...issueEnvironmentsOptions(wsId, issueId), enabled: shown("environments") });
   const apps = useQuery({ ...issueAppCallsOptions(wsId, issueId), enabled: appsEnabled && shown("apps") });
   const runs = useQuery({ ...issueTasksOptions(issueId), enabled: shown("execution_log") });
-  // The choice as the page opened: ticking the box later loads inside the
-  // section instead of hiding it again.
-  const [includeSubIssues] = useState(() => useExecutionLogStore.getState().includeSubIssues);
-  const subIssueRuns = useQuery({ ...issueTasksOptions(issueId, true), enabled: includeSubIssues && shown("execution_log") });
+  // Whether there are sub-issues decides the execution log's scope. Their runs
+  // load beside that list, and only for as long as the log would show them.
+  const subIssues = useQuery({ ...childIssuesOptions(wsId, issueId), enabled: shown("execution_log") });
+  const includeSubIssues = useExecutionLogStore((s) => s.includeSubIssues);
+  const needsSubIssueRuns =
+    shown("execution_log") && includeSubIssues && (subIssues.isPending || !!subIssues.data?.length);
+  const subIssueRuns = useQuery({ ...issueTasksOptions(issueId, true), enabled: needsSubIssueRuns });
+  const executionLogLoading =
+    awaitingFirstAnswer(runs) ||
+    awaitingFirstAnswer(subIssues) ||
+    (needsSubIssueRuns && awaitingFirstAnswer(subIssueRuns));
+  // Once revealed, a new scope (a ticked box, a first sub-issue) loads inside
+  // the section instead of hiding it again.
+  const [executionLogRevealed, setExecutionLogRevealed] = useState(false);
+  if (!executionLogRevealed && !executionLogLoading) setExecutionLogRevealed(true);
   return (
     <IssueSidebarSections
       {...props}
@@ -64,7 +75,7 @@ export function IssueSidebarSectionsInOrder({
         pull_requests: awaitingFirstAnswer(pullRequests),
         environments: awaitingFirstAnswer(environments),
         apps: awaitingFirstAnswer(apps),
-        execution_log: awaitingFirstAnswer(runs) || (includeSubIssues && awaitingFirstAnswer(subIssueRuns)),
+        execution_log: !executionLogRevealed && executionLogLoading,
       }}
     />
   );
