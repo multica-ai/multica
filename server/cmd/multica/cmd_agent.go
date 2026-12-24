@@ -72,8 +72,11 @@ var agentTasksCmd = &cobra.Command{
 	Long: `List an agent's runs, newest first.
 
 Rows do not carry a run's final output: with --output json, "result" is always
-null. To read it, list the issue's runs with
-"multica issue runs <issue-id> --output json".`,
+null. For a run on an issue you can access, list that issue's runs with
+"multica issue runs <issue-id> --output json". A run with no issue, such as a
+chat run, has no command that returns its result;
+"multica issue run-messages <run-id>" takes the full run UUID and returns the
+run's messages.`,
 	Args: exactArgs(1),
 	RunE: runAgentTasks,
 }
