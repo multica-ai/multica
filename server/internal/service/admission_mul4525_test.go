@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -66,7 +67,7 @@ func TestRerunIssueBlockedBeforeMutationWhenInvokeDenied(t *testing.T) {
 		return false
 	}
 
-	_, err = svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(creatorID), deny)
+	_, err = svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(creatorID), false, deny)
 	if !errors.Is(err, ErrRerunInvokeNotAllowed) {
 		t.Fatalf("RerunIssue with denying gate: err = %v, want ErrRerunInvokeNotAllowed", err)
 	}
@@ -83,7 +84,7 @@ func TestRerunIssueBlockedBeforeMutationWhenInvokeDenied(t *testing.T) {
 
 	// A permitting gate reruns normally (cancels the original, enqueues fresh).
 	allow := func(db.Agent) bool { return true }
-	rerun, err := svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(creatorID), allow)
+	rerun, err := svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(creatorID), false, allow)
 	if err != nil {
 		t.Fatalf("RerunIssue with permitting gate: %v", err)
 	}
@@ -93,9 +94,9 @@ func TestRerunIssueBlockedBeforeMutationWhenInvokeDenied(t *testing.T) {
 }
 
 // TestAutopilotDispatchAdmitsClickerNotCreator is the acceptance test for
-// MUL-4525 §3: a MANUAL "run now" admits on the CURRENT clicker's invoke
-// permission (not the autopilot creator's), while automation (no human actor)
-// still falls back to the creator gate. The two must not fork.
+// MUL-4525 §3: a MANUAL "run now" admits on the invoke permission of the human
+// who ordered it (not the autopilot creator's), while a dispatch that resolves
+// no principal at all is refused. The two must not fork.
 func TestAutopilotDispatchAdmitsClickerNotCreator(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
@@ -110,7 +111,7 @@ func TestAutopilotDispatchAdmitsClickerNotCreator(t *testing.T) {
 		fmt.Sprintf("apc-%d@multica.test", time.Now().UnixNano())).Scan(&apCreatorID); err != nil {
 		t.Fatalf("seed ap creator: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, apCreatorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, apCreatorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`,
 		workspaceID, apCreatorID); err != nil {
 		t.Fatalf("seed ap creator member: %v", err)
@@ -127,20 +128,32 @@ func TestAutopilotDispatchAdmitsClickerNotCreator(t *testing.T) {
 	}
 	svc := &AutopilotService{Queries: q}
 
-	// Manual dispatch by the agent owner (the clicker) is admitted.
-	if reason, _, skip := svc.shouldSkipDispatch(ctx, ap, util.MustParseUUID(ownerID)); skip {
+	// Manual dispatch by the agent owner is admitted. actorUserID is the human who
+	// ORDERED the run — the clicking member, or the originator an agent acts for;
+	// the handler resolves and authorizes it (requireAutopilotTriggerInvoker) before
+	// this gate ever sees it.
+	if reason, _, skip := svc.shouldSkipDispatch(ctx, ap, util.MustParseUUID(ownerID), pgtype.UUID{}); skip {
 		t.Fatalf("manual dispatch by the agent owner should be admitted, got skip: %q", reason)
 	}
 
-	// Automation (no human actor) falls back to the creator gate, which denies
-	// the admin-but-non-owner creator on a private agent — and the typed reason
-	// code is decided at that branch, not guessed from text.
-	reason, code, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{})
+	// Neither an actor nor a trigger: no principal exists to judge, so the gate
+	// denies. This argument shape reaches the service only from an automation path
+	// that lost its trigger — the manual entry point is refused upstream (#8078).
+	//
+	// The reason must NOT blame a trigger owner here. Until #8078 it did, and
+	// because a manual "run now" passes exactly this pair (no member actor, no
+	// trigger row), every agent-initiated trigger reported a broken trigger owner
+	// for a trigger that never existed — which is what made the regression cost a
+	// day to diagnose. Assert the phrasing, not just the skip.
+	reason, code, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{}, pgtype.UUID{})
 	if !skip {
-		t.Fatalf("automation dispatch should be blocked by the creator gate")
+		t.Fatalf("dispatch with no resolvable principal should be blocked")
 	}
-	if !strings.Contains(strings.ToLower(reason), "creator") {
-		t.Errorf("automation skip reason = %q, want creator-gate phrasing", reason)
+	if !strings.Contains(strings.ToLower(reason), "no authorizing human") {
+		t.Errorf("no-principal skip reason = %q, want the no-authorizing-human phrasing", reason)
+	}
+	if strings.Contains(strings.ToLower(reason), "trigger's owner") {
+		t.Errorf("no-principal skip reason = %q, must not blame a trigger row that does not exist", reason)
 	}
 	if code != dispatch.ReasonInvocationNotAllowed {
 		t.Errorf("skip reason_code = %q, want invocation_not_allowed", code)

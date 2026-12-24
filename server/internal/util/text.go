@@ -1,6 +1,8 @@
 package util
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -9,8 +11,8 @@ import (
 // (\n, \r, \t, \\) that LLM agents routinely emit as 4-character literals
 // because Python/JSON-style string conventions are their default. The same
 // helper is used by the CLI to fix bash-double-quote bodies (where the shell
-// doesn't expand \n) and by the daemon-task completion path to fix raw agent
-// stdout that arrives with literal `\n\n` between paragraphs.
+// doesn't expand \n). Agent task output uses the narrower
+// DecodeEscapedAgentOutput instead.
 //
 // Only \n / \r / \t / \\ are decoded. Other escape sequences (\d, \w, \s,
 // \u, \0, \", etc.) pass through verbatim so regex literals and printf
@@ -48,6 +50,52 @@ func UnescapeBackslashEscapes(s string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+// DecodeEscapedAgentOutput repairs agent output that arrived as one escaped
+// blob (GH #1820): no real line break anywhere, paragraphs joined by a literal
+// `\n\n`. Only that shape is decoded, and only its `\n` sequences become
+// newlines. Everything else is returned unchanged, because a backslash in
+// agent output is usually content: a single `\n` is also how `\neq` and
+// `C:\node_modules` begin, and `\t` / `\r` begin `\times` and `\rho`
+// (GH #8845, #9014). A `\\` pair is kept as written and never starts a `\n`.
+func DecodeEscapedAgentOutput(s string) string {
+	if strings.ContainsAny(s, "\n\r") || !hasEscapedParagraphBreak(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case '\\':
+				b.WriteString(`\\`)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// hasEscapedParagraphBreak reports whether s contains a literal `\n\n` whose
+// first backslash is not itself escaped.
+func hasEscapedParagraphBreak(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] != '\\' {
+			continue
+		}
+		if s[i+1] == 'n' && strings.HasPrefix(s[i+2:], `\n`) {
+			return true
+		}
+		i++
+	}
+	return false
 }
 
 // sanitizeJSONMaxDepth bounds SanitizeJSONForPostgres's recursion. Task tool
@@ -109,8 +157,8 @@ func sanitizeJSONValue(v any, depth int) any {
 		return SanitizeTextForPostgres(t)
 	case map[string]any:
 		out := make(map[string]any, len(t))
-		for k, val := range t {
-			out[SanitizeTextForPostgres(k)] = sanitizeJSONValue(val, depth+1)
+		for k, safeKey := range sanitizePostgresJSONMapKeys(t) {
+			out[safeKey] = sanitizeJSONValue(t[k], depth+1)
 		}
 		return out
 	case []any:
@@ -123,4 +171,52 @@ func sanitizeJSONValue(v any, depth int) any {
 		// Numbers, bools, nil — nothing a TEXT/JSONB column can choke on.
 		return v
 	}
+}
+
+// sanitizePostgresJSONMapKeys returns a stable one-to-one mapping from raw
+// object keys to PostgreSQL-safe keys. Unchanged keys reserve their spelling
+// first; transformed keys that would collide receive the first free numeric
+// suffix instead of silently overwriting another entry.
+func sanitizePostgresJSONMapKeys(values map[string]any) map[string]string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	mapped := make(map[string]string, len(keys))
+	used := make(map[string]struct{}, len(keys))
+	nextSuffix := make(map[string]int)
+	changed := make([]string, 0, len(keys))
+	for _, key := range keys {
+		candidate := SanitizeTextForPostgres(key)
+		if candidate == key {
+			mapped[key] = key
+			used[key] = struct{}{}
+			continue
+		}
+		changed = append(changed, key)
+	}
+
+	for _, key := range changed {
+		base := SanitizeTextForPostgres(key)
+		candidate := base
+		if _, exists := used[candidate]; exists {
+			suffix := nextSuffix[base]
+			if suffix == 0 {
+				suffix = 2
+			}
+			for {
+				candidate = fmt.Sprintf("%s#%d", base, suffix)
+				if _, exists := used[candidate]; !exists {
+					nextSuffix[base] = suffix + 1
+					break
+				}
+				suffix++
+			}
+		}
+		mapped[key] = candidate
+		used[candidate] = struct{}{}
+	}
+	return mapped
 }

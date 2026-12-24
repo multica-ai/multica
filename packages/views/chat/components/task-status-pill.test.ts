@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { effectiveTaskStatus, pickStageKeys } from "./task-status-pill";
+import { classifyToolKey, effectiveTaskStatus, pickStageKeys } from "./chat-stage";
 
 describe("pickStageKeys", () => {
   it("returns retrying while a deferred chat retry waits for backoff", () => {
@@ -37,6 +37,7 @@ describe("pickStageKeys", () => {
     // local_directory's lock. The pill becomes static (no shimmer) because
     // nothing is actively happening from the user's point of view.
     expect(pickStageKeys("waiting_local_directory", [], "online")).toEqual({
+      needsWaitReason: true,
       stageKey: "waiting_local_directory",
       static: true,
     });
@@ -47,13 +48,52 @@ describe("pickStageKeys", () => {
     // status is the more specific signal — surface it.
     expect(
       pickStageKeys("waiting_local_directory", [], "unstable"),
-    ).toEqual({ stageKey: "waiting_local_directory", static: true });
+    ).toEqual({
+      stageKey: "waiting_local_directory",
+      static: true,
+      needsWaitReason: true,
+    });
     expect(
       pickStageKeys("waiting_local_directory", [], "offline"),
-    ).toEqual({ stageKey: "waiting_local_directory", static: true });
+    ).toEqual({
+      stageKey: "waiting_local_directory",
+      static: true,
+      needsWaitReason: true,
+    });
   });
 
   it("returns thinking for running with no messages", () => {
     expect(pickStageKeys("running", [], "online")).toEqual({ stageKey: "thinking" });
+  });
+});
+
+describe("pickStageKeys wait reason", () => {
+  it("flags the hold status as wanting a reason", () => {
+    // The flag is what lets the renderer choose the explaining label; every
+    // other stage leaves it unset so no other status can pick up stale text.
+    expect(
+      pickStageKeys("waiting_local_directory", [], "online").needsWaitReason,
+    ).toBe(true);
+    for (const status of ["queued", "dispatched", "running", "deferred"]) {
+      expect(pickStageKeys(status, [], "online").needsWaitReason).toBeUndefined();
+    }
+  });
+});
+
+describe("classifyToolKey", () => {
+  it("classifies Claude, Codex, Gemini/Agy, and MCP tools via unified regex rules", () => {
+    expect(classifyToolKey("exec_command")).toBe("running_command");
+    expect(classifyToolKey("run_command")).toBe("running_command");
+    expect(classifyToolKey("Bash")).toBe("running_command");
+    expect(classifyToolKey("read_file")).toBe("reading_files");
+    expect(classifyToolKey("view_file")).toBe("reading_files");
+    expect(classifyToolKey("list_dir")).toBe("reading_files");
+    expect(classifyToolKey("grep_search")).toBe("searching_code");
+    expect(classifyToolKey("find_by_name")).toBe("searching_code");
+    expect(classifyToolKey("apply_patch")).toBe("making_edits");
+    expect(classifyToolKey("edit_file")).toBe("making_edits");
+    expect(classifyToolKey("search_web")).toBe("searching_web");
+    expect(classifyToolKey("mcp__github__search_code")).toBe("searching_code");
+    expect(classifyToolKey("mcp__custom__do_magic")).toBe("fallback");
   });
 });

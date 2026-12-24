@@ -1,79 +1,12 @@
 /**
- * The scrolling timeline. ASC chronological — oldest at top, newest near the
- * bottom (above the composer). Pull-to-refresh refetches issue + timeline.
+ * Chronological issue timeline backed by FlashList.
+ * Normal opens show the header; deep links start at the bottom and highlight a
+ * target when its row is rendered. MVCP keeps the viewport stable as asynchronous
+ * Markdown, images, and WebSocket patches change row heights.
  *
- * Backend returns the full timeline in one shot (server-side pagination
- * was dropped in #2322 — p99 ~30 entries per issue, cursor walking only
- * created bugs at reply-thread boundaries). The previous "Pull to load
- * older" UX and top-edge `fetchOlder` trigger are gone.
- *
- * Inbox deep-link — FlashList v2 `startRenderingFromBottom` (mirrors
- * chat-message-list.tsx):
- *   When `highlightCommentId` is set, we pass
- *   `maintainVisibleContentPosition.startRenderingFromBottom: true` to
- *   FlashList and remount the list via `key={`hl-${highlightNonce}`}` once
- *   timeline data has arrived. FlashList's `getInitialScrollIndex()` then
- *   lands on the last data item; after the initial paint MVCP keeps the
- *   visible content stable across async resizes (Shiki highlight, image
- *   natural-size, WS `comment:updated`). No JS-side scroll dance.
- *
- *   The previous implementation hand-rolled a `landed` state gate that
- *   re-fired `scrollToEnd` on every `onContentSizeChange`. That deadlocked
- *   the user at the bottom: `onScrollBeginDrag` queued `setLanded(true)`
- *   but a concurrent `onContentSizeChange` (from MVCP's own ScrollAnchor
- *   reposition, or from a markdown pass finishing) read the stale React
- *   closure, saw `landed === false`, and slammed the user back to bottom
- *   before the commit landed. State-vs-event races don't survive iOS
- *   markdown rendering hogging the JS thread.
- *
- *   The matching <CommentCard>'s `RootHighlightOverlay` fires when the
- *   target row enters the render window — so for a deep-link pointing
- *   at an old comment, the user scrolls up and the flash plays as the
- *   row mounts. `HIGHLIGHT_HOLD_MS` (5s) is the window for that.
- *
- *   Why not `scrollToIndex`: it requires accurate height estimates that
- *   variable-height markdown bubbles can't provide, even with
- *   `onScrollToIndexFailed` retry. Same lesson web learned (see
- *   `packages/views/issues/components/issue-detail.tsx:1822-1850` — they
- *   split the path into virtualized-for-browse / flat-for-deep-link
- *   precisely because "virtualization and 'land precisely on a target'
- *   have fundamentally opposed contracts"). Mobile sidesteps the split
- *   by not pretending to land precisely.
- *
- * `maintainVisibleContentPosition` is enabled by default on FlashList v2
- * and is implemented inside the C++ shadow tree — it compensates the
- * scroll offset both when a row is INSERTED above the viewport AND when
- * an upper row RESIZES (a WS `comment:updated` / `reaction:added` /
- * `resolved` event on an older comment used to push the user's read
- * position down by the delta). On FlatList the same prop was iOS-only
- * + JS-side; the FlashList path is steadier and animates the offset
- * compensation rather than snapping it.
- *
- * List engine: FlashList v2 (Shopify). Migrated from FlatList because:
- *   1. Cell recycling — markdown bubbles (Shiki highlight, image natural-
- *      size, lightbox provider injection) are expensive to mount; FlashList
- *      keeps them in recycled cells when scrolling through history rather
- *      than re-running the multi-pass render each time a row re-enters the
- *      window.
- *   2. Native MVCP — see paragraph above. Smoother behavior than FlatList's
- *      JS-side implementation when WS events resize an upper row.
- *   3. Async-render stability — async markdown size changes inside the
- *      viewport no longer cause the visual "twitch" we saw with FlatList,
- *      because FlashList re-layouts inside the shadow tree without
- *      surfacing a JS-side onContentSizeChange storm.
- *
- * What FlashList v2 does NOT change about this file:
- *   - The deep-link "land at bottom + flash on row mount" pattern (Linear
- *     iOS). FlashList's `scrollToIndex` is still estimate-based, so we
- *     intentionally don't try to land precisely on a specific comment —
- *     we land at the bottom and let `RootHighlightOverlay` claim the
- *     target when the user scrolls past it. `startRenderingFromBottom`
- *     is NOT enabled: a normal issue-open should show the header (title,
- *     description, status) first, not jump straight to the latest reply.
- *   - Spacing between rows. FlashList ignores `gap-*` on
- *     `contentContainer` the same way it does in chat-message-list.tsx —
- *     we use `ItemSeparatorComponent` for the 12 px breathing room and
- *     `ListHeaderComponentStyle` to add the same gap below the header.
+ * Avoid repeated scrollToEnd calls during content resizing: they can override
+ * user scrolling. New replies use the explicit jump-to-new chip instead of
+ * automatically following appends. Item separators provide spacing between rows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -89,22 +22,43 @@ import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { Issue, TimelineEntry } from "@multica/core/types";
+import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import {
+  indexSquadHandoffs,
+  isProtectedRunStatus,
+  partitionThreadHandoffRows,
+  partitionTopLevelHandoffs,
+  resolveHandoffDisplayUnits,
+  type HandoffFoldSummary,
+  type HandoffTaskRef,
+} from "@multica/core/issues/agent-handoff-fold";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { Text } from "@/components/ui/text";
 import { IssueHeaderCard } from "./issue-header-card";
 import { IssueDescription } from "./issue-description";
 import { IssueReactionRow } from "./issue-reaction-row";
 import { ActivityRow } from "./activity-row";
-import { CommentCard } from "./comment-card";
+import {
+  CommentCard,
+  MobileTopLevelHandoffCollapseBar,
+  MobileTopLevelHandoffFoldBar,
+} from "./comment-card";
 import { useLastViewedStore } from "@/data/stores/last-viewed-store";
+import {
+  selectMobileExpandedHandoffs,
+  useMobileHandoffExpandStore,
+} from "@/data/stores/handoff-expand-store";
 import { coalesceTimeline } from "@/lib/timeline-coalesce";
 import { buildTimelineRows, type TimelineRow } from "@/lib/timeline-thread";
 import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
-import { issueAttachmentsOptions } from "@/data/queries/issues";
+import { issueAttachmentsOptions, issueTasksOptions } from "@/data/queries/issues";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 import { useCommentSelectStore } from "@/data/comment-select-store";
+import { resolveTimelineHighlight } from "@/lib/inbox-display";
 
 interface Props {
   issue: Issue;
@@ -139,6 +93,22 @@ const AT_BOTTOM_SLACK_PX = 80;
  *  / activity uuid. */
 const DIVIDER_ID = "__divider__";
 
+type MobileTimelineListItem =
+  | { kind: "row"; id: string; row: TimelineRow }
+  | { kind: "divider"; id: string }
+  | {
+      kind: "handoff-fold-bar";
+      id: string;
+      commentIds: string[];
+      summary: HandoffFoldSummary;
+    }
+  | {
+      kind: "handoff-collapse-bar";
+      id: string;
+      commentIds: string[];
+      summary: HandoffFoldSummary;
+    };
+
 export function TimelineList({
   issue,
   entries,
@@ -148,21 +118,35 @@ export function TimelineList({
   highlightCommentId,
   highlightNonce,
 }: Props) {
+  const { t } = useT("issues");
+  const { colorScheme } = useColorScheme();
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
   // passes through to comment cards / chip rows / reactions normally.
   const selectingId = useCommentSelectStore((s) => s.selectingId);
 
+  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const { data: issueAttachments } = useQuery(
+    issueAttachmentsOptions(wsId, issue.id),
+  );
+  const { data: issueTasks = [] } = useQuery(issueTasksOptions(wsId, issue.id));
+
   // Server already returns ASC oldest-first. Pipeline:
-  //   1. coalesceTimeline → merge consecutive identical activities
+  //   1. coalesceTimeline → merge consecutive identical activities & hide
+  //      wakeup_triggered rows only once their checked-in run completed quietly
   //   2. buildTimelineRows → reorder so replies sit adjacent to their parent
   //      and tag each reply with `replyTo` for the card to render the
   //      "↪ Replying to" header + thread-line border. This is the mobile
   //      flat-list interpretation of web's recursive reply tree.
   const data = useMemo<TimelineRow[]>(() => {
     if (!entries) return [];
-    return buildTimelineRows(coalesceTimeline(entries));
-  }, [entries]);
+    const { entries: normalized } = normalizeDelegatedFailureTimeline(entries);
+    return buildTimelineRows(coalesceTimeline(normalized, issueTasks));
+  }, [entries, issueTasks]);
+  const handoffsByComment = useMemo(
+    () => indexSquadHandoffs(entries ?? []),
+    [entries],
+  );
 
   // Every image on this screen, in render order: the description first, then
   // each comment row with its replies (MUL-5752). Tapping any of them opens
@@ -170,10 +154,154 @@ export function TimelineList({
   //
   // The description's attachments come from the same query IssueDescription
   // uses — TanStack Query dedupes it, so this adds no request.
-  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const { data: issueAttachments } = useQuery(
-    issueAttachmentsOptions(wsId, issue.id),
+  const handoffTasks = useMemo<readonly HandoffTaskRef[]>(
+    () =>
+      issueTasks.map((task) => ({
+        id: task.id,
+        agent_id: task.agent_id,
+        status: task.status,
+        created_at: task.created_at,
+        trigger_comment_id: task.trigger_comment_id ?? null,
+        coalesced_comment_ids: task.coalesced_comment_ids ?? null,
+        delivered_comment_ids: task.delivered_comment_ids ?? null,
+      })),
+    [issueTasks],
   );
+  const autoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.autoFoldAgentHandoffs);
+  const hydrateHandoffPref = useMobileHandoffExpandStore((s) => s.hydratePreference);
+  const expandedHandoffs = useMobileHandoffExpandStore(selectMobileExpandedHandoffs(issue.id));
+  const setHandoffsExpanded = useMobileHandoffExpandStore((s) => s.setExpanded);
+  const expandAllHandoffs = useMobileHandoffExpandStore((s) => s.expandAll);
+  const collapseAllHandoffs = useMobileHandoffExpandStore((s) => s.collapseAll);
+
+  useEffect(() => {
+    hydrateHandoffPref();
+  }, [hydrateHandoffPref]);
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, HandoffTaskRef>();
+    for (const task of handoffTasks) map.set(task.id, task);
+    return map;
+  }, [handoffTasks]);
+
+  const protectedRunCommentIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const task of handoffTasks) {
+      if (!isProtectedRunStatus(task.status)) continue;
+      if (task.trigger_comment_id) set.add(task.trigger_comment_id);
+      if (task.delivered_comment_ids) {
+        for (const cid of task.delivered_comment_ids) set.add(cid);
+      }
+    }
+    return set;
+  }, [handoffTasks]);
+
+  const topLevelPartitioned = useMemo(
+    () =>
+      partitionTopLevelHandoffs(
+        data,
+        (row) => {
+          if (row.entry.type !== "comment") return { isDiscussion: false };
+          const liveReplyCount = row.replies.filter((r) => !isDeletedComment(r)).length;
+          const ownTask = row.entry.source_task_id ? taskById.get(row.entry.source_task_id) : undefined;
+          const hasProtectedRuns =
+            protectedRunCommentIds.has(row.entry.id) ||
+            (ownTask ? isProtectedRunStatus(ownTask.status) : false);
+          return {
+            isDiscussion: true,
+            entry: row.entry,
+            liveReplyCount,
+            hasProtectedRuns,
+            task: ownTask,
+          };
+        },
+        {
+          enabled: autoFoldAgentHandoffs,
+          handoffsByComment,
+          tasks: handoffTasks,
+        },
+      ),
+    [data, autoFoldAgentHandoffs, handoffsByComment, handoffTasks, taskById, protectedRunCommentIds],
+  );
+
+  const handoffPartitions = useMemo(() => {
+    const allFoldableIds: string[] = [];
+    const groupIdsByCommentId = new Map<string, string[]>();
+    const unresolvedThreadUnits: ReturnType<typeof partitionThreadHandoffRows<TimelineEntry>>[] = [];
+    if (!autoFoldAgentHandoffs) {
+      return { allFoldableIds, groupIdsByCommentId, unresolvedThreadUnits };
+    }
+
+    for (const unit of topLevelPartitioned) {
+      if (unit.kind !== "handoff-fold") continue;
+      for (const cid of unit.commentIds) {
+        allFoldableIds.push(cid);
+        groupIdsByCommentId.set(cid, unit.commentIds);
+      }
+    }
+
+    for (const row of data) {
+      if (row.entry.type !== "comment") continue;
+      const visibleReplies = row.replies.filter((r) => !isDeletedComment(r));
+      if (visibleReplies.length === 0) continue;
+      const units = partitionThreadHandoffRows(
+        visibleReplies,
+        (reply) => ({
+          entry: reply,
+          task: reply.source_task_id ? taskById.get(reply.source_task_id) : undefined,
+        }),
+        { enabled: true, handoffsByComment, tasks: handoffTasks },
+      );
+      if (!row.entry.resolved_at) {
+        unresolvedThreadUnits.push(units);
+      }
+      for (const unit of units) {
+        if (unit.kind !== "handoff-fold") continue;
+        for (const cid of unit.commentIds) {
+          if (!row.entry.resolved_at) {
+            allFoldableIds.push(cid);
+          }
+          groupIdsByCommentId.set(cid, unit.commentIds);
+        }
+      }
+    }
+
+    return { allFoldableIds, groupIdsByCommentId, unresolvedThreadUnits };
+  }, [
+    autoFoldAgentHandoffs,
+    topLevelPartitioned,
+    handoffsByComment,
+    data,
+    taskById,
+    handoffTasks,
+  ]);
+
+  const handoffSummary = useMemo(() => {
+    let foldedNowCount = 0;
+    if (autoFoldAgentHandoffs) {
+      const topResolved = resolveHandoffDisplayUnits(topLevelPartitioned, expandedHandoffs, handoffsByComment);
+      for (const unit of topResolved) {
+        if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
+      }
+      for (const units of handoffPartitions.unresolvedThreadUnits) {
+        const resolved = resolveHandoffDisplayUnits(units, expandedHandoffs, handoffsByComment);
+        for (const unit of resolved) {
+          if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
+        }
+      }
+    }
+    return {
+      allFoldableIds: handoffPartitions.allFoldableIds,
+      groupIdsByCommentId: handoffPartitions.groupIdsByCommentId,
+      foldedNowCount,
+    };
+  }, [
+    autoFoldAgentHandoffs,
+    topLevelPartitioned,
+    handoffPartitions,
+    expandedHandoffs,
+    handoffsByComment,
+  ]);
   const imageBlocks = useMemo<ImageSequenceBlock[]>(() => {
     const blocks: ImageSequenceBlock[] = [
       { content: issue.description, attachments: issueAttachments },
@@ -191,43 +319,59 @@ export function TimelineList({
     return blocks;
   }, [issue.description, issueAttachments, data]);
 
-  const listRef = useRef<FlashListRef<TimelineRow>>(null);
+  const listRef = useRef<FlashListRef<MobileTimelineListItem>>(null);
   // Gates single-shot per (commentId, nonce) tuple. Re-tap from inbox
   // bumps the nonce → ref no longer matches → effect re-fires.
   const lastStampRef = useRef<string | null>(null);
-  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{ id: string; stamp: string } | null>(null);
+  const highlightedId = highlight?.id ?? null;
 
   // ── "New since last view" divider ─────────────────────────────────────
   // Snapshot the last-viewed timestamp ONCE on mount. Subsequent WS
   // appends shouldn't shift the divider — the user wants a stable
   // "where I was when I came back" boundary. The store update happens on
   // unmount, gated on the user having actually scrolled past the divider.
-  const lastViewedSnapshotRef = useRef<string | null | undefined>(undefined);
-  if (lastViewedSnapshotRef.current === undefined) {
-    lastViewedSnapshotRef.current =
-      useLastViewedStore.getState().getLastViewed(issue.id) ?? null;
-  }
+  const [lastViewedSnapshot] = useState(
+    () => useLastViewedStore.getState().getLastViewed(issue.id) ?? null,
+  );
   const dividerAnchorId = useMemo(() => {
-    const snapshot = lastViewedSnapshotRef.current;
+    const snapshot = lastViewedSnapshot;
     if (!snapshot) return null;
     // First entry strictly newer than the snapshot anchors the divider;
     // divider draws ABOVE this row. If everything is older, no divider.
     const found = data.find((r) => r.entry.created_at > snapshot);
     return found ? found.entry.id : null;
-  }, [data]);
+  }, [data, lastViewedSnapshot]);
   const dividerScrolledPastRef = useRef(false);
 
+  // A cached timeline can open without the target and gain it on refresh,
+  // possibly as a reply that leaves the row count unchanged, so the
+  // highlight is consumed only once its row exists.
+  const highlightTarget = useMemo(
+    () =>
+      highlightCommentId && entries
+        ? resolveTimelineHighlight(entries, highlightCommentId)
+        : null,
+    [entries, highlightCommentId],
+  );
+
   useEffect(() => {
-    if (!highlightCommentId || data.length === 0) return;
+    if (!highlightCommentId || !highlightTarget) return;
     const stamp = `${highlightCommentId}:${highlightNonce ?? ""}`;
     if (lastStampRef.current === stamp) return;
     lastStampRef.current = stamp;
+    const groupIds = handoffPartitions.groupIdsByCommentId.get(highlightTarget);
+    if (groupIds) {
+      setHandoffsExpanded(issue.id, groupIds, true);
+    }
+    setHighlight({ id: highlightTarget, stamp });
+  }, [highlightCommentId, highlightNonce, highlightTarget, handoffPartitions.groupIdsByCommentId, issue.id, setHandoffsExpanded]);
 
-    setHighlightedId(highlightCommentId);
-
-    const fade = setTimeout(() => setHighlightedId(null), HIGHLIGHT_HOLD_MS);
+  useEffect(() => {
+    if (!highlight) return;
+    const fade = setTimeout(() => setHighlight(null), HIGHLIGHT_HOLD_MS);
     return () => clearTimeout(fade);
-  }, [highlightCommentId, highlightNonce, data.length]);
+  }, [highlight]);
 
   // ── New-comment-while-reading chip ────────────────────────────────────
   // After landing, if WS appends new entries while the user is NOT at the
@@ -270,31 +414,54 @@ export function TimelineList({
     setNewCount(0);
   }, []);
 
-  // ── Inject divider as a sentinel row before its anchor entry ──────────
-  // FlatList wants a flat data[] and a stable key per row. Rather than
-  // teach the renderer about "items + dividers" via a union type, fake a
-  // TimelineRow with a sentinel id; renderItem checks the id first.
-  const dataWithDivider = useMemo<TimelineRow[]>(() => {
-    if (!dividerAnchorId) return data;
-    const anchorIdx = data.findIndex((r) => r.entry.id === dividerAnchorId);
-    if (anchorIdx <= 0) return data;
-    const divider: TimelineRow = {
-      // Cast: this entry is a synthetic marker, not a real TimelineEntry —
-      // renderItem keys off `id === DIVIDER_ID` and never reads other fields.
-      entry: {
-        id: DIVIDER_ID,
-        type: "activity",
-        created_at: "",
-        actor_type: "",
-        actor_id: "",
-      } as unknown as TimelineEntry,
-      replies: [],
+  const listItems = useMemo<MobileTimelineListItem[]>(() => {
+    const resolvedTop = resolveHandoffDisplayUnits(
+      topLevelPartitioned,
+      expandedHandoffs,
+      handoffsByComment,
+    );
+    const items: MobileTimelineListItem[] = [];
+    let dividerInserted = false;
+    const maybeInsertDivider = (entryId: string) => {
+      if (!dividerAnchorId || dividerInserted) return;
+      if (entryId === dividerAnchorId && items.length > 0) {
+        items.push({ kind: "divider", id: DIVIDER_ID });
+        dividerInserted = true;
+      }
     };
-    return [...data.slice(0, anchorIdx), divider, ...data.slice(anchorIdx)];
-  }, [data, dividerAnchorId]);
+    for (const unit of resolvedTop) {
+      if (unit.kind === "row") {
+        maybeInsertDivider(unit.row.entry.id);
+        items.push({ kind: "row", id: unit.row.entry.id, row: unit.row });
+        continue;
+      }
+      if (unit.kind === "handoff-folded") {
+        if (dividerAnchorId && !dividerInserted && unit.commentIds.includes(dividerAnchorId) && items.length > 0) {
+          items.push({ kind: "divider", id: DIVIDER_ID });
+          dividerInserted = true;
+        }
+        items.push({
+          kind: "handoff-fold-bar",
+          id: unit.id,
+          commentIds: unit.commentIds,
+          summary: unit.summary,
+        });
+        continue;
+      }
+      items.push({
+        kind: "handoff-collapse-bar",
+        id: unit.id,
+        commentIds: unit.commentIds,
+        summary: unit.summary,
+      });
+      for (const row of unit.rows) {
+        maybeInsertDivider(row.entry.id);
+        items.push({ kind: "row", id: row.entry.id, row });
+      }
+    }
+    return items;
+  }, [topLevelPartitioned, expandedHandoffs, handoffsByComment, dividerAnchorId]);
 
-  // Mark "scrolled past" once the divider row leaves the viewport — used
-  // by the unmount effect below to decide whether to bump last-viewed.
   const viewabilityConfig = useMemo(
     () => ({ itemVisiblePercentThreshold: 1 }),
     [],
@@ -303,8 +470,8 @@ export function TimelineList({
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
       if (!dividerAnchorId) return;
       if (dividerScrolledPastRef.current) return;
-      const dividerIdx = dataWithDivider.findIndex(
-        (r) => r.entry.id === DIVIDER_ID,
+      const dividerIdx = listItems.findIndex(
+        (item) => item.kind === "divider",
       );
       if (dividerIdx < 0) return;
       const minVisibleIdx = viewableItems.reduce(
@@ -315,7 +482,7 @@ export function TimelineList({
         dividerScrolledPastRef.current = true;
       }
     },
-    [dividerAnchorId, dataWithDivider],
+    [dividerAnchorId, listItems],
   );
   // FlashList v2 captures `viewabilityConfigCallbackPairs` at mount —
   // "Changing viewabilityConfig on the fly is not supported." So we wrap
@@ -330,7 +497,7 @@ export function TimelineList({
     (info: { viewableItems: ViewToken[] }) => handlerRef.current(info),
     [],
   );
-  const viewabilityCallbackPairs = useRef([
+  const [viewabilityCallbackPairs] = useState(() => [
     {
       viewabilityConfig,
       onViewableItemsChanged: stableViewabilityHandler,
@@ -361,10 +528,36 @@ export function TimelineList({
       <IssueHeaderCard issue={issue} />
       <IssueDescription issueId={issue.id} description={issue.description} />
       <IssueReactionRow issue={issue} />
-      <View className="px-4 pt-4 pb-2 border-t border-border">
+      <View className="px-4 pt-4 pb-2 border-t border-border flex-row items-center justify-between gap-2">
         <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-          Activity
+          {t("detail.activity")}
         </Text>
+        {autoFoldAgentHandoffs && handoffSummary.allFoldableIds.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              if (handoffSummary.foldedNowCount === 0) {
+                collapseAllHandoffs(issue.id);
+              } else {
+                expandAllHandoffs(issue.id, handoffSummary.allFoldableIds);
+              }
+            }}
+            accessibilityRole="button"
+            className="flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-secondary"
+          >
+            <Ionicons
+              name={handoffSummary.foldedNowCount === 0 ? "eye-off-outline" : "eye-outline"}
+              size={13}
+              color={THEME[colorScheme].mutedForeground}
+            />
+            <Text className="text-xs text-muted-foreground">
+              {handoffSummary.foldedNowCount === 0
+                ? t("handoff_fold.hide_all")
+                : handoffSummary.foldedNowCount < handoffSummary.allFoldableIds.length
+                  ? t("handoff_fold.show_remaining", { count: handoffSummary.foldedNowCount })
+                  : t("handoff_fold.show_all", { count: handoffSummary.foldedNowCount })}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
       {timelineLoading && (!entries || entries.length === 0) ? (
         <View className="py-6 items-center">
@@ -382,7 +575,7 @@ export function TimelineList({
   // `initialScrollCompletedRef`) would have already declared completion at
   // length 0 and never re-fire. Switching the key when data goes empty →
   // non-empty under a live highlight is the cheapest way to re-arm it.
-  const hasData = dataWithDivider.length > 0;
+  const hasData = listItems.length > 0;
   const flashListKey =
     highlightCommentId && hasData
       ? `hl-${highlightNonce ?? "0"}`
@@ -412,8 +605,8 @@ export function TimelineList({
       <FlashList
         key={flashListKey}
         ref={listRef}
-        data={dataWithDivider}
-        keyExtractor={(row) => row.entry.id}
+        data={listItems}
+        keyExtractor={(item) => item.id}
         ListHeaderComponent={ListHeader}
         // Drag-to-dismiss keyboard — when the user scrolls the timeline
         // while the composer keyboard is up, the keyboard slides down
@@ -441,19 +634,37 @@ export function TimelineList({
         ListHeaderComponentStyle={{ marginBottom: 4 }}
         ItemSeparatorComponent={RowSeparator}
         renderItem={({ item }) => {
-          if (item.entry.id === DIVIDER_ID) {
+          if (item.kind === "divider") {
             return <UnreadDivider />;
           }
-          return item.entry.type === "comment" ? (
+          if (item.kind === "handoff-fold-bar") {
+            return (
+              <MobileTopLevelHandoffFoldBar
+                summary={item.summary}
+                onExpand={() => setHandoffsExpanded(issue.id, item.commentIds, true)}
+              />
+            );
+          }
+          if (item.kind === "handoff-collapse-bar") {
+            return (
+              <MobileTopLevelHandoffCollapseBar
+                summary={item.summary}
+                onCollapse={() => setHandoffsExpanded(issue.id, item.commentIds, false)}
+              />
+            );
+          }
+          return item.row.entry.type === "comment" ? (
             <CommentCard
-              entry={item.entry}
-              replies={item.replies}
+              entry={item.row.entry}
+              replies={item.row.replies}
               issueId={issue.id}
               issueIdentifier={issue.identifier}
               highlightedCommentId={highlightedId}
+              handoffsByComment={handoffsByComment}
+              tasks={handoffTasks}
             />
           ) : (
-            <ActivityRow entry={item.entry} />
+            <ActivityRow entry={item.row.entry} />
           );
         }}
         onScroll={handleScroll}
@@ -467,7 +678,7 @@ export function TimelineList({
         onMomentumScrollBegin={() =>
           useCommentSelectStore.getState().clear()
         }
-        viewabilityConfigCallbackPairs={viewabilityCallbackPairs.current}
+        viewabilityConfigCallbackPairs={viewabilityCallbackPairs}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
@@ -499,11 +710,12 @@ function RowSeparator() {
  * disappears the next time the user scrolls past and unmounts the screen).
  */
 function UnreadDivider() {
+  const { t } = useT("issues");
   return (
     <View className="flex-row items-center gap-2 px-4">
       <View className="flex-1 h-px bg-destructive/40" />
       <Text className="text-[10px] uppercase tracking-wider font-medium text-destructive">
-        New
+        {t("new_badge")}
       </Text>
       <View className="flex-1 h-px bg-destructive/40" />
     </View>
@@ -528,6 +740,7 @@ function NewCommentChip({
   count: number;
   onPress: () => void;
 }) {
+  const { t } = useT("issues");
   const { colorScheme } = useColorScheme();
   const fg = THEME[colorScheme].primaryForeground;
   return (
@@ -535,7 +748,7 @@ function NewCommentChip({
       onPress={onPress}
       className="absolute bottom-3 self-center px-3.5 py-1.5 rounded-full bg-primary active:opacity-80 flex-row items-center gap-1.5"
       accessibilityRole="button"
-      accessibilityLabel={`Jump to ${count} new ${count === 1 ? "message" : "messages"}`}
+      accessibilityLabel={t("jump_a11y", { count })}
       style={{
         // shadow comes from system, not Tailwind — keeps the chip readable
         // against either light or dark timeline content beneath.
@@ -548,7 +761,7 @@ function NewCommentChip({
     >
       <Ionicons name="arrow-down" size={14} color={fg} />
       <Text className="text-xs font-semibold text-primary-foreground">
-        {count} new
+        {t("jump_new", { count })}
       </Text>
     </Pressable>
   );

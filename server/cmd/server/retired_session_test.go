@@ -6,6 +6,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -25,10 +26,16 @@ func newPoisonTestChatSession(t *testing.T, agentID, runtimeID, title string) st
 		t.Fatalf("insert chat_session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-		testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 	})
 	return chatSessionID
+}
+
+func lastChatTaskSessionParams(chatSessionID string) db.GetLastChatTaskSessionParams {
+	return db.GetLastChatTaskSessionParams{
+		ChatSessionID: pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true},
+	}
 }
 
 // TestGetLastChatTaskSessionDoesNotResurrectFromOlderCompletedRow is the Chat
@@ -61,7 +68,7 @@ func TestGetLastChatTaskSessionDoesNotResurrectFromOlderCompletedRow(t *testing.
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	requireSessionExcluded(t, prior.SessionID, err)
 }
 
@@ -92,7 +99,7 @@ func TestGetLastChatTaskSessionKeepsHealthyDistinctSession(t *testing.T) {
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	if err != nil {
 		t.Fatalf("GetLastChatTaskSession failed: %v", err)
 	}
@@ -124,7 +131,7 @@ func TestGetLastChatTaskSessionExcludesAuthResolutionFailure(t *testing.T) {
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	requireSessionExcluded(t, prior.SessionID, err)
 }
 
@@ -150,7 +157,7 @@ func TestGetLastChatTaskSessionKeepsSessionOnAuthAdjacentError(t *testing.T) {
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	if err != nil {
 		t.Fatalf("GetLastChatTaskSession failed: %v", err)
 	}
@@ -221,7 +228,7 @@ func TestRetiredSessionExcludedFromChatResume(t *testing.T) {
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	requireSessionExcluded(t, prior.SessionID, err)
 }
 
@@ -262,7 +269,7 @@ func TestFailTaskClearsPoisonedChatPointer(t *testing.T) {
 	// The un-upgraded-daemon shape: catchall reason, poisoning only in the text.
 	if _, err := taskSvc.FailTask(ctx, pgtype.UUID{Bytes: parseUUIDBytes(taskID), Valid: true},
 		"Invalid request: the message at position 37 with role 'assistant' must not be empty",
-		"CHAT-PTR-S", "/tmp/chat", "", "agent_error.unknown", false, ""); err != nil {
+		"CHAT-PTR-S", "/tmp/chat", "", "agent_error.unknown", false, "", ""); err != nil {
 		t.Fatalf("FailTask: %v", err)
 	}
 
@@ -307,7 +314,7 @@ func TestFailTaskKeepsChatPointerOnTransientFailure(t *testing.T) {
 
 	if _, err := taskSvc.FailTask(ctx, pgtype.UUID{Bytes: parseUUIDBytes(taskID), Valid: true},
 		"Connection closed mid-response", "CHAT-KEEP-S", "/tmp/chat", "",
-		"agent_error.provider_network", false, ""); err != nil {
+		"agent_error.provider_network", false, "", ""); err != nil {
 		t.Fatalf("FailTask: %v", err)
 	}
 
@@ -354,6 +361,6 @@ func TestGetLastChatTaskSessionExcludesOverflowedResumeFromOlderCompletedRow(t *
 	}
 
 	queries := db.New(testPool)
-	prior, err := queries.GetLastChatTaskSession(ctx, pgtype.UUID{Bytes: parseUUIDBytes(chatSessionID), Valid: true})
+	prior, err := queries.GetLastChatTaskSession(ctx, lastChatTaskSessionParams(chatSessionID))
 	requireSessionExcluded(t, prior.SessionID, err)
 }

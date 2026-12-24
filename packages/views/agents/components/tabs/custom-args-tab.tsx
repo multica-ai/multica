@@ -8,10 +8,11 @@ import {
   Save,
   Terminal,
   Trash2,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import type { Agent, RuntimeDevice } from "@multica/core/types";
-import { createSafeId } from "@multica/core/utils";
+import { createSafeId, isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { toast } from "sonner";
 import { useT } from "../../../i18n";
@@ -128,13 +129,13 @@ export function CustomArgsTab({
 
   const renderEditor = (index?: number) => (
     <form
-      className="rounded-lg border border-input bg-background p-2.5 shadow-xs"
+      className="rounded-lg border border-input bg-background p-3 shadow-surface"
       onSubmit={(event) => {
         event.preventDefault();
         commitEditor();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") closeEditor();
+        if (event.key === "Escape" && !isImeComposing(event)) closeEditor();
       }}
     >
       <Input
@@ -202,9 +203,6 @@ export function CustomArgsTab({
                 <p className="mt-3 text-body font-medium">
                   {t(($) => $.tab_body.custom_args.empty_title)}
                 </p>
-                <p className="mt-1 max-w-sm text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.tab_body.custom_args.empty_hint)}
-                </p>
               </div>
             ) : null}
 
@@ -214,7 +212,7 @@ export function CustomArgsTab({
                   {editor?.kind === "edit" && editor.entryId === entry.id ? (
                     renderEditor(index + 1)
                   ) : (
-                    <div className="group flex min-w-0 items-center gap-3 rounded-lg bg-muted/45 px-3 py-2.5 transition-colors hover:bg-muted/70">
+                    <div className="group flex min-w-0 items-center gap-3 rounded-lg bg-muted/45 p-3 transition-colors hover:bg-muted/70">
                       <span className="w-5 shrink-0 text-center text-micro font-medium tabular-nums text-muted-foreground">
                         {index + 1}
                       </span>
@@ -225,31 +223,31 @@ export function CustomArgsTab({
                         {entry.value}
                       </code>
                       <div className="flex shrink-0 items-center gap-0.5">
-                        <Button
+                        <IconButton
                           type="button"
                           variant="ghost"
                           size="icon-sm"
                           onClick={() => startEditing(entry)}
                           disabled={editor !== null}
-                          aria-label={t(($) => $.tab_body.custom_args.edit_aria, {
+                          label={t(($) => $.tab_body.custom_args.edit_aria, {
                             index: index + 1,
                           })}
                         >
                           <Pencil className="size-3.5" aria-hidden="true" />
-                        </Button>
-                        <Button
+                        </IconButton>
+                        <IconButton
                           type="button"
                           variant="ghost"
                           size="icon-sm"
                           onClick={() => removeEntry(entry.id)}
                           disabled={editor !== null}
                           className="text-muted-foreground hover:text-destructive"
-                          aria-label={t(($) => $.tab_body.custom_args.remove_aria, {
+                          label={t(($) => $.tab_body.custom_args.remove_aria, {
                             index: index + 1,
                           })}
                         >
                           <Trash2 className="size-3.5" aria-hidden="true" />
-                        </Button>
+                        </IconButton>
                       </div>
                     </div>
                   )}

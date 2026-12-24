@@ -24,10 +24,16 @@ import {
   CardContent,
 } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@multica/ui/icons";
+import { CliCallbackError } from "@/features/auth/cli-callback-error";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
 import Link from "next/link";
-import { LoginPage, validateCliCallback } from "@multica/views/auth";
+import {
+  LoginPage,
+  validateCliCallback,
+  buildDesktopCallbackUrl,
+  type GoogleOAuthStateMetadata,
+} from "@multica/views/auth";
 import { useT } from "@multica/views/i18n";
 
 /**
@@ -61,14 +67,35 @@ function LoginPageContent() {
   const qc = useQueryClient();
   const { t } = useT("auth");
   const googleClientId = useConfigStore((state) => state.googleClientId);
+  const allowPrivateCliCallback = useConfigStore(
+    (state) => state.allowPrivateCliCallback,
+  );
+  const configStatus = useConfigStore((state) => state.configStatus);
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
 
   const cliCallbackRaw = searchParams.get("cli_callback");
   const cliState = searchParams.get("cli_state") || "";
+  const isValidCliCallback =
+    cliCallbackRaw !== null &&
+    validateCliCallback(cliCallbackRaw, {
+      allowPrivateIps: allowPrivateCliCallback,
+    });
+  const awaitingPrivateCliConfig =
+    cliCallbackRaw !== null &&
+    !isValidCliCallback &&
+    (configStatus === "idle" || configStatus === "loading") &&
+    validateCliCallback(cliCallbackRaw, { allowPrivateIps: true });
+  const invalidCliCallback =
+    cliCallbackRaw !== null && !isValidCliCallback && !awaitingPrivateCliConfig;
   const platform = searchParams.get("platform");
-  const isDesktopHandoff = platform === "desktop" && !cliCallbackRaw;
+  const desktopNonce = searchParams.get("desktop_nonce") || "";
+  const isDesktopHandoff = platform === "desktop" && cliCallbackRaw === null;
+  // Desktop sent the person here because the sign-in they chose needs a
+  // passkey, which its own window cannot use.
+  const passkeyIntent =
+    isDesktopHandoff && searchParams.get("method") === "passkey";
   // `next` carries a protected URL the user was originally headed to
   // (e.g. /invite/{id}). With URL-driven workspaces there is no legacy
   // "/issues" default — if `next` is absent we decide after login based on
@@ -76,8 +103,32 @@ function LoginPageContent() {
   // cannot bounce the user off-origin after a successful login.
   const nextUrl = sanitizeNextUrl(searchParams.get("next"));
 
+  // The account this browser was already signed in to when the page settled:
+  // false for none, null until that is known.
+  const [arrivalUserId, setArrivalUserId] = useState<string | false | null>(
+    null,
+  );
+  if (!isLoading && arrivalUserId === null) {
+    setArrivalUserId(user?.id ?? false);
+  }
+  // What to do with a session that was already here when Desktop asked for a
+  // passkey sign-in. It may belong to another account than the passkey the
+  // person means to use, so it is handed to Desktop only once they say so:
+  // "ask" shows whose it is, "switch" signs in again, "continue" hands over.
+  // A session for any other account was signed in to on this page, and is
+  // the person's choice already.
+  const [existingSession, setExistingSession] = useState<
+    "ask" | "switch" | "continue"
+  >("ask");
+  const holdsExistingSession =
+    passkeyIntent &&
+    existingSession !== "continue" &&
+    typeof arrivalUserId === "string" &&
+    user?.id === arrivalUserId;
+
   const [desktopToken, setDesktopToken] = useState<string | null>(null);
   const [desktopError, setDesktopError] = useState("");
+  const desktopHandoffStartedRef = useRef(false);
   const hasOnboarded = useHasOnboarded();
 
   // Latched once auth has been observed settled as logged-out on this page.
@@ -94,8 +145,11 @@ function LoginPageContent() {
       settledLoggedOutRef.current = true;
       return;
     }
-    if (cliCallbackRaw) return;
+    if (cliCallbackRaw !== null) return;
     if (isDesktopHandoff) {
+      if (holdsExistingSession) return;
+      if (desktopHandoffStartedRef.current) return;
+      desktopHandoffStartedRef.current = true;
       // Desktop opened the browser for login but the web session is already
       // authenticated — mint a bearer token from the cookie session and hand
       // it off via deep link instead of silently redirecting to the workspace.
@@ -103,7 +157,7 @@ function LoginPageContent() {
         .issueCliToken()
         .then(({ token }) => {
           setDesktopToken(token);
-          window.location.href = `multica://auth/callback?token=${encodeURIComponent(token)}`;
+          window.location.href = buildDesktopCallbackUrl(token, desktopNonce);
         })
         .catch((err) => {
           setDesktopError(
@@ -134,9 +188,27 @@ function LoginPageContent() {
       .catch(() => [] as Workspace[])
       .then((list) => resolveLoggedInDestination(qc, hasOnboarded, list))
       .then((dest) => router.replace(dest));
-  }, [isLoading, user, router, nextUrl, cliCallbackRaw, isDesktopHandoff, hasOnboarded, qc]);
+  }, [
+    isLoading,
+    user,
+    router,
+    nextUrl,
+    cliCallbackRaw,
+    isDesktopHandoff,
+    holdsExistingSession,
+    desktopNonce,
+    hasOnboarded,
+    qc,
+    t,
+  ]);
 
   const handleSuccess = async () => {
+    if (isDesktopHandoff) {
+      // The effect above hands the session over. Signing in again to the
+      // account that was already here is the person choosing it.
+      if (holdsExistingSession) setExistingSession("continue");
+      return;
+    }
     // Read the latest user snapshot directly — the closure's `hasOnboarded`
     // was captured before login completed and would be stale here.
     const currentUser = useAuthStore.getState().user;
@@ -149,26 +221,71 @@ function LoginPageContent() {
     router.push(await resolveLoggedInDestination(qc, onboarded, list));
   };
 
-  // Build Google OAuth state: encode platform, next URL, and CLI callback
-  // params so the callback can redirect to the right place after login.
-  // CLI callback/state must survive the Google OAuth round-trip so the
-  // post-login callback page can redirect the JWT back to the CLI's local
-  // HTTP listener (critical for headless / WSL2 environments).
-  const googleState = [
-    platform === "desktop" ? "platform:desktop" : "",
-    nextUrl ? `next:${nextUrl}` : "",
-    cliCallbackRaw && validateCliCallback(cliCallbackRaw)
-      ? `cli_callback:${encodeURIComponent(cliCallbackRaw)}`
-      : "",
-    cliState ? `cli_state:${encodeURIComponent(cliState)}` : "",
-  ]
-    .filter(Boolean)
-    .join(",") || undefined;
+  // Build Google OAuth state metadata: stored in browser sessionStorage bound
+  // to a random CSRF token rather than placed in plaintext in the OAuth state
+  // parameter.
+  const googleStatePayload: GoogleOAuthStateMetadata = {
+    ...(platform === "desktop" ? { platform: "desktop" as const } : {}),
+    ...(platform === "desktop" && desktopNonce ? { desktopNonce } : {}),
+    ...(passkeyIntent ? { desktopMethod: "passkey" as const } : {}),
+    ...(nextUrl ? { next: nextUrl } : {}),
+    ...(cliCallbackRaw && isValidCliCallback
+      ? { cliCallback: cliCallbackRaw }
+      : {}),
+    ...(cliCallbackRaw && isValidCliCallback && cliState
+      ? { cliState }
+      : {}),
+  };
+
+  if (awaitingPrivateCliConfig) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Card className="w-full max-w-sm">
+          <CardContent className="flex justify-center py-8">
+            <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-muted-foreground" />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (invalidCliCallback) return <CliCallbackError />;
+
+  if (holdsExistingSession && existingSession === "ask" && user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Card className="w-full max-w-sm">
+          <CardHeader className="text-center">
+            <CardTitle className="text-display-sm">
+              {t(($) => $.web.desktop_handoff.account_title)}
+            </CardTitle>
+            <CardDescription>
+              {t(($) => $.web.desktop_handoff.account_description, {
+                email: user.email,
+              })}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <Button size="lg" onClick={() => setExistingSession("continue")}>
+              {t(($) => $.web.desktop_handoff.account_continue)}
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              onClick={() => setExistingSession("switch")}
+            >
+              {t(($) => $.cli.different_account)}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   // While the desktop handoff is in progress (or has produced a token/error),
   // render a dedicated screen instead of flashing the login form or redirecting
   // away to a workspace page.
-  if (isDesktopHandoff && user) {
+  if (isDesktopHandoff && user && !holdsExistingSession) {
     if (desktopError) {
       return (
         <div className="flex min-h-screen items-center justify-center">
@@ -201,13 +318,16 @@ function LoginPageContent() {
               <Button
                 variant="outline"
                 onClick={() => {
-                  window.location.href = `multica://auth/callback?token=${encodeURIComponent(desktopToken)}`;
+                  window.location.href = buildDesktopCallbackUrl(
+                    desktopToken,
+                    desktopNonce,
+                  );
                 }}
               >
                 {t(($) => $.web.desktop_handoff.open_button)}
               </Button>
             ) : (
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-muted-foreground" />
             )}
           </CardContent>
         </Card>
@@ -223,12 +343,12 @@ function LoginPageContent() {
           ? {
               clientId: googleClientId,
               redirectUri: `${window.location.origin}/auth/callback`,
-              state: googleState,
+              statePayload: googleStatePayload,
             }
           : undefined
       }
       cliCallback={
-        cliCallbackRaw && validateCliCallback(cliCallbackRaw)
+        cliCallbackRaw && isValidCliCallback
           ? { url: cliCallbackRaw, state: cliState }
           : undefined
       }

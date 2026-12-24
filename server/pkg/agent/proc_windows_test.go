@@ -76,18 +76,6 @@ func TestHideAgentWindowPreservesExistingSysProcAttr(t *testing.T) {
 	}
 }
 
-// TestCodexInitializeRetrySupportedWithOwnedProcessTree pins the inverse of the
-// invariant this file used to hold. Now that a launched Codex is assigned to a
-// Job Object, descendant termination is observable, so the retry is no longer
-// categorically suppressed on Windows. The cleanup_confirmed gate at the call
-// site still suppresses it whenever ownership could not be taken, so a host
-// where the assignment fails behaves exactly as it did before.
-func TestCodexInitializeRetrySupportedWithOwnedProcessTree(t *testing.T) {
-	if !codexInitializeRetrySupported() {
-		t.Fatal("Codex initialize retry should be available once the process tree is owned by a Job Object")
-	}
-}
-
 // TestStartOwnedProcessTreeCapturesImmediateDescendants is the pre-attach
 // window: Windows grants job membership only to processes created after the
 // assignment and never retroactively, so a child that spawns its real work
@@ -124,6 +112,85 @@ func TestStartOwnedProcessTreeCapturesImmediateDescendants(t *testing.T) {
 	_ = cmd.Wait()
 	if processStillRunning(descendantPid) {
 		t.Fatalf("descendant %d survived termination of its owning process tree", descendantPid)
+	}
+}
+
+// TestProbeOutputOwnsItsProcessTree is the Windows regression for the probe
+// path in GH #7522. cmd.Output() calls Start itself, so a probe written with it
+// never reaches startOwnedProcessTree and owns nothing here — and on Windows
+// the direct child of a `--version` probe is typically the npm shim, with the
+// real CLI already a grandchild. outputOwned has to put both in the job and
+// take both down when the probe's context is cancelled.
+func TestProbeOutputOwnsItsProcessTree(t *testing.T) {
+	exePath, pidPath := buildDescendantSpawner(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cmd := NewCommand(exePath, nil).exec(ctx, "spawn")
+	cmd.Env = append(os.Environ(), "DESCENDANT_PID_FILE="+pidPath)
+	hideAgentWindow(cmd)
+	// The grandchild inherits the stdout pipe, so without this a wedged
+	// descendant would hold Wait open past the cancellation — the exact stall
+	// detectCLIVersion documents.
+	cmd.WaitDelay = 5 * time.Second
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = outputOwned(cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		close(done)
+	}()
+
+	descendantPid := waitForDescendantPid(t, pidPath)
+	if !processStillRunning(descendantPid) {
+		t.Fatalf("descendant %d was not running; the test cannot prove anything", descendantPid)
+	}
+	if total := jobTotalProcesses(t, cmd); total < 2 {
+		t.Fatalf("job accounted for %d processes, want the probe and its descendant; the descendant escaped the job", total)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("outputOwned never returned after the probe was cancelled")
+	}
+	if processStillRunning(descendantPid) {
+		t.Fatalf("descendant %d survived cancellation of the probe that spawned it", descendantPid)
+	}
+}
+
+// TestProbeReturnsWhenLeaderExitsHoldingPipes is the normal-exit counterpart to
+// the test above: nobody cancels anything here.
+//
+// The spawner leaves a descendant holding the inherited stdout/stderr write
+// ends and its leader exits. cmd.Wait cannot return until those close, and on
+// Windows the thing that closes them is the Job Object going away — which is
+// the release that runs after Wait. Without a bound the probe waits for its own
+// cleanup forever, and checkOpenclawVersion runs before any task timeout
+// exists, so the task would hang until a human cancelled it.
+func TestProbeReturnsWhenLeaderExitsHoldingPipes(t *testing.T) {
+	exePath, pidPath := buildDescendantSpawner(t)
+
+	cmd := NewCommand(exePath, nil).exec(context.Background(), "spawn-and-exit")
+	cmd.Env = append(os.Environ(), "DESCENDANT_PID_FILE="+pidPath)
+	hideAgentWindow(cmd)
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = outputOwned(cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		close(done)
+	}()
+
+	descendantPid := waitForDescendantPid(t, pidPath)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("outputOwned never returned: the leader exited, but Wait is still waiting for a pipe " +
+			"that only releaseProcessGroup can close, and releaseProcessGroup runs after Wait")
+	}
+	if processStillRunning(descendantPid) {
+		t.Fatalf("descendant %d outlived the probe that spawned it", descendantPid)
 	}
 }
 
@@ -211,8 +278,13 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "descendant" { time.Sleep(10*time.Minute); return }
 	child := exec.Command(os.Args[0], "descendant")
+	// Inherit stdio: the descendant holding the parent's pipes open after the
+	// parent exits is what "spawn-and-exit" exists to reproduce.
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
 	if err := child.Start(); err != nil { panic(err) }
 	if err := os.WriteFile(os.Getenv("DESCENDANT_PID_FILE"), []byte(fmt.Sprint(child.Process.Pid)), 0600); err != nil { panic(err) }
+	if len(os.Args) > 1 && os.Args[1] == "spawn-and-exit" { return }
 	time.Sleep(10*time.Minute)
 }`
 	if err := os.WriteFile(sourcePath, []byte(source), 0o600); err != nil {
@@ -338,8 +410,8 @@ func main() {
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("cleanup exceeded bound: %s", elapsed)
 	}
-	if result.Status != "failed" || !strings.Contains(result.Error, "thread/start") {
-		t.Fatalf("expected thread/start failure, got %+v", result)
+	if result.Status != "timeout" || !strings.Contains(result.Error, "thread/start") {
+		t.Fatalf("expected confirmed-cleanup thread/start timeout, got %+v", result)
 	}
 	entries := parseJSONLogEntries(t, logs.String())
 	failure := findCodexLifecyclePhase(t, entries, "thread_start_failure")
@@ -363,6 +435,108 @@ func main() {
 	if processStillRunning(descendantPid) {
 		t.Fatalf("descendant %d survived codex cleanup", descendantPid)
 	}
+}
+
+func TestCodexWindowsCancelledTurnKillsOwnedDescendantsWhenInterruptStalls(t *testing.T) {
+	tempDir := t.TempDir()
+	sourcePath := filepath.Join(tempDir, "fake_codex_cancel.go")
+	exePath := filepath.Join(tempDir, "fake_codex_cancel.exe")
+	pidPath := filepath.Join(tempDir, "descendant.pid")
+	startedPath := filepath.Join(tempDir, "turn-started")
+	const source = `package main
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"time"
+)
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" { fmt.Println("codex-cli windows-test"); return }
+	if len(os.Args) > 1 && os.Args[1] == "descendant" { time.Sleep(30*time.Second); return }
+	s := bufio.NewScanner(os.Stdin)
+	if !s.Scan() { return }
+	fmt.Println("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}")
+	if !s.Scan() { return }
+	if !s.Scan() { return }
+	fmt.Println("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"thread\":{\"id\":\"thr-windows-cancel\"}}}")
+	if !s.Scan() { return }
+	fmt.Println("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}")
+	fmt.Println("{\"jsonrpc\":\"2.0\",\"method\":\"turn/started\",\"params\":{\"threadId\":\"thr-windows-cancel\",\"turn\":{\"id\":\"turn-windows-cancel\"}}}")
+	child := exec.Command(os.Args[0], "descendant")
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil { panic(err) }
+	_ = os.WriteFile(os.Getenv("DESCENDANT_PID_FILE"), []byte(fmt.Sprint(child.Process.Pid)), 0600)
+	_ = os.WriteFile(os.Getenv("TURN_STARTED_FILE"), []byte("ready"), 0600)
+	if !s.Scan() { return }
+	time.Sleep(time.Hour)
+}`
+	if err := os.WriteFile(sourcePath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", exePath, sourcePath)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build Windows fake app-server: %v: %s", err, output)
+	}
+
+	codexGracefulShutdownTimeoutNanos.Store(int64(2 * time.Second))
+	codexProcessWaitDelayNanos.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() {
+		codexGracefulShutdownTimeoutNanos.Store(0)
+		codexProcessWaitDelayNanos.Store(0)
+	})
+
+	backend, err := New("codex", Config{
+		ExecutablePath: exePath,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Env: map[string]string{
+			"DESCENDANT_PID_FILE": pidPath,
+			"TURN_STARTED_FILE":   startedPath,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	session, err := backend.Execute(ctx, "prompt", ExecOptions{
+		Timeout:              5 * time.Second,
+		HandshakeTimeout:     time.Second,
+		TurnInterruptTimeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+	waitForWindowsPath(t, startedPath, 10*time.Second)
+	descendantPid := waitForDescendantPid(t, pidPath)
+	started := time.Now()
+	cancel()
+	result := <-session.Result
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("cancel cleanup exceeded bound: %s", elapsed)
+	}
+	if result.Status != "aborted" {
+		t.Fatalf("expected aborted, got %+v", result)
+	}
+	if processStillRunning(descendantPid) {
+		t.Fatalf("descendant %d survived stalled interrupt cleanup", descendantPid)
+	}
+}
+
+func waitForWindowsPath(t *testing.T, path string, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", path)
 }
 
 func phaseCount(entries []map[string]any, phase string) int {

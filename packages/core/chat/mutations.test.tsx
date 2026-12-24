@@ -2,22 +2,25 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
   useConsumeChatDraftRestore,
+  useCreateChatSession,
+  useMarkAllChatSessionsRead,
   useSetChatSessionArchived,
   useSetChatSessionProject,
 } from "./mutations";
-import { chatKeys } from "./queries";
+import { chatKeys, chatSessionsOptions } from "./queries";
 import type { ChatSession } from "../types";
 
+const workspace = vi.hoisted(() => ({ id: "ws-1" }));
 vi.mock("../hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => workspace.id,
 }));
 
 const WS_ID = "ws-1";
@@ -43,6 +46,99 @@ function createWrapper(qc: QueryClient) {
     return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
   };
 }
+
+describe("useMarkAllChatSessionsRead", () => {
+  let qc: QueryClient;
+  let markChatSessionRead: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    markChatSessionRead = vi.fn();
+    setApiInstance({ markChatSessionRead } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("reads each session and zeroes their unread", async () => {
+    markChatSessionRead.mockResolvedValue(undefined);
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", unread_count: 3 }),
+      makeSession({ id: "s2", unread_count: 4 }),
+      makeSession({ id: "s3", unread_count: 0, has_unread: false }),
+    ]);
+
+    const { result } = renderHook(() => useMarkAllChatSessionsRead(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await result.current.mutateAsync(["s1", "s2"]);
+    });
+
+    expect(markChatSessionRead.mock.calls.map(([id]) => id)).toEqual(["s1", "s2"]);
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(rows.map((s) => s.unread_count)).toEqual([0, 0, 0]);
+    expect(rows.every((s) => !s.has_unread)).toBe(true);
+  });
+
+  // One failed read must not stop the others; the failed row gets its unread
+  // back and the one that went through stays read.
+  it("restores only the sessions whose read failed", async () => {
+    markChatSessionRead.mockImplementation(async (id) => {
+      if (id === "s1") throw new Error("boom");
+    });
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", unread_count: 2 }),
+      makeSession({ id: "s2", unread_count: 5 }),
+    ]);
+
+    const { result } = renderHook(() => useMarkAllChatSessionsRead(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await expect(result.current.mutateAsync(["s1", "s2"])).rejects.toThrow();
+    });
+
+    expect(markChatSessionRead).toHaveBeenCalledTimes(2);
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(rows.map((s) => [s.id, s.unread_count, s.has_unread])).toEqual([
+      ["s1", 2, true],
+      ["s2", 0, false],
+    ]);
+  });
+
+  // Offline: the read and the follow-up refetch both fail, so the rollback is
+  // all that keeps the badge (and the menu item) from hiding real unread.
+  it("keeps unread when the read and the refetch both fail", async () => {
+    const listChatSessions = vi.fn().mockRejectedValue(new Error("offline"));
+    markChatSessionRead.mockRejectedValue(new Error("offline"));
+    setApiInstance({ listChatSessions, markChatSessionRead } as unknown as ApiClient);
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", unread_count: 2 }),
+    ]);
+
+    const { result } = renderHook(
+      () => {
+        useQuery(chatSessionsOptions(WS_ID));
+        return useMarkAllChatSessionsRead();
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    await act(async () => {
+      await expect(result.current.mutateAsync(["s1"])).rejects.toThrow();
+    });
+    await waitFor(() => {
+      expect(listChatSessions).toHaveBeenCalled();
+      expect(qc.isFetching()).toBe(0);
+    });
+
+    const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.unread_count).toBe(2);
+    expect(row.has_unread).toBe(true);
+  });
+});
 
 describe("useSetChatSessionArchived", () => {
   let qc: QueryClient;
@@ -255,5 +351,95 @@ describe("useConsumeChatDraftRestore", () => {
       restores: { id: string }[];
     };
     expect(cached.restores.map((r) => r.id)).toEqual(["r2"]);
+  });
+
+  it("cancels in-flight draft-restores refetches and prunes the row again on success", async () => {
+    const cancelSpy = vi.spyOn(qc, "cancelQueries");
+    let resolveConsume!: () => void;
+    const consumeChatDraftRestore = vi.fn(
+      () => new Promise<void>((resolve) => { resolveConsume = resolve; }),
+    );
+    setApiInstance({ consumeChatDraftRestore } as unknown as ApiClient);
+    qc.setQueryData(chatKeys.draftRestores("s1"), {
+      restores: [{ id: "r1", chat_session_id: "s1", content: "queued edit" }],
+    });
+
+    const { result } = renderHook(() => useConsumeChatDraftRestore(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      result.current.mutate({ sessionId: "s1", restoreId: "r1" });
+      await Promise.resolve();
+    });
+
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: chatKeys.draftRestores("s1") });
+
+    // Even if a stale cache write puts r1 back mid-flight, onSuccess prunes it
+    // before the caller forgets appliedDraftRestoreIds.
+    qc.setQueryData(chatKeys.draftRestores("s1"), {
+      restores: [{ id: "r1", chat_session_id: "s1", content: "queued edit" }],
+    });
+
+    await act(async () => {
+      resolveConsume();
+    });
+
+    const cached = qc.getQueryData(chatKeys.draftRestores("s1")) as {
+      restores: { id: string }[];
+    };
+    expect(cached.restores).toEqual([]);
+  });
+});
+
+// Desktop's floating chat keeps its controller mounted across a workspace
+// switch, and a pending mutation adopts the options of later renders. The
+// create — and the list refresh after it — must stay in the workspace the send
+// started in.
+describe("useCreateChatSession", () => {
+  let qc: QueryClient;
+  let createChatSession: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    workspace.id = "ws-1";
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    createChatSession = vi.fn();
+    setApiInstance({ createChatSession } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    workspace.id = "ws-1";
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps an in-flight create in the workspace it started in", async () => {
+    let finish!: (session: ChatSession) => void;
+    createChatSession.mockImplementation(
+      () => new Promise<ChatSession>((resolve) => { finish = resolve; }),
+    );
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result, rerender } = renderHook(() => useCreateChatSession(), {
+      wrapper: createWrapper(qc),
+    });
+
+    let created!: Promise<ChatSession>;
+    act(() => {
+      created = result.current.mutateAsync({ workspaceId: "ws-1", agent_id: "agent-1" });
+    });
+    workspace.id = "ws-2";
+    rerender();
+    await waitFor(() => expect(createChatSession).toHaveBeenCalled());
+    await act(async () => {
+      finish(makeSession({ id: "new-session", has_unread: false, unread_count: 0 }));
+      await created;
+    });
+
+    expect(createChatSession).toHaveBeenCalledWith(
+      { agent_id: "agent-1" },
+      { workspaceId: "ws-1" },
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-1") });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-2") });
   });
 });

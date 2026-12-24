@@ -30,12 +30,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -97,10 +99,10 @@ func seedMediaBindFixture(t *testing.T, pool *pgxpool.Pool) mediaBindFixture {
 		if f.workspaceID.Valid {
 			_, _ = pool.Exec(cleanup, `DELETE FROM channel_media_pending_object WHERE workspace_id = $1`, f.workspaceID)
 			_, _ = pool.Exec(cleanup, `DELETE FROM channel_inbound_message_dedup WHERE installation_id = $1`, f.installationID)
-			_, _ = pool.Exec(cleanup, `DELETE FROM workspace WHERE id = $1`, f.workspaceID)
+			_, _ = pool.Exec(cleanup, testutil.DeleteWorkspaceByID, f.workspaceID)
 		}
 		if f.userID.Valid {
-			_, _ = pool.Exec(cleanup, `DELETE FROM "user" WHERE id = $1`, f.userID)
+			_, _ = pool.Exec(cleanup, testutil.DeleteUserByID, f.userID)
 		}
 	})
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug, description) VALUES ($1, $2, '') RETURNING id`,
@@ -166,8 +168,18 @@ type bindTestTasks struct {
 	promoted int
 }
 
-func (*bindTestTasks) EnqueueChatTask(context.Context, db.ChatSession, pgtype.UUID, bool) (db.AgentTaskQueue, error) {
+func (*bindTestTasks) EnqueueChannelChatTask(context.Context, db.ChatSession, pgtype.UUID, bool, int64, pgtype.UUID, int64) (db.AgentTaskQueue, error) {
 	return db.AgentTaskQueue{}, nil
+}
+func (*bindTestTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID) (service.PreparedChatTaskEnqueue, error) {
+	return service.PreparedChatTaskEnqueue{}, nil
+}
+func (*bindTestTasks) EnqueuePreparedChannelChatTaskInTx(context.Context, pgx.Tx, db.ChatSession, pgtype.UUID, bool, int64, service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error) {
+	return db.AgentTaskQueue{}, nil
+}
+func (*bindTestTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (*bindTestTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
+	return false, nil
 }
 func (b *bindTestTasks) PromoteChannelChatTasksIfMediaReady(context.Context, pgtype.UUID) error {
 	b.mu.Lock()
@@ -175,6 +187,11 @@ func (b *bindTestTasks) PromoteChannelChatTasksIfMediaReady(context.Context, pgt
 	b.promoted++
 	return nil
 }
+func (*bindTestTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UUID) (bool, error) {
+	// This rig is about media binding, not permission; the sender may run it.
+	return true, nil
+}
+
 func (*bindTestTasks) PromoteDeferredChannelIssueTask(context.Context, pgtype.UUID) error {
 	return nil
 }

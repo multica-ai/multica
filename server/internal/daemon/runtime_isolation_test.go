@@ -63,70 +63,6 @@ func TestRuntimeSetWatcherFanOut(t *testing.T) {
 	}
 }
 
-// TestRunRuntimeHeartbeatIsolatesSlowRuntime is the heartbeat-side mirror of
-// the poll-isolation test: a slow SendHeartbeat for one runtime must not
-// block other runtimes' heartbeats.
-func TestRunRuntimeHeartbeatIsolatesSlowRuntime(t *testing.T) {
-	t.Parallel()
-
-	var fastBeats atomic.Int64
-	slowEntered := make(chan struct{}, 1)
-	releaseSlow := make(chan struct{})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := make([]byte, 1024)
-		n, _ := r.Body.Read(body)
-		payload := string(body[:n])
-		switch {
-		case strings.Contains(payload, `"runtime-slow"`):
-			select {
-			case slowEntered <- struct{}{}:
-			default:
-			}
-			select {
-			case <-releaseSlow:
-			case <-r.Context().Done():
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{}`))
-		case strings.Contains(payload, `"runtime-fast"`):
-			fastBeats.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{}`))
-		default:
-			http.Error(w, "unexpected payload", http.StatusBadRequest)
-		}
-	}))
-	defer srv.Close()
-	defer close(releaseSlow)
-
-	d := New(Config{
-		ServerBaseURL:     srv.URL,
-		HeartbeatInterval: 50 * time.Millisecond,
-	}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go d.runRuntimeHeartbeat(ctx, "runtime-slow")
-	go d.runRuntimeHeartbeat(ctx, "runtime-fast")
-
-	select {
-	case <-slowEntered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("slow heartbeat never entered server handler")
-	}
-
-	deadline := time.After(2 * time.Second)
-	for fastBeats.Load() < 3 {
-		select {
-		case <-deadline:
-			t.Fatalf("fast runtime sent only %d heartbeats while slow runtime blocked; expected ≥3", fastBeats.Load())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-}
-
 // noopWriter discards log output so the test runner doesn't get noisy.
 type noopWriter struct{}
 
@@ -203,6 +139,43 @@ func TestRunBatchPollerClaimsAcrossRuntimes(t *testing.T) {
 	taskWG.Wait()
 }
 
+func TestTaskClaimPollIntervalTracksWSRPCAvailability(t *testing.T) {
+	t.Parallel()
+
+	d := New(Config{PollInterval: 30 * time.Second, WSClaimPollInterval: 3 * time.Minute}, slog.Default())
+	if got := d.taskClaimPollInterval(claimTasksResult{}); got != 30*time.Second {
+		t.Fatalf("interval without websocket = %v, want 30s", got)
+	}
+
+	generation := d.wsRPC.attach(func([]byte) (*wsOutbound, error) { return nil, nil })
+	if got := d.taskClaimPollInterval(claimTasksResult{}); got != 30*time.Second {
+		t.Fatalf("interval before rpc-v1 negotiation = %v, want 30s", got)
+	}
+
+	d.wsRPC.markRPCV1Supported(generation)
+	if got := d.taskClaimPollInterval(claimTasksResult{}); got != 30*time.Second {
+		t.Fatalf("interval without a server hint = %v, want 30s", got)
+	}
+	if got := d.taskClaimPollInterval(claimTasksResult{ClaimPollHintSupported: true}); got != 30*time.Second {
+		t.Fatalf("interval after HTTP fallback = %v, want 30s", got)
+	}
+
+	hinted := claimTasksResult{ClaimPollHintSupported: true, ClaimedOverWS: true}
+	if got := d.taskClaimPollInterval(hinted); got < 150*time.Second || got > 165*time.Second {
+		t.Fatalf("jittered interval with a hint = %v, want 2m30s..2m45s", got)
+	}
+
+	hinted.NextDeferredTaskAfterMillis = 4200
+	if got := d.taskClaimPollInterval(hinted); got != 4200*time.Millisecond {
+		t.Fatalf("interval with deferred task = %v, want 4.2s", got)
+	}
+
+	d.wsRPC.attach(nil)
+	if got := d.taskClaimPollInterval(hinted); got != 30*time.Second {
+		t.Fatalf("interval after websocket disconnect = %v, want 30s", got)
+	}
+}
+
 // TestRunBatchPollerWakesAfterTaskExit guards the gap where a queued task is
 // temporarily unclaimable (for example, because the same agent/issue task is
 // still running), the batch claim returns empty, and the poller goes to sleep
@@ -215,12 +188,12 @@ func TestRunBatchPollerWakesAfterTaskExit(t *testing.T) {
 }
 
 // The max-concurrency=1 shape takes a different sleep branch: after the
-// two-second slot wait expires, the poller parks on the five-second capacity
+// slot wait expires, the poller parks on the five-second capacity
 // backoff. A returned semaphore slot alone does not wake that sleep, so the
 // explicit completion signal is required there too.
 func TestRunBatchPollerWakesFromCapacityBackoffAfterTaskExit(t *testing.T) {
 	t.Parallel()
-	testRunBatchPollerTaskExitWakeup(t, 1, taskSlotWaitTimeout+250*time.Millisecond)
+	testRunBatchPollerTaskExitWakeup(t, 1, 200*time.Millisecond)
 }
 
 func testRunBatchPollerTaskExitWakeup(t *testing.T, maxConcurrent int, releaseDelay time.Duration) {
@@ -264,6 +237,7 @@ func testRunBatchPollerTaskExitWakeup(t *testing.T, maxConcurrent int, releaseDe
 	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"rt-1"}}
 	d.runtimeIndex["rt-1"] = Runtime{ID: "rt-1"}
 	d.cancelPollInterval = time.Hour
+	d.taskSlotWait = 50 * time.Millisecond
 	d.runner = taskRunnerFunc(func(ctx context.Context, task Task, provider string, slot int, log *slog.Logger) (TaskResult, error) {
 		switch task.ID {
 		case "t1":

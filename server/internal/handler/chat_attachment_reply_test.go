@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // seedRunningChatTask inserts a running chat task (chat_session_id set) for the
@@ -24,7 +26,7 @@ func seedRunningChatTask(t *testing.T, agentID, sessionID string) string {
 		t.Fatalf("seed running chat task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }
@@ -249,7 +251,7 @@ func TestChatAttachment_UnboundOrphanReapedOnSessionDelete(t *testing.T) {
 	attID := seedAgentChatAttachment(t, agentID, sessionID, taskID)
 
 	if _, err := testPool.Exec(context.Background(),
-		`DELETE FROM chat_session WHERE id = $1`, sessionID); err != nil {
+		testutil.DeleteChatSessionByID, sessionID); err != nil {
 		t.Fatalf("delete chat session: %v", err)
 	}
 
@@ -277,7 +279,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 		attID := seedAgentChatAttachment(t, agentID, sessionID, taskID)
 
 		if _, err := testHandler.TaskService.CompleteTask(context.Background(),
-			parseUUID(taskID), []byte(`{"output":"here is the chart"}`), "", "", "", false, ""); err != nil {
+			parseUUID(taskID), []byte(`{"output":"here is the chart"}`), "", "", "", false, "", ""); err != nil {
 			t.Fatalf("CompleteTask: %v", err)
 		}
 		msgID, content, ok := assistantMessageForTask(t, taskID)
@@ -298,7 +300,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 		attID := seedAgentChatAttachment(t, agentID, sessionID, taskID)
 
 		if _, err := testHandler.TaskService.CompleteTask(context.Background(),
-			parseUUID(taskID), []byte(`{"output":""}`), "", "", "", false, ""); err != nil {
+			parseUUID(taskID), []byte(`{"output":""}`), "", "", "", false, "", ""); err != nil {
 			t.Fatalf("CompleteTask: %v", err)
 		}
 		msgID, content, ok := assistantMessageForTask(t, taskID)
@@ -317,7 +319,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 	t.Run("empty output + no attachment creates no message", func(t *testing.T) {
 		taskID := seedRunningChatTask(t, agentID, sessionID)
 		if _, err := testHandler.TaskService.CompleteTask(context.Background(),
-			parseUUID(taskID), []byte(`{"output":""}`), "", "", "", false, ""); err != nil {
+			parseUUID(taskID), []byte(`{"output":""}`), "", "", "", false, "", ""); err != nil {
 			t.Fatalf("CompleteTask: %v", err)
 		}
 		if _, _, ok := assistantMessageForTask(t, taskID); ok {
@@ -340,7 +342,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, looseID) })
 
 		if _, err := testHandler.TaskService.CompleteTask(context.Background(),
-			parseUUID(taskID), []byte(`{"output":"done"}`), "", "", "", false, ""); err != nil {
+			parseUUID(taskID), []byte(`{"output":"done"}`), "", "", "", false, "", ""); err != nil {
 			t.Fatalf("CompleteTask: %v", err)
 		}
 		if got := attachmentMessageID(t, looseID); got != nil {
@@ -378,7 +380,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 		}
 
 		if _, err := testHandler.TaskService.CompleteTask(context.Background(),
-			parseUUID(taskID), []byte(`{"output":"done"}`), "", "", "", false, ""); err != nil {
+			parseUUID(taskID), []byte(`{"output":"done"}`), "", "", "", false, "", ""); err != nil {
 			t.Fatalf("CompleteTask: %v", err)
 		}
 		got := attachmentMessageID(t, claimedID)
@@ -391,7 +393,7 @@ func TestCompleteTask_BindsChatAttachments(t *testing.T) {
 		taskID := seedRunningChatTask(t, agentID, sessionID)
 		attID := seedAgentChatAttachment(t, agentID, sessionID, taskID)
 		if _, err := testHandler.TaskService.FailTask(context.Background(),
-			parseUUID(taskID), "agent crashed", "", "", "", "", false, ""); err != nil {
+			parseUUID(taskID), "agent crashed", "", "", "", "", false, "", ""); err != nil {
 			t.Fatalf("FailTask: %v", err)
 		}
 		if got := attachmentMessageID(t, attID); got != nil {

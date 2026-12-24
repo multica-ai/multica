@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TestHandleTask_DoesNotCallStartTaskItself is the regression guard for
@@ -44,7 +45,7 @@ func TestHandleTask_DoesNotCallStartTaskItself(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/start"):
 			startCalls.Add(1)
 		}
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -72,7 +73,7 @@ func TestHandleTask_DoesNotCallStartTaskItself(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !runnerCalled.Load() {
 		t.Fatal("fake runner was never invoked — handleTask aborted before runner.run, can't assert ordering")
@@ -94,7 +95,7 @@ func TestRunTask_StartTaskCalledAfterWorkdirOnDisk(t *testing.T) {
 	workspacesRoot := t.TempDir()
 	workspaceID := "ws-runtask"
 	taskID := "task-runtask-after-mkdir"
-	expectedEnvRoot := execenv.PredictRootDir(workspacesRoot, workspaceID, taskID)
+	expectedEnvRoot := execenv.PredictRootDir(execenv.RootDirParams{WorkspacesRoot: workspacesRoot, WorkspaceID: workspaceID, TaskID: taskID})
 	expectedWorkDir := filepath.Join(expectedEnvRoot, "workdir")
 
 	var (
@@ -113,7 +114,7 @@ func TestRunTask_StartTaskCalledAfterWorkdirOnDisk(t *testing.T) {
 				envRootOnDisk.Store(true)
 			}
 		}
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -141,7 +142,8 @@ func TestRunTask_StartTaskCalledAfterWorkdirOnDisk(t *testing.T) {
 		WorkspaceID: workspaceID,
 		RuntimeID:   "rt-1",
 		IssueID:     "issue-runtask",
-		Agent:       &AgentData{Name: "test-agent"},
+		AgentID:     "agent-runtask",
+		Agent:       &AgentData{ID: "agent-runtask", Name: "test-agent"},
 	}
 
 	taskLog := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -167,7 +169,7 @@ func TestRunTask_InjectsPrivateTaskTempDir(t *testing.T) {
 	workspacesRoot := filepath.Join(t.TempDir(), strings.Repeat("long-workspaces-root-", 3))
 	workspaceID := "ws-private-temp"
 	taskID := "task-private-temp-with-long-id-that-would-overflow-socket-paths"
-	envRoot := execenv.PredictRootDir(workspacesRoot, workspaceID, taskID)
+	envRoot := execenv.PredictRootDir(execenv.RootDirParams{WorkspacesRoot: workspacesRoot, WorkspaceID: workspaceID, TaskID: taskID})
 
 	captureFile := filepath.Join(t.TempDir(), "agent-env.txt")
 	fakeBin := filepath.Join(t.TempDir(), "claude")
@@ -182,15 +184,13 @@ IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"sess-private-temp"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-private-temp","result":"done"}'
 `
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agent: %v", err)
-	}
+	writeTestExecutable(t, fakeBin, []byte(script))
 	if err := os.Chmod(fakeBin, 0o755); err != nil {
 		t.Fatalf("chmod fake agent: %v", err)
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -215,6 +215,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		WorkspaceID: workspaceID,
 		RuntimeID:   "rt-1",
 		IssueID:     "issue-private-temp",
+		AgentID:     "agent-private-temp",
 		AuthToken:   "mat_private_temp",
 		Agent: &AgentData{
 			ID:   "agent-private-temp",
@@ -286,9 +287,10 @@ func TestTaskTempBaseDir(t *testing.T) {
 		if configured {
 			t.Fatal("taskTempBaseDir() marked Windows override as configured")
 		}
-		if got != socketSafeTempBaseDir() {
-			t.Fatalf("taskTempBaseDir() = %q, want platform default %q", got, socketSafeTempBaseDir())
+		if want := util.CanonicalTempDir(); got != want {
+			t.Fatalf("taskTempBaseDir() = %q, want canonical platform default %q", got, want)
 		}
+		t.Run("short-name host temp yields long-name task dir", testTaskTempDirUsesLongNameForShortNameHostTemp)
 		return
 	}
 
@@ -342,11 +344,14 @@ func TestTaskTempBaseDir(t *testing.T) {
 
 	t.Run("configured base creates private 0700 task dir", func(t *testing.T) {
 		t.Setenv("MULTICA_AGENT_TEMP_BASE", validBase)
-		dir, err := ensureTaskTempDir("root", "ws", "task")
+		dir, lock, err := ensureTaskTempDir("root", "ws", "task")
 		if err != nil {
 			t.Fatalf("ensureTaskTempDir(): %v", err)
 		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		t.Cleanup(func() {
+			execenv.ReleaseTaskTempLock(lock)
+			_ = os.RemoveAll(dir)
+		})
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatalf("stat task temp dir: %v", err)
@@ -377,8 +382,9 @@ func TestTaskTempBaseDir(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MULTICA_AGENT_TEMP_BASE", tc.base)
-			dir, err := ensureTaskTempDir("root", "ws", "task")
+			dir, lock, err := ensureTaskTempDir("root", "ws", "task")
 			if err == nil {
+				execenv.ReleaseTaskTempLock(lock)
 				_ = os.RemoveAll(dir)
 				if tc.base == readOnlyBase {
 					t.Skip("process can write to the read-only fixture")
@@ -416,12 +422,10 @@ IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"sess-temp-base"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-temp-base","result":"done"}'
 `
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agent: %v", err)
-	}
+	writeTestExecutable(t, fakeBin, []byte(script))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -446,6 +450,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		WorkspaceID: workspaceID,
 		RuntimeID:   "rt-1",
 		IssueID:     "issue-temp-base",
+		AgentID:     "agent-temp-base",
 		AuthToken:   "mat_temp_base",
 		Agent: &AgentData{
 			ID:   "agent-temp-base",
@@ -515,12 +520,10 @@ func TestRunTask_TaskTempBaseInvalidFailsStartup(t *testing.T) {
 	script := `#!/bin/sh
 printf 'ran\n' > "$CAPTURE_FILE"
 `
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agent: %v", err)
-	}
+	writeTestExecutable(t, fakeBin, []byte(script))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -545,6 +548,7 @@ printf 'ran\n' > "$CAPTURE_FILE"
 		WorkspaceID: "ws-temp-base-invalid",
 		RuntimeID:   "rt-1",
 		IssueID:     "issue-temp-base-invalid",
+		AgentID:     "agent-temp-base-invalid",
 		AuthToken:   "mat_temp_base_invalid",
 		Agent: &AgentData{
 			ID:        "agent-temp-base-invalid",
@@ -567,14 +571,7 @@ printf 'ran\n' > "$CAPTURE_FILE"
 }
 
 func TestRunTask_ExtendsPrepareLeaseDuringStartTask(t *testing.T) {
-	oldRefresh := taskPrepareLeaseRefresh
-	oldTimeout := taskPrepareLeaseTimeout
-	taskPrepareLeaseRefresh = 10 * time.Millisecond
-	taskPrepareLeaseTimeout = 500 * time.Millisecond
-	t.Cleanup(func() {
-		taskPrepareLeaseRefresh = oldRefresh
-		taskPrepareLeaseTimeout = oldTimeout
-	})
+	t.Parallel()
 
 	workspacesRoot := t.TempDir()
 	workspaceID := "ws-runtask-start-lease"
@@ -585,6 +582,7 @@ func TestRunTask_ExtendsPrepareLeaseDuringStartTask(t *testing.T) {
 		closeLeaseOnce   sync.Once
 	)
 	leaseSeenDuringStart := make(chan struct{})
+	var startAttempts atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -593,27 +591,33 @@ func TestRunTask_ExtendsPrepareLeaseDuringStartTask(t *testing.T) {
 				leaseDuringStart.Store(true)
 				closeLeaseOnce.Do(func() { close(leaseSeenDuringStart) })
 			}
-			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
 		case strings.HasSuffix(r.URL.Path, "/start"):
+			attempt := startAttempts.Add(1)
 			startEntered.Store(true)
 			select {
 			case <-leaseSeenDuringStart:
 			case <-time.After(2 * time.Second):
 			}
-			w.WriteHeader(http.StatusOK)
+			if attempt == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
 		default:
-			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
 		}
 	}))
 	t.Cleanup(srv.Close)
 
 	missingBin := filepath.Join(t.TempDir(), "definitely-not-claude")
 	d := &Daemon{
-		client:         NewClient(srv.URL),
-		logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-		workspaces:     make(map[string]*workspaceState),
-		runtimeIndex:   map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
-		activeEnvRoots: make(map[string]int),
+		client:              NewClient(srv.URL),
+		logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		workspaces:          make(map[string]*workspaceState),
+		runtimeIndex:        map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
+		activeEnvRoots:      make(map[string]int),
+		prepareLeaseRefresh: 10 * time.Millisecond,
 		cfg: Config{
 			WorkspacesRoot: workspacesRoot,
 			Agents: map[string]AgentEntry{
@@ -623,11 +627,14 @@ func TestRunTask_ExtendsPrepareLeaseDuringStartTask(t *testing.T) {
 	}
 
 	task := Task{
-		ID:          taskID,
-		WorkspaceID: workspaceID,
-		RuntimeID:   "rt-1",
-		IssueID:     "issue-runtask-start-lease",
-		Agent:       &AgentData{Name: "test-agent"},
+		ID:                  taskID,
+		WorkspaceID:         workspaceID,
+		RuntimeID:           "rt-1",
+		IssueID:             "issue-runtask-start-lease",
+		StartClaimSupported: true,
+		DispatchedAt:        "2026-09-17T09:00:00.123456Z",
+		AgentID:             "agent-runtask-start-lease",
+		Agent:               &AgentData{ID: "agent-runtask-start-lease", Name: "test-agent"},
 	}
 
 	taskLog := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -639,71 +646,98 @@ func TestRunTask_ExtendsPrepareLeaseDuringStartTask(t *testing.T) {
 	if !leaseDuringStart.Load() {
 		t.Fatal("prepare lease was not extended while /start was still in flight")
 	}
+	if startAttempts.Load() != 2 {
+		t.Fatalf("start attempts = %d, want transient failure then success", startAttempts.Load())
+	}
 }
 
-type prepareLeaseCountingTransport struct {
-	base  http.RoundTripper
-	calls *atomic.Int64
+// prepareRequestCountingTransport counts requests where the client starts
+// them. A cancelled RoundTrip can return before httptest schedules its handler,
+// so counting in the handler can make an already-in-flight request look like
+// post-timeout activity, or a /start the deadline cancelled look like one that
+// was never sent.
+type prepareRequestCountingTransport struct {
+	base   http.RoundTripper
+	leases *atomic.Int64
+	// starts counts only /start requests issued while their context was still
+	// live, i.e. before the prepare deadline fired.
+	starts *atomic.Int64
 }
 
-func (t *prepareLeaseCountingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(req.URL.Path, "/prepare-lease") {
-		t.calls.Add(1)
+func (t *prepareRequestCountingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch {
+	case strings.HasSuffix(req.URL.Path, "/prepare-lease"):
+		t.leases.Add(1)
+	case strings.HasSuffix(req.URL.Path, "/start") && req.Context().Err() == nil:
+		t.starts.Add(1)
 	}
 	return t.base.RoundTrip(req)
 }
 
+// The blocked-/start test's prepare deadline has to outlast everything runTask
+// does before it calls /start — the isolated execution environment, its
+// sidecars, and the task temp dir are all real filesystem work — because a
+// deadline that expires during preparation never reaches the /start the test is
+// about. That preparation costs ~15ms on an idle developer machine but an order
+// of magnitude more on a loaded CI runner under -race, which is why a fixed
+// 150ms budget turned main red (MUL-7244). Rather than pay a worst-case budget
+// on every run, the test starts small and doubles the budget whenever the
+// deadline fired before /start was sent.
+const (
+	minPrepareBudgetForBlockedStart = 250 * time.Millisecond
+	maxPrepareBudgetForBlockedStart = 4 * time.Second
+)
+
 func TestRunTask_PrepareTimeoutStopsLeaseDuringBlockedStartTask(t *testing.T) {
-	oldRefresh := taskPrepareLeaseRefresh
-	oldTimeout := taskPrepareLeaseTimeout
-	taskPrepareLeaseRefresh = 10 * time.Millisecond
-	taskPrepareLeaseTimeout = 500 * time.Millisecond
-	t.Cleanup(func() {
-		taskPrepareLeaseRefresh = oldRefresh
-		taskPrepareLeaseTimeout = oldTimeout
-	})
+	t.Parallel()
 
-	var leaseCalls atomic.Int64
-	startEntered := make(chan struct{})
-	var closeStartOnce sync.Once
-	releaseStart := make(chan struct{})
-	var releaseStartOnce sync.Once
-	t.Cleanup(func() { releaseStartOnce.Do(func() { close(releaseStart) }) })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/prepare-lease"):
-			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/start"):
-			closeStartOnce.Do(func() { close(startEntered) })
-			<-releaseStart
-			w.WriteHeader(http.StatusOK)
-		default:
-			w.WriteHeader(http.StatusOK)
+	for budget := minPrepareBudgetForBlockedStart; ; budget *= 2 {
+		if prepareTimeoutStopsLeaseDuringBlockedStart(t, budget) {
+			return
 		}
-	}))
-	t.Cleanup(srv.Close)
+		if budget >= maxPrepareBudgetForBlockedStart {
+			t.Fatalf("runTask never reached /start: even a %s prepare budget expired during preparation", budget)
+		}
+	}
+}
 
-	// Count requests where the extender starts them. A cancelled RoundTrip can
-	// return before httptest schedules its handler, so counting in the handler
-	// can make an already-in-flight request look like post-timeout activity.
+// prepareTimeoutStopsLeaseDuringBlockedStart runs one blocked-/start attempt
+// under the given prepare budget. It returns false, having asserted nothing,
+// when the budget expired before runTask sent /start.
+func prepareTimeoutStopsLeaseDuringBlockedStart(t *testing.T, budget time.Duration) bool {
+	t.Helper()
+
+	const leaseRefresh = 10 * time.Millisecond
+	releaseStart := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/start") {
+			<-releaseStart
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	// LIFO: unblock /start before Close waits for its handler.
+	defer close(releaseStart)
+
+	var leaseCalls, startCalls atomic.Int64
 	client := NewClient(srv.URL)
-	client.client.Transport = &prepareLeaseCountingTransport{
-		base:  client.client.Transport,
-		calls: &leaseCalls,
+	client.client.Transport = &prepareRequestCountingTransport{
+		base:   client.client.Transport,
+		leases: &leaseCalls,
+		starts: &startCalls,
 	}
 
 	workspacesRoot := t.TempDir()
 	fakeBin := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatalf("write fake agent: %v", err)
-	}
+	writeTestExecutable(t, fakeBin, []byte("#!/bin/sh\nexit 0\n"))
 	d := &Daemon{
-		client:             client,
-		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
-		workspaces:         make(map[string]*workspaceState),
-		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
-		activeEnvRoots:     make(map[string]int),
-		taskPrepareTimeout: 150 * time.Millisecond,
+		client:              client,
+		logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		workspaces:          make(map[string]*workspaceState),
+		runtimeIndex:        map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "claude"}},
+		activeEnvRoots:      make(map[string]int),
+		taskPrepareTimeout:  budget,
+		prepareLeaseRefresh: leaseRefresh,
 		cfg: Config{
 			WorkspacesRoot: workspacesRoot,
 			Agents: map[string]AgentEntry{
@@ -713,11 +747,14 @@ func TestRunTask_PrepareTimeoutStopsLeaseDuringBlockedStartTask(t *testing.T) {
 	}
 
 	task := Task{
-		ID:          "task-runtask-start-timeout",
-		WorkspaceID: "ws-runtask-start-timeout",
-		RuntimeID:   "rt-1",
-		IssueID:     "issue-runtask-start-timeout",
-		Agent:       &AgentData{Name: "test-agent"},
+		ID:                  "task-runtask-start-timeout",
+		StartClaimSupported: true,
+		DispatchedAt:        "2026-09-17T09:00:00.123456Z",
+		WorkspaceID:         "ws-runtask-start-timeout",
+		RuntimeID:           "rt-1",
+		IssueID:             "issue-runtask-start-timeout",
+		AgentID:             "agent-runtask-start-timeout",
+		Agent:               &AgentData{ID: "agent-runtask-start-timeout", Name: "test-agent"},
 	}
 	taskLog := slog.New(slog.NewTextHandler(io.Discard, nil))
 	startedAt := time.Now()
@@ -725,24 +762,21 @@ func TestRunTask_PrepareTimeoutStopsLeaseDuringBlockedStartTask(t *testing.T) {
 	if !errors.Is(err, errTaskPrepareTimeout) {
 		t.Fatalf("runTask error = %v, want task prepare timeout", err)
 	}
-	if elapsed := time.Since(startedAt); elapsed > time.Second {
+	if startCalls.Load() == 0 {
+		return false
+	}
+	if elapsed := time.Since(startedAt); elapsed > budget+time.Second {
 		t.Fatalf("runTask took %s, want prepare deadline to stop blocked /start", elapsed)
 	}
-	select {
-	case <-startEntered:
-	default:
-		t.Fatal("runTask did not reach /start")
-	}
-	releaseStartOnce.Do(func() { close(releaseStart) })
 	if got := leaseCalls.Load(); got == 0 {
 		t.Fatal("prepare lease request was never started while /start was blocked")
 	}
 	leaseCallsAtReturn := leaseCalls.Load()
 	lastLeaseCalls := leaseCallsAtReturn
 	stableReads := 0
-	deadline := time.Now().Add(12 * taskPrepareLeaseRefresh)
+	deadline := time.Now().Add(12 * leaseRefresh)
 	for stableReads < 3 && time.Now().Before(deadline) {
-		time.Sleep(taskPrepareLeaseRefresh)
+		time.Sleep(leaseRefresh)
 		got := leaseCalls.Load()
 		if got == lastLeaseCalls {
 			stableReads++
@@ -757,11 +791,12 @@ func TestRunTask_PrepareTimeoutStopsLeaseDuringBlockedStartTask(t *testing.T) {
 	if got := taskRunFailureReason(err); got != "timeout" {
 		t.Fatalf("taskRunFailureReason = %q, want retryable platform timeout", got)
 	}
+	return true
 }
 
 // TestHandleTask_KeepsEnvRootActiveAcrossCompletion is the regression guard
 // for issue #3999 race B. After runner.run returns, the in-process active
-// guard installed inside runTask (defer unmarkActiveEnvRoot at the
+// guard installed inside runTask (deferred release at the
 // goroutine's exit) has already fired by the time handleTask calls
 // reportTaskResult and execenv.WriteGCMeta. Without an outer guard at the
 // handleTask level, the GC loop sees a window where the directory has
@@ -778,7 +813,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 	workspacesRoot := t.TempDir()
 	workspaceID := "ws-active-during-complete"
 	taskID := "task-active-during-complete"
-	expectedEnvRoot := execenv.PredictRootDir(workspacesRoot, workspaceID, taskID)
+	expectedEnvRoot := execenv.PredictRootDir(execenv.RootDirParams{WorkspacesRoot: workspacesRoot, WorkspaceID: workspaceID, TaskID: taskID})
 
 	var (
 		completeCalled   atomic.Bool
@@ -805,7 +840,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 				activeAtComplete.Store(true)
 			}
 		}
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
 	d.client = NewClient(srv.URL)
@@ -814,9 +849,8 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 	// the outer guard added in handleTask, the deferred unmark would bring
 	// isActiveEnvRoot back to false before reportTaskResult fires.
 	d.runner = taskRunnerFunc(func(_ context.Context, tk Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
-		predicted := execenv.PredictRootDir(d.cfg.WorkspacesRoot, tk.WorkspaceID, tk.ID)
-		d.markActiveEnvRoot(predicted)
-		defer d.unmarkActiveEnvRoot(predicted)
+		predicted := execenv.PredictRootDir(taskRootDirParams(d.cfg.WorkspacesRoot, tk))
+		defer d.markActiveEnvRoot(predicted)()
 		return TaskResult{
 			Status:  "completed",
 			EnvRoot: predicted,
@@ -831,7 +865,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !completeCalled.Load() {
 		t.Fatal("/complete was never hit — handleTask did not reach reportTaskResult")

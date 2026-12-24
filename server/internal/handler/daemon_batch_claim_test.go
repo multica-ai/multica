@@ -7,7 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -15,16 +19,12 @@ import (
 // returns, with the few fields these tests assert on.
 type batchClaimResponse struct {
 	Tasks []struct {
-		ID                string `json:"id"`
-		RuntimeID         string `json:"runtime_id"`
-		AuthToken         string `json:"auth_token"`
-		ActiveSiblingRuns []struct {
-			TaskID          string `json:"task_id"`
-			IssueID         string `json:"issue_id"`
-			IssueIdentifier string `json:"issue_identifier"`
-			Status          string `json:"status"`
-		} `json:"active_sibling_runs"`
+		ID        string `json:"id"`
+		RuntimeID string `json:"runtime_id"`
+		AuthToken string `json:"auth_token"`
 	} `json:"tasks"`
+	ClaimPollHintSupported      bool  `json:"claim_poll_hint_supported"`
+	NextDeferredTaskAfterMillis int64 `json:"next_deferred_task_after_ms"`
 }
 
 func seedQueuedIssueTask(t *testing.T, ctx context.Context, agentID, runtimeID, issueID string) string {
@@ -37,24 +37,151 @@ func seedQueuedIssueTask(t *testing.T, ctx context.Context, agentID, runtimeID, 
 	`, agentID, runtimeID, issueID).Scan(&id); err != nil {
 		t.Fatalf("seed queued task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, id) })
 	return id
 }
 
 func postBatchClaim(t *testing.T, workspaceID string, runtimeIDs []string, maxTasks int) *httptest.ResponseRecorder {
+	return postBatchClaimWithCapabilities(t, workspaceID, runtimeIDs, maxTasks, "")
+}
+
+func postBatchClaimWithCapabilities(t *testing.T, workspaceID string, runtimeIDs []string, maxTasks int, capabilities string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	req := newDaemonTokenRequest("POST", "/api/daemon/tasks/claim",
-		map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": runtimeIDs, "max_tasks": maxTasks},
-		workspaceID, batchClaimTestDaemonID)
+	req := batchClaimRequest(workspaceID, runtimeIDs, maxTasks, capabilities)
 	testHandler.ClaimTasksByRuntime(w, req)
 	return w
+}
+
+func batchClaimRequest(workspaceID string, runtimeIDs []string, maxTasks int, capabilities string) *http.Request {
+	body := map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": runtimeIDs, "max_tasks": maxTasks}
+	// Own workspace: authenticate as the fixture runtimes' owner, as a real
+	// daemon does. Any other workspace stays a daemon-token scoping probe.
+	var req *http.Request
+	if workspaceID == testWorkspaceID {
+		req = newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", body)
+	} else {
+		req = newDaemonTokenRequest(http.MethodPost, "/api/daemon/tasks/claim", body, workspaceID, batchClaimTestDaemonID)
+	}
+	if capabilities != "" {
+		req.Header.Set("X-Client-Capabilities", capabilities)
+	}
+	return req
 }
 
 // batchClaimTestDaemonID is the daemon id used by both the mdt_ token context
 // and the request body in batch-claim handler tests, so the daemon_id
 // consistency check passes on the happy path.
 const batchClaimTestDaemonID = "batch-claim-review"
+
+// asRuntimeOwner authenticates r as the fixture runtimes' owner (testUserID)
+// with no daemon-token context — the user-credential daemon path.
+func asRuntimeOwner(r *http.Request) *http.Request {
+	r.Header.Set("X-User-ID", testUserID)
+	return r
+}
+
+func TestClaimTasksByRuntime_ClaimPollHintSchedulesNextDeferredTask(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	runtimeID := createClaimReclaimRuntime(t, ctx, "Batch claim deferred hint")
+	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Batch claim deferred hint agent")
+	// Match the handler's clock; a Docker database clock can be slightly ahead.
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+		"status":     "deferred",
+		"fire_at":    time.Now().Add(5 * time.Second),
+	})
+
+	hinted := testutil.Decode[batchClaimResponse](t, testHandler.ClaimTasksByRuntime,
+		batchClaimRequest(testWorkspaceID, []string{runtimeID}, 1, protocol.DaemonCapabilityClaimPollHintsV1), http.StatusOK)
+	if !hinted.ClaimPollHintSupported {
+		t.Fatal("response did not confirm claim poll hint support")
+	}
+	if hinted.NextDeferredTaskAfterMillis <= 0 || hinted.NextDeferredTaskAfterMillis > 5000 {
+		t.Fatalf("next deferred delay = %dms, want 1..5000ms", hinted.NextDeferredTaskAfterMillis)
+	}
+
+	legacy := testutil.Decode[batchClaimResponse](t, testHandler.ClaimTasksByRuntime,
+		batchClaimRequest(testWorkspaceID, []string{runtimeID}, 1, ""), http.StatusOK)
+	if legacy.ClaimPollHintSupported || legacy.NextDeferredTaskAfterMillis != 0 {
+		t.Fatalf("legacy response unexpectedly exposed poll hints: %+v", legacy)
+	}
+}
+
+func TestNextDeferredTaskFireAtForRuntimes_OmitsIneligibleOverdueTasks(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	tests := []struct {
+		name        string
+		runtimeCols testutil.Cols
+		occupied    bool
+		wantHint    bool
+	}{
+		{name: "eligible", wantHint: true},
+		{name: "occupied", occupied: true},
+		{name: "runtime offline", runtimeCols: testutil.Cols{"status": "offline"}},
+		// Status is the only liveness input (MUL-10946): an online runtime
+		// with an old last_seen_at is still eligible.
+		{name: "runtime online with old last_seen_at", wantHint: true, runtimeCols: testutil.Cols{
+			"last_seen_at": testutil.Raw("now() - interval '10 minutes'"),
+			"updated_at":   testutil.Raw("now() - interval '10 minutes'"),
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runtimeID := dbfx.Runtime(t, "deferred hint "+tt.name, tt.runtimeCols)
+			agentID := dbfx.Agent(t, "deferred hint "+tt.name, runtimeID)
+			issueID := dbfx.Issue(t, "deferred hint "+tt.name)
+			dbfx.Task(t, agentID, testutil.Cols{
+				"runtime_id": runtimeID,
+				"issue_id":   issueID,
+				"status":     "deferred",
+				"fire_at":    testutil.Raw("now() - interval '1 second'"),
+			})
+			if tt.occupied {
+				dbfx.Task(t, agentID, testutil.Cols{
+					"runtime_id": runtimeID,
+					"issue_id":   issueID,
+					"status":     "queued",
+				})
+			}
+
+			next, err := testHandler.Queries.NextDeferredTaskFireAtForRuntimes(t.Context(), []pgtype.UUID{parseUUID(runtimeID)})
+			if err != nil {
+				t.Fatalf("NextDeferredTaskFireAtForRuntimes: %v", err)
+			}
+			if next.Valid != tt.wantHint {
+				t.Fatalf("hint validity = %v, want %v", next.Valid, tt.wantHint)
+			}
+		})
+	}
+}
+
+func TestClaimPollHintDelayHasOneSecondFloor(t *testing.T) {
+	now := time.Unix(1_000, 0)
+	for _, tt := range []struct {
+		name   string
+		fireAt time.Time
+		want   time.Duration
+	}{
+		{name: "overdue", fireAt: now.Add(-time.Minute), want: time.Second},
+		{name: "sub-second", fireAt: now.Add(100 * time.Millisecond), want: time.Second},
+		{name: "future", fireAt: now.Add(5 * time.Second), want: 5 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := claimPollHintDelay(now, tt.fireAt); got != tt.want {
+				t.Fatalf("claimPollHintDelay() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
 
 // TestClaimTasksByRuntime_RoutesAcrossRuntimesAndMintsTokens covers the happy
 // path: one call claims across two runtimes on the same machine, returns one
@@ -95,64 +222,6 @@ func TestClaimTasksByRuntime_RoutesAcrossRuntimesAndMintsTokens(t *testing.T) {
 	}
 }
 
-func TestClaimTasksByRuntime_IncludesActiveSiblingRun(t *testing.T) {
-	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-	runtimeID := createClaimReclaimRuntime(t, ctx, "Sibling claim runtime")
-	agentID, sourceIssueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Sibling claim agent")
-	if _, err := testPool.Exec(ctx, `UPDATE agent SET max_concurrent_tasks = 2 WHERE id = $1`, agentID); err != nil {
-		t.Fatalf("raise concurrency: %v", err)
-	}
-	insertRunningIssueTask(t, agentID, sourceIssueID)
-
-	var targetIssueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, status, priority, creator_id, creator_type, number, position)
-		VALUES ($1, 'sibling target', 'todo', 'none', $2, 'member',
-			(SELECT COALESCE(MAX(number), 82649) + 1 FROM issue WHERE workspace_id = $1), 0)
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&targetIssueID); err != nil {
-		t.Fatalf("create target issue: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, targetIssueID) })
-	queuedID := seedQueuedIssueTask(t, ctx, agentID, runtimeID, targetIssueID)
-
-	// A queued task cannot coordinate yet and must not dilute the warning. Seed
-	// it after the target so the deterministic claim order still picks queuedID.
-	var queuedSiblingIssueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, status, priority, creator_id, creator_type, number, position)
-		VALUES ($1, 'queued sibling', 'todo', 'none', $2, 'member',
-			(SELECT COALESCE(MAX(number), 82649) + 1 FROM issue WHERE workspace_id = $1), 0)
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&queuedSiblingIssueID); err != nil {
-		t.Fatalf("create queued sibling issue: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, queuedSiblingIssueID) })
-	seedQueuedIssueTask(t, ctx, agentID, runtimeID, queuedSiblingIssueID)
-
-	w := postBatchClaim(t, testWorkspaceID, []string{runtimeID}, 1)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	var resp batchClaimResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if len(resp.Tasks) != 1 || resp.Tasks[0].ID != queuedID {
-		t.Fatalf("claimed task = %+v, want %s", resp.Tasks, queuedID)
-	}
-	if len(resp.Tasks[0].ActiveSiblingRuns) != 1 {
-		t.Fatalf("active_sibling_runs = %+v, want one running sibling", resp.Tasks[0].ActiveSiblingRuns)
-	}
-	sibling := resp.Tasks[0].ActiveSiblingRuns[0]
-	if sibling.IssueID != sourceIssueID || sibling.Status != "running" || sibling.IssueIdentifier == "" {
-		t.Fatalf("wrong sibling payload: %+v", sibling)
-	}
-}
-
 // TestClaimTasksByRuntime_SkipsCrossWorkspaceRuntime is the security-critical
 // case: a daemon token scoped to workspace A must not claim a task routed to a
 // runtime in workspace B, even when B's runtime_id is included in the request.
@@ -167,11 +236,11 @@ func TestClaimTasksByRuntime_SkipsCrossWorkspaceRuntime(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Foreign User', 'batch-foreign@multica.ai') RETURNING id`).Scan(&foreignUser); err != nil {
 		t.Fatalf("foreign user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, foreignUser) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, foreignUser) })
 	if err := testPool.QueryRow(ctx, `INSERT INTO workspace (name, slug, description, issue_prefix) VALUES ('Foreign WS','batch-foreign-ws','x','FGN') RETURNING id`).Scan(&foreignWS); err != nil {
 		t.Fatalf("foreign workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWS) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteWorkspaceByID, foreignWS) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1,$2,'owner')`, foreignWS, foreignUser); err != nil {
 		t.Fatalf("foreign member: %v", err)
 	}
@@ -230,32 +299,41 @@ func TestClaimTasksByRuntime_CancelsTaskWhenRuntimeOwnerMissing(t *testing.T) {
 	var rtNull string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, visibility, owner_id)
-		VALUES ($1, NULL, 'Ownerless RT', 'cloud', 'handler_test_runtime', 'online', 'x', '{}'::jsonb, now(), 'private', NULL)
-		RETURNING id`, testWorkspaceID).Scan(&rtNull); err != nil {
+		VALUES ($1, $2, 'Ownerless RT', 'cloud', 'handler_test_runtime', 'online', 'x', '{}'::jsonb, now(), 'private', NULL)
+		RETURNING id`, testWorkspaceID, batchClaimTestDaemonID).Scan(&rtNull); err != nil {
 		t.Fatalf("ownerless runtime: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, rtNull) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, rtNull) })
 
 	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, rtNull, "Ownerless agent")
 	taskID := seedQueuedIssueTask(t, ctx, agentID, rtNull, issueID)
 
-	w := postBatchClaim(t, testWorkspaceID, []string{rtNull}, 1)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	// MUL-8154: a user credential never reaches an ownerless runtime — the
+	// batch skips it without touching the task.
+	userW := postBatchClaim(t, testWorkspaceID, []string{rtNull}, 1)
+	if userW.Code != http.StatusOK || strings.Contains(userW.Body.String(), taskID) {
+		t.Fatalf("user-credential batch claim reached the ownerless runtime: %d %s", userW.Code, userW.Body.String())
 	}
-	var resp batchClaimResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
+	var untouched string
+	if err := testPool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&untouched); err != nil || untouched != "queued" {
+		t.Fatalf("task status after refused user claim = %q (%v), want queued", untouched, err)
 	}
-	if len(resp.Tasks) != 0 {
-		t.Fatalf("claimed %d tasks from owner-less runtime, want 0: %s", len(resp.Tasks), w.Body.String())
+
+	// Daemon tokens are owner-bound as well (MUL-8154): this daemon's own
+	// token cannot reach the ownerless runtime either.
+	w := httptest.NewRecorder()
+	testHandler.ClaimTasksByRuntime(w, newDaemonTokenRequest(http.MethodPost, "/api/daemon/tasks/claim",
+		map[string]any{"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{rtNull}, "max_tasks": 1},
+		testWorkspaceID, batchClaimTestDaemonID))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), taskID) {
+		t.Fatalf("daemon-token batch claim reached the ownerless runtime: %d %s", w.Code, w.Body.String())
 	}
 	var status string
 	if err := testPool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status); err != nil {
 		t.Fatalf("read task status: %v", err)
 	}
-	if status != "cancelled" {
-		t.Fatalf("task status = %s, want cancelled (owner missing)", status)
+	if status != "queued" {
+		t.Fatalf("task status = %s, want untouched (queued)", status)
 	}
 }
 

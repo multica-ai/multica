@@ -86,12 +86,9 @@ describe("normalizeGitVersion", () => {
 
 describe("DESCRIBE_ARGS", () => {
   it("passes the match pattern as one bare argv token, never a shell-quoted string", () => {
-    // The Windows regression this locks down: the pattern used to be embedded
-    // in a shell command string as `--match 'v[0-9]*'`. cmd.exe does not strip
-    // POSIX single quotes, so git received them literally and matched no tag,
-    // collapsing the Desktop version to the 0.0.0-g<hash> fallback. As a
-    // standalone argv element with no surrounding quotes the pattern is
-    // shell-independent.
+    // Windows cmd.exe does not strip POSIX single quotes. Keeping the pattern
+    // as a bare argv element prevents tagged builds from falling back to a
+    // synthetic 0.0.0-g<hash> version.
     expect(DESCRIBE_ARGS).toContain("v[0-9]*");
     for (const arg of DESCRIBE_ARGS) {
       expect(arg).not.toContain("'");
@@ -100,7 +97,10 @@ describe("DESCRIBE_ARGS", () => {
   });
 });
 
-describe("deriveVersion (real git describe)", () => {
+// Each case spawns half a dozen real git processes. On a CI runner that is
+// also running the web, core and desktop suites, the first case has taken 8s,
+// past Vitest's 5s default, so these get a deadline sized for process startup.
+describe("deriveVersion (real git describe)", { timeout: 30_000 }, () => {
   // These exercise the actual `git describe` invocation — not just the
   // normalizeGitVersion string transform — because the bug that shipped a
   // `0.0.0-…` Windows Desktop build lived in HOW git was called, not in the
@@ -346,7 +346,6 @@ describe("builderArgsForTarget", () => {
       "--publish",
       "always",
       "-c.directories.output=dist/mac-x64",
-      "-c.mac.minimumSystemVersion=12.0.0",
       "-c.publish.channel=latest-x64",
     ]);
   });
@@ -470,7 +469,7 @@ describe("electron-builder.yml packaging config", () => {
     return entries;
   }
 
-  it("excludes the dist output directory from the packaged files", () => {
+  it("excludes prior architecture output from packaged files", () => {
     expect(configPath, "electron-builder.yml not found").toBeTruthy();
     const entries = readFilesBlock(readFileSync(configPath, "utf-8"));
     expect(entries.length).toBeGreaterThan(0);

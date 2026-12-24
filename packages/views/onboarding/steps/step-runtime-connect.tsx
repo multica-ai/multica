@@ -6,7 +6,7 @@ import {
   ArrowRight,
   Loader2,
   RefreshCw,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { runtimeKeys } from "@multica/core/runtimes/queries";
@@ -20,6 +20,7 @@ import {
 } from "../components/step-shell";
 import { useRuntimePicker } from "../components/use-runtime-picker";
 import { MikaRuntimeChoice } from "../../runtimes/components/mika-runtime-choice";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 
 /**
@@ -70,6 +71,7 @@ export function StepRuntimeConnect({
 
   return (
     <FancyView
+      wsSlug={wsSlug}
       wsId={wsId}
       runtimes={runtimes}
       selected={selected}
@@ -83,9 +85,7 @@ export function StepRuntimeConnect({
   );
 }
 
-// ============================================================
 // Fancy desktop view
-// ============================================================
 
 type Phase = "scanning" | "found" | "empty";
 
@@ -99,6 +99,7 @@ const EMPTY_TIMEOUT_MS = 5000;
 const EMPTY_HARD_TIMEOUT_MS = 20000;
 
 function FancyView({
+  wsSlug,
   wsId,
   runtimes,
   selected,
@@ -110,6 +111,7 @@ function FancyView({
   currentUserId,
 }: {
   wsId: string;
+  wsSlug?: string;
   runtimes: AgentRuntime[];
   selected: AgentRuntime | null;
   selectedId: string | null;
@@ -167,6 +169,7 @@ function FancyView({
   const onlineCount = runtimes.filter((r) => r.status === "online").length;
 
   const [submitting, setSubmitting] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [model, setModel] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -193,10 +196,12 @@ function FancyView({
   const handleSkip = async () => {
     if (submitting) return;
     setSubmitting(true);
+    setSkipping(true);
     try {
       await onNext(null);
     } finally {
       setSubmitting(false);
+      setSkipping(false);
     }
   };
   // Starting with Mika only makes sense when a runtime is selected.
@@ -220,7 +225,7 @@ function FancyView({
         ? t(($) => $.step_runtime.hint_pick)
         : phase === "scanning"
           ? t(($) => $.step_runtime.hint_waiting)
-          : t(($) => $.step_runtime.hint_skip_or_refresh);
+          : undefined;
 
   return (
     <>
@@ -237,6 +242,7 @@ function FancyView({
         {phase === "scanning" && <ScanningView />}
         {phase === "found" && (
           <FoundView
+            wsSlug={wsSlug}
             runtimes={runtimes}
             selectedId={selectedId}
             onSelect={setSelectedId}
@@ -251,6 +257,7 @@ function FancyView({
         {phase === "empty" && (
           <EmptyView
             onSkip={handleSkip}
+            skipping={skipping}
             onRefresh={handleRefresh}
             refreshing={refreshing}
           />
@@ -267,16 +274,18 @@ function FancyView({
       </div>
 
       <StepFooter hint={footerHint}>
-        {phase === "found" && (
+        <PanelDisclosure open={phase === "found"}>
           <Button
             className="w-full"
             disabled={!canContinue || submitting}
             onClick={handleContinue}
           >
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting && !skipping && (
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+            )}
             {t(($) => $.step_runtime.continue)}
           </Button>
-        )}
+        </PanelDisclosure>
         {phase !== "empty" && (
           <Button
             variant="ghost"
@@ -284,6 +293,7 @@ function FancyView({
             disabled={submitting}
             onClick={handleSkip}
           >
+            {skipping && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             {t(($) => $.step_runtime.skip)}
           </Button>
         )}
@@ -292,9 +302,7 @@ function FancyView({
   );
 }
 
-// ------------------------------------------------------------
 // Phase views (inline — all three share the same 620px column)
-// ------------------------------------------------------------
 
 function ScanningView() {
   const { t } = useT("onboarding");
@@ -312,7 +320,7 @@ function ScanningView() {
         <span className="font-medium text-foreground">{"Cursor"}</span>
         {t(($) => $.step_runtime.scanning_lede_suffix)}
       </p>
-      <div className="mt-10 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         <SkeletonRuntimeCard />
         <SkeletonRuntimeCard />
       </div>
@@ -321,6 +329,7 @@ function ScanningView() {
 }
 
 function FoundView({
+  wsSlug,
   runtimes,
   selectedId,
   onSelect,
@@ -332,6 +341,7 @@ function FoundView({
   currentUserId,
 }: {
   runtimes: AgentRuntime[];
+  wsSlug?: string;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onlineCount: number;
@@ -357,11 +367,8 @@ function FoundView({
       <h2 className="text-title-sm font-medium tracking-tight text-foreground">
         {t(($) => $.step_runtime.found_headline)}
       </h2>
-      <p className="mt-2 text-body text-muted-foreground">
-        {t(($) => $.step_runtime.found_lede)}
-      </p>
 
-      <div className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 px-4 py-2.5 text-caption">
+      <div className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 px-4 py-3 text-caption">
         <span className="font-semibold text-foreground">
           {t(($) => $.step_runtime.runtime_count, { count: total })}
         </span>
@@ -385,6 +392,7 @@ function FoundView({
 
       <div className="mt-6 flex flex-col gap-4">
         <MikaRuntimeChoice
+          workspaceSlug={wsSlug}
           runtimes={runtimes}
           currentUserId={currentUserId}
           value={{ runtimeId: selectedId ?? "", model }}
@@ -400,10 +408,12 @@ function FoundView({
 
 function EmptyView({
   onSkip,
+  skipping,
   onRefresh,
   refreshing,
 }: {
   onSkip: () => void;
+  skipping: boolean;
   onRefresh: () => void;
   refreshing: boolean;
 }) {
@@ -431,12 +441,13 @@ function EmptyView({
         {t(($) => $.step_runtime.empty_lede_suffix)}
       </p>
 
-      <div className="mt-10 flex flex-col gap-3.5">
+      <div className="mt-10 flex flex-col gap-3">
         <EmptyCard
           title={t(($) => $.step_runtime.empty_skip_title)}
           subtitle={t(($) => $.step_runtime.empty_skip_subtitle)}
           actionLabel={t(($) => $.step_runtime.empty_skip_action)}
           onAction={onSkip}
+          busy={skipping}
         />
 
         <ComingSoonCard
@@ -505,7 +516,7 @@ function RefreshButton({
       className={className}
     >
       <RefreshCw
-        className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
+        className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
         aria-hidden
       />
       {refreshing
@@ -525,17 +536,21 @@ function EmptyCard({
   subtitle,
   actionLabel,
   onAction,
+  busy,
 }: {
   title: string;
   subtitle: string;
   actionLabel: string;
   onAction: () => void;
+  busy: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onAction}
-      className="group flex items-center justify-between gap-4 rounded-lg border bg-card px-5 py-4 text-left transition-colors hover:border-foreground/30 hover:bg-muted/30"
+      disabled={busy}
+      aria-busy={busy}
+      className="group flex items-center justify-between gap-4 rounded-lg border bg-card px-5 py-4 text-left transition-colors hover:border-foreground/30 hover:bg-muted/30 disabled:pointer-events-none"
     >
       <div className="min-w-0">
         <div className="text-body font-medium text-foreground">{title}</div>
@@ -545,29 +560,31 @@ function EmptyCard({
       </div>
       <span
         aria-hidden
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-background px-4 py-2 text-label font-medium text-foreground transition-colors group-hover:border-foreground group-hover:bg-foreground group-hover:text-background"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-background px-4 py-2 text-label font-medium text-foreground transition-colors group-hover:border-foreground group-hover:bg-foreground group-hover:text-background"
       >
         {actionLabel}
-        <ArrowRight className="h-3.5 w-3.5" />
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+        ) : (
+          <ArrowRight className="h-3.5 w-3.5" />
+        )}
       </span>
     </button>
   );
 }
 
-// ------------------------------------------------------------
 // Card components
-// ------------------------------------------------------------
 
 function SkeletonRuntimeCard() {
   return (
     <div
       aria-hidden
-      className="flex animate-pulse items-center gap-3 rounded-lg border bg-card p-4"
+      className="flex animate-pulse motion-reduce:animate-none items-center gap-3 rounded-lg border bg-card p-4"
     >
       <div className="h-7 w-7 shrink-0 rounded-md bg-muted" />
       <div className="flex-1 space-y-2">
-        <div className="h-3 w-28 rounded bg-muted" />
-        <div className="h-2.5 w-16 rounded bg-muted/70" />
+        <div className="h-3 w-28 rounded-xs bg-muted" />
+        <div className="h-2.5 w-16 rounded-xs bg-muted/70" />
       </div>
       <div className="h-4 w-4 shrink-0 rounded-full border-[1.5px] border-muted" />
     </div>

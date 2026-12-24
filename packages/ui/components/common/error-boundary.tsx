@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 
 export interface ErrorBoundaryProps {
@@ -27,7 +28,7 @@ const INITIAL_STATE: ErrorBoundaryState = { error: null };
 /**
  * Section-level error boundary. Wrap individual UI sections (the timeline,
  * the comment list, a sidebar panel) so a render-time crash in one section
- * does not blank the whole page. See CLAUDE.md "API Response Compatibility".
+ * does not blank the whole page.
  *
  * For full-page takeovers prefer route-level error UIs (Next.js error.tsx,
  * router error elements). This component is for the in-page recovery case.
@@ -78,6 +79,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 }
 
 function DefaultFallback({ error, reset }: { error: Error; reset: () => void }) {
+  const { t } = useTranslation("ui");
   return (
     <div
       role="alert"
@@ -85,14 +87,14 @@ function DefaultFallback({ error, reset }: { error: Error; reset: () => void }) 
     >
       <div className="space-y-1">
         <p className="font-medium text-foreground">
-          Something went wrong displaying this section.
+          {t(($) => $.error_boundary.title)}
         </p>
         <p className="text-muted-foreground">
-          {error.message || "An unexpected error occurred."}
+          {error.message || t(($) => $.error_boundary.description)}
         </p>
       </div>
       <Button size="sm" variant="outline" onClick={reset}>
-        Try again
+        {t(($) => $.error_boundary.try_again)}
       </Button>
     </div>
   );

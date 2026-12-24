@@ -1,5 +1,5 @@
 export {
   dingtalkKeys,
   dingtalkInstallationsOptions,
-  dingtalkGroupRoutesOptions,
+  dingtalkAgentGroupsOptions,
 } from "./queries";

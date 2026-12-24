@@ -3,13 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -24,25 +24,7 @@ import (
 
 func newHeadShaDedupPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, dbURL)
-	if err != nil {
-		t.Skipf("database unavailable: %v", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Skipf("database unreachable: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return sharedTestPool(t)
 }
 
 // headShaDedupFixture builds a workspace / runtime / agent / issue, plus an
@@ -141,15 +123,15 @@ func createHeadShaDedupFixture(t *testing.T, ctx context.Context, pool *pgxpool.
 
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		pool.Exec(c, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 		pool.Exec(c, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueID)
 		pool.Exec(c, `DELETE FROM github_pull_request WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM issue WHERE id = $1`, issueID)
-		pool.Exec(c, `DELETE FROM agent WHERE id = $1`, agentID)
-		pool.Exec(c, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		pool.Exec(c, testutil.DeleteIssueByID, issueID)
+		pool.Exec(c, testutil.DeleteAgentByID, agentID)
+		pool.Exec(c, testutil.DeleteRuntimeByID, runtimeID)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(c, testutil.DeleteUserByID, userID)
 	})
 
 	return headShaDedupFixture{
@@ -192,26 +174,14 @@ const (
 	shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
-// Behavior 1: a pending task for SHA A does NOT satisfy a request when HEAD has
-// advanced to SHA B — dedup MISSES so a fresh review can enqueue against B.
-func TestHeadShaDedup_AdvancedHeadMissesDedup(t *testing.T) {
-	ctx := context.Background()
-	pool := newHeadShaDedupPool(t)
-	q := db.New(pool)
-	fx := createHeadShaDedupFixture(t, ctx, pool, shaB, "open")
-
-	// A run began against A and is still pending.
-	enqueueReviewTask(t, ctx, q, fx, shaA)
-
-	// A request for the new HEAD (B) must NOT dedup — the pending task is for A.
-	if hasPending(t, ctx, q, fx, shaB) {
-		t.Fatalf("dedup HIT for SHA B while only a SHA A task is pending — B would get zero review coverage (the TEN-356 bug)")
-	}
-}
-
-// Behavior 2: re-pushing to a branch mid-review invalidates dedup. The resolver
-// now returns the PR's new head, and a request for that head misses the old
-// task — the platform-level equivalent of "fresh run against new HEAD".
+// Re-pushing to a branch mid-review invalidates dedup. The resolver now returns
+// the PR's new head, and a request for that head misses the old task — the
+// platform-level equivalent of "fresh run against new HEAD".
+//
+// Along the way it pins both halves of head-SHA dedup: a same-SHA re-request
+// still coalesces (an unchanged HEAD must not spawn duplicate reviewer runs),
+// and a pending task for SHA A does not satisfy a request for SHA B (the
+// TEN-356 bug: B would get zero review coverage).
 func TestHeadShaDedup_RepushInvalidatesDedup(t *testing.T) {
 	ctx := context.Background()
 	pool := newHeadShaDedupPool(t)
@@ -241,26 +211,11 @@ func TestHeadShaDedup_RepushInvalidatesDedup(t *testing.T) {
 		t.Fatalf("ResolveIssueReviewSHA after repush = %q, want %q", got, shaB)
 	}
 	if hasPending(t, ctx, q, fx, shaB) {
-		t.Fatalf("dedup HIT for new HEAD B after repush — a fresh review would be suppressed")
+		t.Fatalf("dedup HIT for new HEAD B while only a SHA A task is pending — B would get zero review coverage (the TEN-356 bug)")
 	}
 }
 
-// Behavior 3: same-SHA re-requests still dedup, so an unchanged HEAD does not
-// spawn wasteful duplicate reviewer runs.
-func TestHeadShaDedup_SameShaStillDedups(t *testing.T) {
-	ctx := context.Background()
-	pool := newHeadShaDedupPool(t)
-	q := db.New(pool)
-	fx := createHeadShaDedupFixture(t, ctx, pool, shaA, "open")
-
-	enqueueReviewTask(t, ctx, q, fx, shaA)
-
-	if !hasPending(t, ctx, q, fx, shaA) {
-		t.Fatalf("dedup MISS for the same SHA A — an unchanged HEAD should coalesce, not re-run")
-	}
-}
-
-// Behavior 4 (fall-back safety): an issue with no linked PR has no review SHA,
+// Fall-back safety: an issue with no linked PR has no review SHA,
 // so dedup falls back to the pre-TEN-356 (issue_id, agent_id) key and keeps
 // coalescing exactly as before.
 func TestHeadShaDedup_NoLinkedPRFallsBackToLegacyKey(t *testing.T) {

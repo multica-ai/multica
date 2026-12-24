@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveGitHubSettings } from "./settings";
+import { deriveGitHubSettings, derivePRMergeStatus } from "./settings";
 import type { Workspace } from "../types";
 
 function ws(settings: Record<string, unknown>): Pick<Workspace, "settings"> {
@@ -13,6 +13,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: true,
       coAuthor: true,
       autoLinkPRs: true,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -22,6 +23,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: true,
       coAuthor: true,
       autoLinkPRs: true,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -39,6 +41,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: false,
       coAuthor: false,
       autoLinkPRs: false,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -62,5 +65,35 @@ describe("deriveGitHubSettings", () => {
         ws({ github_enabled: true, github_pr_sidebar_enabled: null }),
       ),
     ).toMatchObject({ enabled: true, prSidebar: true });
+  });
+
+  it("derives agentGitIdentityMode with host fallback for existing workspaces", () => {
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "bot" })).agentGitIdentityMode).toBe("bot");
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "host" })).agentGitIdentityMode).toBe("host");
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "unknown" })).agentGitIdentityMode).toBe("host");
+    expect(deriveGitHubSettings(ws({})).agentGitIdentityMode).toBe("host");
+  });
+});
+
+describe("derivePRMergeStatus", () => {
+  it("defaults to Done and reads the chosen key", () => {
+    expect(derivePRMergeStatus(null)).toBe("done");
+    expect(derivePRMergeStatus(ws({}))).toBe("done");
+    expect(derivePRMergeStatus(ws({ pr_merge_status: "none" }))).toBe("none");
+    expect(derivePRMergeStatus(ws({ pr_merge_status: " In_Review " }))).toBe("in_review");
+  });
+
+  it("fails closed on a malformed value", () => {
+    expect(derivePRMergeStatus(ws({ pr_merge_status: "" }))).toBe("none");
+    expect(derivePRMergeStatus(ws({ pr_merge_status: 5 }))).toBe("none");
+  });
+
+  it("follows the retired switch only when no status is chosen", () => {
+    expect(derivePRMergeStatus(ws({ pr_auto_complete_enabled: false }))).toBe("none");
+    expect(derivePRMergeStatus(ws({ pr_auto_complete_enabled: false, pr_merge_status: "in_review" }))).toBe("in_review");
+  });
+
+  it("ignores the GitHub master switch", () => {
+    expect(derivePRMergeStatus(ws({ github_enabled: false }))).toBe("done");
   });
 });

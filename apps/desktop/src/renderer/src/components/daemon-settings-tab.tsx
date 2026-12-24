@@ -1,8 +1,16 @@
 import { useState, useEffect, useCallback, type ReactNode } from "react";
-import { AlertCircle, Info, LogIn } from "lucide-react";
+import { AlertCircle, ChevronRight, Info, LogIn } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import { Switch } from "@multica/ui/components/ui/switch";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { toast } from "sonner";
 import {
   SettingsCard,
@@ -10,13 +18,14 @@ import {
   SettingsSection,
   SettingsTab,
 } from "@multica/views/settings";
+import { useT } from "@multica/views/i18n";
 import { reauthenticateDaemon } from "../platform/daemon-reauth";
-import type { DaemonPrefs, DaemonStatus } from "../../../shared/daemon-types";
+import type { CodexHookSetting, DaemonPrefs, DaemonStatus } from "../../../shared/daemon-types";
 import {
   DAEMON_STATE_COLORS,
-  DAEMON_STATE_LABELS,
   formatUptime,
 } from "../../../shared/daemon-types";
+import { daemonStateLabel } from "./daemon-i18n";
 
 // One row inside the diagnostics block. Values that are likely to be
 // long IDs / URLs render as monospaced + truncated with a tooltip.
@@ -32,25 +41,108 @@ function DiagnosticsRow({
   return (
     <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-3 py-1.5">
       <span className="text-caption text-muted-foreground">{label}</span>
-      <span
-        className={cn(
-          "min-w-0 truncate text-body",
-          mono && "font-mono text-caption",
-        )}
-        title={typeof value === "string" ? value : undefined}
-      >
-        {value}
-      </span>
+      <TruncatedTooltip content={typeof value === "string" ? value : undefined} focusable>
+        <span
+          className={cn(
+            "min-w-0 truncate text-body",
+            mono && "font-mono text-caption",
+          )}
+        >
+          {value}
+        </span>
+      </TruncatedTooltip>
     </div>
   );
 }
 
+function CodexHooksRow({ status }: { status: DaemonStatus }) {
+  const { t } = useT("settings");
+  const [setting, setSetting] = useState<CodexHookSetting>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { profile, externallyManaged, codexInheritUserHooks: active, codexHooksEnvOverride } = status;
+  const running = status.state === "running";
+  const unsupported = running && active === undefined;
+  const pending = running && setting && !setting.managed && setting.enabled !== active;
+  useEffect(() => {
+    if (!profile || externallyManaged || unsupported) return;
+    let cancelled = false;
+    setFailed(false);
+    window.daemonAPI.codexHooks(profile).then(
+      (value) => { if (!cancelled) setSetting(value); },
+      () => { if (!cancelled) setFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [profile, externallyManaged, unsupported, active, codexHooksEnvOverride]);
+
+  const save = async (enabled: boolean) => {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      setSetting(await window.daemonAPI.codexHooks(profile, enabled));
+      toast.success(t(($) => $.desktop.daemon.settings_saved));
+    } catch {
+      toast.error(t(($) => $.desktop.daemon.settings_save_failed));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const title = t(($) => $.desktop.daemon.codex_hooks);
+  return (
+    <SettingsRow label={title} description={
+      <span className="flex flex-col gap-1">
+        <span>{t(($) => $.desktop.daemon.codex_hooks_description)}</span>
+        {externallyManaged ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_external)} <code>multica config set codex_inherit_user_hooks true --profile {profile}</code></span>
+        ) : unsupported || failed ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_unavailable)}</span>
+        ) : setting?.managed ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_override)} <code>MULTICA_CODEX_INHERIT_USER_HOOKS</code></span>
+        ) : pending ? (
+          <span role="status">{t(($) => $.desktop.daemon.codex_hooks_pending)}</span>
+        ) : null}
+      </span>
+    }>
+      <Switch
+        aria-label={title}
+        checked={setting?.enabled ?? active ?? false}
+        onCheckedChange={save}
+        disabled={!profile || !setting || busy || failed || externallyManaged || unsupported || setting.managed}
+      />
+    </SettingsRow>
+  );
+}
+
 export function DaemonSettingsTab() {
-  const [prefs, setPrefs] = useState<DaemonPrefs>({ autoStart: true, autoStop: false });
+  const { t } = useT("settings");
+  const [prefs, setPrefs] = useState<DaemonPrefs>({
+    autoStart: true,
+    autoStop: false,
+    showTrayTaskCount: false,
+  });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
   const [reauthLoading, setReauthLoading] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
+
+  const handleCopyDiagnostics = useCallback(async () => {
+    const lines = [
+      `State: ${status.state}`,
+      `Uptime: ${status.uptime ? formatUptime(status.uptime) : "—"}`,
+      `PID: ${status.pid ?? "—"}`,
+      `Daemon ID: ${status.daemonId ?? "—"}`,
+      `Profile: ${status.profile || "default"}`,
+      `Server URL: ${status.serverUrl ?? "—"}`,
+      `Device: ${status.deviceName ?? "—"}`,
+      `Workspaces: ${typeof status.workspaceCount === "number" ? status.workspaceCount : "—"}`,
+    ].join("\n");
+    if (await copyText(lines)) {
+      setDiagCopied(true);
+      setTimeout(() => setDiagCopied(false), 1800);
+    }
+  }, [status]);
 
   useEffect(() => {
     window.daemonAPI.getPrefs().then(setPrefs);
@@ -61,9 +153,9 @@ export function DaemonSettingsTab() {
 
   const handleReauth = useCallback(async () => {
     setReauthLoading(true);
-    await reauthenticateDaemon();
+    await reauthenticateDaemon(t);
     setReauthLoading(false);
-  }, []);
+  }, [t]);
 
   const updatePref = useCallback(
     async (key: keyof DaemonPrefs, value: boolean) => {
@@ -71,16 +163,20 @@ export function DaemonSettingsTab() {
       try {
         const updated = await window.daemonAPI.setPrefs({ [key]: value });
         setPrefs(updated);
-        toast.success("Daemon settings saved", { id: "settings-auto-save" });
+        toast.success(t(($) => $.desktop.daemon.settings_saved), {
+          id: "settings-auto-save",
+        });
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to save daemon settings",
+          error instanceof Error
+            ? error.message
+            : t(($) => $.desktop.daemon.settings_save_failed),
         );
       } finally {
         setSaving(false);
       }
     },
-    [],
+    [t],
   );
 
   // The daemon runs somewhere the app can't drive (e.g. inside WSL2 behind a
@@ -91,8 +187,8 @@ export function DaemonSettingsTab() {
 
   return (
     <SettingsTab
-      title="Daemon"
-      description="Configure how the local agent daemon behaves with the desktop app."
+      title={t(($) => $.desktop.daemon.title)}
+      scope="device"
     >
 
       {status.state === "auth_expired" && (
@@ -100,11 +196,10 @@ export function DaemonSettingsTab() {
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 flex-1">
             <p className="text-body font-medium text-destructive">
-              Sign-in expired
+              {t(($) => $.desktop.daemon.signin_expired)}
             </p>
             <p className="mt-0.5 text-body text-muted-foreground">
-              The local daemon couldn&apos;t authenticate, so this device
-              can&apos;t take tasks. Sign in again to restore it.
+              {t(($) => $.desktop.daemon.signin_expired_description)}
             </p>
           </div>
           <Button
@@ -114,7 +209,7 @@ export function DaemonSettingsTab() {
             disabled={reauthLoading}
           >
             <LogIn className="size-3.5 mr-1.5" />
-            Sign in again
+            {t(($) => $.desktop.daemon.signin_again)}
           </Button>
         </div>
       )}
@@ -123,20 +218,16 @@ export function DaemonSettingsTab() {
         <div className="mt-4 flex items-start gap-3 rounded-lg border bg-muted/30 px-4 py-3">
           <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <p className="min-w-0 text-body text-muted-foreground">
-            This device&apos;s daemon runs outside the app — for example inside
-            WSL2 — so the app can&apos;t start or stop it. Start or stop it from
-            that environment with{" "}
+            {t(($) => $.desktop.daemon.external_description_before)}{" "}
             <code className="font-mono text-caption">multica daemon start</code> /{" "}
-            <code className="font-mono text-caption">multica daemon stop</code>.
+            <code className="font-mono text-caption">multica daemon stop</code>
+            {t(($) => $.desktop.daemon.external_description_after)}
           </p>
         </div>
       )}
 
       <SettingsCard>
-        <SettingsRow
-          label="Auto-start on launch"
-          description="Automatically start the daemon when the app opens and you are logged in."
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_start_title)}>
           <Switch
             checked={prefs.autoStart}
             onCheckedChange={(checked) => updatePref("autoStart", checked)}
@@ -144,10 +235,7 @@ export function DaemonSettingsTab() {
           />
         </SettingsRow>
 
-        <SettingsRow
-          label="Auto-stop on quit"
-          description="Stop the daemon when the desktop app is closed. Disable this to keep the daemon running in the background."
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_stop_title)}>
           <Switch
             checked={prefs.autoStop}
             onCheckedChange={(checked) => updatePref("autoStop", checked)}
@@ -155,17 +243,32 @@ export function DaemonSettingsTab() {
           />
         </SettingsRow>
 
+        {window.desktopAPI?.appInfo?.os === "macos" && (
+          <SettingsRow
+            label={t(($) => $.desktop.daemon.show_tray_task_count_title)}
+            description={t(($) => $.desktop.daemon.show_tray_task_count_description)}
+          >
+            <Switch
+              checked={Boolean(prefs.showTrayTaskCount)}
+              onCheckedChange={(checked) => updatePref("showTrayTaskCount", checked)}
+              disabled={saving}
+            />
+          </SettingsRow>
+        )}
+
+        <CodexHooksRow key={status.profile} status={status} />
+
         <SettingsRow
-          label="CLI Status"
+          label={t(($) => $.desktop.daemon.cli_status)}
           description={
             cliInstalled === null
-              ? "Checking…"
+              ? t(($) => $.desktop.daemon.cli_checking)
               : cliInstalled
-                ? "multica CLI is installed and available in PATH."
-                : "multica CLI not found. Install it to enable daemon management."
+                ? t(($) => $.desktop.daemon.cli_installed)
+                : t(($) => $.desktop.daemon.cli_missing)
           }
         >
-          {cliInstalled === false && (
+          {cliInstalled === false ? (
             <Button
               variant="outline"
               size="sm"
@@ -175,73 +278,96 @@ export function DaemonSettingsTab() {
                 )
               }
             >
-              Installation Guide
+              {t(($) => $.desktop.daemon.installation_guide)}
             </Button>
+          ) : cliInstalled === true ? (
+            <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-success/10 px-2.5 text-caption font-medium text-success">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.appearance.store.installed)}
+            </span>
+          ) : (
+            <span />
           )}
-          {cliInstalled !== false && <span />}
         </SettingsRow>
       </SettingsCard>
 
-      {/* Diagnostics — moved out of the logs panel so the panel can focus
-          on logs. These fields matter for support tickets and bug reports,
-          not for everyday use. */}
-      <SettingsSection
-        title="Diagnostics"
-        description="Identification and connection details. Useful when filing a bug report or investigating why a runtime isn't showing up."
-      >
-        <SettingsCard>
-          <div className="px-4 py-2">
-          <DiagnosticsRow
-            label="State"
-            value={
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    DAEMON_STATE_COLORS[status.state],
-                  )}
-                />
-                {DAEMON_STATE_LABELS[status.state]}
-              </span>
-            }
-          />
-          <DiagnosticsRow
-            label="Uptime"
-            value={status.uptime ? formatUptime(status.uptime) : "—"}
-          />
-          <DiagnosticsRow
-            label="PID"
-            value={status.pid ?? "—"}
-            mono={!!status.pid}
-          />
-          <DiagnosticsRow
-            label="Daemon ID"
-            value={status.daemonId ?? "—"}
-            mono={!!status.daemonId}
-          />
-          <DiagnosticsRow
-            label="Profile"
-            value={status.profile || "default"}
-          />
-          <DiagnosticsRow
-            label="Server URL"
-            value={status.serverUrl ?? "—"}
-            mono={!!status.serverUrl}
-          />
-          <DiagnosticsRow
-            label="Device name"
-            value={status.deviceName ?? "—"}
-          />
-          <DiagnosticsRow
-            label="Workspaces"
-            value={
-              typeof status.workspaceCount === "number"
-                ? status.workspaceCount
-                : "—"
-            }
-          />
+      {/* Diagnostics — collapsed by default so everyday toggles stay clean. */}
+      <SettingsSection>
+        <Collapsible>
+          <div className="flex items-center justify-between gap-3">
+            <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-label font-medium text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
+              <ChevronRight
+                aria-hidden="true"
+                className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+              />
+              <span>{t(($) => $.desktop.daemon.diagnostics_title)}</span>
+            </CollapsibleTrigger>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCopyDiagnostics()}
+            >
+              <CopyCheckIcon copied={diagCopied} className="size-3.5" />
+              <span>{t(($) => $.desktop.daemon.copy_diagnostics)}</span>
+            </Button>
           </div>
-        </SettingsCard>
+          <CollapsibleContent>
+            <SettingsCard className="mt-2">
+              <div className="px-4 py-2">
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.state)}
+                  value={
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          DAEMON_STATE_COLORS[status.state],
+                        )}
+                      />
+                      {daemonStateLabel(status.state, t)}
+                    </span>
+                  }
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.uptime)}
+                  value={status.uptime ? formatUptime(status.uptime) : "—"}
+                />
+                <DiagnosticsRow
+                  label="PID"
+                  value={status.pid ?? "—"}
+                  mono={!!status.pid}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.daemon_id)}
+                  value={status.daemonId ?? "—"}
+                  mono={!!status.daemonId}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.profile)}
+                  value={status.profile || "default"}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.server_url)}
+                  value={status.serverUrl ?? "—"}
+                  mono={!!status.serverUrl}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.device_name)}
+                  value={status.deviceName ?? "—"}
+                />
+                <DiagnosticsRow
+                  label={t(($) => $.desktop.daemon.workspaces)}
+                  value={
+                    typeof status.workspaceCount === "number"
+                      ? status.workspaceCount
+                      : "—"
+                  }
+                />
+              </div>
+            </SettingsCard>
+          </CollapsibleContent>
+        </Collapsible>
       </SettingsSection>
     </SettingsTab>
   );

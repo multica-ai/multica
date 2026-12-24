@@ -14,7 +14,6 @@ import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -79,11 +78,9 @@ export function SkillAddDialog({
     if (selectedIds.size === 0) return;
     setSaving(true);
     try {
-      const newIds = [
-        ...agent.skills.map((s) => s.id),
-        ...selectedIds,
-      ];
-      await api.setAgentSkills(agent.id, { skill_ids: newIds });
+      // Send only the new ids: replacing the whole list would re-create the
+      // existing bindings and turn paused ones back on.
+      await api.addAgentSkills(agent.id, { skill_ids: [...selectedIds] });
       qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
       handleOpenChange(false);
     } catch (e) {
@@ -102,9 +99,6 @@ export function SkillAddDialog({
           <DialogTitle className="text-body">
             {t(($) => $.tab_body.skills.add_dialog_title)}
           </DialogTitle>
-          <DialogDescription className="text-caption">
-            {t(($) => $.tab_body.skills.add_dialog_description)}
-          </DialogDescription>
         </DialogHeader>
 
         <SkillPickerList

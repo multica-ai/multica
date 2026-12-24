@@ -3,6 +3,20 @@ SELECT * FROM agent_runtime
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentRuntimeIDsByWorkspace :many
+SELECT id FROM agent_runtime
+WHERE workspace_id = $1
+ORDER BY id ASC;
+
+-- name: ListVisibleAgentRuntimes :many
+-- A private runtime is another member's machine and must not leak into their
+-- runtime list. The owner can always see their own runtime; everyone else
+-- sees only runtimes shared with them or with the entire workspace.
+SELECT * FROM agent_runtime
+WHERE workspace_id = $1
+  AND (owner_id = $2 OR visibility = 'public' OR (visibility = 'private' AND $2 = ANY(shared_with)))
+ORDER BY created_at ASC;
+
 -- name: GetAgentRuntime :one
 SELECT * FROM agent_runtime
 WHERE id = $1;
@@ -14,6 +28,18 @@ WHERE id = $1;
 -- runtime. Rows are returned only for ids that exist; the caller matches them
 -- back by id and skips any that are missing.
 SELECT * FROM agent_runtime
+WHERE id = ANY(@ids::uuid[]);
+
+-- name: GetAgentRuntimeHeartbeatLeases :many
+-- Narrow connection-time and heartbeat-reconciliation projection. The daemon
+-- WebSocket authenticates its whole runtime set in one round trip and then
+-- keeps these immutable ownership fields plus liveness state in its connection
+-- lease, avoiding a GetAgentRuntime call on every heartbeat.
+--
+-- owner_id is carried so the WS handshake can enforce runtime ownership for
+-- user-credential connections (MUL-8154) with the same single round trip.
+SELECT id, workspace_id, daemon_id, owner_id, status, last_seen_at
+FROM agent_runtime
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: LockAgentRuntime :one
@@ -33,6 +59,70 @@ SELECT * FROM agent_runtime
 WHERE id = $1
 FOR UPDATE;
 
+-- name: LockProfileForInstanceRetirement :one
+-- Freeze the profile's legacy binding and the caller's role through commit.
+-- Other paths can hold either row before they acquire the runtime lock.
+SELECT p.* FROM runtime_profile p
+JOIN member m ON m.workspace_id = p.workspace_id
+WHERE p.id = @profile_id AND p.workspace_id = @workspace_id
+  AND m.user_id = @user_id AND m.role IN ('owner', 'admin')
+FOR SHARE OF p, m NOWAIT;
+
+-- name: LockRuntimeRetirementAgents :exec
+-- The runtime FOR UPDATE already fences new references. Never wait on an
+-- existing agent: an enqueue can hold it while waiting for the runtime.
+SELECT id FROM agent WHERE runtime_id = $1 ORDER BY id FOR UPDATE NOWAIT;
+
+-- name: LockRuntimeRetirementSessions :exec
+-- Direct chat may hold a session before it locks its agent. Teardown deletes
+-- system-agent sessions and the runtime FK detaches other sessions.
+-- ANY(ARRAY(...)) for the reason given on LockRuntimeRetirementTasks.
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = @runtime_id OR cs.agent_id = ANY(ARRAY(
+    SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+))
+ORDER BY cs.id FOR UPDATE NOWAIT;
+
+-- name: LockRuntimeRetirementTasks :one
+-- Teardown detaches the target's history and deletes its system agents.
+-- An unfinished run pinned elsewhere could cascade through its system agent
+-- without appearing in GC's runtime-or-user-agent drain count.
+-- The agents are an array on purpose: an IN (subquery) under OR cannot become
+-- an index condition, so it read all of agent_task_queue (MUL-12029).
+WITH locked_tasks AS (
+    SELECT (t.runtime_id IS DISTINCT FROM @runtime_id AND t.completed_at IS NULL) AS pending_elsewhere
+    FROM agent_task_queue t
+    WHERE t.runtime_id = @runtime_id OR t.agent_id = ANY(ARRAY(
+        SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+    ))
+    ORDER BY t.id FOR UPDATE NOWAIT
+)
+SELECT count(*) FILTER (WHERE pending_elsewhere)
+FROM locked_tasks;
+
+-- name: CountUnfinishedSystemAgentTasksElsewhere :one
+-- Read-only companion to LockRuntimeRetirementTasks for refusal guidance: an
+-- unfinished run of one of this runtime's system agents that is pinned to a
+-- different runtime blocks retirement, yet GC's drain count cannot see it.
+SELECT count(*) FROM agent_task_queue t
+WHERE t.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+)
+  AND t.runtime_id IS DISTINCT FROM @runtime_id
+  AND t.completed_at IS NULL;
+
+-- name: LockAgentRuntimeForClaimDelivery :one
+-- The claim delivery gate's lock on the runtime it re-reads owner_id and
+-- visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
+-- the row, so a re-registration or visibility flip waits for the gate to
+-- commit. Unlike FOR UPDATE it does not block FOR KEY SHARE, which every task
+-- insert takes on its runtime (lock_task_owner_rows) while
+-- already holding the agent row. The gate takes the agent row after this one,
+-- so FOR UPDATE here deadlocked a chat send racing a delivery (MUL-9501).
+SELECT * FROM agent_runtime
+WHERE id = $1
+FOR NO KEY UPDATE;
+
 -- name: GetAgentRuntimeForWorkspace :one
 SELECT * FROM agent_runtime
 WHERE id = $1 AND workspace_id = $2;
@@ -41,6 +131,16 @@ WHERE id = $1 AND workspace_id = $2;
 -- (xmax = 0) AS inserted distinguishes a fresh insert (true) from an upsert
 -- that updated an existing row (false). Analytics reads this to fire
 -- runtime_registered/runtime_ready only on first-time registration.
+--
+-- Ownership fence (MUL-8154): when required_owner_id is set (user-credential
+-- registration), the conflict branch only updates a row already owned by that
+-- user. A row owned by someone else - or by nobody - is left untouched and the
+-- statement returns no row, so a workspace member cannot take over another
+-- member's runtime by re-registering its (daemon_id, provider). Daemon-token
+-- registration passes NULL here and NULL owner_id, which keeps the existing
+-- owner via the COALESCE below.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent_runtime (
     workspace_id,
     daemon_id,
@@ -52,7 +152,11 @@ INSERT INTO agent_runtime (
     metadata,
     owner_id,
     last_seen_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+)
+SELECT
+    @workspace_id, @daemon_id, @name, @runtime_mode, @provider, @status,
+    @device_info, @metadata, @owner_id, now()
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 -- Built-in runtimes carry no profile_id. The arbiter is the partial unique
 -- index from migration 121 (WHERE profile_id IS NULL); the predicate must be
 -- spelled out so Postgres selects that partial index, not the custom-runtime
@@ -67,6 +171,8 @@ DO UPDATE SET
     owner_id = COALESCE(EXCLUDED.owner_id, agent_runtime.owner_id),
     last_seen_at = now(),
     updated_at = now()
+WHERE sqlc.narg('required_owner_id')::uuid IS NULL
+   OR agent_runtime.owner_id = sqlc.narg('required_owner_id')::uuid
 RETURNING *, (xmax = 0) AS inserted;
 
 -- name: UpsertAgentRuntimeWithProfile :one
@@ -74,9 +180,11 @@ RETURNING *, (xmax = 0) AS inserted;
 -- command_name on PATH and is registering an instance of it. The arbiter is the
 -- partial unique index from migration 120 (WHERE profile_id IS NOT NULL), so a
 -- single daemon can host the built-in provider AND any number of custom
--- profiles of the same protocol family. provider stays the protocol family so
--- task routing (agent.New(provider)) is unchanged; profile_id is the stable
--- identity. (xmax = 0) AS inserted mirrors UpsertAgentRuntime.
+-- profiles of the same protocol family. provider carries the base runtime
+-- identity so ResolveBackend applies its descriptor; profile_id preserves
+-- custom-profile provenance. (xmax = 0) AS inserted mirrors UpsertAgentRuntime,
+-- and the required_owner_id fence matches it too. So does the workspace
+-- write fence (see LockWorkspaceForDelete).
 INSERT INTO agent_runtime (
     workspace_id,
     daemon_id,
@@ -89,7 +197,11 @@ INSERT INTO agent_runtime (
     owner_id,
     profile_id,
     last_seen_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+)
+SELECT
+    @workspace_id, @daemon_id, @name, @runtime_mode, @provider, @status,
+    @device_info, @metadata, @owner_id, @profile_id, now()
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, profile_id) WHERE profile_id IS NOT NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -101,15 +213,18 @@ DO UPDATE SET
     owner_id = COALESCE(EXCLUDED.owner_id, agent_runtime.owner_id),
     last_seen_at = now(),
     updated_at = now()
+WHERE sqlc.narg('required_owner_id')::uuid IS NULL
+   OR agent_runtime.owner_id = sqlc.narg('required_owner_id')::uuid
 RETURNING *, (xmax = 0) AS inserted;
 
 -- name: UpdateAgentRuntimeVisibility :one
--- Toggles a runtime between 'private' (only owner can bind agents) and
--- 'public' (any workspace member can). Default for new rows is 'private'
--- (see migration 083). Gated at the handler layer to owner / workspace
--- admin only.
+-- Replaces the runtime's access policy: private admits owner plus shared_with;
+-- public admits any workspace member. Default for new rows is private
+-- (see migration 083). Gated at the handler layer to the runtime owner only:
+-- visibility is consent to use that person's machine, not a workspace-governance
+-- setting.
 UPDATE agent_runtime
-SET visibility = @visibility, updated_at = now()
+SET visibility = @visibility, shared_with = @shared_with::uuid[], updated_at = now()
 WHERE id = @id
 RETURNING *;
 
@@ -151,7 +266,6 @@ WHERE workspace_id = @workspace_id
   AND daemon_id = @daemon_id
   AND id <> @exclude_id;
 
-
 -- name: TouchAgentRuntimeLastSeen :execrows
 -- Bumps last_seen_at on an already-online runtime. Deliberately does NOT
 -- touch status or updated_at: status is unchanged on the hot heartbeat path,
@@ -169,19 +283,20 @@ UPDATE agent_runtime
 SET last_seen_at = now()
 WHERE id = $1 AND status = 'online';
 
--- name: TouchAgentRuntimesLastSeenBatch :execrows
+-- name: TouchAgentRuntimesLastSeenBatch :many
 -- Bulk variant of TouchAgentRuntimeLastSeen used by the BatchedHeartbeatScheduler:
 -- coalesces N per-runtime "bump last_seen_at" requests into a single UPDATE so a
 -- fleet beating every 15s costs ~1 DB transaction per batch tick instead of N.
 --
 -- Same load-bearing predicate as the single-id form: status='online' avoids
 -- silently un-deleting a sweeper-flipped offline row, and we deliberately do
--- NOT touch updated_at so the rows stay HOT-eligible. Affected-rows < len(ids)
--- means some IDs raced to offline between Schedule and flush; their next beat
--- will fall through the recordHeartbeat sync path and call MarkAgentRuntimeOnline.
+-- NOT touch updated_at so the rows stay HOT-eligible. RETURNING is load-bearing:
+-- the scheduler reconciles omitted IDs in one narrow batch query, restoring
+-- sweeper-raced offline rows and invalidating connections for deleted rows.
 UPDATE agent_runtime
 SET last_seen_at = now()
-WHERE id = ANY(@ids::uuid[]) AND status = 'online';
+WHERE id = ANY(@ids::uuid[]) AND status = 'online'
+RETURNING id;
 
 -- name: MarkAgentRuntimeOnline :one
 -- Used on the offline→online transition (and on first heartbeat after
@@ -192,9 +307,21 @@ SET status = 'online', last_seen_at = now(), updated_at = now()
 WHERE id = $1
 RETURNING *;
 
--- name: SetAgentRuntimeOffline :exec
+-- name: MarkAgentRuntimeOnlineIfOffline :execrows
+-- Reports whether this heartbeat performed an offline -> online transition.
+-- The conditional update prevents concurrent stale heartbeat snapshots from
+-- publishing duplicate lifecycle refresh events after another beat already
+-- recovered the runtime.
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'online', last_seen_at = now(), updated_at = now()
+WHERE id = $1 AND status <> 'online';
+
+-- name: SetAgentRuntimeOffline :exec
+-- The daemon is telling us it is going away, so it was seen just now. Every
+-- offline transition stamps last_seen_at: reconnect grace and runtime GC age
+-- offline rows by last_seen_at, and must not inherit an older value (MUL-10946).
+UPDATE agent_runtime
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = $1;
 
 -- name: SetAgentRuntimeOfflineWithReason :exec
@@ -210,6 +337,7 @@ WHERE id = $1;
 UPDATE agent_runtime
 SET status = 'offline',
     metadata = metadata || jsonb_build_object('offline_reason', @offline_reason::jsonb),
+    last_seen_at = now(),
     updated_at = now()
 WHERE id = $1;
 
@@ -247,9 +375,9 @@ RETURNING id, workspace_id, owner_id, daemon_id, provider;
 -- medium network partition must not terminate a daemon process that is still
 -- running locally; a real daemon restart is recovered separately through
 -- RecoverOrphanedTasksForRuntime. Bounded per tick so a large recovery backlog
--- cannot monopolise the sweeper transaction. last_seen_at is normally set by
--- the first heartbeat; updated_at is only the fallback for a never-heartbeated
--- runtime, and a forced-offline write starts its grace from that update.
+-- cannot monopolise the sweeper transaction. Every offline transition stamps
+-- last_seen_at, so the grace counts from the last moment the runtime was known
+-- alive; updated_at is only the fallback for a legacy row that never reported.
 WITH victims AS (
   SELECT task.id
   FROM agent_task_queue task
@@ -282,9 +410,10 @@ ORDER BY created_at ASC;
 -- sweeper cannot demote a runtime that just heartbeated): this variant is
 -- used by intentional revocation paths — e.g. removing a workspace member —
 -- where the caller has already decided the runtime should be offline
--- regardless of recent liveness.
+-- regardless of recent liveness. The row was online until this write, so
+-- last_seen_at is stamped now: reconnect grace and GC count from here.
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = ANY(@runtime_ids::uuid[]) AND status = 'online'
 RETURNING id, workspace_id, owner_id, daemon_id, provider;
 
@@ -312,10 +441,95 @@ RETURNING id, workspace_id, owner_id, daemon_id, provider;
 -- rejects an active row without a runtime — so a missed status now surfaces as
 -- a failed delete (runtime_delete_not_drained) instead of silent data loss.
 UPDATE agent_task_queue
-SET status = 'cancelled', completed_at = now()
+SET status = 'cancelled', completed_at = now(),
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
 WHERE (runtime_id = ANY(@runtime_ids::uuid[]) OR agent_id = ANY(@agent_ids::uuid[]))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
+
+-- name: CancelAgentTasksStartedByMember :many
+-- Cancels every active task in the workspace that a departing member started,
+-- directly (initiator) or at the top of an agent chain (originator), on any
+-- runtime. CancelAgentTasksByRuntimeOrAgent only reaches the member's own
+-- runtimes and agents; a run they triggered on a colleague's agent would
+-- otherwise keep working for someone who is no longer in the workspace.
+-- initiator_user_id has no index, so the workspace's agents bound the scan
+-- through idx_agent_task_queue_agent (agent_id, status).
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(),
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = @workspace_id)
+  AND (initiator_user_id = @user_id OR originator_user_id = @user_id)
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING *;
+
+-- name: ListNonOwnerActiveTasksByRuntime :many
+-- Lists live tasks whose agent owner will lose runtime access, including
+-- hidden Builder execution carriers. shared_with is the desired recipient list.
+SELECT task.*
+FROM agent_task_queue AS task
+JOIN agent ON agent.id = task.agent_id
+WHERE task.runtime_id = @runtime_id
+  AND agent.owner_id IS DISTINCT FROM @runtime_owner_id
+  AND NOT COALESCE(agent.owner_id = ANY(@shared_with::uuid[]), false)
+  AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+ORDER BY task.id;
+
+-- name: ListNonOwnerActiveTasksByRuntimeForUpdate :many
+-- Acquired after the affected agent and chat-session locks. Bindings serialize
+-- on LockAgentRuntimeForAccessChange; claim/delivery rechecks authorization.
+SELECT task.*
+FROM agent_task_queue AS task
+JOIN agent ON agent.id = task.agent_id
+WHERE task.runtime_id = @runtime_id
+  AND agent.owner_id IS DISTINCT FROM @runtime_owner_id
+  AND NOT COALESCE(agent.owner_id = ANY(@shared_with::uuid[]), false)
+  AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+ORDER BY task.id
+FOR UPDATE OF task;
+
+-- name: LockAgentRuntimeForAccessChange :one
+-- Binding and visibility writers share this lock and recheck access under it.
+-- NO KEY UPDATE deliberately permits the KEY SHARE lock_task_owner_rows takes: a chat enqueue
+-- holding session/agent locks must not wait here while revocation locks them.
+SELECT * FROM agent_runtime WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: LockRuntimeRevocationChatSessions :many
+-- Revocation already holds affected agents. Never wait in the reverse of the
+-- normal session -> agent/task order: a concurrent chat writer yields a 409
+-- and the entire revocation rolls back before changing anything.
+SELECT cs.id FROM chat_session cs
+WHERE EXISTS (
+    SELECT 1 FROM agent_task_queue task JOIN agent ON agent.id = task.agent_id
+    WHERE task.chat_session_id = cs.id
+      AND task.runtime_id = @runtime_id
+      AND agent.owner_id IS DISTINCT FROM @runtime_owner_id
+      AND NOT COALESCE(agent.owner_id = ANY(@shared_with::uuid[]), false)
+      AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+)
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT;
+
+-- name: CancelNonOwnerTasksByRuntime :many
+-- Server-side execution revocation for a public runtime made private. The
+-- join deliberately classifies work by its agent owner rather than cancelling
+-- every task on the runtime, so the runtime owner's own tasks keep running.
+-- cancellation polling on an online daemon observes the state change; an
+-- offline daemon cannot run new work and will observe it after reconnecting.
+UPDATE agent_task_queue AS task
+SET status = 'cancelled',
+    completed_at = now(), prepare_lease_expires_at = NULL,
+    error = 'runtime access was revoked',
+    failure_reason = @failure_reason::text,
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL,
+    wait_reason = NULL
+FROM agent
+WHERE task.agent_id = agent.id
+  AND task.runtime_id = @runtime_id
+  AND agent.owner_id IS DISTINCT FROM @runtime_owner_id
+  AND NOT COALESCE(agent.owner_id = ANY(@shared_with::uuid[]), false)
+  AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING task.*;
 
 -- name: CountUndrainedTasksByRuntimeOrAgent :one
 -- Belt-and-braces gate for the runtime-delete transaction: after cancelling,
@@ -331,9 +545,10 @@ WHERE (runtime_id = ANY(@runtime_ids::uuid[]) OR agent_id = ANY(@agent_ids::uuid
   AND completed_at IS NULL;
 
 -- name: UnbindTasksFromRuntime :execrows
--- Detaches this runtime's task history so deleting the runtime row cannot
--- cascade it away (agent_task_queue.runtime_id is ON DELETE CASCADE, and
--- task_message / task_usage / task_token cascade from the task in turn).
+-- Detaches this runtime's task history so the runtime row can be deleted
+-- while the history stays: the delete refuses while a task names the runtime
+-- (PrepareAgentRuntimeDelete). Before MUL-11577 the runtime_id foreign key
+-- would have cascaded the tasks, and their transcripts, away.
 -- Restricted to terminal rows: an active task must keep its runtime, per
 -- agent_task_queue_active_requires_runtime. The caller runs
 -- CancelAgentTasksByRuntimeOrAgent +
@@ -352,24 +567,59 @@ WHERE runtime_id = $1 AND completed_at IS NOT NULL;
 -- as much the user's data as an active one, and hard-deleting it was the same
 -- bug. Deliberately restricted to kind = 'user': system agents are invisible
 -- execution infrastructure with no UI to rebind them (see
--- DeleteSystemAgentsByRuntime), so leaving them unbound would strand rows no
+-- LockSystemAgentsByRuntime), so leaving them unbound would strand rows no
 -- one can repair.
 UPDATE agent
 SET runtime_id = NULL, updated_at = now()
 WHERE runtime_id = $1 AND kind = 'user'
 RETURNING *;
 
+-- name: UnbindNonOwnerAgentsFromRuntime :many
+-- Companion to CancelNonOwnerTasksByRuntime: preserve agents belonging to
+-- the runtime owner or to recipients who retain access.
+UPDATE agent
+SET runtime_id = NULL, updated_at = now()
+WHERE runtime_id = @runtime_id
+  AND owner_id IS DISTINCT FROM @runtime_owner_id
+  AND NOT COALESCE(owner_id = ANY(@shared_with::uuid[]), false)
+RETURNING *;
+
 -- name: DeleteAgentRuntime :exec
+-- runtime_rate_limit has no FK; its row goes with the runtime. Callers go
+-- through service.DeleteAgentRuntime, which first checks and clears what the
+-- runtime's legacy foreign keys used to (PrepareAgentRuntimeDelete).
+WITH deleted_rate_limit AS (
+    DELETE FROM runtime_rate_limit WHERE runtime_id = $1
+)
 DELETE FROM agent_runtime WHERE id = $1;
 
--- name: DeleteSystemAgentsByRuntime :exec
--- System agents are invisible execution infrastructure (for example the Agent
--- Builder). Remove them before deleting their runtime so the RESTRICT runtime
--- FK cannot block an otherwise dependency-free delete.
-DELETE FROM agent WHERE runtime_id = $1 AND kind = 'system';
+-- name: CountAgentRuntimeReferences :one
+-- What must be gone before a runtime row is deleted (MUL-11575).
+-- agent.runtime_id was ON DELETE RESTRICT, and agent_task_queue.runtime_id
+-- was ON DELETE CASCADE, which no delete path has relied on since MUL-5559:
+-- teardown unbinds the agents and detaches the task history, and the legacy
+-- merge moves both to the new runtime. Either count above zero refuses the
+-- delete. Both use the runtime_id index of their table.
+SELECT
+    (SELECT count(*) FROM agent WHERE agent.runtime_id = @runtime_id)::bigint AS agents,
+    (SELECT count(*) FROM agent_task_queue WHERE agent_task_queue.runtime_id = @runtime_id)::bigint AS tasks;
 
--- name: CountActiveAgentsByRuntime :one
-SELECT count(*) FROM agent WHERE runtime_id = $1 AND archived_at IS NULL;
+-- name: DetachChatSessionsFromRuntime :exec
+-- chat_session.runtime_id was ON DELETE SET NULL (MUL-11575). It is the
+-- daemon's resume pointer, so a session keeps its history and starts a fresh
+-- provider session on its next run. Runs right before the runtime row is
+-- deleted, where the key's action ran, and uses the partial runtime_id index.
+UPDATE chat_session SET runtime_id = NULL WHERE runtime_id = $1;
+
+-- name: LockSystemAgentsByRuntime :many
+-- System agents are invisible execution infrastructure (for example the Agent
+-- Builder carriers). Runtime teardown deletes them with everything keyed by
+-- them (deleteSystemAgents), so it locks them first, in id order, after their
+-- chat sessions (LockChatSessionsBySystemRuntimeAgents).
+SELECT id FROM agent
+WHERE runtime_id = $1 AND kind = 'system'
+ORDER BY id
+FOR UPDATE;
 
 -- name: FindLegacyRuntimesByDaemonID :many
 -- Looks up runtime rows keyed on a prior (hostname-derived) daemon_id. Used
@@ -428,7 +678,9 @@ FOR KEY SHARE;
 --
 -- Returns the ids it actually locked: a caller that asked for two and got fewer
 -- knows a runtime disappeared before it got there and must abandon the merge.
-SELECT id FROM agent_runtime
+-- workspace_id and owner_id come back with the lock so the merge can verify,
+-- against the locked rows, that the caller owns both sides (MUL-8154).
+SELECT id, workspace_id, owner_id FROM agent_runtime
 WHERE id = ANY(@runtime_ids::uuid[])
 ORDER BY id
 FOR UPDATE;
@@ -439,14 +691,14 @@ FOR UPDATE;
 -- false once they are gone, so this statement writes no row instead of stranding
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- Re-points every queued/running/completed task referencing old_runtime_id.
--- Required before deleting the old runtime row because agent_task_queue has
--- an ON DELETE CASCADE FK that would otherwise drop historical tasks.
+-- Required before deleting the old runtime row: service.DeleteAgentRuntime
+-- refuses while a task names it.
 --
 -- Returns the fence verdict separately from the row count on purpose. "0 rows"
 -- is ambiguous — it means either "the old runtime had no tasks" or "the fence
 -- refused" — and a caller that cannot tell them apart would go on to delete the
--- old runtime, letting that same ON DELETE CASCADE drop the very history this
--- statement exists to preserve. FenceOk = false must abort the merge.
+-- old runtime while tasks still name it, the history this statement exists to
+-- preserve. FenceOk = false must abort the merge.
 WITH fence AS MATERIALIZED (
     -- Once per statement rather than once per row: the predicate is VOLATILE, so
     -- calling it from the WHERE clause of a bulk UPDATE would re-run it for every
@@ -483,9 +735,17 @@ SELECT id FROM agent_runtime
 WHERE status = 'offline'
   AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
   AND NOT EXISTS (
+    SELECT 1 FROM runtime_profile p
+    WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
+      AND p.daemon_id IS NULL
+      AND p.created_by = agent_runtime.owner_id
+  )
+  AND NOT EXISTS (
     SELECT 1
     FROM agent
     WHERE agent.runtime_id = agent_runtime.id
+      AND agent.kind = 'user'
+      AND agent.archived_at IS NULL
   )
   AND NOT EXISTS (
     SELECT 1
@@ -505,39 +765,132 @@ SELECT EXISTS (
   SELECT 1 FROM agent_runtime
   WHERE agent_runtime.id = @id
     AND status = 'offline'
-    AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
+    AND (@skip_retention_period::boolean
+         OR last_seen_at < now() - make_interval(secs => @stale_seconds::double precision))
+    AND NOT EXISTS (
+      SELECT 1 FROM runtime_profile p
+      WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
+        AND p.daemon_id IS NULL
+        AND p.created_by = agent_runtime.owner_id
+    )
     AND NOT EXISTS (
       SELECT 1
       FROM agent
       WHERE agent.runtime_id = agent_runtime.id
+        AND agent.kind = 'user'
+        AND agent.archived_at IS NULL
     )
 ) AS eligible;
 
 -- name: CountTasksByRuntime :one
 -- Final fail-closed assertion after UnbindTasksFromRuntime. A non-zero result
--- aborts the transaction instead of relying on the legacy ON DELETE CASCADE.
+-- aborts the transaction rather than delete a runtime that tasks still name.
 SELECT count(*) FROM agent_task_queue WHERE runtime_id = $1;
 
--- name: CountStaleOfflineRuntimesBlockedByTasks :one
--- Bounded observability sample of runtimes that are otherwise GC-eligible but
--- retain a non-terminal task. In particular, deferred tasks have no generic
--- TTL, so silently filtering them from the candidate batch would hide a
--- permanently-starved runtime. The count saturates at max_rows so this
--- recurring safety signal cannot become an unbounded backlog scan.
-SELECT count(*) FROM (
-  SELECT 1 FROM agent_runtime
-  WHERE status = 'offline'
-    AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
-    AND NOT EXISTS (
-      SELECT 1
-      FROM agent
-      WHERE agent.runtime_id = agent_runtime.id
-    )
-    AND EXISTS (
-      SELECT 1
-      FROM agent_task_queue
-      WHERE agent_task_queue.runtime_id = agent_runtime.id
-        AND agent_task_queue.completed_at IS NULL
-    )
-  LIMIT @max_rows::int
-) AS blocked_runtimes;
+-- name: ListRuntimeOwnersByDaemon :many
+-- Registration pre-check (MUL-8154): every runtime row a daemon_id already
+-- holds in a workspace, with its owner. A user-credential registration is
+-- refused before any write when any of them belongs to someone else.
+SELECT id, owner_id FROM agent_runtime
+WHERE workspace_id = @workspace_id AND daemon_id = @daemon_id;
+
+-- name: LockRuntimeShareMembers :many
+-- Keep grant validation and member removal serialized until commit. NOWAIT
+-- avoids the member-removal path's reverse member/runtime lock order.
+SELECT user_id FROM member
+WHERE workspace_id = @workspace_id AND user_id = ANY(@user_ids::uuid[])
+ORDER BY user_id
+FOR KEY SHARE NOWAIT;
+
+-- name: LockRuntimeShareMemberRemoval :one
+-- Prevent new grants until membership deletion commits. Grant writers use
+-- NOWAIT on this row, so they never wait while holding a runtime we need.
+SELECT id FROM member
+WHERE workspace_id = @workspace_id AND user_id = @user_id
+FOR UPDATE;
+
+-- name: ListSharedAgentRuntimesForUpdate :many
+SELECT * FROM agent_runtime
+WHERE workspace_id = @workspace_id AND @user_id::uuid = ANY(shared_with)
+ORDER BY id
+FOR NO KEY UPDATE;
+
+-- name: UpdateAgentRuntimeMaxConcurrentTasks :one
+-- Sets or clears (NULL) the runtime-wide concurrency cap (GitHub #9626).
+-- Kept out of the registration upserts so a daemon re-registering never
+-- clobbers it. Gated at the handler to runtime owner / workspace admin.
+-- The handler runs this and then LockRuntimeClaimCapacity in one
+-- transaction, so the new value commits only after every in-flight claim
+-- on the runtime has finished.
+UPDATE agent_runtime
+SET max_concurrent_tasks = sqlc.narg('max_concurrent_tasks'), updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- name: GetAgentRuntimeMaxConcurrentTasks :one
+-- Claim-path read of the runtime cap. Plain read (no row lock), always made
+-- after LockRuntimeClaimCapacity so it sees the latest committed value.
+SELECT max_concurrent_tasks FROM agent_runtime
+WHERE id = $1;
+
+-- name: LockRuntimeClaimCapacity :exec
+-- Transaction-scoped advisory lock that serializes claims on one runtime
+-- with each other and with cap updates, so two agents claiming concurrently
+-- cannot both see running < cap, and no claim commits against a cap that a
+-- finished update already replaced. An advisory lock (not FOR UPDATE on the
+-- runtime row) because claimTask already holds the agent row lock, while
+-- runtime teardown / access changes lock the runtime row first and then
+-- agent rows; taking the runtime row here would invert that order and risk
+-- a deadlock. Lock order: claims take agent row -> this lock; cap updates
+-- take runtime row (FOR NO KEY UPDATE) -> this lock. A claim never waits on
+-- the runtime row, so the two cannot form a cycle.
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('runtime_id')::uuid::text || ':runtime_claim_capacity', 0));
+
+-- name: CountActiveTasksByRuntime :one
+-- Capacity-bearing tasks on a runtime across all agents. Same status set as
+-- CountRunningTasks (per agent). Served by the partial index
+-- idx_agent_task_queue_runtime_active (migration 606).
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: MergeAgentRuntimeCLIToolsByDaemon :execrows
+-- Updates metadata.cli_tools on every runtime hosted by the same daemon in a
+-- workspace so companion CLI readiness (e.g. lark-cli) stays uniform across
+-- all providers on that machine.
+UPDATE agent_runtime
+SET metadata = jsonb_set(
+        COALESCE(metadata, '{}'::jsonb),
+        '{cli_tools}',
+        COALESCE(metadata->'cli_tools', '{}'::jsonb) || sqlc.arg('cli_tools')::jsonb,
+        true
+    ),
+    updated_at = now()
+WHERE workspace_id = @workspace_id
+  AND daemon_id = @daemon_id;
+
+-- name: MergeAgentRuntimeCLIToolsByID :execrows
+-- Single-runtime fallback when daemon_id is empty.
+UPDATE agent_runtime
+SET metadata = jsonb_set(
+        COALESCE(metadata, '{}'::jsonb),
+        '{cli_tools}',
+        COALESCE(metadata->'cli_tools', '{}'::jsonb) || sqlc.arg('cli_tools')::jsonb,
+        true
+    ),
+    updated_at = now()
+WHERE id = @id
+  AND workspace_id = @workspace_id;
+
+-- name: ListOnlinePersonalLocalRuntimes :many
+-- Online local runtimes owned by a specific user in workspaces they still
+-- belong to. Strictly excludes cloud/sandbox runtimes and runtimes owned by
+-- any other member (even public/shared ones or workspace admin access).
+-- Liveness is read from agent_runtime.status (the liveness authority);
+-- last_seen_at only breaks ties.
+SELECT ar.id, ar.workspace_id, ar.daemon_id, ar.owner_id, ar.runtime_mode, ar.status, ar.metadata, ar.last_seen_at
+FROM agent_runtime ar
+INNER JOIN member m ON m.workspace_id = ar.workspace_id AND m.user_id = ar.owner_id
+WHERE ar.owner_id = @user_id
+  AND ar.runtime_mode = 'local'
+  AND ar.status = 'online'
+ORDER BY ar.last_seen_at DESC NULLS LAST, ar.updated_at DESC;

@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -27,13 +29,13 @@ func seedAttributionFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID, user
 		fmt.Sprintf("attr-%d@multica.test", suffix)).Scan(&userID); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug) VALUES ('attr ws', $1) RETURNING id`,
 		fmt.Sprintf("attr-%d", suffix)).Scan(&workspaceID); err != nil {
 		t.Fatalf("seed workspace: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID) })
 
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
 		workspaceID, userID); err != nil {
@@ -117,12 +119,12 @@ func TestEnqueueTaskForIssueStampsDirectHumanAttribution(t *testing.T) {
 	}
 }
 
-// TestEnqueueTaskForIssueWithHandoffAttributesToActor is the acceptance test for
+// TestEnqueueTaskForIssueByActorAttributesToActor is the acceptance test for
 // the assign/promote actor fix (MUL-4302 §4): when a member assigns an issue that
 // a DIFFERENT member created, the run's accountable human — and, honoring the
 // invariant, its originator — is the assigning member (the actor), not the issue
 // creator. The evidence still points at the issue.
-func TestEnqueueTaskForIssueWithHandoffAttributesToActor(t *testing.T) {
+func TestEnqueueTaskForIssueByActorAttributesToActor(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
@@ -135,14 +137,14 @@ func TestEnqueueTaskForIssueWithHandoffAttributesToActor(t *testing.T) {
 		fmt.Sprintf("actor-%d@multica.test", suffix)).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor user: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, actorID); err != nil {
 		t.Fatalf("seed actor member: %v", err)
 	}
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
-	task, err := svc.EnqueueTaskForIssueWithHandoff(ctx, db.Issue{
+	task, err := svc.EnqueueTaskForIssueByActor(ctx, db.Issue{
 		ID:           util.MustParseUUID(issueID),
 		AssigneeID:   util.MustParseUUID(agentID),
 		Priority:     "medium",
@@ -150,9 +152,9 @@ func TestEnqueueTaskForIssueWithHandoffAttributesToActor(t *testing.T) {
 		CreatorID:    util.MustParseUUID(creatorID),
 		WorkspaceID:  util.MustParseUUID(workspaceID),
 		AssigneeType: pgtype.Text{String: "agent", Valid: true},
-	}, "", util.MustParseUUID(actorID))
+	}, util.MustParseUUID(actorID))
 	if err != nil {
-		t.Fatalf("EnqueueTaskForIssueWithHandoff: %v", err)
+		t.Fatalf("EnqueueTaskForIssueByActor: %v", err)
 	}
 
 	var source pgtype.Text
@@ -193,7 +195,7 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 		fmt.Sprintf("attr-b-%d@multica.test", time.Now().UnixNano())).Scan(&userB); err != nil {
 		t.Fatalf("seed user B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userB) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, workspaceID, userB); err != nil {
 		t.Fatalf("add member B: %v", err)
 	}
@@ -207,7 +209,7 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 		RETURNING id`, agentID, issueID, userA).Scan(&taskID); err != nil {
 		t.Fatalf("seed queued task: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	// B's newly-arrived comment on the same issue.
 	var commentID string
@@ -217,6 +219,10 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 		t.Fatalf("seed comment: %v", err)
 	}
 
+	// Bind this task's input to the thread whose attribution is being refreshed.
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1`, taskID, commentID); err != nil {
+		t.Fatal(err)
+	}
 	// Re-stamp the FULL snapshot for B's member comment (direct_human + comment
 	// evidence), as the caller does.
 	if _, err := q.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
@@ -282,11 +288,20 @@ func TestAttributionForMergedComment_HonorsFailClosedPolicy(t *testing.T) {
 		t.Fatalf("seed comment: %v", err)
 	}
 
+	issue, err := q.GetIssue(ctx, util.MustParseUUID(issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, err := q.GetComment(ctx, util.MustParseUUID(commentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := db.CommentDeliveryObligation{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CommentID: comment.ID, ActorType: comment.AuthorType, ActorID: comment.AuthorID, InputUpdatedAt: comment.CreatedAt}
 	// Fail-CLOSED: the merge must be refused, not degraded.
 	if _, err := pool.Exec(ctx, `UPDATE workspace SET attribution_fail_closed = true WHERE id = $1`, workspaceID); err != nil {
 		t.Fatalf("set fail-closed: %v", err)
 	}
-	if _, err := svc.AttributionForMergedComment(ctx, util.MustParseUUID(workspaceID), util.MustParseUUID(commentID), false, agent); !errors.Is(err, ErrAttributionFailClosed) {
+	if _, err := svc.AttributionForMergedComment(ctx, issue, accepted, false, agent); !errors.Is(err, ErrAttributionFailClosed) {
 		t.Fatalf("fail-closed merge must return ErrAttributionFailClosed, got %v", err)
 	}
 
@@ -294,7 +309,7 @@ func TestAttributionForMergedComment_HonorsFailClosedPolicy(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE workspace SET attribution_fail_closed = false WHERE id = $1`, workspaceID); err != nil {
 		t.Fatalf("clear fail-closed: %v", err)
 	}
-	attr, err := svc.AttributionForMergedComment(ctx, util.MustParseUUID(workspaceID), util.MustParseUUID(commentID), false, agent)
+	attr, err := svc.AttributionForMergedComment(ctx, issue, accepted, false, agent)
 	if err != nil {
 		t.Fatalf("fail-open merge must not error, got %v", err)
 	}
@@ -336,7 +351,7 @@ func TestAttributionInvariantCheck_RejectsBypass(t *testing.T) {
 		fmt.Sprintf("check-b-%d@multica.test", time.Now().UnixNano())).Scan(&userB); err != nil {
 		t.Fatalf("seed user B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userB) })
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, originator_user_id, accountable_user_id, originator_source)
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), $2, 'queued', 0, $3, $4, 'comment_source')`,
@@ -352,7 +367,7 @@ func TestAttributionInvariantCheck_RejectsBypass(t *testing.T) {
 		agentID, issueID, userA).Scan(&okTaskID); err != nil {
 		t.Fatalf("equal originator/accountable must be accepted, got %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, okTaskID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, okTaskID) })
 }
 
 // TestAttributionInvariantCheck_RejectsUnbackfilledLegacyRows verifies the second
@@ -390,13 +405,14 @@ func TestTriggerOwnerAttribution_ScheduleTriggerCreator(t *testing.T) {
 		workspaceID, agentID, creatorID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Schedule trigger whose responsible publisher is the creating member.
 	var triggerID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, published_by_type, published_by_id)
-		VALUES ($1, 'schedule', true, '0 * * * *', 'member', $2) RETURNING id`,
+		INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression,
+			published_by_type, published_by_id, created_by_type, created_by_id)
+		VALUES ($1, 'schedule', true, '0 * * * *', 'member', $2, 'member', $2) RETURNING id`,
 		autopilotID, creatorID).Scan(&triggerID); err != nil {
 		t.Fatalf("seed trigger: %v", err)
 	}
@@ -407,8 +423,10 @@ func TestTriggerOwnerAttribution_ScheduleTriggerCreator(t *testing.T) {
 	if got.Source != attribution.SourceTriggerOwner {
 		t.Fatalf("source = %q, want trigger_owner", got.Source)
 	}
-	if got.UserID.Valid {
-		t.Errorf("trigger_owner is audit-only; originator must stay NULL, got %s", util.UUIDToString(got.UserID))
+	// MUL-6951: the trigger owner is the ORIGINATOR, not an audit-only accountable —
+	// arming a trigger authorizes its runs the same way clicking "run now" does.
+	if !got.UserID.Valid || got.UserID.Bytes != util.MustParseUUID(creatorID).Bytes {
+		t.Errorf("originator = %s, want trigger creator %s", util.UUIDToString(got.UserID), creatorID)
 	}
 	if !got.AccountableUserID.Valid || got.AccountableUserID.Bytes != util.MustParseUUID(creatorID).Bytes {
 		t.Errorf("accountable = %s, want trigger creator %s", util.UUIDToString(got.AccountableUserID), creatorID)
@@ -432,7 +450,7 @@ func TestTriggerOwnerAttribution_LegacyTriggerFallsBackToRuleOwner(t *testing.T)
 		workspaceID, agentID, publisherID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Trigger with NO creator recorded (pre-migration style).
 	var triggerID string
@@ -471,7 +489,7 @@ func seedExtraMember(t *testing.T, pool *pgxpool.Pool, workspaceID, label string
 		label, fmt.Sprintf("%s-%d@multica.test", label, suffix)).Scan(&userID); err != nil {
 		t.Fatalf("seed %s user: %v", label, err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, userID); err != nil {
 		t.Fatalf("seed %s member: %v", label, err)
@@ -482,11 +500,17 @@ func seedExtraMember(t *testing.T, pool *pgxpool.Pool, workspaceID, label string
 // TestTriggerOwnerAttribution_TransfersToSubstantiveEditor is Elon's must-fix
 // acceptance test: it drives the REAL triggerOwnerAttribution resolver (not the
 // ruleOwnerAttribution helper) across the SAME queries the handlers use, and proves
-// both halves of the pinned model — (1) responsibility TRANSFERS from the creator to
-// whoever substantively edits the trigger, and (2) a trigger-scoped edit re-stamps
-// ONLY that trigger, never a sibling. It also proves an autopilot-level edit bumps
-// every trigger together (MUL-4302).
-func TestTriggerOwnerAttribution_TransfersToSubstantiveEditor(t *testing.T) {
+// the model MUL-6951 settled: the run's human is the trigger's IMMUTABLE creator and
+// a substantive edit does NOT move it, while published_by still transfers so the
+// trigger row keeps recording who last took responsibility for its config.
+//
+// Bohan's ruling on the MUL-6951 thread: collaborative editing is an edge case, and
+// making an edit silently re-authorize the automation as the editor is worse than
+// keeping it on the creator. Note the consequence this locks in — because the DB
+// invariant (migrations 190/197) forces accountable == originator whenever the
+// originator is set, the TASK row now names the creator on both columns. The
+// editor's responsibility is still recorded, on autopilot_trigger.published_by.
+func TestTriggerOwnerAttribution_StaysWithTriggerCreator(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
@@ -501,14 +525,15 @@ func TestTriggerOwnerAttribution_TransfersToSubstantiveEditor(t *testing.T) {
 		workspaceID, agentID, creatorA).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Two triggers, both initially published by creator A (the create-site default).
 	seedTrigger := func(cron string) string {
 		var id string
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, published_by_type, published_by_id)
-			VALUES ($1, 'schedule', true, $2, 'member', $3) RETURNING id`,
+			INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression,
+				published_by_type, published_by_id, created_by_type, created_by_id)
+			VALUES ($1, 'schedule', true, $2, 'member', $3, 'member', $3) RETURNING id`,
 			autopilotID, cron, creatorA).Scan(&id); err != nil {
 			t.Fatalf("seed trigger: %v", err)
 		}
@@ -517,25 +542,26 @@ func TestTriggerOwnerAttribution_TransfersToSubstantiveEditor(t *testing.T) {
 	trigger1 := seedTrigger("0 * * * *")
 	trigger2 := seedTrigger("0 0 * * *")
 
-	accountableOf := func(triggerID string) string {
+	principalOf := func(triggerID string) string {
 		got := triggerOwnerAttribution(ctx, q,
 			util.MustParseUUID(triggerID), util.MustParseUUID(workspaceID), util.MustParseUUID(autopilotID),
 			attribution.EvidenceAutopilotRun, util.MustParseUUID(autopilotID))
 		if got.Source != attribution.SourceTriggerOwner {
 			t.Fatalf("trigger %s: source = %q, want trigger_owner", triggerID, got.Source)
 		}
-		if got.UserID.Valid {
-			t.Fatalf("trigger_owner is audit-only; originator must stay NULL, got %s", util.UUIDToString(got.UserID))
+		if got.UserID != got.AccountableUserID {
+			t.Fatalf("trigger %s: originator %s and accountable %s must be the same human",
+				triggerID, util.UUIDToString(got.UserID), util.UUIDToString(got.AccountableUserID))
 		}
-		return util.UUIDToString(got.AccountableUserID)
+		return util.UUIDToString(got.UserID)
 	}
 
-	// Baseline: both triggers attribute to creator A.
-	if a := accountableOf(trigger1); a != creatorA {
-		t.Fatalf("trigger1 baseline accountable = %s, want creator %s", a, creatorA)
+	// Baseline: both triggers run as creator A.
+	if a := principalOf(trigger1); a != creatorA {
+		t.Fatalf("trigger1 baseline principal = %s, want creator %s", a, creatorA)
 	}
-	if a := accountableOf(trigger2); a != creatorA {
-		t.Fatalf("trigger2 baseline accountable = %s, want creator %s", a, creatorA)
+	if a := principalOf(trigger2); a != creatorA {
+		t.Fatalf("trigger2 baseline principal = %s, want creator %s", a, creatorA)
 	}
 
 	// B substantively edits trigger1 — the SAME query UpdateAutopilotTrigger runs.
@@ -547,13 +573,23 @@ func TestTriggerOwnerAttribution_TransfersToSubstantiveEditor(t *testing.T) {
 		t.Fatalf("SetAutopilotTriggerPublisher: %v", err)
 	}
 
-	// Transfer: trigger1 now attributes to editor B, NOT the original creator.
-	if a := accountableOf(trigger1); a != editorB {
-		t.Fatalf("after edit, trigger1 accountable = %s, want editor %s (responsibility must transfer)", a, editorB)
+	// The edit moves published_by but NOT the run's human: an editor must not be
+	// able to re-point the automation at their own rights (MUL-6951).
+	var published1 pgtype.UUID
+	if err := pool.QueryRow(ctx, `SELECT published_by_id FROM autopilot_trigger WHERE id = $1`,
+		util.MustParseUUID(trigger1)).Scan(&published1); err != nil {
+		t.Fatalf("read published_by: %v", err)
 	}
-	// Isolation: editing trigger1 must NOT move trigger2 — it stays with creator A.
-	if a := accountableOf(trigger2); a != creatorA {
-		t.Fatalf("trigger2 accountable = %s, want creator %s (editing a sibling must not transfer)", a, creatorA)
+	if util.UUIDToString(published1) != editorB {
+		t.Fatalf("published_by = %s, want editor %s (trigger-level responsibility must still transfer)",
+			util.UUIDToString(published1), editorB)
+	}
+	if a := principalOf(trigger1); a != creatorA {
+		t.Fatalf("after edit, trigger1 principal = %s, want creator %s (an edit must not re-authorize)", a, creatorA)
+	}
+	// Isolation is unchanged: neither trigger's principal moves.
+	if a := principalOf(trigger2); a != creatorA {
+		t.Fatalf("trigger2 principal = %s, want creator %s", a, creatorA)
 	}
 
 	// C makes an autopilot-level substantive edit — the SAME bump-all query
@@ -565,12 +601,15 @@ func TestTriggerOwnerAttribution_TransfersToSubstantiveEditor(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetAutopilotTriggerPublishersByAutopilot: %v", err)
 	}
-	if a := accountableOf(trigger1); a != editorC {
-		t.Fatalf("after autopilot-level edit, trigger1 accountable = %s, want %s", a, editorC)
+	// Same rule at the autopilot level: the bump-all edit moves published_by on both
+	// triggers, and neither run's human moves with it.
+	if a := principalOf(trigger1); a != creatorA {
+		t.Fatalf("after autopilot-level edit, trigger1 principal = %s, want creator %s", a, creatorA)
 	}
-	if a := accountableOf(trigger2); a != editorC {
-		t.Fatalf("after autopilot-level edit, trigger2 accountable = %s, want %s", a, editorC)
+	if a := principalOf(trigger2); a != creatorA {
+		t.Fatalf("after autopilot-level edit, trigger2 principal = %s, want creator %s", a, creatorA)
 	}
+	_ = editorC
 }
 
 // TestEnqueueTaskForIssueAutopilotOriginStampsRuleOwner is the acceptance test for
@@ -602,7 +641,7 @@ func TestEnqueueTaskForIssueAutopilotOriginStampsRuleOwner(t *testing.T) {
 		workspaceID, agentID, autopilotID).Scan(&issueID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -631,8 +670,12 @@ func TestEnqueueTaskForIssueAutopilotOriginStampsRuleOwner(t *testing.T) {
 	if source.String != string(attribution.SourceRuleOwner) {
 		t.Errorf("originator_source = %q, want rule_owner", source.String)
 	}
+	// rule_owner stays AUDIT-ONLY (MUL-6951, Elon review): the rule publisher never
+	// armed anything, so promoting that guess to an authorization identity would
+	// hand a legacy trigger somebody's invoke rights. Originator stays NULL and the
+	// invoke gate fails closed.
 	if originator.Valid {
-		t.Errorf("autopilot run must NOT set originator (authorization stays NULL), got %s", util.UUIDToString(originator))
+		t.Errorf("rule_owner must not set originator, got %s", util.UUIDToString(originator))
 	}
 	if !accountable.Valid || accountable.Bytes != util.MustParseUUID(publisherID).Bytes {
 		t.Errorf("accountable_user_id = %s, want rule publisher %s", util.UUIDToString(accountable), publisherID)
@@ -663,7 +706,7 @@ func TestEnqueueTaskForIssueAutopilotOriginWithoutVersionOwnerFallback(t *testin
 		workspaceID, agentID).Scan(&issueID, &autopilotID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -719,7 +762,7 @@ func TestEnqueueTaskFailClosedRefusesUnattributed(t *testing.T) {
 		workspaceID, agentID).Scan(&issueID, &autopilotID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	_, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -758,7 +801,7 @@ func seedRunOnlyAutopilot(t *testing.T, pool *pgxpool.Pool, workspaceID, agentID
 		workspaceID, agentID, creatorID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO autopilot_run (autopilot_id, source, status) VALUES ($1, 'manual', 'running') RETURNING id`,
 		autopilotID).Scan(&runID); err != nil {
@@ -809,8 +852,9 @@ func TestDispatchRunOnlyScheduleStampsRuleOwnerRow(t *testing.T) {
 	if source.String != string(attribution.SourceRuleOwner) {
 		t.Errorf("originator_source = %q, want rule_owner", source.String)
 	}
+	// rule_owner stays AUDIT-ONLY — see the create_issue case above (MUL-6951).
 	if originator.Valid {
-		t.Errorf("run_only autopilot must NOT set originator, got %s", util.UUIDToString(originator))
+		t.Errorf("rule_owner must not set originator, got %s", util.UUIDToString(originator))
 	}
 	if !accountable.Valid || accountable.Bytes != util.MustParseUUID(publisherID).Bytes {
 		t.Errorf("accountable_user_id = %s, want publisher %s", util.UUIDToString(accountable), publisherID)
@@ -843,7 +887,7 @@ func TestDispatchRunOnlyManualStampsDirectHuman(t *testing.T) {
 		fmt.Sprintf("trigger-%d@multica.test", time.Now().UnixNano())).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, actorID); err != nil {
 		t.Fatalf("seed actor member: %v", err)
@@ -883,15 +927,13 @@ func TestDispatchRunOnlyManualStampsDirectHuman(t *testing.T) {
 	}
 }
 
-// TestDispatchRunOnlyScheduleTransfersToEditor is Elon's must-fix REAL dispatch test:
-// it drives dispatchRunOnly end to end (schedule-style, no member actor) and asserts
-// the PERSISTED agent_task_queue row's accountable_user_id follows the trigger's
-// current responsible publisher after a substantive edit — the creator seeds it, then
-// a later editor's re-stamp (the same SetAutopilotTriggerPublisher the UpdateTrigger
-// handler runs) makes future runs attribute to the editor, with originator still NULL
-// (MUL-4302). The resolver-level before/after and per-trigger isolation are covered by
-// TestTriggerOwnerAttribution_TransfersToSubstantiveEditor.
-func TestDispatchRunOnlyScheduleTransfersToEditor(t *testing.T) {
+// TestDispatchRunOnlyScheduleStaysWithTriggerCreator drives dispatchRunOnly end to
+// end (schedule-style, no member actor) and asserts the PERSISTED
+// agent_task_queue row names the trigger's CREATOR on both attribution columns even
+// after a substantive edit re-stamped published_by to someone else — the run must not
+// be re-authorized by an edit (MUL-6951). The resolver-level before/after and
+// per-trigger isolation are covered by TestTriggerOwnerAttribution_StaysWithTriggerCreator.
+func TestDispatchRunOnlyScheduleStaysWithTriggerCreator(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
@@ -905,13 +947,14 @@ func TestDispatchRunOnlyScheduleTransfersToEditor(t *testing.T) {
 		workspaceID, agentID, creatorA).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Schedule trigger initially published by creator A, then edited by B.
 	var triggerID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, published_by_type, published_by_id)
-		VALUES ($1, 'schedule', true, '0 * * * *', 'member', $2) RETURNING id`,
+		INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression,
+			published_by_type, published_by_id, created_by_type, created_by_id)
+		VALUES ($1, 'schedule', true, '0 * * * *', 'member', $2, 'member', $2) RETURNING id`,
 		autopilotID, creatorA).Scan(&triggerID); err != nil {
 		t.Fatalf("seed trigger: %v", err)
 	}
@@ -956,12 +999,15 @@ func TestDispatchRunOnlyScheduleTransfersToEditor(t *testing.T) {
 	if source.String != string(attribution.SourceTriggerOwner) {
 		t.Errorf("originator_source = %q, want trigger_owner", source.String)
 	}
-	if originator.Valid {
-		t.Errorf("schedule dispatch must NOT set originator, got %s", util.UUIDToString(originator))
+	// MUL-6951: B's edit re-stamped published_by, but the run still executes with
+	// A's rights. An editor changing a cron expression must not be able to hand the
+	// automation their own access.
+	if !originator.Valid || originator.Bytes != util.MustParseUUID(creatorA).Bytes {
+		t.Errorf("originator_user_id = %s, want trigger creator %s (not editor %s)",
+			util.UUIDToString(originator), creatorA, editorB)
 	}
-	if !accountable.Valid || accountable.Bytes != util.MustParseUUID(editorB).Bytes {
-		t.Errorf("accountable_user_id = %s, want editor %s (dispatch must follow the transferred publisher, not creator %s)",
-			util.UUIDToString(accountable), editorB, creatorA)
+	if !accountable.Valid || accountable.Bytes != util.MustParseUUID(creatorA).Bytes {
+		t.Errorf("accountable_user_id = %s, want trigger creator %s", util.UUIDToString(accountable), creatorA)
 	}
 }
 
@@ -989,7 +1035,7 @@ func TestEnqueueTaskForIssueAutopilotManualStampsDirectHuman(t *testing.T) {
 		workspaceID, agentID, autopilotID).Scan(&issueID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	// A distinct triggering member (not the rule publisher) manually triggers.
 	var actorID string
@@ -997,11 +1043,11 @@ func TestEnqueueTaskForIssueAutopilotManualStampsDirectHuman(t *testing.T) {
 		fmt.Sprintf("trig2-%d@multica.test", time.Now().UnixNano())).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	// dispatchCreateIssue routes a manual trigger through the actor-carrying enqueue.
-	task, err := svc.EnqueueTaskForIssueWithHandoff(ctx, db.Issue{
+	task, err := svc.EnqueueTaskForIssueByActor(ctx, db.Issue{
 		ID:           util.MustParseUUID(issueID),
 		AssigneeID:   util.MustParseUUID(agentID),
 		Priority:     "medium",
@@ -1011,9 +1057,9 @@ func TestEnqueueTaskForIssueAutopilotManualStampsDirectHuman(t *testing.T) {
 		AssigneeType: pgtype.Text{String: "agent", Valid: true},
 		OriginType:   pgtype.Text{String: "autopilot", Valid: true},
 		OriginID:     util.MustParseUUID(autopilotID),
-	}, "", util.MustParseUUID(actorID))
+	}, util.MustParseUUID(actorID))
 	if err != nil {
-		t.Fatalf("EnqueueTaskForIssueWithHandoff: %v", err)
+		t.Fatalf("EnqueueTaskForIssueByActor: %v", err)
 	}
 
 	var source pgtype.Text
@@ -1054,7 +1100,7 @@ func TestRecordAutopilotRuleVersionRepublishReattributes(t *testing.T) {
 		fmt.Sprintf("editor-%d@multica.test", time.Now().UnixNano())).Scan(&memberB); err != nil {
 		t.Fatalf("seed member B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, memberB) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, memberB); err != nil {
 		t.Fatalf("seed member B membership: %v", err)
@@ -1116,6 +1162,9 @@ func TestApplyAttributionFallbackRefusesOnMissingOwner(t *testing.T) {
 	if !errors.Is(err, ErrAttributionFailClosed) {
 		t.Fatalf("missing owner: err = %v, want ErrAttributionFailClosed", err)
 	}
+	if errors.Is(err, ErrAttributionPolicyRead) {
+		t.Fatal("confirmed missing owner was classified as a policy read failure")
+	}
 }
 
 // TestApplyAttributionFallbackRefusesOnPolicyReadFailure: if the workspace policy
@@ -1133,6 +1182,9 @@ func TestApplyAttributionFallbackRefusesOnPolicyReadFailure(t *testing.T) {
 	_, err := svc.applyAttributionFallback(ctx, unattr, db.Agent{WorkspaceID: missingWs, OwnerID: util.MustParseUUID(ownerID)})
 	if !errors.Is(err, ErrAttributionFailClosed) {
 		t.Fatalf("policy read failure: err = %v, want ErrAttributionFailClosed", err)
+	}
+	if !errors.Is(err, ErrAttributionPolicyRead) || !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("policy read failure must remain distinguishable and preserve its cause: %v", err)
 	}
 }
 
@@ -1165,7 +1217,7 @@ func TestRerunIssueAttributesToRerunningMember(t *testing.T) {
 		fmt.Sprintf("rerunner-%d@multica.test", time.Now().UnixNano())).Scan(&rerunnerID); err != nil {
 		t.Fatalf("seed rerunner: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, rerunnerID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, rerunnerID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, rerunnerID); err != nil {
 		t.Fatalf("seed rerunner member: %v", err)
@@ -1188,7 +1240,7 @@ func TestRerunIssueAttributesToRerunningMember(t *testing.T) {
 	}
 
 	// The rerun, performed by a different member.
-	task, err := svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(rerunnerID), nil)
+	task, err := svc.RerunIssue(ctx, util.MustParseUUID(issueID), orig.ID, pgtype.UUID{}, util.MustParseUUID(rerunnerID), false, nil)
 	if err != nil {
 		t.Fatalf("RerunIssue: %v", err)
 	}
@@ -1231,7 +1283,8 @@ func TestEnqueueChatTaskStampsChatEvidence(t *testing.T) {
 		VALUES ($1, $2, $3) RETURNING id`, workspaceID, agentID, userID).Scan(&chatSessionID); err != nil {
 		t.Fatalf("seed chat session: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID) })
+	seedChannelTaskBinding(t, pool, chatSessionID)
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueChatTask(ctx, db.ChatSession{
@@ -1280,8 +1333,9 @@ func TestEnqueueChatTaskDefersForChannelMediaAndPromotesWhenReady(t *testing.T) 
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
+	seedChannelTaskBinding(t, pool, chatSessionID)
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO chat_message (chat_session_id, role, content)
 		VALUES ($1, 'user', 'first') RETURNING id`, chatSessionID).Scan(&priorMessageID); err != nil {

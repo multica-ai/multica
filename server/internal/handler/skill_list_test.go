@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListSkills_OmitsContent guards the fix for GH multica-ai/multica#2174:
@@ -175,7 +176,7 @@ func TestSetAgentRuntimeSkillEnabledPersistsScopedOverride(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	setEnabled := func(enabled bool) *httptest.ResponseRecorder {
@@ -227,7 +228,7 @@ func TestSetAgentRuntimeSkillEnabledPersistsScopedOverride(t *testing.T) {
 }
 
 // TestGetSkill_MalformedUUIDReturns400 guards the handler UUID parsing
-// convention (CLAUDE.md → "Backend Handler UUID Parsing Convention"): raw
+// convention: raw
 // `id` URL params on the request boundary must be validated with
 // parseUUIDOrBadRequest, not the panic-prone parseUUID. Before the fix
 // the malformed input panicked in MustParseUUID and was rescued by the
@@ -257,7 +258,81 @@ func insertHandlerTestSkill(t *testing.T, namePrefix, content string) string {
 		t.Fatalf("insert skill: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, id)
 	})
 	return id
+}
+
+func TestListSkills_IncludesAttachedLabelsAndOmitsContent(t *testing.T) {
+	labeledID := insertHandlerTestSkill(t, "list-skill-with-label", strings.Repeat("c", 512))
+	unlabeledID := insertHandlerTestSkill(t, "list-skill-no-label", strings.Repeat("d", 512))
+
+	wCreate := httptest.NewRecorder()
+	testHandler.CreateLabel(wCreate, newRequest("POST", "/api/labels", map[string]any{
+		"resource_type": "skill",
+		"name":          "list-filter",
+		"color":         "#3b82f6",
+	}))
+	if wCreate.Code != 201 {
+		t.Fatalf("CreateLabel: expected 201, got %d: %s", wCreate.Code, wCreate.Body.String())
+	}
+	var created LabelResponse
+	if err := json.NewDecoder(wCreate.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created label: %v", err)
+	}
+	t.Cleanup(func() {
+		w := httptest.NewRecorder()
+		req := newRequest("DELETE", "/api/labels/"+created.ID, nil)
+		req = withURLParam(req, "id", created.ID)
+		testHandler.DeleteLabel(w, req)
+	})
+	if _, err := testPool.Exec(context.Background(),
+		`INSERT INTO skill_to_label (skill_id, label_id) VALUES ($1, $2)`,
+		labeledID, created.ID,
+	); err != nil {
+		t.Fatalf("attach skill label: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	req := newRequest("GET", "/api/skills?workspace_id="+testWorkspaceID, nil)
+	testHandler.ListSkills(w, req)
+	if w.Code != 200 {
+		t.Fatalf("ListSkills: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var rows []map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("ListSkills: failed to decode body: %v", err)
+	}
+
+	byID := make(map[string]map[string]any, len(rows))
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		byID[id] = row
+	}
+
+	labeled, ok := byID[labeledID]
+	if !ok {
+		t.Fatalf("ListSkills: labeled skill %s not in response", labeledID)
+	}
+	if _, hasContent := labeled["content"]; hasContent {
+		t.Fatalf("ListSkills: labeled skill must still omit content, got: %v", labeled)
+	}
+	labels, ok := labeled["labels"].([]any)
+	if !ok || len(labels) != 1 {
+		t.Fatalf("ListSkills: labeled skill expected 1 label, got: %v", labeled["labels"])
+	}
+	label, _ := labels[0].(map[string]any)
+	if label["id"] != created.ID || label["name"] != created.Name || label["resource_type"] != "skill" {
+		t.Fatalf("ListSkills: unexpected attached label: %+v", label)
+	}
+
+	unlabeled, ok := byID[unlabeledID]
+	if !ok {
+		t.Fatalf("ListSkills: unlabeled skill %s not in response", unlabeledID)
+	}
+	empty, ok := unlabeled["labels"].([]any)
+	if !ok || len(empty) != 0 {
+		t.Fatalf("ListSkills: unlabeled skill expected labels: [], got: %v", unlabeled["labels"])
+	}
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, RotateCw } from "lucide-react";
+import { Loader2, RotateCw } from "@multica/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Skill, SkillSummary } from "@multica/core/types";
@@ -144,7 +144,7 @@ export function RefreshSkillDialog({
           <Button type="button" onClick={handleConfirm} disabled={refreshing}>
             {refreshing ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.detail.refresh.dialog.refreshing)}
               </>
             ) : (

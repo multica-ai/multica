@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -20,13 +21,13 @@ func setupDirectChatSession(t *testing.T, ctx context.Context, title string) (ag
 	t.Helper()
 	agentID, runtimeID, daemonID = createRuntimeGuardAgent(t, ctx)
 	if err := testPool.QueryRow(ctx, `
-		INSERT INTO chat_session (workspace_id, agent_id, creator_id, title)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, explicitly_created_at)
+		VALUES ($1, $2, $3, $4, now())
 		RETURNING id
 	`, testWorkspaceID, agentID, testUserID, title).Scan(&sessionID); err != nil {
 		t.Fatalf("setup: create chat session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, sessionID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID) })
 	return agentID, sessionID, runtimeID, daemonID
 }
 
@@ -120,7 +121,7 @@ func TestDirectChat_TaskOwnsItsOwnInputBatch(t *testing.T) {
 	// coalesced pair. The claim leaves T1 dispatched; move it to running so the
 	// completion CAS (WHERE status='running') applies.
 	markTaskRunning(t, ctx, t1)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "上海晴"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "上海晴"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete first task: %v", err)
 	}
 	claimed2 := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
@@ -166,7 +167,7 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 		t.Fatalf("claim moved already-visible A from %s to %s", inputABeforeClaim[0].CreatedAt.Time, inputAAfterClaim[0].CreatedAt.Time)
 	}
 	markTaskRunning(t, ctx, t1)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "assistant A"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "assistant A"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn A: %v", err)
 	}
 	transcript, err = testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
@@ -220,10 +221,10 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 		t.Fatalf("age B dispatch for reclaim: %v", err)
 	}
 	reclaimed, err := testHandler.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:         parseUUID(runtimeID),
-		ClaimRecoverySecs: 0,
-		PrepareLeaseSecs:  60,
-		RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
+		RuntimeID:          parseUUID(runtimeID),
+		ClaimRecoverySecs:  0,
+		PrepareLeaseSecs:   60,
+		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
 	})
 	if err != nil {
 		t.Fatalf("reclaim B dispatch: %v", err)
@@ -240,7 +241,7 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 	}
 
 	markTaskRunning(t, ctx, t2)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t2), completeResult(t, "assistant B"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t2), completeResult(t, "assistant B"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn B: %v", err)
 	}
 	transcript, err = testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
@@ -257,7 +258,7 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 	assertChatTranscriptContents(t, transcript, []string{"user A", "assistant A", "user B", "assistant B", "user C"})
 
 	markTaskRunning(t, ctx, t3)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t3), completeResult(t, "assistant C"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t3), completeResult(t, "assistant C"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn C: %v", err)
 	}
 	transcript, err = testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
@@ -333,6 +334,9 @@ func TestDirectChat_RetryClaimDoesNotMoveOriginalInput(t *testing.T) {
 	if !retry.ChatInputTaskID.Valid || uuidToString(retry.ChatInputTaskID) != rootID {
 		t.Fatalf("retry input owner = %s, want root %s", uuidToString(retry.ChatInputTaskID), rootID)
 	}
+	if got := memberChatSkillMessage(retry.Context, inputBefore); got == nil || *got != "retry me" {
+		t.Fatalf("retry lost the authenticated chat sender: %v", got)
+	}
 	claimed, err := testHandler.TaskService.ClaimTask(ctx, parseUUID(agentID))
 	if err != nil || claimed == nil {
 		t.Fatalf("claim retry task: task=%+v err=%v", claimed, err)
@@ -398,7 +402,7 @@ func TestCompleteTask_ChatEmptyOutputWritesNoResponse(t *testing.T) {
 	markTaskRunning(t, ctx, taskID)
 
 	// Whitespace-only output trims to empty → no_response.
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, "   "), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, "   "), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
 
@@ -427,7 +431,7 @@ func TestCompleteTask_ChatNonEmptyOutputWritesMessage(t *testing.T) {
 	taskID := sendDirectChat(t, ctx, agentID, sessionID, "hello")
 	markTaskRunning(t, ctx, taskID)
 
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, "hi there"), "sess-1", "/tmp/wd", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, "hi there"), "sess-1", "/tmp/wd", "", false, "", ""); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
 	rows := assistantRows(t, ctx, sessionID)
@@ -454,15 +458,18 @@ func TestCompleteTask_ChatCallbackIdempotent(t *testing.T) {
 	markTaskRunning(t, ctx, taskID)
 
 	res := completeResult(t, "reply")
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), res, "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), res, "", "", "", false, "", ""); err != nil {
 		t.Fatalf("first complete: %v", err)
 	}
-	// Replay: the status CAS fails, so this is an idempotent no-op success.
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), res, "", "", "", false, ""); err != nil {
+	// Replay with conflicting content: the status CAS fails, so this is an
+	// idempotent no-op success and the first terminal payload remains final.
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, "conflicting replay"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("replayed complete must be idempotent success, got %v", err)
 	}
 	if rows := assistantRows(t, ctx, sessionID); len(rows) != 1 {
 		t.Fatalf("expected exactly one assistant outcome after replay, got %d", len(rows))
+	} else if rows[0].Content != "reply" {
+		t.Fatalf("replayed completion replaced the first outcome with %q", rows[0].Content)
 	}
 }
 
@@ -480,7 +487,7 @@ func TestFailTask_ChatRetryInheritsInputOwnerAndPriority(t *testing.T) {
 	rootID := sendDirectChat(t, ctx, agentID, sessionID, "root question")
 	markTaskRunning(t, ctx, rootID)
 
-	if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(rootID), "runtime went away", "", "", "", "runtime_offline", false, ""); err != nil {
+	if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(rootID), "runtime went away", "", "", "", "runtime_offline", false, "", ""); err != nil {
 		t.Fatalf("fail task: %v", err)
 	}
 
@@ -535,7 +542,7 @@ func TestFailTask_ChatFailureKeepsNextTurnAfterOutcome(t *testing.T) {
 	sendDirectChat(t, ctx, agentID, sessionID, "user B")
 	markTaskRunning(t, ctx, t1)
 
-	if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(t1), "assistant failure", "", "", "", "agent_error.unknown", false, ""); err != nil {
+	if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(t1), "assistant failure", "", "", "", "agent_error.unknown", false, "", ""); err != nil {
 		t.Fatalf("fail turn A: %v", err)
 	}
 	transcript, err := testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
@@ -724,7 +731,7 @@ func TestCompleteTask_ChannelEmptyOutputWritesNoRow(t *testing.T) {
 
 	// Empty output → no row at all.
 	emptyTask := insertChannelChatTask(t, ctx, agentID, runtimeID, sessionID)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(emptyTask), completeResult(t, "   "), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(emptyTask), completeResult(t, "   "), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete channel task (empty): %v", err)
 	}
 	if rows := assistantRows(t, ctx, sessionID); len(rows) != 0 {
@@ -733,7 +740,7 @@ func TestCompleteTask_ChannelEmptyOutputWritesNoRow(t *testing.T) {
 
 	// Non-empty output → one ordinary message (kind 'message', not no_response).
 	textTask := insertChannelChatTask(t, ctx, agentID, runtimeID, sessionID)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(textTask), completeResult(t, "channel reply"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(textTask), completeResult(t, "channel reply"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete channel task (text): %v", err)
 	}
 	rows := assistantRows(t, ctx, sessionID)
@@ -759,7 +766,7 @@ func TestCompleteTask_SealedChannelEmptyOutputWritesNoRow(t *testing.T) {
 	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, ctx, "sealed channel chat")
 
 	emptyTask := insertSealedChannelChatTask(t, ctx, agentID, runtimeID, sessionID, "[Image]")
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(emptyTask), completeResult(t, "   "), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(emptyTask), completeResult(t, "   "), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete sealed channel task (empty): %v", err)
 	}
 	if rows := assistantRows(t, ctx, sessionID); len(rows) != 0 {
@@ -768,7 +775,7 @@ func TestCompleteTask_SealedChannelEmptyOutputWritesNoRow(t *testing.T) {
 
 	// Non-empty output still writes one ordinary message.
 	textTask := insertSealedChannelChatTask(t, ctx, agentID, runtimeID, sessionID, "hello")
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(textTask), completeResult(t, "sealed channel reply"), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(textTask), completeResult(t, "sealed channel reply"), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete sealed channel task (text): %v", err)
 	}
 	rows := assistantRows(t, ctx, sessionID)
@@ -799,7 +806,7 @@ func TestCompleteTask_SealedChannelRetryEmptyOutputWritesNoRow(t *testing.T) {
 		t.Fatalf("setup: create retry clone: %v", err)
 	}
 
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(retryTask), completeResult(t, ""), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(retryTask), completeResult(t, ""), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete sealed channel retry (empty): %v", err)
 	}
 	if rows := assistantRows(t, ctx, sessionID); len(rows) != 0 {
@@ -820,7 +827,7 @@ func TestCompleteTask_ChatQuickActions(t *testing.T) {
 		`[{"label":"Draft it","prompt":"Draft the complete plan","primary":true},` +
 		`{"label":"Make a checklist","prompt":"Turn this into a checklist"}]` +
 		"\n```"
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, output), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), completeResult(t, output), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
 
@@ -850,7 +857,7 @@ func TestCompleteTask_ChatQuickActions(t *testing.T) {
 	actionsOnlyTask := sendDirectChat(t, ctx, agentID, sessionID, "give me options only")
 	markTaskRunning(t, ctx, actionsOnlyTask)
 	actionsOnly := "```quick-actions\n[{\"label\":\"Continue\",\"prompt\":\"Continue the plan\"}]\n```"
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(actionsOnlyTask), completeResult(t, actionsOnly), "", "", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(actionsOnlyTask), completeResult(t, actionsOnly), "", "", "", false, "", ""); err != nil {
 		t.Fatalf("complete actions-only task: %v", err)
 	}
 	rows = assistantRows(t, ctx, sessionID)
@@ -885,7 +892,7 @@ func TestCompleteTask_ChatQuickActionsSupplement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal complete request: %v", err)
 	}
-	task, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), result, "", "", "", false, "")
+	task, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), result, "", "", "", false, "", "")
 	if err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
@@ -907,8 +914,8 @@ func TestCompleteTask_ChatQuickActionsSupplement(t *testing.T) {
 	if err := json.Unmarshal(rows[0].QuickActions, &actions); err != nil {
 		t.Fatalf("decode quick actions: %v", err)
 	}
-	if len(actions) != 1 || actions[0].Label != "From pass" || !actions[0].Primary {
-		t.Fatalf("supplement must attach the pass's actions, got %+v", actions)
+	if len(actions) != 1 || actions[0].Label != "From pass" || actions[0].Prompt != "From pass" || !actions[0].Primary {
+		t.Fatalf("supplement must attach the pass's actions with prompt mirrored to label, got %+v", actions)
 	}
 
 	// An empty supplement must not clobber existing actions (it only resolves
@@ -964,7 +971,7 @@ func TestChatQuickActions_ContextAnchorsOnTargetTurn(t *testing.T) {
 	taskID := sendDirectChat(t, ctx, agentID, sessionID, "first question")
 	markTaskRunning(t, ctx, taskID)
 	task, err := testHandler.TaskService.CompleteTask(
-		ctx, parseUUID(taskID), completeResult(t, "ANCHOR REPLY"), "", "", "", false, "")
+		ctx, parseUUID(taskID), completeResult(t, "ANCHOR REPLY"), "", "", "", false, "", "")
 	if err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
@@ -1030,7 +1037,7 @@ func TestRegenerateChatQuickActions_StaleTargetRejected(t *testing.T) {
 	// Turn 1: a resumable assistant reply (session_id + runtime bound) is latest.
 	t1 := sendDirectChat(t, ctx, agentID, sessionID, "first question")
 	markTaskRunning(t, ctx, t1)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
@@ -1057,7 +1064,7 @@ func TestRegenerateChatQuickActions_StaleTargetRejected(t *testing.T) {
 	// Turn 2 lands, so m1 is no longer the latest.
 	t2 := sendDirectChat(t, ctx, agentID, sessionID, "second question")
 	markTaskRunning(t, ctx, t2)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t2), completeResult(t, "second reply"), "sess-2", "/tmp/wd", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t2), completeResult(t, "second reply"), "sess-2", "/tmp/wd", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 2: %v", err)
 	}
 	session, err = testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
@@ -1097,7 +1104,7 @@ func TestRegenerateChatQuickActions_ActiveTurnRejected(t *testing.T) {
 	// Turn 1 completes with a resumable session → m1 is the latest assistant turn.
 	t1 := sendDirectChat(t, ctx, agentID, sessionID, "first")
 	markTaskRunning(t, ctx, t1)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
@@ -1139,7 +1146,7 @@ func TestRegenerateChatQuickActions_DeferredActiveTurnRejected(t *testing.T) {
 
 	t1 := sendDirectChat(t, ctx, agentID, sessionID, "first")
 	markTaskRunning(t, ctx, t1)
-	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, ""); err != nil {
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t1), completeResult(t, "first reply"), "sess-1", "/tmp/wd", "", false, "", ""); err != nil {
 		t.Fatalf("complete turn 1: %v", err)
 	}
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
@@ -1165,5 +1172,57 @@ func TestRegenerateChatQuickActions_DeferredActiveTurnRejected(t *testing.T) {
 	defer restore()
 	if _, _, err := testHandler.TaskService.RegenerateChatQuickActions(ctx, session, m1); !errors.Is(err, service.ErrChatQuickActionsBusy) {
 		t.Fatalf("deferred-active regenerate error = %v, want ErrChatQuickActionsBusy", err)
+	}
+}
+
+// TestBuildChatMessageResponses_AutoRetryCarriesInputTaskID verifies that when
+// a chat task auto-retries and fails terminally on the retry attempt, the
+// serialized assistant failure message preserves the final attempt's task_id
+// (for WorkLog transcript loading) while exposing the originating root task in
+// input_task_id so the client can bind Retry back to the input row.
+func TestBuildChatMessageResponses_AutoRetryCarriesInputTaskID(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agentID, sessionID, _, _ := setupDirectChatSession(t, ctx, "auto-retry input owner")
+
+	rootID := sendDirectChat(t, ctx, agentID, sessionID, "please check staging")
+	markTaskRunning(t, ctx, rootID)
+
+	retry, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: parseUUID(rootID)})
+	if err != nil {
+		t.Fatalf("create retry task: %v", err)
+	}
+	retryID := uuidToString(retry.ID)
+	markTaskRunning(t, ctx, retryID)
+
+	// Force final attempt failure (non-retryable so FailTask writes the failure row).
+	if _, err := testHandler.TaskService.FailTask(ctx, retry.ID, "stream disconnected", "", "", "", "agent_error.unknown", false, "", ""); err != nil {
+		t.Fatalf("fail retry task: %v", err)
+	}
+
+	messages, err := testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatalf("list chat messages: %v", err)
+	}
+	resp := testHandler.buildChatMessageResponses(ctx, testWorkspaceID, messages)
+	if len(resp) != 2 {
+		t.Fatalf("expected 2 chat messages (user + failed assistant), got %d", len(resp))
+	}
+	userMsg := resp[0]
+	if userMsg.TaskID == nil || *userMsg.TaskID != rootID {
+		t.Fatalf("user message task_id = %v, want %s", userMsg.TaskID, rootID)
+	}
+	if userMsg.InputTaskID != nil {
+		t.Fatalf("user message input_task_id = %v, want nil", *userMsg.InputTaskID)
+	}
+
+	failedMsg := resp[1]
+	if failedMsg.TaskID == nil || *failedMsg.TaskID != retryID {
+		t.Fatalf("failed assistant task_id = %v, want final attempt %s", failedMsg.TaskID, retryID)
+	}
+	if failedMsg.InputTaskID == nil || *failedMsg.InputTaskID != rootID {
+		t.Fatalf("failed assistant input_task_id = %v, want root input %s", failedMsg.InputTaskID, rootID)
 	}
 }

@@ -1,8 +1,13 @@
 package metrics
 
 import (
+	"regexp"
+	"slices"
+	"strconv"
 	"sync"
+	"time"
 
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -11,37 +16,107 @@ var taskDurationBuckets = []float64{1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1200, 
 
 var chatClaimResumeQueryDurationBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}
 
+var runtimeSweepStageDurationBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60}
+
+const (
+	RuntimeSweepStageLiveness                 = "runtime_liveness"
+	RuntimeSweepStageOfflineTasks             = "offline_runtime_tasks"
+	RuntimeSweepStageReconnectRetries         = "runtime_reconnect_retries"
+	RuntimeSweepStageStaleTasks               = "stale_tasks"
+	RuntimeSweepStageQueuedExpiry             = "queued_task_expiry"
+	RuntimeSweepStageDelegatedFailureRecovery = "delegated_failure_recovery"
+	RuntimeSweepStageDeferredChatFinalization = "deferred_chat_finalize"
+	RuntimeSweepStageGC                       = "runtime_gc"
+
+	RuntimeGCSkipEligibilityChanged = "eligibility_changed"
+	RuntimeGCSkipNonTerminalTask    = "non_terminal_task"
+	RuntimeGCSkipWorkspaceMismatch  = "workspace_mismatch"
+	RuntimeGCSkipDependencyBusy     = "dependency_busy"
+)
+
 type activeTaskLabels struct {
 	source      string
 	runtimeMode string
 }
 
 type BusinessMetrics struct {
-	taskEnqueued     *prometheus.CounterVec
-	taskDispatched   *prometheus.CounterVec
-	taskStarted      *prometheus.CounterVec
-	taskTerminal     *prometheus.CounterVec
-	taskFailed       *prometheus.CounterVec
-	taskQueueWait    *prometheus.HistogramVec
-	taskRunSeconds   *prometheus.HistogramVec
-	taskTotalSeconds *prometheus.HistogramVec
-	taskInProgress   *prometheus.GaugeVec
-	taskIterations   *prometheus.HistogramVec
+	taskEnqueued      *prometheus.CounterVec
+	taskDispatched    *prometheus.CounterVec
+	taskStarted       *prometheus.CounterVec
+	taskTerminal      *prometheus.CounterVec
+	taskFailed        *prometheus.CounterVec
+	taskQueueWait     *prometheus.HistogramVec
+	taskClaimableWait *prometheus.HistogramVec
+	taskRunSeconds    *prometheus.HistogramVec
+	taskTotalSeconds  *prometheus.HistogramVec
+	taskInProgress    *prometheus.GaugeVec
+	taskIterations    *prometheus.HistogramVec
+	// taskClaimDecision counts claim-path decisions by the poll path that
+	// made them, the outcome, and the reason; one increment per claim
+	// attempt or per poll-level decision that never enters a claim attempt.
+	// See the funnel in internal/service/task_claim_decision.go and the
+	// prewarm table below.
+	taskClaimDecision *prometheus.CounterVec
 
 	llmTokens         *prometheus.CounterVec
 	llmCostUSD        *prometheus.CounterVec
 	llmUnpricedTokens *prometheus.CounterVec
 	llmRequests       *prometheus.CounterVec
 
-	taskQueuedExpired                 *prometheus.CounterVec
-	taskLeaseExpired                  *prometheus.CounterVec
-	chatClaimSessionFallbackNeeded    prometheus.Counter
-	chatClaimSessionFallbackResult    *prometheus.CounterVec
-	chatClaimResumeQueryDuration      *prometheus.HistogramVec
-	runtimeGCDeleted                  prometheus.Counter
-	runtimeGCFailed                   prometheus.Counter
-	runtimeGCBlocked                  prometheus.Gauge
-	runtimeGCBlockedObservationFailed prometheus.Counter
+	taskQueuedExpired              *prometheus.CounterVec
+	taskLeaseExpired               *prometheus.CounterVec
+	chatClaimSessionFallbackNeeded prometheus.Counter
+	chatClaimSessionFallbackResult *prometheus.CounterVec
+	chatClaimResumeQueryDuration   *prometheus.HistogramVec
+	runtimeSweepStageDuration      *prometheus.HistogramVec
+	runtimeSweepCandidateRows      *prometheus.CounterVec
+	runtimeSweepRowsChanged        *prometheus.CounterVec
+	runtimeGCDeleted               prometheus.Counter
+	runtimeGCFailed                prometheus.Counter
+	runtimeGCSkipped               *prometheus.CounterVec
+	entitlementConfigError         prometheus.Counter
+	entitlementCache               *prometheus.CounterVec
+	entitlementRefresh             *prometheus.CounterVec
+	entitlementRefreshDuration     *prometheus.HistogramVec
+	entitlementDecision            *prometheus.CounterVec
+	entitlementVersionRegression   prometheus.Counter
+	autopilotQuotaDecision         *prometheus.CounterVec
+	storageQuotaSum                *prometheus.CounterVec
+	storageQuotaSumDuration        *prometheus.HistogramVec
+	storageQuotaDecision           *prometheus.CounterVec
+	apiRateLimitDecision           *prometheus.CounterVec
+
+	// agentRuntimeLookup counts logical agent_runtime lookups by product
+	// source — one increment per requested runtime id, whether that id was
+	// resolved by its own point read or as one element of a batch query, so
+	// the counter is a lookup rate and NOT a database-query QPS. Point reads
+	// share one SQL fingerprint and batch reads use another; this counter adds
+	// the product-source attribution that neither query shape exposes on its
+	// own, including daemon heartbeats, browser polling, and readiness gates.
+	// See labels.go for the closed enum.
+	agentRuntimeLookup            *prometheus.CounterVec
+	issueMetadataMutation         *prometheus.CounterVec
+	issueMetadataMutationDuration *prometheus.HistogramVec
+	// taskSupplementClaim counts daemon supplement claims by how they were
+	// answered, so the share served without a database read is visible
+	// (MUL-10995).
+	taskSupplementClaim *prometheus.CounterVec
+	// The issue PR list read and the GitHub snapshot refreshes it drives
+	// (MUL-11316): how many reads find no PR, how many refreshes a read asks
+	// for, and how many refreshes change what a card shows.
+	issuePullRequestList        *prometheus.CounterVec
+	githubPRSnapshotViewRefresh prometheus.Counter
+	githubPRSnapshotRefresh     *prometheus.CounterVec
+	// taskMessageBatchRows is the message count of each transcript batch a
+	// run reports, by daemon minor version and by the flush interval the
+	// daemon used (MUL-11279). Its _count is the report rate, which that
+	// interval drives; _sum / _count is how many messages each report carries.
+	taskMessageBatchRows *prometheus.HistogramVec
+	// daemonHTTPHeartbeatRuntimes is the runtime count of each HTTP heartbeat
+	// request, by the reason the daemon gave for not using its WebSocket
+	// heartbeat (MUL-11328). Its _count is the request rate, its _sum the
+	// runtime beats those requests carry.
+	daemonHTTPHeartbeatRuntimes *prometheus.HistogramVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -91,6 +166,13 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:      "Time agent tasks spent queued before dispatch.",
 			Buckets:   taskDurationBuckets,
 		}, metricLabels("multica_agent_task_queue_wait_seconds")),
+		taskClaimableWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica",
+			Subsystem: "agent_task",
+			Name:      "claimable_wait_seconds",
+			Help:      "Time from an agent task's scheduled claimability (creation or fire_at) to dispatch.",
+			Buckets:   taskDurationBuckets,
+		}, metricLabels("multica_agent_task_claimable_wait_seconds")),
 		taskRunSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "agent_task",
@@ -118,6 +200,12 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:      "Retry attempt count observed when an agent task reaches a terminal state.",
 			Buckets:   []float64{1, 2, 3, 4, 5, 10},
 		}, metricLabels("multica_agent_task_iteration_count")),
+		taskClaimDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "agent_task",
+			Name:      "claim_decision_total",
+			Help:      "Claim decisions by claim path, outcome, and reason; one increment per claim attempt or per poll-level decision that never enters a claim attempt.",
+		}, metricLabels("multica_agent_task_claim_decision_total")),
 		llmTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "llm",
@@ -173,6 +261,25 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:      "Duration of chat-claim resume-history queries by fixed query name.",
 			Buckets:   chatClaimResumeQueryDurationBuckets,
 		}, metricLabels("multica_chat_claim_resume_query_duration_seconds")),
+		runtimeSweepStageDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica",
+			Subsystem: "runtime_sweeper",
+			Name:      "stage_duration_seconds",
+			Help:      "Duration of each runtime maintenance sweeper stage.",
+			Buckets:   runtimeSweepStageDurationBuckets,
+		}, metricLabels("multica_runtime_sweeper_stage_duration_seconds")),
+		runtimeSweepCandidateRows: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "runtime_sweeper",
+			Name:      "candidate_rows_total",
+			Help:      "Total candidate rows returned to or examined by the application in each runtime maintenance sweeper stage.",
+		}, metricLabels("multica_runtime_sweeper_candidate_rows_total")),
+		runtimeSweepRowsChanged: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "runtime_sweeper",
+			Name:      "rows_changed_total",
+			Help:      "Total rows whose persisted maintenance state changed in each runtime sweeper stage.",
+		}, metricLabels("multica_runtime_sweeper_rows_changed_total")),
 		runtimeGCDeleted: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "runtime_gc",
@@ -185,22 +292,120 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Name:      "failed_total",
 			Help:      "Total runtime garbage-collection operations that failed.",
 		}),
-		runtimeGCBlocked: prometheus.NewGauge(prometheus.GaugeOpts{
+		runtimeGCSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "runtime_gc",
-			Name:      "blocked_runtimes",
-			Help:      "Bounded count of stale offline runtimes blocked from garbage collection by non-terminal tasks.",
+			Name:      "skipped_total",
+			Help:      "Total runtime garbage-collection candidates safely skipped by reason.",
+		}, metricLabels("multica_runtime_gc_skipped_total")),
+		entitlementConfigError: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "config_error_total",
+			Help: "Total startup failures caused by a malformed Multica Cloud URL for entitlement policy.",
 		}),
-		runtimeGCBlockedObservationFailed: prometheus.NewCounter(prometheus.CounterOpts{
-			Namespace: "multica",
-			Subsystem: "runtime_gc",
-			Name:      "blocked_observation_failed_total",
-			Help:      "Total failures while observing stale runtimes blocked from garbage collection.",
+		entitlementCache: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "cache_total",
+			Help: "Total entitlement cache outcomes.",
+		}, metricLabels("multica_entitlement_cache_total")),
+		entitlementRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "refresh_total",
+			Help: "Total entitlement refresh outcomes.",
+		}, metricLabels("multica_entitlement_refresh_total")),
+		entitlementRefreshDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "refresh_duration_seconds",
+			Help: "Duration of entitlement refreshes.", Buckets: chatClaimResumeQueryDurationBuckets,
+		}, metricLabels("multica_entitlement_refresh_duration_seconds")),
+		entitlementDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "decision_total",
+			Help: "Total entitlement decisions by bounded gate, action, and reason.",
+		}, metricLabels("multica_entitlement_decision_total")),
+		entitlementVersionRegression: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "entitlement", Name: "version_regression_total",
+			Help: "Total rejected entitlement subscription-version regressions.",
 		}),
+		autopilotQuotaDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "autopilot_quota", Name: "decision_total",
+			Help: "Total autopilot quota admission outcomes.",
+		}, metricLabels("multica_autopilot_quota_decision_total")),
+		storageQuotaSum: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "sum_total",
+			Help: "Total attachment storage usage sums by source and result (ok, timeout, error).",
+		}, metricLabels("multica_storage_quota_sum_total")),
+		storageQuotaSumDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "sum_duration_seconds",
+			Help: "Duration of attachment storage usage sums.", Buckets: chatClaimResumeQueryDurationBuckets,
+		}, metricLabels("multica_storage_quota_sum_duration_seconds")),
+		storageQuotaDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "decision_total",
+			Help: "Total attachment storage limit outcomes.",
+		}, metricLabels("multica_storage_quota_decision_total")),
+		apiRateLimitDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "api_rate_limit", Name: "decision_total",
+			Help: "Total API rate limit decisions by caller class and decision.",
+		}, metricLabels("multica_api_rate_limit_decision_total")),
+		agentRuntimeLookup: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "agent_runtime", Name: "lookup_total",
+			Help: "Total logical agent_runtime lookups by product source and outcome (one per requested id, not per SQL query).",
+		}, metricLabels("multica_agent_runtime_lookup_total")),
+		issueMetadataMutation: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "issue_metadata", Name: "mutation_total",
+			Help: "Total issue metadata mutation attempts by operation and bounded result.",
+		}, metricLabels("multica_issue_metadata_mutation_total")),
+		issueMetadataMutationDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "issue_metadata", Name: "mutation_duration_seconds",
+			Help: "Duration of issue metadata database work by operation and bounded result, including fallback reads after conditional no-ops.", Buckets: chatClaimResumeQueryDurationBuckets,
+		}, metricLabels("multica_issue_metadata_mutation_duration_seconds")),
+		taskSupplementClaim: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "task_supplement", Name: "claim_total",
+			Help: "Total daemon supplement claims by result: gate_hit (answered without a database read), empty (read found nothing), claimed.",
+		}, metricLabels("multica_task_supplement_claim_total")),
+		issuePullRequestList: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "issue_pull_request", Name: "list_total",
+			Help: "Total issue pull request list responses by result: empty (no linked PR) or non_empty.",
+		}, metricLabels("multica_issue_pull_request_list_total")),
+		githubPRSnapshotViewRefresh: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "github_pr_snapshot", Name: "view_refresh_total",
+			Help: "Total GitHub PR snapshot refreshes requested by issue pull request list reads.",
+		}),
+		githubPRSnapshotRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "github_pr_snapshot", Name: "refresh_total",
+			Help: "Total GitHub PR snapshot refresh results: changed, unchanged, or head_mismatch per PR row written; failed per failed fetch or write.",
+		}, metricLabels("multica_github_pr_snapshot_refresh_total")),
+		taskMessageBatchRows: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "task_message", Name: "batch_rows",
+			Help:    "Messages per transcript batch a run reports, by the reporting daemon's major.minor version and flush tier.",
+			Buckets: taskMessageBatchRowBuckets,
+		}, metricLabels("multica_task_message_batch_rows")),
+		daemonHTTPHeartbeatRuntimes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "daemon", Name: "http_heartbeat_runtimes",
+			Help:    "Runtimes per HTTP heartbeat request, by the reason the daemon gave for using HTTP instead of its WebSocket heartbeat (unknown for daemons that do not report one).",
+			Buckets: daemonHTTPHeartbeatRuntimeBuckets,
+		}, metricLabels("multica_daemon_http_heartbeat_runtimes")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
 	m.prewarmFailureReasons()
+	m.prewarmClaimDecisions()
+	for _, reason := range []string{RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch, RuntimeGCSkipDependencyBusy} {
+		m.runtimeGCSkipped.WithLabelValues(reason).Add(0)
+	}
+	// Prewarm the full source x result grid (45 series) so a source that has
+	// not fired since this process started reads as zero rather than as a
+	// missing series — rate() over an absent series returns nothing, which on
+	// a dashboard is indistinguishable from "we never instrumented that path".
+	for _, source := range AllRuntimeLookupSources() {
+		for _, result := range AllRuntimeLookupResults() {
+			m.agentRuntimeLookup.WithLabelValues(source, result).Add(0)
+		}
+	}
+	for _, result := range []string{TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed} {
+		m.taskSupplementClaim.WithLabelValues(result).Add(0)
+	}
+	for _, result := range []string{IssuePullRequestListEmpty, IssuePullRequestListNonEmpty} {
+		m.issuePullRequestList.WithLabelValues(result).Add(0)
+	}
+	for _, result := range githubPRSnapshotRefreshResults {
+		m.githubPRSnapshotRefresh.WithLabelValues(result).Add(0)
+	}
 	return m
 }
 
@@ -212,10 +417,12 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.taskTerminal,
 		m.taskFailed,
 		m.taskQueueWait,
+		m.taskClaimableWait,
 		m.taskRunSeconds,
 		m.taskTotalSeconds,
 		m.taskInProgress,
 		m.taskIterations,
+		m.taskClaimDecision,
 		m.llmTokens,
 		m.llmCostUSD,
 		m.llmUnpricedTokens,
@@ -225,11 +432,331 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.chatClaimSessionFallbackNeeded,
 		m.chatClaimSessionFallbackResult,
 		m.chatClaimResumeQueryDuration,
+		m.runtimeSweepStageDuration,
+		m.runtimeSweepCandidateRows,
+		m.runtimeSweepRowsChanged,
 		m.runtimeGCDeleted,
 		m.runtimeGCFailed,
-		m.runtimeGCBlocked,
-		m.runtimeGCBlockedObservationFailed,
+		m.runtimeGCSkipped,
+		m.entitlementConfigError,
+		m.entitlementCache,
+		m.entitlementRefresh,
+		m.entitlementRefreshDuration,
+		m.entitlementDecision,
+		m.entitlementVersionRegression,
+		m.autopilotQuotaDecision,
+		m.storageQuotaSum,
+		m.storageQuotaSumDuration,
+		m.storageQuotaDecision,
+		m.apiRateLimitDecision,
+		m.agentRuntimeLookup,
+		m.issueMetadataMutation,
+		m.issueMetadataMutationDuration,
+		m.taskSupplementClaim,
+		m.issuePullRequestList,
+		m.githubPRSnapshotViewRefresh,
+		m.githubPRSnapshotRefresh,
+		m.taskMessageBatchRows,
+		m.daemonHTTPHeartbeatRuntimes,
 	}, m.events.collectors()...)
+}
+
+// RecordIssueMetadataMutation records the UPDATE and, for a no-row result, its
+// fallback read. HTTP latency and pool acquisition pressure are exposed by the
+// existing HTTP and DB pool collectors, while these labels distinguish useful
+// writes from no-op load.
+func (m *BusinessMetrics) RecordIssueMetadataMutation(op, result string, duration time.Duration) {
+	if m == nil {
+		return
+	}
+	switch op {
+	case "set", "delete":
+	default:
+		op = "other"
+	}
+	switch result {
+	case "changed", "noop", "not_found", "error":
+	default:
+		result = "error"
+	}
+	m.issueMetadataMutation.WithLabelValues(op, result).Inc()
+	m.issueMetadataMutationDuration.WithLabelValues(op, result).Observe(duration.Seconds())
+}
+
+// Results of RecordTaskSupplementClaim.
+const (
+	TaskSupplementClaimGateHit = "gate_hit"
+	TaskSupplementClaimEmpty   = "empty"
+	TaskSupplementClaimClaimed = "claimed"
+)
+
+// RecordTaskSupplementClaim counts one successful supplement claim response.
+// gate_hit was answered without a database read; empty read the database and
+// found nothing; claimed handed the daemon a message.
+func (m *BusinessMetrics) RecordTaskSupplementClaim(result string) {
+	if m == nil {
+		return
+	}
+	switch result {
+	case TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed:
+	default:
+		return
+	}
+	m.taskSupplementClaim.WithLabelValues(result).Inc()
+}
+
+// Results of RecordIssuePullRequestList.
+const (
+	IssuePullRequestListEmpty    = "empty"
+	IssuePullRequestListNonEmpty = "non_empty"
+)
+
+// RecordIssuePullRequestList counts one issue pull request list response by
+// whether it listed any PR.
+func (m *BusinessMetrics) RecordIssuePullRequestList(empty bool) {
+	if m == nil {
+		return
+	}
+	result := IssuePullRequestListNonEmpty
+	if empty {
+		result = IssuePullRequestListEmpty
+	}
+	m.issuePullRequestList.WithLabelValues(result).Inc()
+}
+
+// RecordGitHubPRSnapshotViewRefresh counts one snapshot refresh an issue pull
+// request list read asked for.
+func (m *BusinessMetrics) RecordGitHubPRSnapshotViewRefresh() {
+	if m != nil {
+		m.githubPRSnapshotViewRefresh.Inc()
+	}
+}
+
+// githubPRSnapshotRefreshResults are the results ghsnapshot reports
+// (ghsnapshot.RefreshChanged and its siblings).
+var githubPRSnapshotRefreshResults = []string{"changed", "unchanged", "head_mismatch", "failed"}
+
+// RecordGitHubPRSnapshotRefresh counts one snapshot refresh result. It
+// implements ghsnapshot.Recorder; unknown results are dropped.
+func (m *BusinessMetrics) RecordGitHubPRSnapshotRefresh(result string) {
+	if m == nil || !slices.Contains(githubPRSnapshotRefreshResults, result) {
+		return
+	}
+	m.githubPRSnapshotRefresh.WithLabelValues(result).Inc()
+}
+
+var taskMessageBatchRowBuckets = []float64{1, 2, 4, 8, 16, 32, 64, 128}
+
+// daemonMinorVersionRe matches the major.minor prefix of a daemon's version:
+// "v0.16.3", "0.16.0-rc1" and "v0.16.0-5-gabc123" all read 0.16.
+var daemonMinorVersionRe = regexp.MustCompile(`^v?(\d{1,2})\.(\d{1,3})(?:[.+-]|$)`)
+
+// daemonVersionLabel reduces a reported client version to major.minor, the
+// granularity daemon behavior changes at. The version is a client-sent header
+// any caller can set, so only 0.0 through 1.99 get their own value (at most
+// 200 label values); anything else is "other" and a missing one is "unknown".
+func daemonVersionLabel(version string) string {
+	if version == "" {
+		return "unknown"
+	}
+	m := daemonMinorVersionRe.FindStringSubmatch(version)
+	if m == nil {
+		return "other"
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major > 1 || minor > 99 {
+		return "other"
+	}
+	return strconv.Itoa(major) + "." + strconv.Itoa(minor)
+}
+
+// liveFlushIntervalMs is the daemon's default transcript report interval, the
+// one the server keeps for runs someone is reading.
+const liveFlushIntervalMs = 150
+
+// flushTierLabel names the interval a batch was collected over: "fast" at the
+// live interval, "slow" above it, and "unknown" for a daemon that does not
+// report one.
+func flushTierLabel(flushIntervalMs int64) string {
+	switch {
+	case flushIntervalMs <= 0:
+		return "unknown"
+	case flushIntervalMs <= liveFlushIntervalMs:
+		return "fast"
+	default:
+		return "slow"
+	}
+}
+
+// RecordTaskMessageBatch observes one transcript batch of rows messages
+// reported by a daemon at clientVersion, collected over flushIntervalMs (0
+// when the daemon does not say).
+func (m *BusinessMetrics) RecordTaskMessageBatch(clientVersion string, flushIntervalMs int64, rows int) {
+	if m == nil {
+		return
+	}
+	m.taskMessageBatchRows.WithLabelValues(daemonVersionLabel(clientVersion), flushTierLabel(flushIntervalMs)).Observe(float64(rows))
+}
+
+var daemonHTTPHeartbeatRuntimeBuckets = []float64{1, 2, 5, 10, 20, 50, 100, 200}
+
+// daemonHTTPHeartbeatReasonLabel bounds the client-sent HTTP heartbeat reason
+// to the values daemons send: "unknown" when absent, "other" when unrecognized.
+func daemonHTTPHeartbeatReasonLabel(reason string) string {
+	switch reason {
+	case protocol.HeartbeatReasonWSDisconnected, protocol.HeartbeatReasonWSAckStale, protocol.HeartbeatReasonPendingWorkHint:
+		return reason
+	case "":
+		return "unknown"
+	default:
+		return "other"
+	}
+}
+
+// RecordDaemonHTTPHeartbeat observes one HTTP heartbeat request covering
+// runtimes runtimes, sent for reason.
+func (m *BusinessMetrics) RecordDaemonHTTPHeartbeat(reason string, runtimes int) {
+	if m == nil {
+		return
+	}
+	m.daemonHTTPHeartbeatRuntimes.WithLabelValues(daemonHTTPHeartbeatReasonLabel(reason)).Observe(float64(runtimes))
+}
+
+func (m *BusinessMetrics) RecordEntitlementConfigError() {
+	if m != nil {
+		m.entitlementConfigError.Inc()
+	}
+}
+
+func (m *BusinessMetrics) RecordEntitlementCache(outcome string) {
+	if m != nil {
+		m.entitlementCache.WithLabelValues(outcome).Inc()
+	}
+}
+
+func (m *BusinessMetrics) RecordEntitlementRefresh(outcome string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.entitlementRefresh.WithLabelValues(outcome).Inc()
+	m.entitlementRefreshDuration.WithLabelValues(outcome).Observe(seconds)
+}
+
+func (m *BusinessMetrics) RecordEntitlementDecision(gate, action, reason string) {
+	if m != nil {
+		m.entitlementDecision.WithLabelValues(gate, action, reason).Inc()
+	}
+}
+
+// RecordClaimDecision counts one claim-path decision. Labels are normalized
+// upstream by the single funnel in internal/service/task_claim_decision.go;
+// this method deliberately does not re-normalize (same contract as
+// RecordEntitlementDecision).
+func (m *BusinessMetrics) RecordClaimDecision(claimPath, outcome, reason string) {
+	if m == nil {
+		return
+	}
+	m.taskClaimDecision.WithLabelValues(claimPath, outcome, reason).Inc()
+}
+
+// RecordAgentRuntimeLookup counts one logical agent_runtime lookup — one
+// requested runtime id resolved, whether by a point read or as one element of
+// a batch query. It is therefore a lookup rate, not a SQL-query count: a single
+// batch read that resolves N ids increments this N times.
+//
+// Call it from service.RuntimeLookup and nowhere else: the point of the metric
+// is that every read is attributed, and a second entry point is how a call site
+// ends up counted twice or not at all. Both labels are normalized here, so a
+// typo at a call site degrades to "other"/"error" instead of minting a series.
+func (m *BusinessMetrics) RecordAgentRuntimeLookup(source, result string) {
+	if m == nil {
+		return
+	}
+	m.agentRuntimeLookup.WithLabelValues(
+		NormalizeAgentRuntimeLookupSource(source),
+		NormalizeAgentRuntimeLookupResult(result),
+	).Inc()
+}
+
+func (m *BusinessMetrics) RecordEntitlementVersionRegression() {
+	if m != nil {
+		m.entitlementVersionRegression.Inc()
+	}
+}
+
+func (m *BusinessMetrics) RecordAutopilotQuotaDecision(action, source, result string) {
+	if m == nil {
+		return
+	}
+	switch source {
+	case "schedule", "webhook", "manual", "api":
+	default:
+		source = "other"
+	}
+	m.autopilotQuotaDecision.WithLabelValues(action, source, result).Inc()
+}
+
+func normalizeStorageQuotaSource(source string) string {
+	switch source {
+	case "upload", "sub_issue", "channel", "usage":
+		return source
+	default:
+		return "other"
+	}
+}
+
+// RecordStorageQuotaSum records one attachment storage usage sum.
+func (m *BusinessMetrics) RecordStorageQuotaSum(source, result string, durationSeconds float64) {
+	if m == nil {
+		return
+	}
+	switch result {
+	case "ok", "timeout", "error":
+	default:
+		result = "error"
+	}
+	source = normalizeStorageQuotaSource(source)
+	m.storageQuotaSum.WithLabelValues(source, result).Inc()
+	m.storageQuotaSumDuration.WithLabelValues(source).Observe(durationSeconds)
+}
+
+// RecordStorageQuotaDecision records one storage limit outcome: admitted,
+// observed, rejected, or fail_open.
+func (m *BusinessMetrics) RecordStorageQuotaDecision(action, source, result string) {
+	if m == nil {
+		return
+	}
+	switch action {
+	case "observe", "enforce":
+	default:
+		action = "other"
+	}
+	switch result {
+	case "admitted", "observed", "rejected", "fail_open":
+	default:
+		result = "other"
+	}
+	m.storageQuotaDecision.WithLabelValues(action, normalizeStorageQuotaSource(source), result).Inc()
+}
+
+// RecordAPIRateLimitDecision records one API rate limit decision: allow,
+// would_reject (observe), reject, or fail_open, per caller class.
+func (m *BusinessMetrics) RecordAPIRateLimitDecision(class, decision string) {
+	if m == nil {
+		return
+	}
+	switch class {
+	case "pat", "session", "task", "unauthenticated":
+	default:
+		class = "other"
+	}
+	switch decision {
+	case "allow", "would_reject", "reject", "fail_open":
+	default:
+		decision = "other"
+	}
+	m.apiRateLimitDecision.WithLabelValues(class, decision).Inc()
 }
 
 func (m *BusinessMetrics) RecordRuntimeGCDeleted() {
@@ -246,18 +773,56 @@ func (m *BusinessMetrics) RecordRuntimeGCFailed() {
 	m.runtimeGCFailed.Inc()
 }
 
-func (m *BusinessMetrics) SetRuntimeGCBlocked(count int64) {
+func (m *BusinessMetrics) RecordRuntimeGCSkipped(reason string) {
 	if m == nil {
 		return
 	}
-	m.runtimeGCBlocked.Set(float64(count))
+	m.runtimeGCSkipped.WithLabelValues(normalizeRuntimeGCSkipReason(reason)).Inc()
 }
 
-func (m *BusinessMetrics) RecordRuntimeGCBlockedObservationFailed() {
+func normalizeRuntimeGCSkipReason(reason string) string {
+	switch reason {
+	case RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch, RuntimeGCSkipDependencyBusy:
+		return reason
+	default:
+		return "unknown"
+	}
+}
+
+// ObserveRuntimeSweepStage records one bounded-cardinality maintenance stage.
+// candidates is the number of rows returned to or examined by the application,
+// not PostgreSQL executor rows; changed is the subset whose persisted
+// maintenance state changed.
+func (m *BusinessMetrics) ObserveRuntimeSweepStage(stage string, duration time.Duration, candidates, changed int) {
 	if m == nil {
 		return
 	}
-	m.runtimeGCBlockedObservationFailed.Inc()
+	stage = normalizeRuntimeSweepStage(stage)
+	if candidates < 0 {
+		candidates = 0
+	}
+	if changed < 0 {
+		changed = 0
+	}
+	m.runtimeSweepStageDuration.WithLabelValues(stage).Observe(duration.Seconds())
+	m.runtimeSweepCandidateRows.WithLabelValues(stage).Add(float64(candidates))
+	m.runtimeSweepRowsChanged.WithLabelValues(stage).Add(float64(changed))
+}
+
+func normalizeRuntimeSweepStage(stage string) string {
+	switch stage {
+	case RuntimeSweepStageLiveness,
+		RuntimeSweepStageOfflineTasks,
+		RuntimeSweepStageReconnectRetries,
+		RuntimeSweepStageStaleTasks,
+		RuntimeSweepStageQueuedExpiry,
+		RuntimeSweepStageDelegatedFailureRecovery,
+		RuntimeSweepStageDeferredChatFinalization,
+		RuntimeSweepStageGC:
+		return stage
+	default:
+		return "other"
+	}
 }
 
 func (m *BusinessMetrics) RecordTaskEnqueued(source, runtimeMode string) {
@@ -267,7 +832,7 @@ func (m *BusinessMetrics) RecordTaskEnqueued(source, runtimeMode string) {
 	m.taskEnqueued.WithLabelValues(NormalizeTaskSource(source), NormalizeRuntimeMode(runtimeMode)).Inc()
 }
 
-func (m *BusinessMetrics) RecordTaskDispatched(taskID, source, runtimeMode string, queueWaitSeconds float64) {
+func (m *BusinessMetrics) RecordTaskDispatched(taskID, source, runtimeMode string, queueWaitSeconds, claimableWaitSeconds float64) {
 	if m == nil {
 		return
 	}
@@ -276,6 +841,9 @@ func (m *BusinessMetrics) RecordTaskDispatched(taskID, source, runtimeMode strin
 	m.taskDispatched.WithLabelValues(source, runtimeMode).Inc()
 	if queueWaitSeconds >= 0 {
 		m.taskQueueWait.WithLabelValues(source, runtimeMode).Observe(queueWaitSeconds)
+	}
+	if claimableWaitSeconds >= 0 {
+		m.taskClaimableWait.WithLabelValues(source, runtimeMode).Observe(claimableWaitSeconds)
 	}
 	m.markTaskInProgress(taskID, source, runtimeMode)
 }
@@ -390,7 +958,7 @@ func (m *BusinessMetrics) RecordLLMUsage(source, runtimeMode, rawProvider, model
 	}
 	source = NormalizeTaskSource(source)
 	runtimeMode = NormalizeRuntimeMode(runtimeMode)
-	price, priced := PriceForModelAlias(modelAlias)
+	price, priced := PriceForRuntimeModel(rawProvider, modelAlias)
 	if !priced {
 		provider := NormalizeRuntimeProvider(rawProvider)
 		alias := NormalizeModelAlias(modelAlias)
@@ -455,11 +1023,11 @@ func distributeAuthoritativeCost(actual float64, estimated [4]float64) [4]float6
 }
 
 func (m *BusinessMetrics) recordPricedTokens(provider, model, tokenType, runtimeMode, source string, tokens int64, cost float64) {
-	if tokens <= 0 {
-		return
-	}
 	tokenType = NormalizeTokenType(tokenType)
-	m.llmTokens.WithLabelValues(provider, model, tokenType, runtimeMode, source).Add(float64(tokens))
+	if tokens > 0 {
+		m.llmTokens.WithLabelValues(provider, model, tokenType, runtimeMode, source).Add(float64(tokens))
+	}
+	// Provider-reported cost can exist without a token breakdown.
 	if cost > 0 {
 		m.llmCostUSD.WithLabelValues(provider, model, tokenType, runtimeMode, source).Add(cost)
 	}
@@ -509,4 +1077,70 @@ func (m *BusinessMetrics) prewarmFailureReasons() {
 			}
 		}
 	}
+}
+
+// prewarmClaimDecisions seeds every (claim_path, outcome, reason) series the
+// claim paths can emit so an outcome that has not fired since this process
+// started reads as zero instead of as a missing series (same rationale as the
+// agent_runtime_lookup grid above). The table mirrors claimReasonFor in
+// internal/service/task_claim_decision.go; keep the two in sync when an
+// outcome is added.
+func (m *BusinessMetrics) prewarmClaimDecisions() {
+	for _, s := range claimDecisionSeries() {
+		m.taskClaimDecision.WithLabelValues(s.claimPath, s.outcome, s.reason).Add(0)
+	}
+}
+
+type claimDecisionSeriesKey struct{ claimPath, outcome, reason string }
+
+// claimDecisionSeries enumerates the closed set of legal label combinations:
+// the claimTask outcomes shared by every poll path, the no_tasks reason split
+// by whether the caller had a candidate list, and the poll exits (single
+// runtime and batch) that never enter claimTask. Values mirror the constants
+// in internal/service/task_claim_decision.go.
+func claimDecisionSeries() []claimDecisionSeriesKey {
+	claimTaskOutcomes := []claimDecisionSeriesKey{
+		{"", "claimed", "claimed"},
+		{"", "no_capacity", "agent_concurrency_cap"},
+		{"", "runtime_no_capacity", "runtime_concurrency_cap"},
+		{"", "no_runtime", "agent_unbound"},
+		{"", "runtime_mismatch", "agent_rebound"},
+		{"", "error_get_agent", "error"},
+		{"", "error_count_running", "error"},
+		{"", "error_claim", "error"},
+		{"", "error_reanchor_chat_input", "error"},
+		{"", "error_transaction", "error"},
+	}
+	var series []claimDecisionSeriesKey
+	for _, claimPath := range []string{"agent", "runtime", "batch"} {
+		for _, o := range claimTaskOutcomes {
+			series = append(series, claimDecisionSeriesKey{claimPath, o.outcome, o.reason})
+		}
+	}
+	// The agent path has no candidate list, so its no_tasks can only say the
+	// cause is unknown; the runtime and batch paths see the candidate count.
+	series = append(series, claimDecisionSeriesKey{"agent", "no_tasks", "unknown_candidates"})
+	for _, claimPath := range []string{"runtime", "batch"} {
+		series = append(series,
+			claimDecisionSeriesKey{claimPath, "no_tasks", "candidates_unclaimed"},
+			claimDecisionSeriesKey{claimPath, "no_tasks", "no_visible_candidates"},
+		)
+	}
+	for _, s := range []claimDecisionSeriesKey{
+		{"runtime", "empty_cache_hit", "empty_cache"},
+		{"runtime", "empty_db", "no_visible_candidates"},
+		{"runtime", "reclaimed_dispatched", "stale_dispatch_recovered"},
+		{"runtime", "error_promote_deferred", "error"},
+		{"runtime", "error_reclaim_dispatched", "error"},
+		{"runtime", "error_list", "error"},
+		{"batch", "empty_cache_hit", "empty_cache"},
+		{"batch", "empty_db", "no_visible_candidates"},
+		{"batch", "reclaimed_dispatched", "stale_dispatch_recovered"},
+		{"batch", "error_promote_deferred", "error"},
+		{"batch", "error_reclaim_dispatched", "error"},
+		{"batch", "error_list", "error"},
+	} {
+		series = append(series, s)
+	}
+	return series
 }

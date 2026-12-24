@@ -8,11 +8,27 @@
   margin: 0;
 }
 
-/* Placeholder */
-.title-editor .is-editor-empty:first-child::before {
+/* Placeholder. `.is-empty`, not `.is-editor-empty`: the plugin decides the
+   latter from the text before the edit, so deleting everything never sets it.
+   A title is one paragraph, so both mean the same here. */
+.title-editor .is-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
   color: var(--muted-foreground);
   pointer-events: none;
   height: 0;
+}
+
+/* The saved title, which must not pass for one that is still there. */
+.title-editor-revertible .is-empty:first-child::before {
+  color: var(--faint-foreground);
+}
+
+.title-editor .is-empty:first-child[data-placeholder]:not([data-placeholder=""])::after {
+  content: attr(data-placeholder);
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  min-height: 1lh;
+  margin-top: -1lh;
 }

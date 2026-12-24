@@ -1,6 +1,8 @@
 -- name: CreateInvitation :one
-INSERT INTO workspace_invitation (workspace_id, inviter_id, invitee_email, invitee_user_id, role)
-VALUES ($1, $2, $3, $4, $5)
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
+INSERT INTO workspace_invitation (id, workspace_id, inviter_id, invitee_email, invitee_user_id, role, expires_at, project_ids)
+SELECT $1, $2, $3, $4, $5, $6, $7, COALESCE(sqlc.narg('project_ids')::uuid[], '{}')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetInvitation :one
@@ -41,7 +43,7 @@ SET status = 'declined', updated_at = now()
 WHERE id = $1 AND status = 'pending'
 RETURNING *;
 
--- name: RevokeInvitation :exec
+-- name: RevokeInvitation :execrows
 DELETE FROM workspace_invitation
 WHERE id = $1 AND status = 'pending';
 
@@ -49,7 +51,16 @@ WHERE id = $1 AND status = 'pending';
 SELECT * FROM workspace_invitation
 WHERE workspace_id = $1 AND invitee_email = $2 AND status = 'pending' AND expires_at > now();
 
--- name: ExpireStalePendingInvitations :exec
+-- name: HasPendingInvitationForEmail :one
+SELECT EXISTS (
+    SELECT 1
+    FROM workspace_invitation
+    WHERE invitee_email = $1
+      AND status = 'pending'
+      AND expires_at > now()
+);
+
+-- name: ExpireStalePendingInvitations :many
 -- Mark any past-due pending invitations for (workspace_id, invitee_email) as expired,
 -- so the next CreateInvitation does not collide with the partial unique index
 -- idx_invitation_unique_pending (which is WHERE status = 'pending' and cannot
@@ -59,4 +70,5 @@ SET status = 'expired', updated_at = now()
 WHERE workspace_id = $1
   AND invitee_email = $2
   AND status = 'pending'
-  AND expires_at <= now();
+  AND expires_at <= now()
+RETURNING *;

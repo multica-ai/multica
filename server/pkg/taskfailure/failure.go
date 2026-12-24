@@ -26,7 +26,9 @@
 //     queued_expired, runtime_offline, runtime_reconnect_timeout,
 //     runtime_recovery, timeout, iteration_limit, agent_blocked,
 //     api_invalid_request, skill_bundle_unavailable,
-//     runtime_cli_timeout
+//     runtime_cli_timeout, environment_prepare_failed,
+//     local_directory_missing, invalid_task_identity,
+//     runtime_access_denied
 //
 //   - 14 agent-side values (with `agent_error.` prefix) produced by
 //     Classify(rawError) when the agent process surfaced an error string.
@@ -72,6 +74,15 @@ const (
 	// task went offline. Written by FailTasksForOfflineRuntimes.
 	ReasonRuntimeOffline Reason = "runtime_offline"
 
+	// ReasonRuntimeAccessRevoked: the runtime owner withdrew workspace access.
+	// This is a cancellation, not a runner failure or a retryable outage.
+	ReasonRuntimeAccessRevoked Reason = "runtime_access_revoked"
+
+	// ReasonProjectAccessRevoked: the person the run acts for, or the agent's
+	// owner, lost access to the run's project before it started. Like
+	// ReasonRuntimeAccessRevoked it only ever marks a cancellation.
+	ReasonProjectAccessRevoked Reason = "project_access_revoked"
+
 	// ReasonRuntimeReconnectTimeout: a retry waiting for an offline runtime
 	// remained deferred for the full reconnect grace. Non-retryable: the
 	// runtime must return before a user starts another attempt. Written by
@@ -87,6 +98,12 @@ const (
 	// Written by FailStaleTasks (server) and the daemon's per-task
 	// agent timeout path.
 	ReasonTimeout Reason = "timeout"
+
+	// Process cleanup is a separate, non-retryable failure even when the
+	// provider succeeded or the user cancelled. Blocked successors do not
+	// create a new cleanup obligation of their own.
+	ReasonProcessCleanupUnconfirmed Reason = "cleanup_unconfirmed"
+	ReasonProcessCleanupBlocked     Reason = "cleanup_blocked"
 
 	// ReasonIterationLimit: the agent reached its per-run iteration
 	// cap and emitted a fallback "I reached the iteration limit"
@@ -131,6 +148,83 @@ const (
 	// taskRunFailureReason in daemon/daemon.go.
 	ReasonRuntimeCLITimeout Reason = "runtime_cli_timeout"
 
+	// ReasonEnvironmentPrepareFailed: the daemon could not build or re-open
+	// the task's execution environment on this host, so the agent process was
+	// never launched.
+	//
+	// That phase is everything execenv.Prepare / Reuse does before launch —
+	// the workspace directory and its overlay homes, AND the per-provider
+	// local config written or validated inside it (Codex home, Hermes
+	// overlay, Cursor MCP, OpenClaw config, which fails closed on a config
+	// the CLI cannot read). So the causes are wider than a disk fault: a full
+	// volume, a read-only or permission-denied workspaces root, a directory
+	// another process still holds open (Windows) and an I/O error all land
+	// here, and so does a malformed local runtime config. What they share is
+	// the machine — every one is fixed on the host running the daemon, and
+	// the raw error is what names which step failed.
+	//
+	// Copy that narrows this to "check your disk" therefore sends the user
+	// past half the real causes, which is the same defect in miniature that
+	// this reason exists to fix. Read the wording in the chat bundles and the
+	// docs failure-reason table as part of the contract.
+	//
+	// Platform-side, and that is the point (#7913). Before this reason
+	// existed the wrapped OS error went through Classify — a classifier
+	// written to read agent and provider output — and landed somewhere in
+	// agent_error.*: today the catchall, historically provider_server_error,
+	// which sent one report's diagnosis at an LLM vendor for hours. The task
+	// never reached an agent, so no value in that namespace can be correct,
+	// and any fleet health read grouping by the agent_error.* prefix
+	// over-reports agent problems by exactly these rows.
+	//
+	// Deliberately NOT retryable: a full disk or a denied permission
+	// reproduces identically on the next attempt, and preparation already
+	// waits out the one transient case it knows about (a prior run still
+	// holding the directory) before it fails. Written by
+	// taskRunFailureReason in daemon/daemon.go; resume-safe, because no
+	// session was touched.
+	ReasonEnvironmentPrepareFailed Reason = "environment_prepare_failed"
+
+	// ReasonLocalDirectoryMissing: the project links a local_directory to
+	// the daemon that claimed the task, and that directory no longer exists
+	// on the machine — the user deleted or moved it after linking it. The
+	// agent process is never launched.
+	//
+	// Split out of the daemon's generic local_directory_error because it is
+	// the one local-directory failure whose fix the user can name from the
+	// label alone: restore the folder, or link a new one (or remove the stale
+	// one) in the project's resources. "Local directory error" hid that, and
+	// retrying reproduces it identically.
+	//
+	// Deliberately NOT retryable: nothing changes until the user acts.
+	// Resume-safe, because no session was touched. Written by
+	// acquireLocalDirectoryLockIfNeeded in daemon/daemon.go; older daemons'
+	// reports are upgraded by NormalizeDaemonReason.
+	ReasonLocalDirectoryMissing Reason = "local_directory_missing"
+
+	// ReasonInvalidTaskIdentity: the daemon refused a claimed task because
+	// the task row's authoritative agent_id was absent or disagreed with the
+	// nested agent payload. The agent process is never launched. This is
+	// deliberately non-retryable: retrying the same contradictory claim would
+	// only repeat an isolation failure.
+	ReasonInvalidTaskIdentity Reason = "invalid_task_identity"
+
+	// ReasonRuntimeAccessDenied: the daemon refused a claimed task because
+	// a private runtime does not authorize the task's agent — the runtime
+	// owner and the agent owner differ, a private owned runtime was paired
+	// with an ownerless agent, or the runtime owner needed for
+	// authorization was missing at the delivery gate. The agent process is
+	// never launched. Unlike ReasonInvalidTaskIdentity the task's persisted
+	// identity is intact; what fails is ownership authorization. Permanent
+	// and non-retryable: retrying the same runtime/agent pair reproduces
+	// the denial, so recovery is user configuration (make the runtime
+	// public, or rebind the agent to a runtime its owner may use), not
+	// another attempt. Written by the daemon claim settlement paths in
+	// handler/daemon.go. Shares the runtime_access_denied wire value with
+	// dispatch.ReasonRuntimeAccessDenied so admission blocks and persisted
+	// settlement failures surface the same recovery guidance.
+	ReasonRuntimeAccessDenied Reason = "runtime_access_denied"
+
 	// Agent process side: failure surfaced by the agent CLI / SDK as
 	// an error string. Classify(rawError) is responsible for picking
 	// the right sub-reason from the string. IsAgentError returns true
@@ -158,6 +252,11 @@ const (
 	// ReasonAgentProviderNetwork: stream disconnected, dial tcp
 	// failures, DNS failures, i/o timeout. Transient.
 	ReasonAgentProviderNetwork Reason = "agent_error.provider_network"
+
+	// ReasonAgentProviderContentFilter: the provider's content policy blocked
+	// the prompt or response. Not retryable: repeating the same request gets
+	// the same verdict, so it must not ride provider_network's retries.
+	ReasonAgentProviderContentFilter Reason = "agent_error.provider_content_filter"
 
 	// ReasonAgentProcessFailure: agent subprocess exited non-zero,
 	// crashed, or returned an unexpected signal. Runner / backend
@@ -206,7 +305,7 @@ const (
 	ReasonAgentUnknown Reason = "agent_error.unknown"
 )
 
-// allReasons is the canonical ordered list of the 24 reasons. Order is
+// allReasons is the canonical ordered list of reasons. Order is
 // stable so callers (e.g. Prometheus collectors that pre-warm series via
 // AllReasons) can build deterministic label sets across restarts.
 //
@@ -219,14 +318,22 @@ var allReasons = []Reason{
 	// Platform / scheduler side.
 	ReasonQueuedExpired,
 	ReasonRuntimeOffline,
+	ReasonRuntimeAccessRevoked,
+	ReasonProjectAccessRevoked,
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,
+	ReasonProcessCleanupUnconfirmed,
+	ReasonProcessCleanupBlocked,
 	ReasonIterationLimit,
 	ReasonAgentBlocked,
 	ReasonAPIInvalidRequest,
 	ReasonSkillBundleUnavailable,
 	ReasonRuntimeCLITimeout,
+	ReasonEnvironmentPrepareFailed,
+	ReasonLocalDirectoryMissing,
+	ReasonInvalidTaskIdentity,
+	ReasonRuntimeAccessDenied,
 
 	// Agent process side: provider errors.
 	ReasonAgentProviderAuthOrAccess,
@@ -234,6 +341,7 @@ var allReasons = []Reason{
 	ReasonAgentProviderCapacityOrRateLimit,
 	ReasonAgentProviderServerError,
 	ReasonAgentProviderNetwork,
+	ReasonAgentProviderContentFilter,
 
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,

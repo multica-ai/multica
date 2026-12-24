@@ -91,7 +91,7 @@ type Config struct {
 	// in-tree does today, but Factory implementations should tolerate it
 	// rather than assume Valid). WeCom uses it to key its per-connection
 	// wsSender into a shared registry the OutboundReplier looks up by;
-	// Feishu and Slack don't currently read it.
+	// Feishu also uses it to scope inbound receipt verification.
 	ID pgtype.UUID
 
 	// Handler is the shared inbound entry point the engine injects so the
@@ -106,4 +106,9 @@ type Config struct {
 // registers exactly one Factory under its Type; the Registry calls it to
 // instantiate a per-installation Channel. A Factory should validate Raw
 // and return an error rather than a half-built Channel.
+//
+// A Factory must not do network I/O: its result depends only on Raw and the
+// process configuration (such as the key that opens sealed credentials). The
+// engine Supervisor relies on this and treats a build error as permanent for
+// the installation's current config, retrying only after the row changes.
 type Factory func(cfg Config) (Channel, error)

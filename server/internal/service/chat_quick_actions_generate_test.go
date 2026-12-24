@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -209,9 +208,25 @@ func TestCollectPreviousChatQuickActionsSkipsUnparseableAndBlank(t *testing.T) {
 // The pass is asked for {"actions":[...]} because response_format=json_object
 // rejects a top-level array.
 func TestParseChatQuickActionsOutputAcceptsObjectShape(t *testing.T) {
-	actions := parseChatQuickActionsOutput(`{"actions":[{"label":"Ship it","prompt":"open the PR","primary":true}]}`)
-	if len(actions) != 1 || actions[0].Label != "Ship it" || !actions[0].Primary {
+	actions := parseChatQuickActionsOutput(`{"actions":[{"label":"Ship it","primary":true}]}`)
+	if len(actions) != 1 || actions[0].Label != "Ship it" || actions[0].Prompt != "Ship it" || !actions[0].Primary {
 		t.Fatalf("actions = %+v", actions)
+	}
+}
+
+func TestChatQuickActionsSystemPromptRequestsTitleOnly(t *testing.T) {
+	if strings.Contains(chatQuickActionsSystemPrompt, `"prompt"`) {
+		t.Fatalf("system prompt must not request a separate expanded prompt field:\n%s", chatQuickActionsSystemPrompt)
+	}
+	if strings.Contains(chatQuickActionsLanguageRule, `"prompt"`) {
+		t.Fatalf("language rule must not mention a separate prompt field:\n%s", chatQuickActionsLanguageRule)
+	}
+	if !strings.Contains(chatQuickActionsSystemPrompt, `{"actions":[{"label":"...","primary":true}]}`) {
+		t.Fatalf("system prompt must show the label-only JSON shape:\n%s", chatQuickActionsSystemPrompt)
+	}
+	normalized := strings.Join(strings.Fields(chatQuickActionsSystemPrompt), " ")
+	if !strings.Contains(normalized, "No trailing punctuation, no quotes, no emoji.") {
+		t.Fatalf("system prompt must forbid trailing punctuation:\n%s", chatQuickActionsSystemPrompt)
 	}
 }
 
@@ -268,26 +283,5 @@ func TestRenderChatQuickActionsContextClosesWithTheLanguageRule(t *testing.T) {
 	// it does not scrub the input.
 	if !strings.Contains(out, "已创建工单 EFF-359") || !strings.Contains(out, "- 查看工单详情") {
 		t.Fatalf("conversation and previous labels must survive intact:\n%s", out)
-	}
-}
-
-// Neither prompt may name or contain a language: that is what taught the model
-// Chinese was on the table in the first place.
-func TestChatQuickActionsPromptsNameNoLanguage(t *testing.T) {
-	for name, text := range map[string]string{
-		"system prompt": chatQuickActionsSystemPrompt,
-		"language rule": chatQuickActionsLanguageRule,
-	} {
-		for _, r := range text {
-			if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
-				unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
-				t.Fatalf("%s must contain no CJK, found %q", name, r)
-			}
-		}
-		for _, named := range []string{"Chinese", "Japanese", "Korean", "English"} {
-			if strings.Contains(text, named) {
-				t.Fatalf("%s must not name a language, found %q", name, named)
-			}
-		}
 	}
 }

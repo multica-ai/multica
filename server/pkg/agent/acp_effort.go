@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 )
@@ -166,19 +167,9 @@ func parseACPEffortOption(raw json.RawMessage) (acpEffortOption, bool) {
 // would wave it through, and the task would silently run at the default — the
 // exact fake switch this whole path exists to prevent.
 //
-// Models other than the current one keep a nil Thinking, which hides the picker
-// for them. Reading a real per-model catalog means driving the session's own
-// `model` config option once per model and consuming each refreshed response;
-// that is a follow-up, not something to fake here.
+// Other models stay nil unless discovery explicitly probes them after switching.
 func annotateACPThinkingForSessionModel(models []Model, sessionResult json.RawMessage) {
-	option, ok := parseACPEffortOption(sessionResult)
-	if !ok || len(option.Choices) == 0 {
-		return
-	}
-	thinking := &ModelThinking{
-		SupportedLevels: option.Choices,
-		DefaultLevel:    option.CurrentValue,
-	}
+	thinking := acpModelThinking(sessionResult)
 	for i := range models {
 		// Default is set from the session's advertised currentModelId, so it
 		// marks the one model this catalog actually describes. If nothing is
@@ -187,6 +178,120 @@ func annotateACPThinkingForSessionModel(models []Model, sessionResult json.RawMe
 			models[i].Thinking = thinking
 		}
 	}
+}
+
+// acpModelThinking is the effort catalog one ACP session state advertises, or
+// nil when it advertises none.
+func acpModelThinking(raw json.RawMessage) *ModelThinking {
+	option, ok := parseACPEffortOption(raw)
+	if !ok || len(option.Choices) == 0 {
+		return nil
+	}
+	return &ModelThinking{SupportedLevels: option.Choices, DefaultLevel: option.CurrentValue}
+}
+
+func hasACPConfigOptions(raw json.RawMessage) bool {
+	var result map[string]json.RawMessage
+	if json.Unmarshal(raw, &result) != nil {
+		return false
+	}
+	_, camel := result["configOptions"]
+	_, snake := result["config_options"]
+	return camel || snake
+}
+
+// acpOptionsAfterModelSwitch returns the session's configOptions as they
+// stand once session/set_model has run, or nil when the runtime exposed none
+// and the caller's pre-switch view is therefore stale.
+//
+// Two correlated sources, in order: the set_model response when it carries
+// configOptions, otherwise a re-read through the advertised `model` selector,
+// since session/set_config_option echoes the full configuration. The
+// config_option_update notification some runtimes publish instead is never
+// used: it is uncorrelated, may land after the response, and can still
+// describe the previous model.
+func acpOptionsAfterModelSwitch(ctx context.Context, request acpRequestFn, sessionID, modelID string, session, switched json.RawMessage) (json.RawMessage, error) {
+	if hasACPConfigOptions(switched) {
+		return switched, nil
+	}
+	if _, ok := findACPConfigOption(session, "model"); !ok {
+		return nil, nil
+	}
+	refreshed, err := request(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID, "configId": "model", "value": modelID,
+	})
+	if err != nil || !hasACPConfigOptions(refreshed) {
+		return nil, err
+	}
+	return refreshed, nil
+}
+
+// isACPRPCError reports whether err is a JSON-RPC error frame — the runtime
+// answered with a definite refusal — rather than a transport failure or a
+// timeout, which say nothing about what was asked.
+func isACPRPCError(err error) bool {
+	var rpcErr *acpRPCError
+	return errors.As(err, &rpcErr)
+}
+
+// isACPMethodNotFound reports whether err is the -32601 a runtime answers for
+// a method it does not dispatch.
+func isACPMethodNotFound(err error) bool {
+	var rpcErr *acpRPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32601
+}
+
+// probeACPModelEffort fills in the effort catalog for every model other than
+// the session's current one by switching the throwaway discovery session onto
+// each and reading the options it advertises there — the per-model read that
+// annotateACPThinkingForSessionModel cannot do from a single response. A model
+// whose switch yields no options keeps a nil Thinking rather than borrowing a
+// sibling's levels. A session with no configOptions at all is
+// skipped outright: switching models there cannot surface a catalog.
+//
+// A runtime without session/set_model is switched through the `model` config
+// option it advertises instead, so both call shapes share this one budget and
+// this one result handling.
+//
+// It returns the model ids the runtime refused outright (a JSON-RPC error) and
+// whether any switch failed for a reason that leaves the catalog unknown.
+func probeACPModelEffort(ctx context.Context, request acpRequestFn, sessionResult json.RawMessage, models []Model) (rejected []string, incomplete bool) {
+	sessionID := extractACPSessionID(sessionResult)
+	if sessionID == "" || !hasACPConfigOptions(sessionResult) {
+		return nil, false
+	}
+	_, hasModelOption := findACPConfigOption(sessionResult, "model")
+	for i := range models {
+		if models[i].Default {
+			continue
+		}
+		if ctx.Err() != nil {
+			return rejected, incomplete
+		}
+		switched, err := request(ctx, "session/set_model", map[string]any{
+			"sessionId": sessionID, "modelId": models[i].ID,
+		})
+		if err != nil && hasModelOption && isACPMethodNotFound(err) {
+			switched, err = request(ctx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID, "configId": "model", "value": models[i].ID,
+			})
+		}
+		if err != nil {
+			if isACPRPCError(err) {
+				rejected = append(rejected, models[i].ID)
+			} else {
+				incomplete = true
+			}
+			continue
+		}
+		options, err := acpOptionsAfterModelSwitch(ctx, request, sessionID, models[i].ID, sessionResult, switched)
+		if err != nil {
+			incomplete = true
+			continue
+		}
+		models[i].Thinking = acpModelThinking(options)
+	}
+	return rejected, incomplete
 }
 
 // acpRequestFn is the ACP JSON-RPC call each backend's client already exposes.

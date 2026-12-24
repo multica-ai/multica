@@ -20,7 +20,6 @@ function makeAgent(overrides: Partial<Agent> & Pick<Agent, "id" | "name" | "owne
     workspace_id: "ws-1",
     runtime_id: "runtime-1",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

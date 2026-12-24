@@ -15,23 +15,13 @@ const WORKSPACE_SUBSCRIPTION_PRICES_STALE_TIME_MS = 10 * 60 * 1000;
  */
 export const workspaceSubscriptionKeys = {
   all: (wsId: string) => ["workspace-subscriptions", wsId] as const,
-  entitlements: (wsId: string) =>
-    [...workspaceSubscriptionKeys.all(wsId), "entitlements"] as const,
   summary: (wsId: string) =>
     [...workspaceSubscriptionKeys.all(wsId), "summary"] as const,
   prices: (wsId: string) =>
     [...workspaceSubscriptionKeys.all(wsId), "prices"] as const,
+  autopilotAddonCheckout: (wsId: string, sessionId: string) =>
+    [...workspaceSubscriptionKeys.all(wsId), "autopilot-addon-checkout", sessionId] as const,
 };
-
-export function workspaceSubscriptionEntitlementsOptions(wsId: string) {
-  return queryOptions({
-    queryKey: workspaceSubscriptionKeys.entitlements(wsId),
-    queryFn: () => api.getWorkspaceSubscriptionEntitlements(),
-    enabled: wsId.length > 0,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: true,
-  });
-}
 
 /**
  * The Billing page's primary read. Short stale time plus refetch on focus: a
@@ -80,6 +70,20 @@ export function workspaceSubscriptionPricesOptions(wsId: string) {
     staleTime: (query) =>
       workspaceSubscriptionPricesStaleTime(query.state.data),
     refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
+/**
+ * An add-on Checkout Session the payer came back from. Cloud records a paid
+ * session before answering, so this is also what confirms the purchase.
+ */
+export function workspaceAutopilotAddonCheckoutOptions(wsId: string, sessionId: string) {
+  return queryOptions({
+    queryKey: workspaceSubscriptionKeys.autopilotAddonCheckout(wsId, sessionId),
+    queryFn: () => api.getWorkspaceAutopilotAddonCheckout(sessionId),
+    enabled: wsId.length > 0 && sessionId.length > 0,
+    staleTime: 0,
     retry: false,
   });
 }

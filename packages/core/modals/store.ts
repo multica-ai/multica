@@ -7,11 +7,23 @@ type ModalType =
   | "quick-create-issue"
   | "create-project"
   | "create-squad"
+  | "export-squad"
+  | "import-squad"
   | "feedback"
   | "issue-set-parent"
+  | "issue-mark-duplicate"
   | "issue-add-child"
+  | "issue-add-blocker"
+  | "issue-add-blocking"
+  | "project-add-issue"
+  | "project-rename"
+  | "issue-rename"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "inbox-snooze"
+  | "issue-workflow-handoff"
+  | "keyboard-shortcuts"
+  | "theme-store"
   | null;
 
 interface ModalStore {

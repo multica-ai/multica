@@ -1,0 +1,10 @@
+{
+  "code": {
+    "copied": "Code copied",
+    "copy": "Copy code"
+  },
+  "upload": {
+    "storage_full_title": "Attachment storage is full",
+    "storage_full_message": "This file wasn't uploaded. Existing attachments aren't affected. Ask an admin to upgrade the plan, or delete attachments you no longer need."
+  }
+}

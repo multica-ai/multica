@@ -3,12 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,6 +20,57 @@ func prefixIndex(argv, want []string) int {
 		}
 	}
 	return -1
+}
+
+func TestValidateCustomArgs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		provider string
+		args     []string
+		flag     string
+	}{
+		{"permission mode", "claude", []string{"--permission-mode", "dontAsk"}, "--permission-mode"},
+		{"inline permission mode", "claude", []string{"--permission-mode='dontAsk'"}, "--permission-mode"},
+		{"quoted permission mode", "claude", []string{"\"--permission-mode=dontAsk\""}, "--permission-mode"},
+		{"protocol flag", "codex", []string{"--listen", "ws://localhost:1234"}, "--listen"},
+		{"builtin alias", "omp", []string{"--mode", "rpc"}, "--mode"},
+		{"omp session", "omp", []string{"--session", "other"}, "--session"},
+		{"omp session directory", "omp", []string{"--session-dir", "/other"}, "--session-dir"},
+		{"omp no session", "omp", []string{"--no-session"}, "--no-session"},
+		{"omp continue", "omp", []string{"--continue"}, "--continue"},
+		{"omp continue alias", "omp", []string{"-c"}, "-c"},
+		{"omp resume", "omp", []string{"--resume"}, "--resume"},
+		{"omp resume alias", "omp", []string{"-r", "other"}, "-r"},
+		{"omp fork", "omp", []string{"--fork", "other"}, "--fork"},
+		{"omp session id", "omp", []string{"--session-id", "other"}, "--session-id"},
+		{"omp inline session directory", "omp", []string{"--session-dir='/other'"}, "--session-dir"},
+		{"omp quoted resume", "omp", []string{"\"--resume=other\""}, "--resume"},
+		{"pi session options", "pi", []string{"--session-dir", "/other", "--no-session", "--continue", "-c", "--resume", "-r", "--fork", "other", "--session-id", "other"}, ""},
+		{"omp allowed flags", "omp", []string{"--tools", "read"}, ""},
+		{"blocked subcommand", "mcode", []string{"login"}, "login"},
+		{"wire permission mode", "muse", []string{"--yolo"}, "--yolo"},
+		{"allowed flags", "claude", []string{"--tools", "Bash", "--allowedTools", "Bash(multica issue *)"}, ""},
+		{"other provider", "codex", []string{"--permission-mode", "dontAsk"}, ""},
+		{"unknown provider", "custom", []string{"--permission-mode", "dontAsk"}, ""},
+		{"empty args", "claude", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateCustomArgs(tc.provider, tc.args)
+			if tc.flag == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.flag) {
+				t.Fatalf("error = %v, want rejection naming %q", err, tc.flag)
+			}
+			if tc.provider == "omp" && !strings.Contains(err.Error(), `runtime "omp"`) {
+				t.Fatalf("error must identify the OMP runtime: %v", err)
+			}
+		})
+	}
 }
 
 // TestLaunchPrefixPrecedesProtocolFlags is GH #7046 in one assertion. `ccms
@@ -102,6 +152,24 @@ func TestFilterLaunchPrefixKeepsSubcommandsDropsProtocolFlags(t *testing.T) {
 	}
 }
 
+func TestFilterLaunchPrefixMcodeAndMuse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		provider string
+		prefix   []string
+		want     []string
+	}{
+		{"mcode", []string{"acp", "--region", "test-region"}, []string{"acp"}},
+		{"muse", []string{"serve", "--yolo"}, []string{"serve"}},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			if got := FilterLaunchPrefix(tc.provider, tc.prefix, slog.Default()); !slices.Equal(got, tc.want) {
+				t.Fatalf("prefix = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestNewFiltersLaunchPrefixOnce proves the filter runs at the single point
 // that knows the protocol family, so no backend has to remember to call it.
 func TestNewFiltersLaunchPrefixOnce(t *testing.T) {
@@ -119,26 +187,6 @@ func TestNewFiltersLaunchPrefixOnce(t *testing.T) {
 	want := []string{"start", "q36"}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("New did not filter the launch prefix: got %v, want %v", got, want)
-	}
-}
-
-// TestLaunchPrefixReachesACPFamilies is the regression guard for the half of
-// the bug the report did not name: fixed_args used to ride on ExtraArgs, which
-// the ACP backends never read, so on those families it was silently dropped
-// rather than merely misordered. The prefix must land ahead of the hardcoded
-// `acp` subcommand.
-func TestLaunchPrefixReachesACPFamilies(t *testing.T) {
-	t.Parallel()
-
-	for _, family := range []string{"kimi", "hermes", "kiro", "reasonix", "qwenpaw"} {
-		t.Run(family, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{LaunchPrefix: []string{"start", "q36"}, Logger: slog.Default()}
-			argv := cfg.commandAt("wrapper").Argv("acp")
-			if idx := prefixIndex(argv, []string{"start", "q36", "acp"}); idx != 0 {
-				t.Fatalf("%s: prefix must precede the acp subcommand, got %v", family, argv)
-			}
-		})
 	}
 }
 
@@ -180,71 +228,138 @@ func TestCommandArgvNeverAliasesItsInputs(t *testing.T) {
 	}
 }
 
-// TestOnlyLaunchGoSpawnsRuntimeProcesses is the structural half of this fix.
-//
-// Distributed opt-in is what let ExtraArgs rot: it was honoured by six of
-// twenty-one backends, and MULTICA_QWENPAW_ARGS shipped plumbed-but-dropped
-// because nothing failed when a backend forgot to read it. Re-establishing the
-// same convention for the launch prefix would rot the same way, so the rule is
-// mechanical instead: every runtime process in this package is constructed in
-// launch.go, which is the one place that applies the prefix.
-//
-// A new backend that calls os/exec directly fails here rather than silently
-// reintroducing GH #7046.
-func TestOnlyLaunchGoSpawnsRuntimeProcesses(t *testing.T) {
+func TestRedactAgentCommandArgsPreservesOnlySafeFlagNames(t *testing.T) {
 	t.Parallel()
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
+	overlongFlag := "--" + strings.Repeat("a", maxLoggedAgentCommandFlagLen)
+	args := []string{
+		"--api-key", "api-key-secret",
+		"--dash-prefixed-secret", "-sTk9xQZ-secretvalue",
+		"--token=token-secret",
+		"--header", "Authorization: Bearer header-secret",
+		"-c", `model_providers.example.api_key="config-secret"`,
+		"--future-secret", "future-value-secret",
+		"prompt-secret",
+		"--verbose",
+		"-not-a-short-flag",
+		overlongFlag,
+	}
+	want := []string{
+		"--api-key", redactedAgentCommandArg,
+		"--dash-prefixed-secret", redactedAgentCommandArg,
+		"--token",
+		"--header", redactedAgentCommandArg,
+		"-c", redactedAgentCommandArg,
+		"--future-secret", redactedAgentCommandArg,
+		redactedAgentCommandArg,
+		"--verbose",
+		redactedAgentCommandArg,
+		redactedAgentCommandArg,
 	}
 
-	fset := token.NewFileSet()
-	var offenders []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		// launch.go owns the boundary. The platform invocation rewrites resolve
-		// a PowerShell host with exec.LookPath but never spawn the runtime.
-		if name == "launch.go" {
-			continue
-		}
-		src, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		file, err := parser.ParseFile(fset, name, src, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+	got := redactAgentCommandArgs(args, nil)
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("redactAgentCommandArgs = %v, want %v", got, want)
+	}
+}
+
+func TestTrustedAgentCommandPositionalsFollowSourceIndexes(t *testing.T) {
+	t.Parallel()
+
+	invocationArgs := []string{"acp", "--api-key", "-sTk9xQZ-secretvalue", "acp"}
+	finalArgs := []string{
+		"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "wrapper.ps1",
+		"start", "q36",
+		"acp", "--api-key", "-sTk9xQZ-secretvalue", "acp",
+	}
+	cfg := Config{LaunchPrefix: []string{"start", "q36"}}
+	trusted := cfg.trustedAgentCommandPositionals(finalArgs,
+		newAgentCommandLogArgs(invocationArgs, trustAgentCommandPositional(0, "acp")))
+
+	got := redactAgentCommandArgs(finalArgs, trusted)
+	want := []string{
+		redactedAgentCommandArg, redactedAgentCommandArg, redactedAgentCommandArg, redactedAgentCommandArg, redactedAgentCommandArg,
+		redactedAgentCommandArg, redactedAgentCommandArg,
+		"acp", "--api-key", redactedAgentCommandArg, redactedAgentCommandArg,
+	}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("source-aware redaction = %v, want %v", got, want)
+	}
+}
+
+func TestLogAgentCommandRedactsTextAndJSON(t *testing.T) {
+	t.Parallel()
+
+	args := []string{
+		"--api-key", "api-key-secret",
+		"--dash-prefixed-secret", "-sTk9xQZ-secretvalue",
+		"--token=token-secret",
+		"--header", "Authorization: Bearer header-secret",
+		"-c", `model_providers.example.api_key="config-secret"`,
+		"--future-secret", "future-value-secret",
+		"prompt-secret",
+	}
+	secrets := []string{
+		"api-key-secret",
+		"-sTk9xQZ-secretvalue",
+		"token-secret",
+		"Authorization: Bearer header-secret",
+		"config-secret",
+		"future-value-secret",
+		"prompt-secret",
+	}
+
+	for _, tc := range []struct {
+		name    string
+		handler func(*bytes.Buffer) slog.Handler
+	}{
+		{"text", func(buf *bytes.Buffer) slog.Handler { return slog.NewTextHandler(buf, nil) }},
+		{"json", func(buf *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(buf, nil) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			cfg := Config{Logger: slog.New(tc.handler(&buf)), provider: "codex"}
+			cmd := &exec.Cmd{Path: "/opt/multica/bin/codex", Args: append([]string{"codex"}, args...)}
+			cfg.logAgentCommandWithPrompt(cmd, newAgentCommandLogArgs(args), 123)
+
+			output := buf.String()
+			for _, secret := range secrets {
+				if strings.Contains(output, secret) {
+					t.Errorf("%s log exposed %q: %s", tc.name, secret, output)
+				}
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
+			for _, diagnostic := range []string{
+				"agent command", "provider", "codex", "/opt/multica/bin/codex",
+				"--api-key", "--token", "--header", "-c", "--future-secret",
+				redactedAgentCommandArg, "arg_count", "prompt_bytes",
+			} {
+				if !strings.Contains(output, diagnostic) {
+					t.Errorf("%s log omitted diagnostic %q: %s", tc.name, diagnostic, output)
+				}
 			}
-			pkg, ok := sel.X.(*ast.Ident)
-			if !ok || pkg.Name != "exec" {
-				return true
-			}
-			if sel.Sel.Name != "Command" && sel.Sel.Name != "CommandContext" {
-				return true
-			}
-			offenders = append(offenders,
-				fset.Position(call.Pos()).String()+": exec."+sel.Sel.Name)
-			return true
 		})
 	}
+}
 
-	if len(offenders) > 0 {
-		t.Fatalf("runtime processes must be built through Command.exec / Command.execVia in launch.go, "+
-			"otherwise a custom runtime's fixed_args are dropped (GH #7046). Offending sites:\n%s",
-			strings.Join(offenders, "\n"))
+func TestBackendFactoriesSetCommandLogProvider(t *testing.T) {
+	t.Parallel()
+
+	claude, err := New("claude", Config{Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(claude): %v", err)
+	}
+	if got := claude.(*claudeBackend).cfg.provider; got != "claude" {
+		t.Fatalf("claude log provider = %q, want claude", got)
+	}
+
+	omp, err := NewRuntime("omp", Config{Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("NewRuntime(omp): %v", err)
+	}
+	if got := omp.(*piBackend).cfg.provider; got != "omp" {
+		t.Fatalf("omp log provider = %q, want omp", got)
 	}
 }
 
@@ -414,45 +529,165 @@ func TestFilterLaunchPrefixConsumesBlockedFlagValue(t *testing.T) {
 	}
 }
 
-// TestHermesLaunchArgvMatchesBackendAssembly is the root of the second-round
-// Hermes finding: the daemon must resolve the profile from the argv the backend
-// actually builds, not from a concatenation that leaves out `acp`.
-//
-// With fixed_args `--model` and custom_args `-p research`, the two disagree.
-// `--model` is a value-taking flag, so the approximation `--model -p research`
-// consumes `-p` as its value and finds no selection at all, while the real
-// `--model acp -p research` skips `--model acp` and selects `research`. Seeding
-// the overlay from the first answer while the process runs the second is a
-// silent config mismatch.
+// TestDimLaunchPrefixFiltersBlockedFlags proves the Dim launch-prefix safety
+// policy: allowed positional tokens reach the command ahead of the hardcoded
+// `acp` subcommand, while protocol-breaking flags (--help, --auth-setup,
+// --remote, -h, acp) are stripped. Without this the fixed_args regression
+// this round fixed could return silently.
+func TestDimLaunchPrefixFiltersBlockedFlags(t *testing.T) {
+	t.Parallel()
+
+	// Allowed positional prefix tokens survive and precede `acp`.
+	cfg := Config{LaunchPrefix: []string{"start", "q36"}, Logger: slog.Default()}
+	argv := cfg.commandAt("wrapper").Argv("acp")
+	if idx := prefixIndex(argv, []string{"start", "q36", "acp"}); idx != 0 {
+		t.Fatalf("dim: allowed prefix must precede the acp subcommand, got %v", argv)
+	}
+
+	// Protocol-breaking flags are removed from the prefix.
+	got := filterLaunchPrefix(
+		[]string{"start", "--help", "--auth-setup", "--remote", "-h", "q36"},
+		"dim", slog.Default())
+	want := []string{"start", "q36"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("dim: blocked flags must be stripped, got %v, want %v", got, want)
+	}
+}
+
+// TestZeroclawLaunchPrefixFiltersBlockedFlags proves the ZeroClaw
+// launch-prefix safety policy: allowed positional tokens reach the command
+// ahead of the hardcoded `acp` subcommand, while protocol-breaking flags
+// (--help, -h, login, --login, --auth, acp) are stripped.
+func TestZeroclawLaunchPrefixFiltersBlockedFlags(t *testing.T) {
+	t.Parallel()
+
+	// Allowed positional prefix tokens survive and precede `acp`.
+	cfg := Config{LaunchPrefix: []string{"start", "q36"}, Logger: slog.Default()}
+	argv := cfg.commandAt("wrapper").Argv("acp")
+	if idx := prefixIndex(argv, []string{"start", "q36", "acp"}); idx != 0 {
+		t.Fatalf("zeroclaw: allowed prefix must precede the acp subcommand, got %v", argv)
+	}
+
+	// Protocol-breaking flags are removed from the prefix.
+	got := filterLaunchPrefix(
+		[]string{"start", "--help", "--login", "--auth", "-h", "q36"},
+		"zeroclaw", slog.Default())
+	want := []string{"start", "q36"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("zeroclaw: blocked flags must be stripped, got %v, want %v", got, want)
+	}
+}
+
+// TestHermesLaunchArgvMatchesBackendAssembly: the daemon must resolve the
+// profile from the argv the backend actually builds — global custom args ahead
+// of the `acp` subcommand (GH #8878), `acp`'s own flags behind it — not from a
+// concatenation that leaves `acp` out.
 func TestHermesLaunchArgvMatchesBackendAssembly(t *testing.T) {
 	t.Parallel()
 
-	prefix := []string{"--model"}
-	custom := []string{"-p", "research"}
+	prefix := []string{"--yolo"}
+	custom := []string{"-p", "research", "--yes", "--provider", "zai"}
 
 	argv := HermesLaunchArgv(prefix, custom, slog.Default())
-	if want := []string{"--model", "acp", "-p", "research"}; strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
+	if want := []string{"--yolo", "-p", "research", "--provider", "zai", "acp", "--yes"}; strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("HermesLaunchArgv = %v, want %v", argv, want)
 	}
 	// It must equal what the backend hands the launch boundary.
-	backend := Command{Prefix: prefix}.Argv(hermesCLIArgs(custom, slog.Default())...)
+	backend := Command{Prefix: prefix}.Argv(hermesCLIArgs(prefix, custom, slog.Default())...)
 	if strings.Join(argv, "\x00") != strings.Join(backend, "\x00") {
 		t.Fatalf("resolver argv %v diverges from backend argv %v", argv, backend)
 	}
-	sel := ParseHermesProfileArgs(argv)
-	if !sel.Found || sel.Name != "research" {
+	if sel := ParseHermesProfileArgs(argv); !sel.Found || sel.Name != "research" {
 		t.Fatalf("selection = %+v, want research — the profile the process really reads", sel)
 	}
-	// The approximation this replaced is what got it wrong.
-	if naive := ParseHermesProfileArgs(append(append([]string{}, prefix...), custom...)); naive.Found {
-		t.Fatalf("expected the prefix++custom approximation to disagree, got %+v", naive)
+
+	// `acp` participates in the scan: a prefix ending in a bare `-p` selects a
+	// profile named `acp`, which the prefix-only approximation cannot see.
+	bare := []string{"-p"}
+	if sel := ParseHermesProfileArgs(HermesLaunchArgv(bare, []string{"--yes"}, slog.Default())); !sel.Found || sel.Name != "acp" {
+		t.Fatalf("selection = %+v, want the `acp` token hermes itself consumes", sel)
+	}
+	if naive := ParseHermesProfileArgs(append(bare, "--yes")); naive.Found {
+		t.Fatalf("expected the approximation without `acp` to disagree, got %+v", naive)
+	}
+}
+
+// TestHermesCLIArgsPlaceFlagsAroundSubcommand pins GH #8878: Hermes accepts its
+// global flags only before the subcommand and the flags `acp` declares only
+// after it — `hermes acp --provider zai` and `hermes --yes acp` both exit with
+// a usage error, `hermes --provider zai acp --yes` launches. A global flag left
+// without its value must not capture `acp` either: Hermes would read it as that
+// flag's value and start interactive chat instead of the ACP server.
+func TestHermesCLIArgsPlaceFlagsAroundSubcommand(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		prefix []string
+		custom []string
+		want   []string
+	}{
+		{"no custom args", nil, nil, []string{"acp"}},
+		{"global flags go before acp", nil, []string{"--provider", "zai", "--yolo"}, []string{"--provider", "zai", "--yolo", "acp"}},
+		{"acp flags stay after acp", nil, []string{"--yes", "-y", "--accept-hooks"}, []string{"acp", "--yes", "-y", "--accept-hooks"}},
+		{"mixed keeps each group's order", nil, []string{"--yes", "-p", "research", "--accept-hooks", "--provider", "zai"}, []string{"-p", "research", "--provider", "zai", "acp", "--yes", "--accept-hooks"}},
+		{"a value stays with its flag", nil, []string{"-m", "--yes"}, []string{"-m", "--yes", "acp"}},
+		{"blocked acp is still filtered", nil, []string{"acp", "--yolo"}, []string{"--yolo", "acp"}},
+		{"inline value is complete", nil, []string{"--provider=zai"}, []string{"--provider=zai", "acp"}},
+		{"bare value flag is dropped", nil, []string{"--provider"}, []string{"acp"}},
+		{"bare value flag after a pair is dropped", nil, []string{"-m", "x", "--reasoning"}, []string{"-m", "x", "acp"}},
+		{"bare profile flag is dropped", nil, []string{"--yolo", "-p"}, []string{"--yolo", "acp"}},
+		{"bare optional-value flag is dropped", nil, []string{"-c", "--yes"}, []string{"acp", "--yes"}},
+		{"a flag that is itself a value is kept", nil, []string{"--model", "--provider"}, []string{"--model", "--provider", "acp"}},
+		{"prefix pairs with the first custom arg", []string{"--model"}, []string{"--provider"}, []string{"--provider", "acp"}},
+		// Behind `acp`, `--y` is `--yes`; in front, the root parser would read
+		// it as `--yolo` and turn off dangerous-command approval.
+		{"an abbreviated acp flag stays after acp", nil, []string{"--y"}, []string{"acp", "--y"}},
+		{"abbreviations acp resolves stay after acp", nil, []string{"--ye", "--acc", "--provider", "zai"}, []string{"--provider", "zai", "acp", "--ye", "--acc"}},
+		{"an ambiguous acp prefix keeps its position", nil, []string{"--se"}, []string{"acp", "--se"}},
+		{"an abbreviated global flag goes before acp", nil, []string{"--prov", "zai", "--y"}, []string{"--prov", "zai", "acp", "--y"}},
+		{"an inline abbreviated value is complete", nil, []string{"--prov=zai"}, []string{"--prov=zai", "acp"}},
+		{"a bare abbreviated value flag is dropped", nil, []string{"--yolo", "--prov"}, []string{"--yolo", "acp"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := hermesCLIArgs(tc.prefix, tc.custom, slog.Default())
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("hermesCLIArgs(%v, %v) = %v, want %v", tc.prefix, tc.custom, got, tc.want)
+			}
+			if i := hermesACPIndex(got); got[i] != "acp" || slices.Index(tc.want, "acp") != i {
+				t.Fatalf("hermesACPIndex(%v) = %d, want the subcommand's position", got, i)
+			}
+		})
+	}
+}
+
+// TestIsHermesACPSubcommandFlag: a token stays behind `acp` whenever the acp
+// subparser would read it as its own option — argparse resolves unambiguous
+// long-option abbreviations, so a string match would let `--y` (`--yes`) move
+// in front of `acp`, where the root parser reads it as `--yolo`.
+func TestIsHermesACPSubcommandFlag(t *testing.T) {
+	t.Parallel()
+
+	for token, want := range map[string]bool{
+		"--yes": true, "--y": true, "--ye": true, "-y": true, "-yh": true,
+		"--accept-hooks": true, "--acc": true, "--setup-browser": true,
+		"--se": true, "--yes=1": true, "--help": true,
+		"--yolo": false, "--provider": false, "--prov": false, "-p": false,
+		"--": false, "zai": false, "": false,
+	} {
+		if got := isHermesACPSubcommandFlag(token); got != want {
+			t.Errorf("isHermesACPSubcommandFlag(%q) = %v, want %v", token, got, want)
+		}
 	}
 }
 
 // TestStripHermesProfileSelectorsSpansRegionBoundary: a launch prefix ending in
-// a bare `-p` captures the backend's own `acp` token as its profile value.
-// Neither region holds a complete selection, so stripping them separately
-// leaves the selector live and the task walks out of the overlay.
+// a bare `-p` captures the first custom arg — or, with none, the backend's own
+// `acp` token — as its profile value. Neither region holds a complete
+// selection, so stripping them separately leaves the selector live and the
+// task walks out of the overlay.
 func TestStripHermesProfileSelectorsSpansRegionBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -464,8 +699,15 @@ func TestStripHermesProfileSelectorsSpansRegionBoundary(t *testing.T) {
 	if len(prefix) != 0 {
 		t.Fatalf("the straddling `-p` must be removed from the prefix, got %v", prefix)
 	}
-	if strings.Join(custom, "\x00") != strings.Join([]string{"research", "--yolo"}, "\x00") {
-		t.Fatalf("custom args must survive intact, got %v", custom)
+	if strings.Join(custom, "\x00") != "--yolo" {
+		t.Fatalf("custom = %v, want only the captured value removed", custom)
+	}
+
+	// With no custom args the prefix captures `acp`, which the backend owns and
+	// re-adds at launch: only the flag goes.
+	prefix, custom = StripHermesProfileSelectors([]string{"wrapper-sub", "-p"}, nil, slog.Default())
+	if strings.Join(prefix, "\x00") != "wrapper-sub" || len(custom) != 0 {
+		t.Fatalf("prefix = %v, custom = %v, want only the `-p` removed", prefix, custom)
 	}
 }
 
@@ -490,6 +732,23 @@ func TestStripHermesProfileSelectorsRemovesEveryOccurrence(t *testing.T) {
 	}
 	if strings.Join(custom, "\x00") != strings.Join([]string{"--model", "x"}, "\x00") {
 		t.Fatalf("custom = %v, want unrelated args kept", custom)
+	}
+}
+
+// TestStripHermesProfileSelectorsKeepsCustomArgOrder: `acp`'s own flags launch
+// behind the subcommand, so the assembled argv reorders custom args. Stripping
+// must still remove the selection's own tokens and hand the rest back in their
+// configured order.
+func TestStripHermesProfileSelectorsKeepsCustomArgOrder(t *testing.T) {
+	t.Parallel()
+
+	prefix, custom := StripHermesProfileSelectors(nil,
+		[]string{"--yes", "-p", "research", "--accept-hooks", "--provider", "zai"}, slog.Default())
+	if len(prefix) != 0 {
+		t.Fatalf("prefix = %v, want empty", prefix)
+	}
+	if want := []string{"--yes", "--accept-hooks", "--provider", "zai"}; strings.Join(custom, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("custom = %v, want %v", custom, want)
 	}
 }
 

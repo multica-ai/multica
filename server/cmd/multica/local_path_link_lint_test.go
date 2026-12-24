@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -41,7 +42,7 @@ func targets(findings []localPathLinkFinding) []string {
 func TestFindLocalPathLinksHighConfidenceSignals(t *testing.T) {
 	workdir := withWorkdir(t)
 
-	shot := filepath.Join(workdir, "shot.png")
+	shot := filepath.Join(workdir, "my shot.png")
 	if err := os.WriteFile(shot, []byte("x"), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
@@ -72,22 +73,22 @@ func TestFindLocalPathLinksHighConfidenceSignals(t *testing.T) {
 		},
 		{
 			name: "absolute path inside the task workdir",
-			body: "![screenshot](" + shot + ")",
+			body: "![screenshot](<" + shot + ">)",
 			want: []string{shot},
 		},
 		{
 			name: "absolute path to a file that exists on this machine",
-			body: "[log](" + resolvedOutside + ")",
+			body: "[log](<" + resolvedOutside + ">)",
 			want: []string{resolvedOutside},
 		},
 		{
 			name: "the reported repro: image link to a workdir file",
-			body: "Done. Screenshot: [点我](" + shot + ")",
+			body: "Done. Screenshot: [点我](<" + shot + ">)",
 			want: []string{shot},
 		},
 		{
 			name: "one path linked repeatedly reports once",
-			body: "[a](" + shot + ") and [b](" + shot + ")",
+			body: "[a](<" + shot + ">) and [b](<" + shot + ">)",
 			want: []string{shot},
 		},
 	}
@@ -140,15 +141,15 @@ func TestFindLocalPathLinksAllowsLegitimateContent(t *testing.T) {
 			// The whole point of parsing an AST: an agent explaining THIS bug
 			// quotes local paths constantly. None of these are link nodes.
 			name: "path inside a code span",
-			body: "the repro is `[x](" + shot + ")` — note the local path",
+			body: "the repro is `[x](<" + shot + ">)` — note the local path",
 		},
 		{
 			name: "path inside a fenced code block",
-			body: "```md\n[screenshot](" + shot + ")\n![x](file:///tmp/x.png)\n```",
+			body: "```md\n[screenshot](<" + shot + ">)\n![x](file:///tmp/x.png)\n```",
 		},
 		{
 			name: "path inside an indented code block",
-			body: "    [screenshot](" + shot + ")\n",
+			body: "    [screenshot](<" + shot + ">)\n",
 		},
 		{
 			name: "path as plain prose is not a link",
@@ -192,8 +193,35 @@ func TestFindLocalPathLinksIgnoresDirectories(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	t.Chdir(t.TempDir())
-	if got := targets(findLocalPathLinks("[dir](" + resolved + ")")); len(got) != 0 {
+	if got := targets(findLocalPathLinks("[dir](<" + resolved + ">)")); len(got) != 0 {
 		t.Errorf("a directory target should not be reported, got %v", got)
+	}
+}
+
+// The workdir signal has to hold for paths that do not exist on disk — that is
+// the whole reason it exists next to the "names a file that exists here" one.
+// An agent writes paths as its own $PWD spells them, which keeps unresolved
+// symlinks (the daemon exports PWD=<workdir> to agent processes), so the
+// classifier has to canonicalize the candidate even when the file is missing.
+// While it did not, a workdir path with a missing intermediate directory
+// matched neither signal and the link was published — unreadable for everyone
+// but the runtime it names.
+func TestFindLocalPathLinksReportsMissingWorkdirPaths(t *testing.T) {
+	root := t.TempDir()
+	physical := filepath.Join(root, "physical")
+	if err := os.MkdirAll(physical, 0o755); err != nil {
+		t.Fatalf("mkdir workdir: %v", err)
+	}
+	logical := filepath.Join(root, "logical")
+	if err := os.Symlink(physical, logical); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Chdir(logical)
+
+	target := filepath.Join(logical, "artifacts", "report.md")
+	got := targets(findLocalPathLinks("see [the report](<" + target + ">)"))
+	if len(got) != 1 || got[0] != target {
+		t.Errorf("a missing path inside the workdir should be reported, got %v", got)
 	}
 }
 
@@ -203,7 +231,7 @@ func TestGuardLocalPathLinksOnlyFiresInAgentContext(t *testing.T) {
 	if err := os.WriteFile(shot, []byte("x"), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
-	body := "[screenshot](" + shot + ")"
+	body := "[screenshot](<" + shot + ">)"
 
 	t.Run("human PAT context is never linted", func(t *testing.T) {
 		// No MULTICA_AGENT_ID / MULTICA_TASK_ID: a person running the CLI. Their
@@ -222,7 +250,7 @@ func TestGuardLocalPathLinksOnlyFiresInAgentContext(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected a hard failure inside agent context")
 		}
-		if !strings.Contains(err.Error(), shot) {
+		if !strings.Contains(err.Error(), strconv.Quote(shot)) {
 			t.Errorf("error should name the offending target, got: %v", err)
 		}
 	})
@@ -235,9 +263,7 @@ func TestGuardLocalPathLinksOnlyFiresInAgentContext(t *testing.T) {
 	})
 }
 
-// The per-command fix hint. `issue update` is the trap: it has no --attachment
-// flag, so a shared "pass --attachment" message would point the agent at an
-// argument the command rejects and turn one failure into two.
+// The per-command fix hint should now use `issue update --attachment`.
 func TestGuardLocalPathLinksHintIsPerCommand(t *testing.T) {
 	workdir := withWorkdir(t)
 	shot := filepath.Join(workdir, "shot.png")
@@ -247,21 +273,18 @@ func TestGuardLocalPathLinksHintIsPerCommand(t *testing.T) {
 	withAgentContext(t)
 
 	err := guardLocalPathLinks(
-		"[screenshot]("+shot+")",
+		"[screenshot](<"+shot+">)",
 		"issue description",
-		"`multica issue update` cannot carry files — deliver the file with `multica issue comment add <issue-id> --attachment <path>` instead, and drop the link.",
+		"Attach the file with `multica issue update <issue-id> --attachment <path>` and drop the local-path link.",
 	)
 	if err == nil {
 		t.Fatal("expected a hard failure")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "`multica issue update` cannot carry files") {
+	if !strings.Contains(msg, "multica issue update <issue-id> --attachment <path>") {
 		t.Errorf("update hint missing, got: %v", msg)
 	}
-	if !strings.Contains(msg, "multica issue comment add <issue-id> --attachment <path>") {
-		t.Errorf("update hint must redirect to comment add, got: %v", msg)
-	}
-	if strings.Contains(msg, "multica issue update --attachment") {
-		t.Errorf("update hint must never name a flag `issue update` does not have, got: %v", msg)
+	if strings.Contains(msg, "multica issue comment add") {
+		t.Errorf("update hint must not redirect to comment add, got: %v", msg)
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -26,6 +30,23 @@ import (
 // computeNextRun delegates to the shared cron helper in the service package.
 func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return service.ComputeNextRun(cronExpr, timezone)
+}
+
+// nextRunTimestamp maps a computed next run onto the nullable next_run_at
+// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
+// the cron library reports "no next occurrence" as the zero time: that is
+// stored as NULL, not as a next run in year 0001.
+func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+	var wsQuiet *service.CheckinQuietHours
+	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+	}
+	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
+	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
+}
+
+func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -43,8 +64,10 @@ type AutopilotResponse struct {
 	AssigneeID         string  `json:"assignee_id"`
 	Status             string  `json:"status"`
 	PauseReason        *string `json:"pause_reason"`
-	ExecutionMode      string  `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	ExecutionMode       string          `json:"execution_mode"`
+	TargetChatSessionID *string         `json:"target_chat_session_id,omitempty"`
+	QuietHours          json.RawMessage `json:"quiet_hours"`
+	IssueTitleTemplate  *string         `json:"issue_title_template"`
 	CreatedByType      string  `json:"created_by_type"`
 	CreatedByID        string  `json:"created_by_id"`
 	LastRunAt          *string `json:"last_run_at"`
@@ -57,6 +80,8 @@ type AutopilotResponse struct {
 	TriggerKinds  []string `json:"trigger_kinds,omitempty"`
 	NextRunAt     *string  `json:"next_run_at,omitempty"`
 	LastRunStatus *string  `json:"last_run_status,omitempty"`
+	// Enabled schedules, soonest next run first.
+	Schedules []AutopilotScheduleEntry `json:"schedules,omitempty"`
 
 	// Always non-nil (empty slice when no subscribers configured) so
 	// frontend optional-chain rules can treat the field as authoritative.
@@ -75,6 +100,25 @@ type AutopilotResponse struct {
 	// owners/admins, NOT by granted collaborators (who can write but cannot
 	// re-grant). Nil when built without a caller in context. See MUL-3807.
 	CanManageAccess *bool `json:"can_manage_access,omitempty"`
+}
+
+// AutopilotScheduleEntry is one enabled schedule of a listed autopilot.
+type AutopilotScheduleEntry struct {
+	CronExpression string `json:"cron_expression"`
+	Timezone       string `json:"timezone"`
+}
+
+type AutopilotQuotaUsageResponse struct {
+	Action        string           `json:"action"`
+	Used          *int64           `json:"used"`
+	Reserved      *int64           `json:"reserved"`
+	Total         *int64           `json:"total"`
+	Limit         *int64           `json:"limit"`
+	Reached       *bool            `json:"reached"`
+	PeriodStart   *string          `json:"period_start"`
+	PeriodEnd     *string          `json:"period_end"`
+	ResetAt       *string          `json:"reset_at"`
+	BlockedCounts map[string]int64 `json:"blocked_counts"`
 }
 
 // AutopilotCollaboratorEntry is a member explicitly granted write access to an
@@ -156,10 +200,9 @@ type AutopilotRunResponse struct {
 	CompletedAt   *string `json:"completed_at"`
 	FailureReason *string `json:"failure_reason"`
 	// ReasonCode is a stable, localizable, enumeration-safe classification of a
-	// non-success run (skipped/failed), derived from FailureReason. The "run now"
-	// UI localizes it instead of echoing the raw English reason (which may name a
-	// private assignee agent). Additive: nil for success-path runs and ignored by
-	// old clients (MUL-4525).
+	// non-success run (skipped/failed), persisted at the decision source. The UI
+	// localizes it instead of echoing the raw English reason (which may name a
+	// private assignee agent). Additive: nil for legacy/success-path runs.
 	ReasonCode     *string `json:"reason_code,omitempty"`
 	TriggerPayload any     `json:"trigger_payload"`
 	Result         any     `json:"result"`
@@ -194,8 +237,10 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		AssigneeID:         uuidToString(a.AssigneeID),
 		Status:             a.Status,
 		PauseReason:        textToPtr(a.PauseReason),
-		ExecutionMode:      a.ExecutionMode,
-		IssueTitleTemplate: textToPtr(a.IssueTitleTemplate),
+		ExecutionMode:       a.ExecutionMode,
+		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
+		QuietHours:          a.QuietHours,
+		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:      a.CreatedByType,
 		CreatedByID:        uuidToString(a.CreatedByID),
 		LastRunAt:          timestampToPtr(a.LastRunAt),
@@ -262,6 +307,39 @@ func signingSecretHint(secret string) string {
 	return secret[len(secret)-4:]
 }
 
+// redactWebhookSecrets removes the webhook credential from a trigger response:
+// the bearer token, and the path and URL that embed it. Holding any of the
+// three is equivalent to being able to fire the autopilot from outside the
+// permission system, so they travel together.
+//
+// One definition, shared by the read path's non-writer projection and the
+// broadcast copy (broadcastAutopilotTriggerResponse), so a field added to one
+// cannot be forgotten by the other.
+func redactWebhookSecrets(resp *AutopilotTriggerResponse) {
+	resp.WebhookToken = nil
+	resp.WebhookPath = nil
+	resp.WebhookURL = nil
+}
+
+// broadcastAutopilotTriggerResponse strips the webhook credential from a
+// trigger before it goes onto the WebSocket bus. Mutation handlers call it when
+// fanning out autopilot:updated, following the same rule as
+// broadcastAgentResponse: autopilot events reach the WHOLE workspace room —
+// every member regardless of grant, agent processes on their own task tokens
+// included — so a non-redacted broadcast hands them the token GetAutopilot just
+// refused them, through a push that never passed a write gate (MUL-7108).
+// The caller still receives the live value in the HTTP response; only the
+// broadcast copy is redacted.
+//
+// Nothing downstream loses anything: clients treat these events as "refetch
+// this autopilot" (packages/core/realtime/use-realtime-sync.ts), and a writer
+// re-reads the token from the authenticated detail endpoint.
+func broadcastAutopilotTriggerResponse(resp AutopilotTriggerResponse) AutopilotTriggerResponse {
+	out := resp
+	redactWebhookSecrets(&out)
+	return out
+}
+
 // webhookPathForToken composes the path used by the public ingress route.
 // Kept as a free function (no Handler receiver) so test code that builds
 // expected URLs without instantiating a Handler can call it.
@@ -279,35 +357,39 @@ func runToResponse(r db.AutopilotRun) AutopilotRunResponse {
 		json.Unmarshal(r.Result, &result)
 	}
 	return AutopilotRunResponse{
-		ID:            uuidToString(r.ID),
-		AutopilotID:   uuidToString(r.AutopilotID),
-		TriggerID:     uuidToPtr(r.TriggerID),
-		Source:        r.Source,
-		Status:        r.Status,
-		IssueID:       uuidToPtr(r.IssueID),
-		TaskID:        uuidToPtr(r.TaskID),
-		TriggeredAt:   timestampToString(r.TriggeredAt),
-		CompletedAt:   timestampToPtr(r.CompletedAt),
-		FailureReason: textToPtr(r.FailureReason),
-		// ReasonCode is left unset here: it is a decision-time value the manual
-		// "run now" handler injects from the typed dispatch outcome (MUL-4525).
-		// Persisted rows (list/history) surface the human failure_reason instead
-		// of a code reverse-engineered from that text.
+		ID:             uuidToString(r.ID),
+		AutopilotID:    uuidToString(r.AutopilotID),
+		TriggerID:      uuidToPtr(r.TriggerID),
+		Source:         r.Source,
+		Status:         r.Status,
+		IssueID:        uuidToPtr(r.IssueID),
+		TaskID:         uuidToPtr(r.TaskID),
+		TriggeredAt:    timestampToString(r.TriggeredAt),
+		CompletedAt:    timestampToPtr(r.CompletedAt),
+		FailureReason:  textToPtr(r.FailureReason),
+		ReasonCode:     textToPtr(r.ReasonCode),
 		TriggerPayload: payload,
 		Result:         result,
 		CreatedAt:      timestampToString(r.CreatedAt),
 	}
 }
 
-// runToResponseSlim mirrors runToResponse but omits TriggerPayload, intended
-// for list endpoints where echoing the full webhook envelope (up to
-// 256 KiB × N rows) would dominate response size. Clients fetch the full
-// payload via GET /api/autopilots/{id}/runs/{runId} when the user opens
-// the run detail dialog.
-func runToResponseSlim(r db.AutopilotRun) AutopilotRunResponse {
-	resp := runToResponse(r)
-	resp.TriggerPayload = nil
-	return resp
+func runToResponseSlim(r db.ListAutopilotRunsRow) AutopilotRunResponse {
+	return runToResponse(db.AutopilotRun{
+		ID:            r.ID,
+		AutopilotID:   r.AutopilotID,
+		TriggerID:     r.TriggerID,
+		Source:        r.Source,
+		Status:        r.Status,
+		IssueID:       r.IssueID,
+		TaskID:        r.TaskID,
+		TriggeredAt:   r.TriggeredAt,
+		CompletedAt:   r.CompletedAt,
+		FailureReason: r.FailureReason,
+		ReasonCode:    r.ReasonCode,
+		Result:        r.Result,
+		CreatedAt:     r.CreatedAt,
+	})
 }
 
 // ── Request types ───────────────────────────────────────────────────────────
@@ -320,20 +402,24 @@ type CreateAutopilotRequest struct {
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
 	AssigneeID         string            `json:"assignee_id"`
-	ExecutionMode      string            `json:"execution_mode"`
-	IssueTitleTemplate *string           `json:"issue_title_template"`
-	Subscribers        []SubscriberInput `json:"subscribers"`
+	ExecutionMode       string                     `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id,omitempty"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours,omitempty"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
+	Subscribers         []SubscriberInput          `json:"subscribers"`
 }
 
 type UpdateAutopilotRequest struct {
-	Title              *string `json:"title"`
-	Description        *string `json:"description"`
-	ProjectID          *string `json:"project_id"`
-	AssigneeType       *string `json:"assignee_type"`
-	AssigneeID         *string `json:"assignee_id"`
-	Status             *string `json:"status"`
-	ExecutionMode      *string `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	Title               *string                    `json:"title"`
+	Description         *string                    `json:"description"`
+	ProjectID           *string                    `json:"project_id"`
+	AssigneeType        *string                    `json:"assignee_type"`
+	AssigneeID          *string                    `json:"assignee_id"`
+	Status              *string                    `json:"status"`
+	ExecutionMode       *string                    `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -408,12 +494,28 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list autopilots")
 		return
 	}
+	// Autopilots on private projects the caller cannot see are left out
+	// (MUL-8472), as loadAutopilotInWorkspace answers them like missing ones.
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	if !hidden.Empty() {
+		visible := autopilots[:0:0]
+		for _, row := range autopilots {
+			if hidden.CanSeeProject(row.Autopilot.ProjectID) {
+				visible = append(visible, row)
+			}
+		}
+		autopilots = visible
+	}
 
-	// Resolve the caller's write access for per-row can_write. The collaborator
-	// grants are fetched once as a set (keyed by autopilot id) so the flag
-	// costs no per-row query. A missing member (shouldn't happen behind the
-	// workspace-member middleware) just yields can_write=false everywhere.
-	caller, callerErr := h.getWorkspaceMember(r.Context(), requestUserID(r), workspaceID)
+	// Resolve the acting caller's write access for per-row can_write. The
+	// collaborator grants are fetched once as a set (keyed by autopilot id) so the
+	// flag costs no per-row query. A missing member — an agent run with no
+	// originator, or (behind the workspace-member middleware, shouldn't happen) a
+	// non-member — just yields can_write=false everywhere.
+	caller, callerErr := h.getWorkspaceMember(r.Context(), h.autopilotActingUserID(r, workspaceID), workspaceID)
 	collabSet := map[string]struct{}{}
 	if callerErr == nil {
 		if ids, err := h.Queries.ListAutopilotIDsForCollaborator(r.Context(), caller.UserID); err == nil {
@@ -423,12 +525,55 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Subscribers are fetched for the whole page in one batched query. An
+	// earlier version passed nil here to dodge an N+1, but the response type
+	// serializes a nil slice as [] rather than omitting it, so every listed
+	// autopilot claimed to have no subscribers while the detail endpoint
+	// reported the real ones — a silently wrong value is worse than a missing
+	// one (MUL-6680). The batch keys off the primary key's leading column, so
+	// this costs one indexed query per page, not one per row.
+	subsByAutopilot := map[string][]db.AutopilotSubscriber{}
+	autopilotIDs := make([]pgtype.UUID, 0, len(autopilots))
+	for _, row := range autopilots {
+		autopilotIDs = append(autopilotIDs, row.Autopilot.ID)
+	}
+	if len(autopilotIDs) > 0 {
+		subs, err := h.Queries.ListAutopilotSubscribersForAutopilots(r.Context(), autopilotIDs)
+		if err != nil {
+			// Fail closed. Degrading to an empty set here would reintroduce
+			// exactly the bug this endpoint was fixed for: subscribers is a
+			// non-omitempty field documented as authoritative, so an empty
+			// value on a failed read is indistinguishable from "none
+			// configured" — and a caller acting on it can overwrite a real
+			// subscriber list. An error the caller can see and retry is the
+			// only honest answer.
+			writeError(w, http.StatusInternalServerError, "failed to list autopilot subscribers")
+			return
+		}
+		for _, s := range subs {
+			id := uuidToString(s.AutopilotID)
+			subsByAutopilot[id] = append(subsByAutopilot[id], s)
+		}
+	}
+
+	schedulesByAutopilot := map[pgtype.UUID][]AutopilotScheduleEntry{}
+	if len(autopilotIDs) > 0 {
+		schedules, err := h.Queries.ListEnabledAutopilotSchedules(r.Context(), autopilotIDs)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list autopilot schedules")
+			return
+		}
+		for _, s := range schedules {
+			schedulesByAutopilot[s.AutopilotID] = append(schedulesByAutopilot[s.AutopilotID],
+				AutopilotScheduleEntry{CronExpression: s.CronExpression, Timezone: s.Timezone})
+		}
+	}
+
 	resp := make([]AutopilotResponse, len(autopilots))
 	for i, row := range autopilots {
-		// Omit subscribers to avoid an N+1; GET /api/autopilots/{id} is
-		// the source of truth for the populated template.
-		r := autopilotToResponse(row.Autopilot, nil)
+		r := autopilotToResponse(row.Autopilot, subsByAutopilot[uuidToString(row.Autopilot.ID)])
 		r.TriggerKinds = row.TriggerKinds
+		r.Schedules = schedulesByAutopilot[row.Autopilot.ID]
 		if row.NextRunAt.Valid {
 			r.NextRunAt = timestampToPtr(row.NextRunAt)
 		}
@@ -457,21 +602,28 @@ func (h *Handler) GetAutopilot(w http.ResponseWriter, r *http.Request) {
 
 	subs, err := h.Queries.ListAutopilotSubscribers(r.Context(), autopilot.ID)
 	if err != nil {
-		// Don't 500 the detail fetch over template metadata.
-		subs = nil
+		// Fail closed for the same reason the list endpoint does: an empty
+		// subscribers array is a claim, not an absence, and this response is
+		// what clients round-trip back into a full-replace PATCH.
+		writeError(w, http.StatusInternalServerError, "failed to list autopilot subscribers")
+		return
 	}
 	resp := autopilotToResponse(autopilot, subs)
 
-	// Resolve the caller's write access once: it both stamps can_write and
+	// Resolve the acting caller's write access once: it both stamps can_write and
 	// gates webhook-secret exposure. Webhook tokens are trigger-granting
 	// secrets (anyone who reads the token can fire the autopilot from outside
 	// the permission system), so only writers — the creator, a workspace
 	// owner/admin, or a granted collaborator — get the live token/URL; every
 	// other member sees the trigger metadata with the secret fields stripped
 	// (MUL-3807).
+	//
+	// "Acting" is what makes the write gates worth having: judging the
+	// authenticated user would hand an agent its runtime owner's tokens, and a
+	// token read here is a trigger the write gates never see (MUL-7108).
 	canWrite := false
 	canManageAccess := false
-	if member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), workspaceID); err == nil {
+	if member, err := h.getWorkspaceMember(r.Context(), h.autopilotActingUserID(r, workspaceID), workspaceID); err == nil {
 		canWrite = h.memberCanWriteAutopilot(r.Context(), autopilot, member)
 		// Managing the access list is narrower than write: collaborators can
 		// write but cannot re-grant (MUL-3807).
@@ -489,9 +641,7 @@ func (h *Handler) GetAutopilot(w http.ResponseWriter, r *http.Request) {
 	for i, t := range triggers {
 		tr := h.triggerToResponse(t)
 		if !canWrite {
-			tr.WebhookToken = nil
-			tr.WebhookPath = nil
-			tr.WebhookURL = nil
+			redactWebhookSecrets(&tr)
 		}
 		triggerResp[i] = tr
 	}
@@ -532,6 +682,12 @@ func (h *Handler) loadAutopilotInWorkspace(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "autopilot not found")
 		return db.Autopilot{}, false
 	}
+	// An autopilot on a private project (MUL-8472) is part of that project:
+	// its prompt, runs and triggers answer like a missing autopilot to anyone
+	// who cannot see the project.
+	if !h.requireProjectVisible(w, r, workspaceID, autopilot.ProjectID, http.StatusNotFound, "autopilot not found") {
+		return db.Autopilot{}, false
+	}
 	return autopilot, true
 }
 
@@ -564,20 +720,146 @@ func (h *Handler) memberCanWriteAutopilot(ctx context.Context, ap db.Autopilot, 
 	return err == nil && granted
 }
 
-// requireAutopilotWrite enforces memberCanWriteAutopilot for a mutating/
-// executing request. On failure it writes the response (404 when the caller is
-// not a member of the workspace, 403 otherwise) and returns false; the caller
-// must return early. On success it returns true.
-func (h *Handler) requireAutopilotWrite(w http.ResponseWriter, r *http.Request, ap db.Autopilot, workspaceID string) bool {
-	member, ok := h.workspaceMember(w, r, workspaceID)
+// Stable, machine-readable refusal codes for the autopilot write surface. The
+// CLI keys its actionable output on these rather than on the English sentence,
+// which is what lets a refusal survive translation and copy edits.
+const (
+	autopilotNoOriginatorCode        = "autopilot_no_originator"
+	autopilotForbiddenCode           = "autopilot_forbidden"
+	autopilotActorNotMemberCode      = "autopilot_actor_not_member"
+	autopilotTriggerNoOriginatorCode = "autopilot_trigger_no_originator"
+	autopilotTriggerForbiddenCode    = "autopilot_trigger_forbidden"
+)
+
+// autopilotRefusal is the code + sentence a gate answers with when no human
+// backs the request, and when the human it acts for holds no grant. Each gate
+// carries its own pair so a refusal names the operation actually attempted; the
+// resolution below it is shared.
+type autopilotRefusal struct {
+	noOriginatorCode string
+	noOriginatorMsg  string
+	forbiddenCode    string
+	forbiddenMsg     string
+}
+
+var (
+	autopilotWriteRefusal = autopilotRefusal{
+		noOriginatorCode: autopilotNoOriginatorCode,
+		noOriginatorMsg:  "no human authorized this change: the calling run records no originator",
+		forbiddenCode:    autopilotForbiddenCode,
+		forbiddenMsg:     "only the autopilot creator, a workspace admin, or a granted collaborator can manage this autopilot",
+	}
+	// Create has no autopilot to hold a grant on, so its only "forbidden" is
+	// an acting human who is not in this workspace. That is a different fact
+	// from "lacks access to this autopilot" and gets its own code, so the CLI
+	// does not tell someone to ask for a collaborator grant they could not
+	// hold (MUL-7108).
+	autopilotCreateRefusal = autopilotRefusal{
+		noOriginatorCode: autopilotNoOriginatorCode,
+		noOriginatorMsg:  "no human authorized this autopilot: the calling run records no originator",
+		forbiddenCode:    autopilotActorNotMemberCode,
+		forbiddenMsg:     "the person this run acts for is not a member of this workspace",
+	}
+	autopilotAccessRefusal = autopilotRefusal{
+		noOriginatorCode: autopilotNoOriginatorCode,
+		noOriginatorMsg:  "no human authorized this change: the calling run records no originator",
+		forbiddenCode:    autopilotForbiddenCode,
+		forbiddenMsg:     "only the autopilot creator or a workspace admin can manage access",
+	}
+	autopilotTriggerRefusal = autopilotRefusal{
+		noOriginatorCode: autopilotTriggerNoOriginatorCode,
+		noOriginatorMsg:  "no human authorized this trigger: the calling run records no originator",
+		forbiddenCode:    autopilotTriggerForbiddenCode,
+		forbiddenMsg:     "only the autopilot creator, a workspace admin, or a granted collaborator can trigger this autopilot",
+	}
+)
+
+// autopilotActingUserID resolves the human whose authority a request on this
+// surface spends, without judging or refusing: a member acts for themselves, an
+// agent acts for its run's ORIGINATOR. Returns "" when no human can be
+// attributed. Read paths use it directly — they must not refuse an
+// unattributed caller, only decline to hand it a writer's secrets.
+func (h *Handler) autopilotActingUserID(r *http.Request, workspaceID string) string {
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	return h.invokeOriginatorFromRequest(r, actorType, actorID)
+}
+
+// requireAutopilotActingMember resolves the workspace member whose authority an
+// autopilot WRITE spends. Every write gate on this surface, and every identity
+// it stamps into a row, goes through this one seam so the rule cannot drift
+// between endpoints (MUL-7108).
+//
+// A member acts for themselves. An agent — the CLI running inside a task, or an
+// A2A call — acts for its run's ORIGINATOR, the top-of-chain human. That is how
+// every other invoke surface in the codebase judges an agent actor (MUL-3963 /
+// canInvokeAgent), and an autopilot write is an invoke with a delay on it:
+// editing the rule, adding a trigger, rotating a webhook token or granting a
+// collaborator all decide what an agent will be told to do later.
+//
+// Judging the request's authenticated user instead resolves the RUNTIME OWNER
+// under a task token (middleware/auth.go stamps the token's bound user, minted
+// from rt.OwnerID), which is wrong in both directions. Too broad: it makes every
+// agent a standing proxy for its machine's owner, so anyone who can talk to that
+// agent inherits the owner's autopilot rights without holding any themselves —
+// the escalation MUL-7108 reports. Too narrow, if kept as an ADDITIONAL
+// condition: it would refuse a member who may edit this autopilot themselves
+// merely because the agent they asked happens to run on a third party's machine,
+// which is the shape #8099 rejected for the trigger endpoint. Workspace tenancy
+// for the authenticated caller is already enforced by the router's
+// RequireWorkspaceMember middleware, so judging the acting human alone loses no
+// isolation.
+//
+// No resolvable human → refuse. A run carrying no originator is one this
+// codebase has already decided authorizes nothing (rule_owner is documented
+// "deliberately powerless"; a terminal task lends nothing), so it cannot hold
+// the pen here either.
+//
+// On refusal the response is written and ok is false; the caller must return.
+func (h *Handler) requireAutopilotActingMember(w http.ResponseWriter, r *http.Request, workspaceID string, refusal autopilotRefusal) (db.Member, bool) {
+	userID, ok := requireUserID(w, r)
 	if !ok {
-		return false
+		return db.Member{}, false
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if actorType != "agent" {
+		// A member acts for themselves: unchanged path, keeping the context
+		// member and the 404 requireWorkspaceMember writes for a non-member —
+		// a write refusal must not confirm that this workspace exists.
+		return h.workspaceMember(w, r, workspaceID)
+	}
+	originator := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if originator == "" {
+		// Distinct from the permission refusal below: nothing was denied, there
+		// was simply nobody to judge. It carries its own code because it is the
+		// one refusal here a workspace can act on.
+		writeErrorCode(w, http.StatusForbidden, refusal.noOriginatorCode, refusal.noOriginatorMsg)
+		return db.Member{}, false
+	}
+	member, err := h.getWorkspaceMember(r.Context(), originator, workspaceID)
+	if err != nil {
+		writeErrorCode(w, http.StatusForbidden, refusal.forbiddenCode, refusal.forbiddenMsg)
+		return db.Member{}, false
+	}
+	return member, true
+}
+
+// requireAutopilotWrite enforces memberCanWriteAutopilot for a mutating/
+// executing request, judging the member the request acts for
+// (requireAutopilotActingMember). On failure it writes the response (404 when a
+// member caller is not in the workspace, 403 otherwise) and returns ok=false;
+// the caller must return early. On success it returns that member — the identity
+// the handler must also stamp into whatever it writes, so the gate and the row
+// can never name two different people (MUL-7108).
+func (h *Handler) requireAutopilotWrite(w http.ResponseWriter, r *http.Request, ap db.Autopilot, workspaceID string) (db.Member, bool) {
+	member, ok := h.requireAutopilotActingMember(w, r, workspaceID, autopilotWriteRefusal)
+	if !ok {
+		return db.Member{}, false
 	}
 	if !h.memberCanWriteAutopilot(r.Context(), ap, member) {
-		writeError(w, http.StatusForbidden, "only the autopilot creator, a workspace admin, or a granted collaborator can manage this autopilot")
-		return false
+		writeErrorCode(w, http.StatusForbidden, autopilotWriteRefusal.forbiddenCode, autopilotWriteRefusal.forbiddenMsg)
+		return db.Member{}, false
 	}
-	return true
+	return member, true
 }
 
 // requireAutopilotAccessManagement enforces the narrower predicate used by the
@@ -586,17 +868,18 @@ func (h *Handler) requireAutopilotWrite(w http.ResponseWriter, r *http.Request, 
 // keeps its own write/execute rights (edit, trigger, manage triggers/secrets)
 // but cannot manage the access list — this stops a collaborator from
 // re-granting access to others or revoking peers (privilege escalation).
-// See MUL-3807.
-func (h *Handler) requireAutopilotAccessManagement(w http.ResponseWriter, r *http.Request, ap db.Autopilot, workspaceID string) bool {
-	member, ok := h.workspaceMember(w, r, workspaceID)
+// See MUL-3807. Like every gate here it judges the acting member, since a grant
+// is the most durable write on this surface: it outlives the run that made it.
+func (h *Handler) requireAutopilotAccessManagement(w http.ResponseWriter, r *http.Request, ap db.Autopilot, workspaceID string) (db.Member, bool) {
+	member, ok := h.requireAutopilotActingMember(w, r, workspaceID, autopilotAccessRefusal)
 	if !ok {
-		return false
+		return db.Member{}, false
 	}
 	if !autopilotWriteByOwnership(ap, member) {
-		writeError(w, http.StatusForbidden, "only the autopilot creator or a workspace admin can manage access")
-		return false
+		writeErrorCode(w, http.StatusForbidden, autopilotAccessRefusal.forbiddenCode, autopilotAccessRefusal.forbiddenMsg)
+		return db.Member{}, false
 	}
-	return true
+	return member, true
 }
 
 func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
@@ -605,7 +888,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Title == "" {
+	if strings.TrimSpace(req.Title) == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
@@ -617,8 +900,11 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "execution_mode is required")
 		return
 	}
-	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" {
-		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" && req.ExecutionMode != "chat_turn" {
+		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
+		return
+	}
+	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, "")) {
 		return
 	}
 	if req.IssueTitleTemplate != nil {
@@ -629,10 +915,17 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
-	userID, ok := requireUserID(w, r)
+	// Everything this handler stamps — created_by, the v1 rule version, the
+	// realtime event, the analytics actor — is the human the create acts for,
+	// never the runtime owner whose token authenticated it. created_by is the
+	// autopilot's own write grant, so stamping the wrong human here would hand
+	// that grant to a machine's owner and lock the requesting member out of the
+	// autopilot they just asked for (MUL-7108).
+	actor, ok := h.requireAutopilotActingMember(w, r, workspaceID, autopilotCreateRefusal)
 	if !ok {
 		return
 	}
+	userID := uuidToString(actor.UserID)
 
 	assigneeUUID, ok := parseUUIDOrBadRequest(w, req.AssigneeID, "assignee_id")
 	if !ok {
@@ -656,8 +949,8 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate before insert so a bad payload doesn't half-create the row.
-	subscriberUUIDs, ok := h.validateAutopilotSubscribers(w, r, req.Subscribers, workspaceID)
+	// Parse before insert so a malformed payload doesn't open a transaction.
+	subscribers, ok := parseAutopilotSubscribers(w, req.Subscribers)
 	if !ok {
 		return
 	}
@@ -670,6 +963,19 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// This must be the first lock family in the transaction. Member revocation
+	// takes the same per-(workspace, user) locks before pruning templates and
+	// deleting member rows. Re-checking membership after those locks means
+	// either this save commits first and revocation prunes it, or revocation
+	// commits first and this save rejects the departed subscriber.
+	if !h.lockAndValidateAutopilotSubscribers(w, r, qtx, subscribers, wsUUID) {
+		return
+	}
+
+	if !lockAutopilotProject(w, r, qtx, projectID, wsUUID) {
+		return
+	}
+
 	// Keep save-time readiness validation in the same transaction as the
 	// insert. The assignment lock serializes this path with Runtime teardown,
 	// so an active Autopilot cannot slip in after teardown's pause sweep.
@@ -677,18 +983,44 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var targetChatSessionID pgtype.UUID
+	if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+		var ok bool
+		targetChatSessionID, ok = parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+		if !ok {
+			return
+		}
+	}
+	if req.ExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, wsUUID, projectID, targetChatSessionID)
+		if !ok {
+			return
+		}
+		targetChatSessionID = resolvedTarget
+	} else if targetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	}
+
+	if req.QuietHours != nil && !req.QuietHours.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+		return
+	}
+
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
-		WorkspaceID:        wsUUID,
-		Title:              req.Title,
-		AssigneeType:       assigneeType,
-		AssigneeID:         assigneeUUID,
-		Status:             "active",
-		ExecutionMode:      req.ExecutionMode,
-		CreatedByType:      "member",
-		CreatedByID:        parseUUID(userID),
-		Description:        ptrToText(req.Description),
-		IssueTitleTemplate: ptrToText(req.IssueTitleTemplate),
-		ProjectID:          projectID,
+		WorkspaceID:         wsUUID,
+		Title:               req.Title,
+		AssigneeType:        assigneeType,
+		AssigneeID:          assigneeUUID,
+		Status:              "active",
+		ExecutionMode:       req.ExecutionMode,
+		CreatedByType:       "member",
+		CreatedByID:         actor.UserID,
+		Description:         ptrToText(req.Description),
+		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
+		ProjectID:           projectID,
+		TargetChatSessionID: targetChatSessionID,
+		QuietHours:          req.QuietHours.JSON(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -698,16 +1030,16 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// Creating an autopilot IS a substantive publish: append rule-version v1 with
 	// the creating member as publisher, so every autopilot has an accountable
 	// human at dispatch time (MUL-4302 §3.4).
-	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, autopilot, "member", parseUUID(userID)); err != nil {
+	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, autopilot, "member", actor.UserID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
 		return
 	}
 
-	for _, uid := range subscriberUUIDs {
+	for _, subscriber := range subscribers {
 		if err := qtx.AddAutopilotSubscriber(r.Context(), db.AddAutopilotSubscriberParams{
 			AutopilotID: autopilot.ID,
 			UserType:    "member",
-			UserID:      uid,
+			UserID:      subscriber.UserID,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to add autopilot subscriber")
 			return
@@ -734,19 +1066,19 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// Writes an HTTP error and returns ok=false on the first invalid entry.
-// Returns (nil, true) when raw is empty — caller distinguishes "leave alone"
-// from "replace with empty" via the raw-fields map, not this return.
-func (h *Handler) validateAutopilotSubscribers(
-	w http.ResponseWriter,
-	r *http.Request,
-	raw []SubscriberInput,
-	workspaceID string,
-) ([]pgtype.UUID, bool) {
+type autopilotSubscriberCandidate struct {
+	UserID     pgtype.UUID
+	InputIndex int
+}
+
+// parseAutopilotSubscribers validates the wire shape without reading mutable
+// membership state. Membership is checked only after the write transaction
+// owns the same serialization locks as member revocation.
+func parseAutopilotSubscribers(w http.ResponseWriter, raw []SubscriberInput) ([]autopilotSubscriberCandidate, bool) {
 	if len(raw) == 0 {
 		return nil, true
 	}
-	out := make([]pgtype.UUID, 0, len(raw))
+	out := make([]autopilotSubscriberCandidate, 0, len(raw))
 	seen := make(map[string]bool, len(raw))
 	for i, entry := range raw {
 		if entry.UserType != "member" {
@@ -761,17 +1093,57 @@ func (h *Handler) validateAutopilotSubscribers(
 		if !ok {
 			return nil, false
 		}
-		if seen[entry.UserID] {
+		canonicalID := uuidToString(uid)
+		if seen[canonicalID] {
 			continue
 		}
-		seen[entry.UserID] = true
-		if !h.isWorkspaceEntity(r.Context(), entry.UserType, entry.UserID, workspaceID) {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("subscribers[%d] is not a member of this workspace", i))
-			return nil, false
-		}
-		out = append(out, uid)
+		seen[canonicalID] = true
+		out = append(out, autopilotSubscriberCandidate{UserID: uid, InputIndex: i})
 	}
 	return out, true
+}
+
+// lockAndValidateAutopilotSubscribers serializes subscriber-template writes
+// with member revocation. Locks and row checks both use canonical UUID order,
+// so two saves containing the same members in different request orders cannot
+// deadlock each other.
+func (h *Handler) lockAndValidateAutopilotSubscribers(
+	w http.ResponseWriter,
+	r *http.Request,
+	qtx *db.Queries,
+	subscribers []autopilotSubscriberCandidate,
+	workspaceID pgtype.UUID,
+) bool {
+	ordered := append([]autopilotSubscriberCandidate(nil), subscribers...)
+	sort.Slice(ordered, func(i, j int) bool {
+		return uuidToString(ordered[i].UserID) < uuidToString(ordered[j].UserID)
+	})
+
+	for _, subscriber := range ordered {
+		if err := qtx.LockSubscriberWrites(r.Context(), db.LockSubscriberWritesParams{
+			WorkspaceID: workspaceID,
+			UserID:      subscriber.UserID,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to validate autopilot subscribers")
+			return false
+		}
+	}
+	for _, subscriber := range ordered {
+		if _, err := qtx.LockActiveMember(r.Context(), db.LockActiveMemberParams{
+			UserID:      subscriber.UserID,
+			WorkspaceID: workspaceID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf(
+					"subscribers[%d] is not a member of this workspace", subscriber.InputIndex,
+				))
+				return false
+			}
+			writeError(w, http.StatusInternalServerError, "failed to validate autopilot subscribers")
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
@@ -782,14 +1154,13 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, prev, workspaceID) {
-		return
-	}
-
-	userID, ok := requireUserID(w, r)
+	actor, ok := h.requireAutopilotWrite(w, r, prev, workspaceID)
 	if !ok {
 		return
 	}
+	// The publisher recorded below is the member the gate just judged, so the
+	// rule version names whoever actually authorized the edit (MUL-7108).
+	userID := uuidToString(actor.UserID)
 
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -805,22 +1176,49 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(bodyBytes, &rawFields)
 
 	params := db.UpdateAutopilotParams{
-		ID:                 prev.ID,
-		Description:        prev.Description,
-		AssigneeID:         prev.AssigneeID,
-		IssueTitleTemplate: prev.IssueTitleTemplate,
-		ProjectID:          prev.ProjectID,
+		ID:                  prev.ID,
+		Description:         prev.Description,
+		AssigneeID:          prev.AssigneeID,
+		IssueTitleTemplate:  prev.IssueTitleTemplate,
+		ProjectID:           prev.ProjectID,
+		TargetChatSessionID: prev.TargetChatSessionID,
+	}
+	if _, ok := rawFields["target_chat_session_id"]; ok {
+		if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+			parsed, valid := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+			if !valid {
+				return
+			}
+			params.TargetChatSessionID = parsed
+		} else {
+			params.TargetChatSessionID = pgtype.UUID{Valid: false}
+		}
 	}
 	if req.Title != nil {
+		if strings.TrimSpace(*req.Title) == "" {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
 		params.Title = pgtype.Text{String: *req.Title, Valid: true}
 	}
 	if req.Status != nil {
+		if s := *req.Status; s != "active" && s != "paused" && s != "archived" {
+			writeError(w, http.StatusBadRequest, "status must be active, paused or archived")
+			return
+		}
 		params.Status = pgtype.Text{String: *req.Status, Valid: true}
 	}
 	if req.ExecutionMode != nil {
+		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" && m != "chat_turn" {
+			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
+			return
+		}
 		params.ExecutionMode = pgtype.Text{String: *req.ExecutionMode, Valid: true}
 	}
 	if _, ok := rawFields["description"]; ok {
+		if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, prev.Description.String)) {
+			return
+		}
 		params.Description = ptrToText(req.Description)
 	}
 	if _, ok := rawFields["issue_title_template"]; ok {
@@ -831,6 +1229,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		params.IssueTitleTemplate = ptrToText(req.IssueTitleTemplate)
+	}
+	if _, ok := rawFields["quiet_hours"]; ok {
+		if req.QuietHours != nil && !req.QuietHours.Valid() {
+			writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+			return
+		}
+		params.QuietHoursSet = true
+		params.QuietHours = req.QuietHours.JSON()
 	}
 	if _, ok := rawFields["project_id"]; ok {
 		projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, prev.WorkspaceID)
@@ -882,19 +1288,19 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Subscribers are validated up-front (before any write) so a bad payload
-	// doesn't leave the autopilot row updated but the template stale.
+	// Parse subscriber wire values up-front. Mutable membership is revalidated
+	// under the revocation serialization locks after the transaction starts.
 	var (
-		subscriberUUIDs    []pgtype.UUID
+		subscribers        []autopilotSubscriberCandidate
 		replaceSubscribers bool
 	)
 	if _, sent := rawFields["subscribers"]; sent {
 		replaceSubscribers = true
-		validated, vok := h.validateAutopilotSubscribers(w, r, req.Subscribers, workspaceID)
+		validated, vok := parseAutopilotSubscribers(w, req.Subscribers)
 		if !vok {
 			return
 		}
-		subscriberUUIDs = validated
+		subscribers = validated
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -905,6 +1311,12 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// Lock subscriber identities before assignment and autopilot rows. This is
+	// the same global order used by CreateAutopilot and member revocation.
+	if !h.lockAndValidateAutopilotSubscribers(w, r, qtx, subscribers, prev.WorkspaceID) {
+		return
+	}
+
 	// Retargeting must validate the polymorphic reference; resuming must also
 	// validate Runtime readiness. Keep both in this transaction so Runtime
 	// teardown either pauses an active row after it commits or wins first and
@@ -912,6 +1324,31 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	nextStatus := prev.Status
 	if req.Status != nil {
 		nextStatus = *req.Status
+	}
+	nextExecutionMode := prev.ExecutionMode
+	if req.ExecutionMode != nil {
+		nextExecutionMode = *req.ExecutionMode
+	}
+	_, targetChatSet := rawFields["target_chat_session_id"]
+	// An archived project takes no new issues, so pointing an autopilot at
+	// one or resuming one that still targets one is refused. Editing a
+	// paused autopilot in place stays allowed.
+	projectChanged := params.ProjectID != prev.ProjectID
+	resuming := nextStatus == "active" && prev.Status != "active"
+	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
+		return
+	}
+	if nextExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, prev.WorkspaceID, params.ProjectID, params.TargetChatSessionID)
+		if !ok {
+			return
+		}
+		params.TargetChatSessionID = resolvedTarget
+	} else if targetChatSet && params.TargetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	} else if prev.ExecutionMode == "chat_turn" && nextExecutionMode != "chat_turn" {
+		params.TargetChatSessionID = pgtype.UUID{Valid: false}
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
 	if validateAssignee && !h.validateAutopilotAssigneeForSave(
@@ -935,8 +1372,12 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
 	}
+	// Deleting the project clears project_id without touching updated_at,
+	// so compare it too: writing back the snapshot's project_id would point
+	// the autopilot at a project that no longer exists (MUL-11572).
 	if lockedPrev.UpdatedAt.Valid != prev.UpdatedAt.Valid ||
-		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) {
+		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) ||
+		lockedPrev.ProjectID != prev.ProjectID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "the autopilot changed while it was being edited; reload and try again.",
 			"code":  "autopilot_update_conflict",
@@ -951,22 +1392,25 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A substantive change (target / enabled-state / execution mode) republishes the
-	// rule: append a new version with THIS member as publisher, so a later run
-	// attributes to whoever last changed what the rule does — not the original
-	// creator. Cosmetic edits (title / description / template) write no version and
-	// leave accountability with the previous publisher (MUL-4302 §3.4).
+	// rule: append a new version with THIS member as publisher, recording who last
+	// changed what the rule does. Cosmetic edits (title / description / template)
+	// write no version (MUL-4302 §3.4). Since MUL-6951 the rule publisher is an
+	// AUDIT value only — it is the coarse fallback a run degrades to when its
+	// trigger has no created_by principal, and such a run carries no authorization.
 	if autopilotRuleSubstantiveChange(prev, autopilot) {
-		if err := h.recordAutopilotRuleVersion(r.Context(), qtx, autopilot, "member", parseUUID(userID)); err != nil {
+		if err := h.recordAutopilotRuleVersion(r.Context(), qtx, autopilot, "member", actor.UserID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 			return
 		}
-		// An autopilot-level substantive edit governs every trigger, so responsibility
-		// for each firing trigger transfers to this editor (source=trigger_owner). A
-		// trigger-scoped edit re-stamps only its own row (see UpdateAutopilotTrigger).
+		// An autopilot-level substantive edit governs every trigger, so CONFIG
+		// responsibility for each one transfers to this editor. A trigger-scoped edit
+		// re-stamps only its own row (see UpdateAutopilotTrigger). Since MUL-6951 this
+		// moves published_by alone: the runs each trigger fires keep acting as, and
+		// stay accountable to, that trigger's created_by, which no edit rewrites.
 		if err := qtx.SetAutopilotTriggerPublishersByAutopilot(r.Context(), db.SetAutopilotTriggerPublishersByAutopilotParams{
 			AutopilotID:     autopilot.ID,
 			PublishedByType: pgtype.Text{String: "member", Valid: true},
-			PublishedByID:   parseUUID(userID),
+			PublishedByID:   actor.UserID,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 			return
@@ -978,14 +1422,40 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to update subscribers")
 			return
 		}
-		for _, uid := range subscriberUUIDs {
+		for _, subscriber := range subscribers {
 			if err := qtx.AddAutopilotSubscriber(r.Context(), db.AddAutopilotSubscriberParams{
 				AutopilotID: autopilot.ID,
 				UserType:    "member",
-				UserID:      uid,
+				UserID:      subscriber.UserID,
 			}); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to add autopilot subscriber")
 				return
+			}
+		}
+	}
+
+	if params.QuietHoursSet {
+		if triggers, tErr := qtx.ListAutopilotTriggers(r.Context(), autopilot.ID); tErr == nil {
+			var wsQuiet *service.CheckinQuietHours
+			if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
+				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+			}
+			effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+			now := time.Now()
+			for _, trig := range triggers {
+				if trig.Kind != "schedule" || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
+					continue
+				}
+				tz := "UTC"
+				if trig.Timezone.Valid && trig.Timezone.String != "" {
+					tz = trig.Timezone.String
+				}
+				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
+					_ = qtx.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
+						ID:        trig.ID,
+						NextRunAt: nextRunTimestamp(next),
+					})
+				}
 			}
 		}
 	}
@@ -1032,7 +1502,112 @@ func autopilotRuleSubstantiveChange(prev, next db.Autopilot) bool {
 		prev.Status != next.Status ||
 		prev.ExecutionMode != next.ExecutionMode ||
 		prev.Description != next.Description ||
-		prev.IssueTitleTemplate != next.IssueTitleTemplate
+		prev.IssueTitleTemplate != next.IssueTitleTemplate ||
+		prev.TargetChatSessionID != next.TargetChatSessionID ||
+		(next.ExecutionMode == "chat_turn" && prev.ProjectID != next.ProjectID)
+}
+
+// validateAutopilotChatTurnTargetTx enforces the workspace rollout flag, binds
+// chat_turn strictly to the target project's active main chat session (never
+// an arbitrary regular chat session in the workspace), and verifies that the
+// acting member is permitted to invoke the project's actual Lead Agent and see
+// its private project scope.
+func (h *Handler) validateAutopilotChatTurnTargetTx(
+	w http.ResponseWriter,
+	r *http.Request,
+	qtx *db.Queries,
+	actor db.Member,
+	workspaceID string,
+	wsUUID pgtype.UUID,
+	projectID pgtype.UUID,
+	targetChatSessionID pgtype.UUID,
+) (pgtype.UUID, bool) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return pgtype.UUID{}, false
+	}
+	if !projectID.Valid {
+		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
+		return pgtype.UUID{}, false
+	}
+	project, err := qtx.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "project_id must reference a project in this workspace")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project")
+		}
+		return pgtype.UUID{}, false
+	}
+	if project.ArchivedAt.Valid {
+		writeProjectArchived(w)
+		return pgtype.UUID{}, false
+	}
+	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
+		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
+		return pgtype.UUID{}, false
+	}
+	if targetChatSessionID.Valid && targetChatSessionID != project.ChatSessionID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be the target project's main chat session")
+		return pgtype.UUID{}, false
+	}
+	canonicalSessionID := project.ChatSessionID
+	session, err := qtx.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
+		ID:          canonicalSessionID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project main chat session not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		}
+		return pgtype.UUID{}, false
+	}
+	if !session.IsProjectMain || session.Status != "active" || session.ProjectID != project.ID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be an active project main chat session")
+		return pgtype.UUID{}, false
+	}
+	if session.CreatorID != actor.UserID {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	leadAgent, err := qtx.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project's Lead Agent no longer exists")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project's Lead Agent")
+		}
+		return pgtype.UUID{}, false
+	}
+	if leadAgent.ArchivedAt.Valid {
+		writeError(w, http.StatusBadRequest, "target project's Lead Agent is archived")
+		return pgtype.UUID{}, false
+	}
+	actorID := uuidToString(actor.UserID)
+	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
+		return pgtype.UUID{}, false
+	}
+	if project.Visibility == projectaccess.VisibilityPrivate {
+		principals := []pgtype.UUID{actor.UserID}
+		if leadAgent.OwnerID.Valid {
+			principals = append(principals, leadAgent.OwnerID)
+		}
+		hidden, err := projectaccess.ForPrincipals(r.Context(), qtx, wsUUID, principals...)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+			return pgtype.UUID{}, false
+		}
+		if !hidden.CanSeeProject(project.ID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+			return pgtype.UUID{}, false
+		}
+	}
+	return canonicalSessionID, true
 }
 
 // recordAutopilotRuleVersion appends one rule-version snapshot for a substantive
@@ -1063,6 +1638,11 @@ func (h *Handler) parseAutopilotProjectID(
 		writeError(w, http.StatusBadRequest, "project_id must reference a project in this workspace")
 		return pgtype.UUID{}, false
 	}
+	// MUL-8472: an autopilot can only file into a private project its author
+	// can see; its runs are then bounded by the rule owner's access.
+	if !h.requireProjectVisible(w, r, uuidToString(workspaceID), projectID, http.StatusBadRequest, "project_id must reference a project in this workspace") {
+		return pgtype.UUID{}, false
+	}
 	return projectID, true
 }
 
@@ -1087,14 +1667,14 @@ func (h *Handler) DeleteAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "autopilot not found")
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") {
 		return
 	}
-
-	userID, ok := requireUserID(w, r)
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
 	if !ok {
 		return
 	}
+	userID := uuidToString(actor.UserID)
 
 	// Product "delete" is archival: stop future triggers and hide the
 	// autopilot from default lists while preserving runs, tasks, webhook
@@ -1114,7 +1694,7 @@ func (h *Handler) DeleteAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ap.Status = "archived" // reflect the post-archive state in the version snapshot
-	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", parseUUID(userID)); err != nil {
+	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", actor.UserID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete autopilot")
 		return
 	}
@@ -1158,7 +1738,8 @@ func (h *Handler) AddAutopilotCollaborator(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotAccessManagement(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotAccessManagement(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -1175,28 +1756,52 @@ func (h *Handler) AddAutopilotCollaborator(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+
+	// granted_by is the audit record of who widened access. A grant outlives the
+	// run that made it, so it must name the human who authorized it rather than
+	// the owner of the machine the request came from (MUL-7108).
+	grantedByUUID := actor.UserID
+	grantedBy := uuidToString(grantedByUUID)
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	// Member removal prunes grants under this lock; taking it before the
+	// membership check keeps a concurrent grant from landing behind the prune.
+	if err := qtx.LockSubscriberWrites(r.Context(), db.LockSubscriberWritesParams{
+		WorkspaceID: ap.WorkspaceID,
+		UserID:      targetUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
 	// Only workspace members can be granted access — agents already reach
 	// autopilots through their own dispatch path, not this grant list.
-	if !h.isWorkspaceEntity(r.Context(), "member", req.UserID, workspaceID) {
-		writeError(w, http.StatusBadRequest, "user_id must be a member of this workspace")
+	if _, err := qtx.LockActiveMember(r.Context(), db.LockActiveMemberParams{
+		UserID:      targetUUID,
+		WorkspaceID: ap.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusBadRequest, "user_id must be a member of this workspace")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
 		return
 	}
-
-	grantedBy, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	grantedByUUID, ok := parseUUIDOrBadRequest(w, grantedBy, "granted_by")
-	if !ok {
-		return
-	}
-
-	if _, err := h.Queries.AddAutopilotCollaborator(r.Context(), db.AddAutopilotCollaboratorParams{
+	if _, err := qtx.AddAutopilotCollaborator(r.Context(), db.AddAutopilotCollaboratorParams{
 		AutopilotID: ap.ID,
 		UserType:    "member",
 		UserID:      targetUUID,
 		GrantedBy:   grantedByUUID,
 	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to grant access")
 		return
 	}
@@ -1220,7 +1825,8 @@ func (h *Handler) RemoveAutopilotCollaborator(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotAccessManagement(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotAccessManagement(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 	targetUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
@@ -1237,8 +1843,7 @@ func (h *Handler) RemoveAutopilotCollaborator(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	actor := requestUserID(r)
-	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", actor, map[string]any{
+	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", uuidToString(actor.UserID), map[string]any{
 		"autopilot_id": uuidToString(ap.ID),
 	})
 	h.writeAutopilotCollaborators(w, r, ap.ID, http.StatusOK)
@@ -1254,7 +1859,8 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 	// A new trigger changes what / when the rule fires — a substantive publish, so
@@ -1263,11 +1869,14 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	// paths can write the version inside the same tx as the INSERT — a failed
 	// version write must roll the trigger back, never leave future dispatches
 	// attributed to the previous publisher.
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	publisherID := parseUUID(userID)
+	//
+	// This is the most consequential stamp on the surface: the trigger's
+	// created_by is the immutable AUTHORIZATION principal every future firing
+	// acts as (MUL-6951). Taking it from the acting member is what stops an agent
+	// from minting a standing, permanent execution right for its runtime owner
+	// out of a one-off request (MUL-7108).
+	publisherID := actor.UserID
+	userID := uuidToString(publisherID)
 
 	var req CreateAutopilotTriggerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1348,12 +1957,12 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := computeNextRun(*req.CronExpression, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		nextRunAt = pgtype.Timestamptz{Time: t, Valid: true}
+		nextRunAt = nextRunTimestamp(t)
 	case "webhook":
 		// Mint the token BEFORE the INSERT so the row never exists in a
 		// half-written kind=webhook + webhook_token=NULL state. If the
@@ -1374,7 +1983,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		resp := h.triggerToResponse(trigger)
 		h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
 			"autopilot_id": uuidToString(ap.ID),
-			"trigger":      resp,
+			"trigger":      broadcastAutopilotTriggerResponse(resp),
 		})
 		writeJSON(w, http.StatusCreated, resp)
 		return
@@ -1398,11 +2007,17 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		NextRunAt:      nextRunAt,
 		Label:          ptrToText(req.Label),
 		WebhookToken:   webhookToken,
-		// Seed the responsible publisher = creator; a later substantive edit re-stamps
-		// it to the editor so runs attribute to whoever last shaped this trigger
-		// (source=trigger_owner, MUL-4302).
+		// published_by records who is currently responsible for this trigger's
+		// CONFIG: seeded to the creator, re-stamped to whoever later substantively
+		// edits it (MUL-4302). Since MUL-6951 it no longer decides anything about a
+		// run — neither authorization nor the task's accountable human — so an edit
+		// moves this column alone.
 		PublishedByType: pgtype.Text{String: "member", Valid: publisherID.Valid},
 		PublishedByID:   publisherID,
+		// created_by is the AUTHORIZATION principal and is immutable: the run acts
+		// as this member forever, so no edit may move it (MUL-6951).
+		CreatedByType: pgtype.Text{String: "member", Valid: publisherID.Valid},
+		CreatedByID:   publisherID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create trigger")
@@ -1420,7 +2035,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	resp := h.triggerToResponse(trigger)
 	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
 		"autopilot_id": uuidToString(ap.ID),
-		"trigger":      resp,
+		"trigger":      broadcastAutopilotTriggerResponse(resp),
 	})
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -1465,10 +2080,15 @@ func (h *Handler) createWebhookTriggerWithMintedToken(
 			WebhookToken: pgtype.Text{String: token, Valid: true},
 			Provider:     pgtype.Text{String: provider, Valid: provider != ""},
 			EventFilters: eventFilters,
-			// Seed the responsible publisher = creator; re-stamped to the editor on a
-			// later substantive edit (source=trigger_owner, MUL-4302).
+			// published_by records CONFIG responsibility only: seeded to the creator,
+			// re-stamped to a later substantive editor (MUL-4302). It has no bearing
+			// on the runs this trigger fires (MUL-6951).
 			PublishedByType: pgtype.Text{String: "member", Valid: publisherID.Valid},
 			PublishedByID:   publisherID,
+			// Immutable authorization principal — see the schedule path above
+			// (MUL-6951).
+			CreatedByType: pgtype.Text{String: "member", Valid: publisherID.Valid},
+			CreatedByID:   publisherID,
 		})
 		if err != nil {
 			tx.Rollback(ctx)
@@ -1602,7 +2222,8 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -1611,15 +2232,31 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	prev, err := h.Queries.GetAutopilotTrigger(r.Context(), triggerUUID)
-	if err != nil || uuidToString(prev.AutopilotID) != uuidToString(ap.ID) {
-		writeError(w, http.StatusNotFound, "trigger not found")
-		return
-	}
-
 	var req UpdateAutopilotTriggerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Merge omitted fields and decide whether to republish against the same
+	// locked row. A concurrent edit may have committed while we waited.
+	prev, err := qtx.LockAutopilotTriggerForUpdate(r.Context(), db.LockAutopilotTriggerForUpdateParams{
+		ID: triggerUUID, AutopilotID: ap.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "trigger not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
 		return
 	}
 
@@ -1649,6 +2286,10 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
 	}
 	if req.CronExpression != nil {
+		if prev.Kind == "schedule" && *req.CronExpression == "" {
+			writeError(w, http.StatusBadRequest, "cron_expression is required for schedule triggers")
+			return
+		}
 		params.CronExpression = pgtype.Text{String: *req.CronExpression, Valid: true}
 	}
 	if req.Timezone != nil {
@@ -1699,26 +2340,15 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := computeNextRun(cronExpr, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		params.NextRunAt = pgtype.Timestamptz{Time: t, Valid: true}
+		params.NextRunAt = nextRunTimestamp(t)
 	}
 
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update trigger")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
+	userID := uuidToString(actor.UserID)
 
 	trigger, err := qtx.UpdateAutopilotTrigger(r.Context(), params)
 	if err != nil {
@@ -1738,7 +2368,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		prev.Timezone != trigger.Timezone ||
 		!bytes.Equal(prev.EventFilters, trigger.EventFilters)
 	if triggerSubstantiveChange {
-		if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", parseUUID(userID)); err != nil {
+		if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", actor.UserID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update trigger")
 			return
 		}
@@ -1748,7 +2378,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if err := qtx.SetAutopilotTriggerPublisher(r.Context(), db.SetAutopilotTriggerPublisherParams{
 			ID:              trigger.ID,
 			PublishedByType: pgtype.Text{String: "member", Valid: true},
-			PublishedByID:   parseUUID(userID),
+			PublishedByID:   actor.UserID,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update trigger")
 			return
@@ -1762,7 +2392,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	resp := h.triggerToResponse(trigger)
 	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
 		"autopilot_id": uuidToString(ap.ID),
-		"trigger":      resp,
+		"trigger":      broadcastAutopilotTriggerResponse(resp),
 	})
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1793,7 +2423,11 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "autopilot not found")
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") {
+		return
+	}
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -1803,10 +2437,7 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
+	userID := uuidToString(actor.UserID)
 
 	// Removing a trigger changes what fires — a substantive publish (MUL-4302 §3.4).
 	// Republish the rule version with this member as publisher, atomically with the
@@ -1819,11 +2450,30 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// No foreign key cleans up after the trigger (MUL-11570). Delete it first:
+	// CreateAutopilotRun and CreateWebhookDelivery take FOR KEY SHARE on it, so
+	// once this holds the row no new run or delivery can name it, and one that
+	// locked it earlier has committed before the statements below read.
+	// autopilot_id routes both through the autopilot's index.
 	if err := qtx.DeleteAutopilotTrigger(r.Context(), triggerUUID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
 		return
 	}
-	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", parseUUID(userID)); err != nil {
+	if err := qtx.DetachAutopilotRunsFromTrigger(r.Context(), db.DetachAutopilotRunsFromTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DeleteWebhookDeliveriesForTrigger(r.Context(), db.DeleteWebhookDeliveriesForTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", actor.UserID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
 		return
 	}
@@ -1852,7 +2502,8 @@ func (h *Handler) RotateAutopilotTriggerWebhookToken(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -1895,10 +2546,9 @@ func (h *Handler) RotateAutopilotTriggerWebhookToken(w http.ResponseWriter, r *h
 	}
 
 	resp := h.triggerToResponse(rotated)
-	userID, _ := requireUserID(w, r)
-	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
+	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", uuidToString(actor.UserID), map[string]any{
 		"autopilot_id": uuidToString(ap.ID),
-		"trigger":      resp,
+		"trigger":      broadcastAutopilotTriggerResponse(resp),
 	})
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1921,7 +2571,8 @@ func (h *Handler) SetAutopilotTriggerSigningSecret(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, ap, workspaceID) {
+	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
+	if !ok {
 		return
 	}
 	triggerUUID, ok := parseUUIDOrBadRequest(w, triggerID, "trigger id")
@@ -1963,13 +2614,13 @@ func (h *Handler) SetAutopilotTriggerSigningSecret(w http.ResponseWriter, r *htt
 	}
 
 	resp := h.triggerToResponse(updated)
-	userID, _ := requireUserID(w, r)
 	// Publish the trigger update so the UI can refresh the has_signing_secret
 	// badge in real time. The event payload only carries the response shape,
-	// which excludes the secret.
-	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{
+	// which excludes the signing secret and, on the broadcast copy, the webhook
+	// credential as well.
+	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", uuidToString(actor.UserID), map[string]any{
 		"autopilot_id": uuidToString(ap.ID),
-		"trigger":      resp,
+		"trigger":      broadcastAutopilotTriggerResponse(resp),
 	})
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -2013,13 +2664,14 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]AutopilotRunResponse, len(runs))
 	for i, run := range runs {
-		// Omit trigger_payload in the list response — a webhook envelope
-		// can be up to 256 KiB and `limit` defaults to 20, so the full
-		// list would be a ~5 MB worst case. Detail dialog fetches the
-		// full payload from GetAutopilotRun.
 		resp[i] = runToResponseSlim(run)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": resp, "total": len(resp)})
+	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to count runs")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": resp, "total": total})
 }
 
 // GetAutopilotRun returns a single run including its full trigger_payload.
@@ -2059,6 +2711,32 @@ func (h *Handler) GetAutopilotRun(w http.ResponseWriter, r *http.Request) {
 
 // ── Manual trigger ──────────────────────────────────────────────────────────
 
+// requireAutopilotTriggerInvoker resolves the human whose authority a manual
+// "run now" spends and enforces that they may spend it. It is this endpoint's
+// ONLY write gate — requireAutopilotWrite is deliberately not called alongside
+// it, since both now judge the same human and requiring the grant twice would
+// mean requiring it of two unrelated people (#8099, and see
+// requireAutopilotActingMember for why the runtime owner is not one of them).
+// On refusal it writes 403 and returns false; the caller must return early.
+//
+// The refusals keep their own codes: FormatError collapses every other 403 into
+// generic "no access" copy, and these two are the ones an operator can act on —
+// the CLI branches on them by code, never on the English sentence (#8078).
+func (h *Handler) requireAutopilotTriggerInvoker(w http.ResponseWriter, r *http.Request, ap db.Autopilot, workspaceID string) (pgtype.UUID, bool) {
+	member, ok := h.requireAutopilotActingMember(w, r, workspaceID, autopilotTriggerRefusal)
+	if !ok {
+		return pgtype.UUID{}, false
+	}
+	if !h.memberCanWriteAutopilot(r.Context(), ap, member) {
+		// Deliberately the same sentence and code whether the ordering human is
+		// a non-member or simply lacks the grant: a caller must not be able to
+		// probe workspace membership through this endpoint.
+		writeErrorCode(w, http.StatusForbidden, autopilotTriggerRefusal.forbiddenCode, autopilotTriggerRefusal.forbiddenMsg)
+		return pgtype.UUID{}, false
+	}
+	return member.UserID, true
+}
+
 func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	workspaceID := h.resolveWorkspaceID(r)
@@ -2067,7 +2745,13 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireAutopilotWrite(w, r, autopilot, workspaceID) {
+	// A manual "run now" is a direct human action, so the run is attributed
+	// direct_human to the human who authorized it (MUL-4302 §4) — the human this
+	// caller acts for, see requireAutopilotTriggerInvoker, which is this
+	// endpoint's only write gate. Authorization runs before the status check so an
+	// unauthorized caller cannot tell an inactive autopilot from an active one.
+	invokerUserID, ok := h.requireAutopilotTriggerInvoker(w, r, autopilot, workspaceID)
+	if !ok {
 		return
 	}
 	if autopilot.Status != "active" {
@@ -2075,19 +2759,44 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A manual "run now" is a direct human action, so the run is attributed
-	// direct_human to the triggering member (MUL-4302 §4). Resolve the actor the
-	// same way assign/promote does; only a member actor is a human — an agent
-	// triggering via A2A yields an invalid actor and falls back to rule_owner.
-	userID, ok := requireUserID(w, r)
-	if !ok {
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(idempotencyKey) > 255 {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return
 	}
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-
-	run, reasonCode, err := h.AutopilotService.DispatchAutopilotManual(r.Context(), autopilot, pgtype.UUID{}, nil, memberActorUserID(actorType, actorID))
+	if idempotencyKey == "" {
+		idempotencyKey = service.NewRequestIdempotencyKey()
+	}
+	startedBy := service.ManualRunStartedByMember
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+		startedBy = service.ManualRunStartedByAgent
+	}
+	run, reasonCode, err := h.AutopilotService.DispatchAutopilotManualWithKey(r.Context(), autopilot, pgtype.UUID{}, nil, invokerUserID, idempotencyKey, startedBy)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to trigger autopilot: "+err.Error())
+		var quotaErr *service.AutopilotQuotaExceededError
+		if errors.As(err, &quotaErr) {
+			retryAfter := int64(time.Until(quotaErr.ResetAt).Seconds())
+			if retryAfter < 1 {
+				retryAfter = 1
+			}
+			w.Header().Set("Retry-After", strconv.FormatInt(retryAfter, 10))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"reason_code": "quota_exceeded", "used": quotaErr.Used,
+				"reserved": quotaErr.Reserved, "limit": quotaErr.Limit,
+				"reset_at": quotaErr.ResetAt.UTC().Format(time.RFC3339),
+			})
+			return
+		}
+		// Everything past the quota branch is an unclassified internal failure
+		// whose chain carries pgx constraint/table names and internal ids. Any
+		// workspace member can reach "run now", so the detail stays in the log
+		// and the response is the same fixed 5xx string the rest of this file
+		// returns (MUL-6472).
+		slog.Error("trigger autopilot failed",
+			"error", err,
+			"autopilot_id", uuidToString(autopilot.ID),
+		)
+		writeError(w, http.StatusInternalServerError, "failed to trigger autopilot")
 		return
 	}
 
@@ -2098,6 +2807,42 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	if reasonCode != "" {
 		c := string(reasonCode)
 		resp.ReasonCode = &c
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetAutopilotQuotaUsage exposes Cloud-provided interval facts plus durable
+// server-owned blocked counts. When the gate is off or malformed, the service
+// returns before any quota-table read.
+func (h *Handler) GetAutopilotQuotaUsage(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := util.ParseUUID(h.resolveWorkspaceID(r))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace")
+		return
+	}
+	usage, err := h.AutopilotService.AutopilotQuotaUsage(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load autopilot quota usage")
+		return
+	}
+	resp := AutopilotQuotaUsageResponse{Action: "off"}
+	if usage.Enabled {
+		resp.Action = usage.Action
+		resp.Used, resp.Reserved, resp.Total = usage.Used, usage.Reserved, usage.Total
+		resp.Limit, resp.Reached = usage.Limit, usage.Reached
+		resp.BlockedCounts = usage.BlockedCounts
+		if usage.PeriodStart != nil {
+			v := usage.PeriodStart.UTC().Format(time.RFC3339)
+			resp.PeriodStart = &v
+		}
+		if usage.PeriodEnd != nil {
+			v := usage.PeriodEnd.UTC().Format(time.RFC3339)
+			resp.PeriodEnd = &v
+		}
+		if usage.ResetAt != nil {
+			v := usage.ResetAt.UTC().Format(time.RFC3339)
+			resp.ResetAt = &v
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Outlet, useParams } from "react-router-dom";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { Outlet, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import {
@@ -10,11 +10,14 @@ import { getCurrentSlug, setCurrentWorkspace } from "@multica/core/platform";
 import { isWorkspaceDeletePending } from "@multica/core/workspace/pending-delete";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
-import { WelcomeAfterOnboarding } from "@multica/views/workspace/welcome-after-onboarding";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
+import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
+import { ScrollRestorationProvider } from "@multica/views/platform";
+import { createScrollRestorationAdapter } from "@/platform/tab-coordinator";
+import { DocumentTitleSync } from "./document-title-sync";
 
 /**
  * Which mounted layout instance currently owns the platform workspace
@@ -22,10 +25,7 @@ import { useWindowOverlayStore } from "@/stores/window-overlay-store";
  * guards) and read by the unmount cleanup, which must not release a singleton
  * a successor has already taken over (MUL-6303 / #7086).
  *
- * Module scope rather than context: the two instances that have to agree here
- * never share a React tree. Desktop mounts exactly one tab at a time and keys
- * the host on the active tab id (tab-content.tsx), so switching or opening a
- * tab tears the whole router subtree down and builds a new one beside it.
+ * A reload or workspace change can replace the host in the same commit.
  */
 let singletonOwner: symbol | null = null;
 
@@ -47,22 +47,21 @@ let singletonOwner: symbol | null = null;
  * the WindowOverlay takes over (zero valid workspaces).
  */
 export function WorkspaceRouteLayout() {
+  const tabId: string | undefined = useLocation().state?.tabId;
+  const adapter = useMemo(() => tabId ? createScrollRestorationAdapter(tabId) : null, [tabId]);
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
   // Identity for this mounted instance. A Symbol so two layouts can never
-  // compare equal — including the incoming and outgoing layout of a
-  // same-workspace tab swap, which carry the same slug and workspace id and
-  // are therefore indistinguishable by value.
+  // compare equal, even when reload creates a successor with the same slug.
   const [instanceId] = useState(() => Symbol("workspace-route-layout"));
   const user = useAuthStore((s) => s.user);
   const isAuthLoading = useAuthStore((s) => s.isLoading);
   // While a WindowOverlay is open (onboarding, accept-invite, new-workspace),
   // the underlying tab is still mounted in the React tree — so this layout
-  // and its WelcomeAfterOnboarding Modal would render UNDER the overlay.
+  // and its SourceBackfillModal would render UNDER the overlay.
   // Because the modal uses a Portal that targets document.body, it ends up
   // rendered LATER in the DOM and visually outranks the overlay's z-50.
-  // Suppress the modal whenever any overlay is active; the moment the
-  // overlay closes the welcome hook re-evaluates and pops if its store
-  // signal is still set.
+  // Suppress the modal whenever any overlay is active; it re-evaluates the
+  // moment the overlay closes.
   const overlayActive = useWindowOverlayStore((s) => s.overlay !== null);
 
   // Workspace routes require auth. App.tsx renders <DesktopLoginPage>
@@ -177,22 +176,22 @@ export function WorkspaceRouteLayout() {
 
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
+      <DocumentTitleSync />
       <WorkspacePresencePrefetch />
-      <Outlet />
-      {/* Reads the welcome-store transient signal parked by
-       *  OnboardingFlow.handleRuntimeNext. Suppressed while a WindowOverlay
-       *  (onboarding / accept-invite / new-workspace) is open so the modal
-       *  doesn't portal-jump in front of an active pre-workspace flow.
-       *  Once the overlay closes the hook re-evaluates and pops the
-       *  Modal — unless the store signal has already been consumed, in
-       *  which case the hook renders null. */}
-      {!overlayActive && <WelcomeAfterOnboarding />}
+      <VoiceWorkspaceWords />
+      <Suspense fallback={null}>
+        {adapter ? (
+          <ScrollRestorationProvider key={tabId} adapter={adapter}>
+            <Outlet />
+          </ScrollRestorationProvider>
+        ) : <Outlet />}
+      </Suspense>
       {/* Source-attribution backfill: same Dialog the web shell mounts
        *  inside DashboardLayout. Desktop's WorkspaceRouteLayout doesn't
        *  wrap DashboardLayout, so the modal has to be wired in directly
-       *  here. Same overlay-suppression rule as WelcomeAfterOnboarding —
-       *  a portal-rendered Dialog at z-50 would otherwise sit above an
-       *  active pre-workspace overlay. */}
+       *  here. Suppressed while a WindowOverlay is open — a portal-rendered
+       *  Dialog at z-50 would otherwise sit above an active pre-workspace
+       *  overlay. */}
       {!overlayActive && <SourceBackfillModal />}
     </WorkspaceSlugProvider>
   );

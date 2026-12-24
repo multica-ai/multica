@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -20,8 +21,40 @@ import (
 // a chat title is a nicety, not worth pinning a goroutine for a minute.
 const chatTitleGenTimeout = 20 * time.Second
 
+// ChannelChatStarted publishes list invalidation metadata without changing any
+// client's current navigation. The explicit empty Chat is already committed.
+func (h *Handler) ChannelChatStarted(event engine.ChannelChatStartedEvent) {
+	ws, user, session := uuidToString(event.WorkspaceID), uuidToString(event.CreatorID), uuidToString(event.SessionID)
+	h.publishChat(protocol.EventChatSessionCreated, ws, "member", user, session, protocol.ChatSessionCreatedPayload{
+		WorkspaceID: ws, ChatSessionID: session, AgentID: uuidToString(event.AgentID), CreatorID: user, Title: event.Title,
+		ChannelSource: protocol.ChatSessionChannelSource{
+			ChannelType: string(event.ChannelType), InstallationID: uuidToString(event.InstallationID), RouteRevision: event.RouteRevision,
+		},
+		IsCurrentChannelRoute: true,
+	})
+}
+
+// ChannelChatTitleInitialized publishes the deterministic first-message or
+// media fallback immediately. LLM title generation is optional, so clients
+// must not depend on its later CAS update to observe the committed title.
+func (h *Handler) ChannelChatTitleInitialized(workspaceID, creatorID, sessionID pgtype.UUID, title string) {
+	h.publishChat(protocol.EventChatSessionUpdated, uuidToString(workspaceID), "member", uuidToString(creatorID), uuidToString(sessionID), protocol.ChatSessionUpdatedPayload{
+		ChatSessionID: uuidToString(sessionID),
+		Title:         title,
+	})
+}
+
+// GenerateChannelChatTitle reuses the existing LLM + CAS title path after the
+// shared engine has persisted its deterministic first-message fallback.
+func (h *Handler) GenerateChannelChatTitle(workspaceID, creatorID, sessionID pgtype.UUID, currentTitle, sourceText string) {
+	h.maybeGenerateChatTitleAsync(uuidToString(workspaceID), uuidToString(creatorID), sessionID, currentTitle, sourceText)
+}
+
 // chatTitleSystemPrompt instructs the model to condense the opening of a
-// conversation into a short, language-matched title. The rules mirror the
+// conversation into a short, language-matched title that names the user's
+// goal, not just the pasted material: the same code with "draw a flowchart"
+// and "why does this crash" should get different titles. The "…" line it
+// mentions is the separator chatTitleSourceText inserts. The rules mirror the
 // acceptance criteria in MUL-4295: no quotes, no trailing punctuation, no
 // label prefix, follow the conversation's language. sanitizeChatTitle re-applies
 // these rules defensively in case the model ignores them.
@@ -32,7 +65,7 @@ const chatTitleGenTimeout = 20 * time.Second
 // Chinese pills for English conversations (MUL-5689). The label prefixes this
 // used to enumerate are still stripped for real by chatTitleLabelPrefixes,
 // which is where that guarantee belongs.
-const chatTitleSystemPrompt = `You write a very short title that summarizes the topic of a chat conversation, given the user's opening message.
+const chatTitleSystemPrompt = `You write a very short title that helps the user find this chat later, given the user's opening message. When the request is explicit, name what the user wants to do and the specific subject. Otherwise, name the most specific topic or error, without guessing the user's intent. A line containing only "…" marks text removed from the middle of a long message.
 
 Rules:
 - Output ONLY the title text — nothing else, no explanation.
@@ -131,13 +164,13 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
-	// gpt-5.6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	// gpt-6-luna fallback) — no model is threaded through from the frontend.
+	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, chatTitleSourceText(sourceText))
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}
 
-	title := sanitizeChatTitle(raw)
+	title := sanitizeChatTitle(chatTitleAnswer(raw))
 	if title == "" {
 		// Model returned only quotes/punctuation/whitespace — treat as "no
 		// usable title" and fall back silently to the original.
@@ -158,6 +191,61 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 	return updated, true, nil
+}
+
+// Some gateways include thinking blocks in content. Strip them before the
+// title length cap can discard the answer. A template may supply the opening
+// tag itself, leaving only a closing tag in the response; that bare closing
+// tag counts as the end of reasoning only when a line break (or the end of the
+// reply) follows it, so a one-line title that mentions </think> stays intact.
+// Leading blocks are then peeled in order. Literal tags elsewhere are kept.
+func chatTitleAnswer(raw string) string {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, "<think>") {
+		if before, after, ok := strings.Cut(text, "</think>"); ok && !strings.Contains(before, "<think>") {
+			rest := strings.TrimLeft(after, " \t\r")
+			if rest == "" || strings.HasPrefix(rest, "\n") {
+				text = strings.TrimSpace(rest)
+			}
+		}
+	}
+	for strings.HasPrefix(text, "<think>") {
+		_, answer, ok := strings.Cut(text, "</think>")
+		if !ok {
+			return ""
+		}
+		text = strings.TrimSpace(answer)
+	}
+	return text
+}
+
+// The title model sees at most chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+// runes of the opening message. A long first message is usually pasted code or
+// a log with the actual request at one end: "help me with this error:" above
+// it, or "why does this panic?" below it. Python tracebacks end with the
+// error; Java exceptions start with it. Keeping both ends preserves those
+// signals while still bounding the tokens and latency spent on a title.
+const (
+	chatTitleSourceHeadRunes = 1000
+	chatTitleSourceTailRunes = 1000
+	chatTitleSourceMaxRunes  = chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+)
+
+// chatTitleSourceSeparator marks the elided middle. The line breaks keep the
+// head's last line from reading as one sentence with the tail's first line.
+const chatTitleSourceSeparator = "\n…\n"
+
+// chatTitleSourceText returns sourceText unchanged when it fits in
+// chatTitleSourceMaxRunes; otherwise it keeps the head and tail joined by
+// chatTitleSourceSeparator. Cuts fall on rune boundaries.
+func chatTitleSourceText(sourceText string) string {
+	runes := []rune(sourceText)
+	if len(runes) <= chatTitleSourceMaxRunes {
+		return sourceText
+	}
+	head := string(runes[:chatTitleSourceHeadRunes])
+	tail := string(runes[len(runes)-chatTitleSourceTailRunes:])
+	return head + chatTitleSourceSeparator + tail
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite

@@ -2,7 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { compareIssueStatusEntries, issueStatusKeys } from "./queries";
-import { issueKeys } from "../issues/queries";
 import type {
   CreateIssueStatusRequest,
   IssueStatusCategory,
@@ -12,21 +11,67 @@ import type {
 } from "../types";
 
 /**
- * Catalog mutations (MUL-6243).
- *
- * The catalog query is cached for 5 minutes and read by every surface that
- * renders a status label, so each mutation invalidates it explicitly rather
- * than waiting for staleness. A rename or recolor also invalidates the issues
- * scope: a status's name is resolved from the catalog at render time, but the
- * board/list caches hold the rows whose labels have to re-render.
+ * Catalog edits converge through the post-commit issue_status:changed event.
+ * Avoid a duplicate success invalidation or writing a response snapshot that can
+ * arrive after a newer refetch. Local patches must remain valid across that race:
+ * optimistic fields, newly created rows, or monotonic archive flags.
+ * Invalidate failures because a conflict may reveal stale local catalog state.
  */
 
-function useCatalogInvalidation() {
+function useCatalogCache() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const listKey = issueStatusKeys.list(wsId);
+
+  const writeStatuses = (
+    update: (statuses: IssueStatusEntry[]) => IssueStatusEntry[] | null,
+    totalDelta = 0,
+  ) => {
+    qc.setQueryData<ListIssueStatusesResponse>(listKey, (old) => {
+      if (!old) return old;
+      const statuses = update(old.statuses);
+      if (!statuses) return old;
+      return {
+        ...old,
+        statuses: statuses.sort(compareIssueStatusEntries),
+        total: old.total + totalDelta,
+      };
+    });
+  };
+
   return {
     qc,
-    wsId,
+    listKey,
+    /**
+     * Adds a freshly created status to the cached catalog.
+     *
+     * Skipped when the id is already there, which is not just a duplicate
+     * guard: the only way this client can already hold the row is a refetch
+     * that read it back — possibly after someone else edited it — so the copy
+     * in the cache is never older than the one in this response.
+     *
+     * Sorted, because `position` and `category` decide where a row renders and
+     * appending would put a new In Review status below the Done rows.
+     */
+    insertEntry: (entry: IssueStatusEntry) => {
+      // A response that failed schema validation degrades to an empty stub
+      // (`parseWithFallback`). Writing it would put a blank row in the picker;
+      // leaving the cache alone lets the realtime refetch supply the truth.
+      if (!entry?.id) return;
+      writeStatuses(
+        (statuses) =>
+          statuses.some((s) => s.id === entry.id) ? null : [...statuses, entry],
+        1,
+      );
+    },
+    /** Applies a field patch to one cached row, leaving the rest of it alone. */
+    patchEntry: (id: string, patch: Partial<IssueStatusEntry>) => {
+      writeStatuses((statuses) =>
+        statuses.some((s) => s.id === id)
+          ? statuses.map((s) => (s.id === id ? { ...s, ...patch } : s))
+          : null,
+      );
+    },
     invalidate: () => {
       qc.invalidateQueries({ queryKey: issueStatusKeys.all(wsId) });
     },
@@ -34,17 +79,11 @@ function useCatalogInvalidation() {
 }
 
 export function useCreateIssueStatus() {
-  const { qc, wsId, invalidate } = useCatalogInvalidation();
+  const { insertEntry, invalidate } = useCatalogCache();
   return useMutation({
     mutationFn: (data: CreateIssueStatusRequest) => api.createIssueStatus(data),
-    onSuccess: (entry) => {
-      qc.setQueryData<ListIssueStatusesResponse>(issueStatusKeys.list(wsId), (old) =>
-        old && !old.statuses.some((s) => s.id === entry.id)
-          ? { ...old, statuses: [...old.statuses, entry], total: old.total + 1 }
-          : old,
-      );
-    },
-    onSettled: invalidate,
+    onSuccess: insertEntry,
+    onError: invalidate,
   });
 }
 
@@ -53,32 +92,29 @@ export function useCreateIssueStatus() {
  * Without it, dragging a row to reorder would snap back for the round-trip.
  */
 export function useUpdateIssueStatus() {
-  const { qc, wsId, invalidate } = useCatalogInvalidation();
+  const { qc, listKey, patchEntry, invalidate } = useCatalogCache();
   return useMutation({
     mutationFn: ({ id, ...data }: { id: string } & UpdateIssueStatusRequest) =>
       api.updateIssueStatus(id, data),
     onMutate: async ({ id, ...data }) => {
-      const listKey = issueStatusKeys.list(wsId);
       await qc.cancelQueries({ queryKey: listKey });
       const previous = qc.getQueryData<ListIssueStatusesResponse>(listKey);
-      qc.setQueryData<ListIssueStatusesResponse>(listKey, (old) =>
-        old
-          ? {
-              ...old,
-              statuses: old.statuses.map((s) => (s.id === id ? { ...s, ...data } : s)),
-            }
-          : old,
-      );
-      return { previous, listKey };
+      patchEntry(id, data);
+      return { previous };
     },
+    // Nothing on success. The optimistic patch already shows the change, the
+    // realtime refetch settles it, and installing the response snapshot here
+    // is exactly what could roll a concurrent edit back (see the note above).
+    //
+    // A rename also deliberately does NOT invalidate the issues scope. An issue
+    // row stores the status KEY; its name and color are resolved from this
+    // catalog at render time (`useStatusLabel`, `colorOf`), so no cached issue
+    // field can go stale here — refreshing the catalog is what repaints the
+    // boards. The old invalidate refetched every board, list and table in the
+    // workspace to change one word. (MUL-6458)
     onError: (_err, _vars, ctx) => {
-      if (ctx?.previous && ctx.listKey) qc.setQueryData(ctx.listKey, ctx.previous);
-    },
-    onSettled: () => {
+      if (ctx?.previous) qc.setQueryData(listKey, ctx.previous);
       invalidate();
-      // Issue rows render the catalog's name/color, so a rename has to reach
-      // the cached lists too.
-      qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
     },
   });
 }
@@ -89,10 +125,22 @@ export function useUpdateIssueStatus() {
  * would read as success.
  */
 export function useArchiveIssueStatus() {
-  const { invalidate } = useCatalogInvalidation();
+  const { patchEntry, invalidate } = useCatalogCache();
   return useMutation({
     mutationFn: (id: string) => api.archiveIssueStatus(id),
-    onSettled: invalidate,
+    // Only `archived_at`, never the whole returned row. Archiving is terminal —
+    // there is no unarchive, and the server refuses to edit an archived status
+    // — so the flag stays true whatever else landed in the cache meanwhile,
+    // while a full snapshot would revert a rename that raced this archive.
+    //
+    // The row itself stays: issues still sitting on it resolve their name,
+    // color and category through it. `activeStatuses` is what hides it from
+    // pickers.
+    onSuccess: (entry) => {
+      if (!entry?.id) return;
+      patchEntry(entry.id, { archived_at: entry.archived_at });
+    },
+    onError: invalidate,
   });
 }
 
@@ -102,12 +150,11 @@ export function useArchiveIssueStatus() {
  * Sent as a single request, not a PATCH per row: a sequence of writes is not
  * atomic, so a row rejected part-way (an archived status, a concurrent archive)
  * would leave the rows before it already reordered while the caller is told the
- * whole operation failed. `ordered` is that category's ACTIVE custom statuses;
- * the server assigns positions from 1 because the category's built-in is seeded
- * at 0 and never moves.
+ * whole operation failed. `ordered` includes ALL active statuses in the category,
+ * both built-in and custom. Positions describe display order, not automation.
  */
 export function useReorderIssueStatuses() {
-  const { qc, wsId, invalidate } = useCatalogInvalidation();
+  const { qc, listKey, invalidate } = useCatalogCache();
   return useMutation({
     mutationFn: ({
       category,
@@ -115,9 +162,8 @@ export function useReorderIssueStatuses() {
     }: {
       category: IssueStatusCategory;
       ordered: IssueStatusEntry[];
-    }) => api.reorderIssueStatuses(category, ordered.map((entry) => entry.id)),
+    }) => api.reorderIssueStatuses(category, ordered.map((entry) => entry.id), true),
     onMutate: async ({ ordered }) => {
-      const listKey = issueStatusKeys.list(wsId);
       await qc.cancelQueries({ queryKey: listKey });
       const previous = qc.getQueryData<ListIssueStatusesResponse>(listKey);
       const positionById = new Map(ordered.map((e, index) => [e.id, index + 1]));
@@ -136,11 +182,15 @@ export function useReorderIssueStatuses() {
             }
           : old,
       );
-      return { previous, listKey };
+      return { previous };
     },
+    // Reorder answers with the FULL catalog, and that is precisely why the
+    // response is not installed: a whole-table snapshot that arrives late
+    // overwrites every row, so ONE slow reorder response would roll back every
+    // concurrent edit the refetch had already picked up.
     onError: (_err, _vars, ctx) => {
-      if (ctx?.previous && ctx.listKey) qc.setQueryData(ctx.listKey, ctx.previous);
+      if (ctx?.previous) qc.setQueryData(listKey, ctx.previous);
+      invalidate();
     },
-    onSettled: invalidate,
   });
 }

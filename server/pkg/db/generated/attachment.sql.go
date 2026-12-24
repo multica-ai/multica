@@ -14,11 +14,15 @@ import (
 const bindChatAttachmentsToMessage = `-- name: BindChatAttachmentsToMessage :many
 UPDATE attachment
 SET chat_message_id = $1
-WHERE workspace_id = $2
-  AND task_id = $3
+WHERE attachment.workspace_id = $2
+  AND attachment.task_id = $3
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND source_context_id IS NULL
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = $1 FOR KEY SHARE
+  )
 RETURNING id
 `
 
@@ -31,7 +35,8 @@ type BindChatAttachmentsToMessageParams struct {
 // Bind a chat agent's task-scoped attachments to the assistant reply it just
 // produced. Only rows still unclaimed by any owner (issue/comment/chat_message)
 // are eligible, so an attachment already linked elsewhere is never stolen.
-// Returns the bound ids for logging.
+// Returns the bound ids for logging. Locks the message FOR KEY SHARE as the
+// dropped attachment.chat_message_id foreign key did (MUL-11572).
 func (q *Queries) BindChatAttachmentsToMessage(ctx context.Context, arg BindChatAttachmentsToMessageParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, bindChatAttachmentsToMessage, arg.ChatMessageID, arg.WorkspaceID, arg.TaskID)
 	if err != nil {
@@ -52,6 +57,47 @@ func (q *Queries) BindChatAttachmentsToMessage(ctx context.Context, arg BindChat
 	return items, nil
 }
 
+const bindUploaderDraftAttachmentsToIssue = `-- name: BindUploaderDraftAttachmentsToIssue :execrows
+UPDATE attachment
+SET issue_id = $1
+WHERE workspace_id = $2
+  AND id = ANY($3::uuid[])
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+  AND uploader_type = $4
+  AND uploader_id = $5
+`
+
+type BindUploaderDraftAttachmentsToIssueParams struct {
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	UploaderType  string        `json:"uploader_type"`
+	UploaderID    pgtype.UUID   `json:"uploader_id"`
+}
+
+// A comment edit's own drafts: attachments the editor uploaded that are not
+// bound to anything yet (a guest's uploads stay unbound until a comment takes
+// them, MUL-9420) join the comment's issue, so ReplaceCommentAttachments can
+// link them in the same transaction.
+func (q *Queries) BindUploaderDraftAttachmentsToIssue(ctx context.Context, arg BindUploaderDraftAttachmentsToIssueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindUploaderDraftAttachmentsToIssue,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.AttachmentIds,
+		arg.UploaderType,
+		arg.UploaderID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countUnboundChatAttachmentsForTask = `-- name: CountUnboundChatAttachmentsForTask :one
 SELECT COUNT(*) FROM attachment
 WHERE workspace_id = $1
@@ -59,6 +105,7 @@ WHERE workspace_id = $1
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND source_context_id IS NULL
 `
 
 type CountUnboundChatAttachmentsForTaskParams struct {
@@ -77,33 +124,93 @@ func (q *Queries) CountUnboundChatAttachmentsForTask(ctx context.Context, arg Co
 }
 
 const createAttachment = `-- name: CreateAttachment :one
-INSERT INTO attachment (
-  id, workspace_id, issue_id, comment_id, chat_session_id, task_id,
-  uploader_type, uploader_id, filename, url, content_type, size_bytes
+WITH inserted AS (
+  INSERT INTO attachment (
+    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
+    uploader_type, uploader_id, filename, url, content_type, size_bytes,
+    width, height
+  )
+  SELECT
+    $1, $2, $9, $10, $11, $12, $13,
+    $3, $4, $5, $6, $7, $8,
+    $14, $15
+  WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+    AND ($11::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM chat_session WHERE chat_session.id = $11 FOR KEY SHARE
+    ))
+    AND ($9::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $9 FOR KEY SHARE))
+    AND ($10::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM comment WHERE comment.id = $10 FOR KEY SHARE))
+  RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+), bumped_issue AS (
+  UPDATE issue
+  SET revision = revision + 1
+  WHERE id IN (SELECT issue_id FROM inserted WHERE issue_id IS NOT NULL)
+  RETURNING revision
+), bumped_comment AS (
+  UPDATE comment
+  SET revision = revision + 1
+  WHERE id IN (SELECT comment_id FROM inserted WHERE comment_id IS NOT NULL)
+  RETURNING revision
 )
-VALUES (
-  $1, $2, $9, $10, $11, $12,
-  $3, $4, $5, $6, $7, $8
-)
-RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id
+SELECT inserted.id, inserted.workspace_id, inserted.issue_id, inserted.comment_id, inserted.uploader_type, inserted.uploader_id, inserted.filename, inserted.url, inserted.content_type, inserted.size_bytes, inserted.created_at, inserted.chat_session_id, inserted.chat_message_id, inserted.task_id, inserted.source_context_id, inserted.width, inserted.height,
+       COALESCE((SELECT revision FROM bumped_issue), 0)::bigint AS issue_revision,
+       COALESCE((SELECT revision FROM bumped_comment), 0)::bigint AS comment_revision
+FROM inserted
 `
 
 type CreateAttachmentParams struct {
-	ID            pgtype.UUID `json:"id"`
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	UploaderType  string      `json:"uploader_type"`
-	UploaderID    pgtype.UUID `json:"uploader_id"`
-	Filename      string      `json:"filename"`
-	Url           string      `json:"url"`
-	ContentType   string      `json:"content_type"`
-	SizeBytes     int64       `json:"size_bytes"`
-	IssueID       pgtype.UUID `json:"issue_id"`
-	CommentID     pgtype.UUID `json:"comment_id"`
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-	TaskID        pgtype.UUID `json:"task_id"`
+	ID              pgtype.UUID `json:"id"`
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	UploaderType    string      `json:"uploader_type"`
+	UploaderID      pgtype.UUID `json:"uploader_id"`
+	Filename        string      `json:"filename"`
+	Url             string      `json:"url"`
+	ContentType     string      `json:"content_type"`
+	SizeBytes       int64       `json:"size_bytes"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentID       pgtype.UUID `json:"comment_id"`
+	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
+	TaskID          pgtype.UUID `json:"task_id"`
+	SourceContextID pgtype.UUID `json:"source_context_id"`
+	Width           pgtype.Int4 `json:"width"`
+	Height          pgtype.Int4 `json:"height"`
 }
 
-func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (Attachment, error) {
+type CreateAttachmentRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	UploaderType    string             `json:"uploader_type"`
+	UploaderID      pgtype.UUID        `json:"uploader_id"`
+	Filename        string             `json:"filename"`
+	Url             string             `json:"url"`
+	ContentType     string             `json:"content_type"`
+	SizeBytes       int64              `json:"size_bytes"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	ChatSessionID   pgtype.UUID        `json:"chat_session_id"`
+	ChatMessageID   pgtype.UUID        `json:"chat_message_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	SourceContextID pgtype.UUID        `json:"source_context_id"`
+	Width           pgtype.Int4        `json:"width"`
+	Height          pgtype.Int4        `json:"height"`
+	IssueRevision   int64              `json:"issue_revision"`
+	CommentRevision int64              `json:"comment_revision"`
+}
+
+// Takes the workspace write fence (see LockWorkspaceForDelete), then the FOR
+// KEY SHARE locks the legacy foreign keys used to take on the row's owners:
+// chat_session_id has no foreign key to lean on (MUL-11572), so a chat upload
+// locks its session, after the workspace (teardown's workspace -> chat_session
+// order), and writes no row (pgx.ErrNoRows) once the session is gone. An
+// upload on an issue or a comment locks those (MUL-11573), which conflicts
+// with an issue delete's FOR UPDATE and with the DELETE of the comment, so it
+// waits, finds its owner gone and writes nothing. A comment upload already
+// holds the issue and comment locks (withLiveCommentLock), so these add no
+// wait there.
+func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (CreateAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, createAttachment,
 		arg.ID,
 		arg.WorkspaceID,
@@ -117,6 +224,72 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		arg.CommentID,
 		arg.ChatSessionID,
 		arg.TaskID,
+		arg.SourceContextID,
+		arg.Width,
+		arg.Height,
+	)
+	var i CreateAttachmentRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.CommentID,
+		&i.UploaderType,
+		&i.UploaderID,
+		&i.Filename,
+		&i.Url,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.CreatedAt,
+		&i.ChatSessionID,
+		&i.ChatMessageID,
+		&i.TaskID,
+		&i.SourceContextID,
+		&i.Width,
+		&i.Height,
+		&i.IssueRevision,
+		&i.CommentRevision,
+	)
+	return i, err
+}
+
+const createSourceContextAttachment = `-- name: CreateSourceContextAttachment :one
+INSERT INTO attachment (
+  id, workspace_id, source_context_id, uploader_type, uploader_id,
+  filename, url, content_type, size_bytes
+)
+SELECT
+  $1, $2, $3,
+  $4, $5, $6,
+  $7, $8, $9
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+`
+
+type CreateSourceContextAttachmentParams struct {
+	ID              pgtype.UUID `json:"id"`
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	SourceContextID pgtype.UUID `json:"source_context_id"`
+	UploaderType    string      `json:"uploader_type"`
+	UploaderID      pgtype.UUID `json:"uploader_id"`
+	Filename        string      `json:"filename"`
+	Url             string      `json:"url"`
+	ContentType     string      `json:"content_type"`
+	SizeBytes       int64       `json:"size_bytes"`
+}
+
+// Takes the workspace write fence (see LockWorkspaceForDelete).
+func (q *Queries) CreateSourceContextAttachment(ctx context.Context, arg CreateSourceContextAttachmentParams) (Attachment, error) {
+	row := q.db.QueryRow(ctx, createSourceContextAttachment,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.SourceContextID,
+		arg.UploaderType,
+		arg.UploaderID,
+		arg.Filename,
+		arg.Url,
+		arg.ContentType,
+		arg.SizeBytes,
 	)
 	var i Attachment
 	err := row.Scan(
@@ -134,12 +307,33 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		&i.ChatSessionID,
 		&i.ChatMessageID,
 		&i.TaskID,
+		&i.SourceContextID,
+		&i.Width,
+		&i.Height,
 	)
 	return i, err
 }
 
-const deleteAttachment = `-- name: DeleteAttachment :exec
-DELETE FROM attachment WHERE id = $1 AND workspace_id = $2
+const deleteAttachment = `-- name: DeleteAttachment :one
+WITH deleted AS (
+  DELETE FROM attachment
+  WHERE attachment.id = $1 AND attachment.workspace_id = $2
+    AND attachment.source_context_id IS NULL
+  RETURNING issue_id, comment_id
+), bumped_issue AS (
+  UPDATE issue
+  SET revision = revision + 1
+  WHERE id IN (SELECT issue_id FROM deleted WHERE issue_id IS NOT NULL)
+  RETURNING revision
+), bumped_comment AS (
+  UPDATE comment
+  SET revision = revision + 1
+  WHERE id IN (SELECT comment_id FROM deleted WHERE comment_id IS NOT NULL)
+  RETURNING revision
+)
+SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
+       COALESCE((SELECT revision FROM bumped_issue), 0)::bigint AS issue_revision,
+       COALESCE((SELECT revision FROM bumped_comment), 0)::bigint AS comment_revision
 `
 
 type DeleteAttachmentParams struct {
@@ -147,9 +341,192 @@ type DeleteAttachmentParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-func (q *Queries) DeleteAttachment(ctx context.Context, arg DeleteAttachmentParams) error {
-	_, err := q.db.Exec(ctx, deleteAttachment, arg.ID, arg.WorkspaceID)
+type DeleteAttachmentRow struct {
+	Changed         bool  `json:"changed"`
+	IssueRevision   int64 `json:"issue_revision"`
+	CommentRevision int64 `json:"comment_revision"`
+}
+
+func (q *Queries) DeleteAttachment(ctx context.Context, arg DeleteAttachmentParams) (DeleteAttachmentRow, error) {
+	row := q.db.QueryRow(ctx, deleteAttachment, arg.ID, arg.WorkspaceID)
+	var i DeleteAttachmentRow
+	err := row.Scan(&i.Changed, &i.IssueRevision, &i.CommentRevision)
+	return i, err
+}
+
+const deleteAttachmentsBySourceContext = `-- name: DeleteAttachmentsBySourceContext :many
+DELETE FROM attachment
+WHERE workspace_id = $1
+  AND source_context_id = $2
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+`
+
+type DeleteAttachmentsBySourceContextParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	SourceContextID pgtype.UUID `json:"source_context_id"`
+}
+
+func (q *Queries) DeleteAttachmentsBySourceContext(ctx context.Context, arg DeleteAttachmentsBySourceContextParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, deleteAttachmentsBySourceContext, arg.WorkspaceID, arg.SourceContextID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteChatMessageAttachments = `-- name: DeleteChatMessageAttachments :many
+DELETE FROM attachment
+WHERE chat_message_id = ANY($1::uuid[])
+RETURNING url
+`
+
+// Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
+// deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
+// Lock the message before this (LockUserChatInputByTask), so a writer binding
+// a file to it has committed. Returns the storage URLs for cleanup after
+// commit.
+func (q *Queries) DeleteChatMessageAttachments(ctx context.Context, chatMessageIds []pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteChatMessageAttachments, chatMessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteCommentAttachments = `-- name: DeleteCommentAttachments :many
+DELETE FROM attachment
+WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
+RETURNING url
+`
+
+type DeleteCommentAttachmentsParams struct {
+	CommentIds  []pgtype.UUID `json:"comment_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+}
+
+// Part of the comment delete transaction: removes the attachments of the
+// comments it deleted or tombstoned and returns their storage URLs for cleanup
+// after commit. It replaces the ON DELETE CASCADE of attachment.comment_id
+// (MUL-11572).
+func (q *Queries) DeleteCommentAttachments(ctx context.Context, arg DeleteCommentAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteCommentAttachments, arg.CommentIds, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteSourceContextAttachmentsByWorkspace = `-- name: DeleteSourceContextAttachmentsByWorkspace :exec
+DELETE FROM attachment
+WHERE workspace_id = $1
+  AND source_context_id IS NOT NULL
+`
+
+func (q *Queries) DeleteSourceContextAttachmentsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSourceContextAttachmentsByWorkspace, workspaceID)
 	return err
+}
+
+const detachAttachmentsFromChatMessage = `-- name: DetachAttachmentsFromChatMessage :many
+UPDATE attachment
+SET chat_message_id = NULL
+WHERE chat_message_id = $1
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+`
+
+// Detaches attachments bound to one specific user chat message before moving
+// that message into chat_draft_restore without disturbing other messages on
+// the same running turn (e.g., an undelivered mid-turn supplement).
+func (q *Queries) DetachAttachmentsFromChatMessage(ctx context.Context, chatMessageID pgtype.UUID) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, detachAttachmentsFromChatMessage, chatMessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const detachAttachmentsFromUserChatMessageByTask = `-- name: DetachAttachmentsFromUserChatMessageByTask :many
@@ -158,12 +535,12 @@ SET chat_message_id = NULL
 WHERE chat_message_id IN (
   SELECT id FROM chat_message WHERE chat_message.task_id = $1 AND role = 'user'
 )
-RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 `
 
-// When an empty chat task is cancelled, its user message is deleted. The
-// attachment FK is ON DELETE CASCADE, so without this the bound rows would be
-// destroyed and a restored draft could never re-bind them. Detach first
+// When an empty chat task is cancelled, its user message is deleted, and the
+// delete takes the message's attachments with it (DeleteChatMessageAttachments),
+// so without this a restored draft could never re-bind them. Detach first
 // (chat_message_id -> NULL, keep chat_session_id) so the rows survive as
 // workspace/session-scoped unattached attachments and re-send can re-link them.
 func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context, taskID pgtype.UUID) ([]Attachment, error) {
@@ -190,6 +567,9 @@ func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -202,7 +582,7 @@ func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context
 }
 
 const getAttachment = `-- name: GetAttachment :one
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -229,12 +609,15 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 		&i.ChatSessionID,
 		&i.ChatMessageID,
 		&i.TaskID,
+		&i.SourceContextID,
+		&i.Width,
+		&i.Height,
 	)
 	return i, err
 }
 
 const getAttachmentByIDOnly = `-- name: GetAttachmentByIDOnly :one
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE id = $1
 `
 
@@ -262,6 +645,9 @@ func (q *Queries) GetAttachmentByIDOnly(ctx context.Context, id pgtype.UUID) (At
 		&i.ChatSessionID,
 		&i.ChatMessageID,
 		&i.TaskID,
+		&i.SourceContextID,
+		&i.Width,
+		&i.Height,
 	)
 	return i, err
 }
@@ -270,10 +656,11 @@ const linkAttachmentsToChatMessage = `-- name: LinkAttachmentsToChatMessage :man
 UPDATE attachment
 SET chat_message_id = $1,
     chat_session_id = $2
-WHERE workspace_id = $3
+WHERE attachment.workspace_id = $3
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND source_context_id IS NULL
   AND (
     chat_session_id IS NULL
     OR chat_session_id = $2
@@ -281,6 +668,12 @@ WHERE workspace_id = $3
   AND uploader_type = $4
   AND uploader_id = $5
   AND id = ANY($6::uuid[])
+  AND EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = $2 FOR KEY SHARE
+  )
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = $1 FOR KEY SHARE
+  )
 RETURNING id
 `
 
@@ -293,6 +686,9 @@ type LinkAttachmentsToChatMessageParams struct {
 	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
 }
 
+// Neither the session nor the message has a foreign key to lean on
+// (MUL-11572): the statement takes FOR KEY SHARE on both, as the keys did, and
+// links nothing once either is gone.
 func (q *Queries) LinkAttachmentsToChatMessage(ctx context.Context, arg LinkAttachmentsToChatMessageParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, linkAttachmentsToChatMessage,
 		arg.ChatMessageID,
@@ -322,73 +718,113 @@ func (q *Queries) LinkAttachmentsToChatMessage(ctx context.Context, arg LinkAtta
 
 const linkAttachmentsToComment = `-- name: LinkAttachmentsToComment :exec
 UPDATE attachment
-SET comment_id = $1
-WHERE issue_id = $2
+SET comment_id = $1,
+    issue_id = $2
+WHERE workspace_id = $3
+  AND (issue_id = $2 OR (
+    issue_id IS NULL
+    AND chat_session_id IS NULL
+    AND chat_message_id IS NULL
+    AND task_id IS NULL
+    AND uploader_type = $4
+    AND uploader_id = $5
+  ))
   AND comment_id IS NULL
-  AND id = ANY($3::uuid[])
+  AND source_context_id IS NULL
+  AND id = ANY($6::uuid[])
 `
 
 type LinkAttachmentsToCommentParams struct {
-	CommentID pgtype.UUID   `json:"comment_id"`
-	IssueID   pgtype.UUID   `json:"issue_id"`
-	Column3   []pgtype.UUID `json:"column_3"`
+	CommentID     pgtype.UUID   `json:"comment_id"`
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	UploaderType  string        `json:"uploader_type"`
+	UploaderID    pgtype.UUID   `json:"uploader_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
 }
 
+// An unbound upload is a draft and joins only its own uploader's comment
+// (MUL-9420): a guest's file taken off its comment must not be adoptable by
+// anyone else who learns its id.
 func (q *Queries) LinkAttachmentsToComment(ctx context.Context, arg LinkAttachmentsToCommentParams) error {
-	_, err := q.db.Exec(ctx, linkAttachmentsToComment, arg.CommentID, arg.IssueID, arg.Column3)
+	_, err := q.db.Exec(ctx, linkAttachmentsToComment,
+		arg.CommentID,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.UploaderType,
+		arg.UploaderID,
+		arg.AttachmentIds,
+	)
 	return err
 }
 
-const linkAttachmentsToIssue = `-- name: LinkAttachmentsToIssue :exec
-UPDATE attachment
-SET issue_id = $1
-WHERE workspace_id = $2
-  AND issue_id IS NULL
-  AND id = ANY($3::uuid[])
+const linkAttachmentsToIssue = `-- name: LinkAttachmentsToIssue :one
+WITH linked AS (
+  UPDATE attachment
+  SET issue_id = $1
+  WHERE attachment.workspace_id = $2
+    AND attachment.issue_id IS NULL
+    AND attachment.source_context_id IS NULL
+    AND attachment.id = ANY($3::uuid[])
+    AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
+  RETURNING attachment.issue_id
+), bumped_issue AS (
+  UPDATE issue
+  SET revision = revision + 1,
+      updated_at = now()
+  WHERE id = $1
+    AND $4::boolean
+    AND EXISTS (SELECT 1 FROM linked)
+  RETURNING revision
+)
+SELECT COUNT(*)::bigint AS linked_count,
+       COALESCE((SELECT revision FROM bumped_issue), 0)::bigint AS issue_revision
+FROM linked
 `
 
 type LinkAttachmentsToIssueParams struct {
-	IssueID     pgtype.UUID   `json:"issue_id"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	Column3     []pgtype.UUID `json:"column_3"`
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	BumpRevision  bool          `json:"bump_revision"`
 }
 
-func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachmentsToIssueParams) error {
-	_, err := q.db.Exec(ctx, linkAttachmentsToIssue, arg.IssueID, arg.WorkspaceID, arg.Column3)
-	return err
+type LinkAttachmentsToIssueRow struct {
+	LinkedCount   int64 `json:"linked_count"`
+	IssueRevision int64 `json:"issue_revision"`
 }
 
-const listAttachmentURLsByCommentID = `-- name: ListAttachmentURLsByCommentID :many
-SELECT url FROM attachment
-WHERE comment_id = $1
-`
-
-func (q *Queries) ListAttachmentURLsByCommentID(ctx context.Context, commentID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, listAttachmentURLsByCommentID, commentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// Takes the FOR KEY SHARE lock on the issue that the attachment.issue_id
+// foreign key used to take (MUL-11573): issue creation links its uploads after
+// the issue committed, outside any lock on it, so without this an upload could
+// be linked to an issue a concurrent delete has just cleared.
+func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachmentsToIssueParams) (LinkAttachmentsToIssueRow, error) {
+	row := q.db.QueryRow(ctx, linkAttachmentsToIssue,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.AttachmentIds,
+		arg.BumpRevision,
+	)
+	var i LinkAttachmentsToIssueRow
+	err := row.Scan(&i.LinkedCount, &i.IssueRevision)
+	return i, err
 }
 
 const listAttachmentURLsByIssueOrComments = `-- name: ListAttachmentURLsByIssueOrComments :many
 SELECT a.url FROM attachment a
 WHERE a.issue_id = $1
-   OR a.comment_id IN (SELECT c.id FROM comment c WHERE c.issue_id = $1)
+UNION ALL
+SELECT a.url FROM attachment a
+JOIN comment c ON c.id = a.comment_id
+WHERE c.issue_id = $1
+  AND a.issue_id IS DISTINCT FROM $1
 `
 
+// Runs once per deleted issue while the delete transaction holds the
+// workspace's issue-blocker graph lock. Written as two index lookups: an OR of
+// the issue and its comments' subquery made the planner scan the whole
+// attachment table (MUL-11359). The second branch skips rows the first already
+// returned, so each attachment appears once, as before.
 func (q *Queries) ListAttachmentURLsByIssueOrComments(ctx context.Context, issueID pgtype.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listAttachmentURLsByIssueOrComments, issueID)
 	if err != nil {
@@ -410,7 +846,7 @@ func (q *Queries) ListAttachmentURLsByIssueOrComments(ctx context.Context, issue
 }
 
 const listAttachmentsByChatMessage = `-- name: ListAttachmentsByChatMessage :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE chat_message_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -444,6 +880,9 @@ func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAtta
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -456,7 +895,7 @@ func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAtta
 }
 
 const listAttachmentsByChatMessageIDs = `-- name: ListAttachmentsByChatMessageIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE chat_message_id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -490,6 +929,9 @@ func (q *Queries) ListAttachmentsByChatMessageIDs(ctx context.Context, arg ListA
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -502,7 +944,7 @@ func (q *Queries) ListAttachmentsByChatMessageIDs(ctx context.Context, arg ListA
 }
 
 const listAttachmentsByComment = `-- name: ListAttachmentsByComment :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE comment_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -536,6 +978,9 @@ func (q *Queries) ListAttachmentsByComment(ctx context.Context, arg ListAttachme
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -548,7 +993,7 @@ func (q *Queries) ListAttachmentsByComment(ctx context.Context, arg ListAttachme
 }
 
 const listAttachmentsByCommentIDs = `-- name: ListAttachmentsByCommentIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -582,6 +1027,9 @@ func (q *Queries) ListAttachmentsByCommentIDs(ctx context.Context, arg ListAttac
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -594,7 +1042,7 @@ func (q *Queries) ListAttachmentsByCommentIDs(ctx context.Context, arg ListAttac
 }
 
 const listAttachmentsByIDs = `-- name: ListAttachmentsByIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -628,6 +1076,9 @@ func (q *Queries) ListAttachmentsByIDs(ctx context.Context, arg ListAttachmentsB
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -640,7 +1091,7 @@ func (q *Queries) ListAttachmentsByIDs(ctx context.Context, arg ListAttachmentsB
 }
 
 const listAttachmentsByIssue = `-- name: ListAttachmentsByIssue :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE issue_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -674,6 +1125,9 @@ func (q *Queries) ListAttachmentsByIssue(ctx context.Context, arg ListAttachment
 			&i.ChatSessionID,
 			&i.ChatMessageID,
 			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
 		); err != nil {
 			return nil, err
 		}
@@ -685,15 +1139,425 @@ func (q *Queries) ListAttachmentsByIssue(ctx context.Context, arg ListAttachment
 	return items, nil
 }
 
-const replaceCommentAttachments = `-- name: ReplaceCommentAttachments :exec
+const listAttachmentsBySourceContext = `-- name: ListAttachmentsBySourceContext :many
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+WHERE workspace_id = $1
+  AND source_context_id = $2
+ORDER BY created_at ASC, id ASC
+`
+
+type ListAttachmentsBySourceContextParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	SourceContextID pgtype.UUID `json:"source_context_id"`
+}
+
+func (q *Queries) ListAttachmentsBySourceContext(ctx context.Context, arg ListAttachmentsBySourceContextParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listAttachmentsBySourceContext, arg.WorkspaceID, arg.SourceContextID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommentAttachmentIDsAmong = `-- name: ListCommentAttachmentIDsAmong :many
+SELECT id FROM attachment
+WHERE comment_id = $1
+  AND workspace_id = $2
+  AND id = ANY($3::uuid[])
+`
+
+type ListCommentAttachmentIDsAmongParams struct {
+	CommentID     pgtype.UUID   `json:"comment_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+}
+
+// Which of attachment_ids are attached to the comment: an edit checks that
+// it got every file it asked for before committing.
+func (q *Queries) ListCommentAttachmentIDsAmong(ctx context.Context, arg ListCommentAttachmentIDsAmongParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listCommentAttachmentIDsAmong, arg.CommentID, arg.WorkspaceID, arg.AttachmentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourceContextAttachmentURLsByWorkspace = `-- name: ListSourceContextAttachmentURLsByWorkspace :many
+SELECT url FROM attachment
+WHERE workspace_id = $1
+  AND source_context_id IS NOT NULL
+ORDER BY id
+`
+
+func (q *Queries) ListSourceContextAttachmentURLsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listSourceContextAttachmentURLsByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourceContextCommentAttachments = `-- name: ListSourceContextCommentAttachments :many
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND comment_id = ANY($3::uuid[])
+  AND source_context_id IS NULL
+ORDER BY created_at ASC, id ASC
+`
+
+type ListSourceContextCommentAttachmentsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	IssueID     pgtype.UUID   `json:"issue_id"`
+	CommentIds  []pgtype.UUID `json:"comment_ids"`
+}
+
+// The issue predicate is a defense-in-depth owner guard for damaged rows; the
+// comment ids were already derived from the guarded thread history.
+func (q *Queries) ListSourceContextCommentAttachments(ctx context.Context, arg ListSourceContextCommentAttachmentsParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listSourceContextCommentAttachments, arg.WorkspaceID, arg.IssueID, arg.CommentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourceContextIssueAttachments = `-- name: ListSourceContextIssueAttachments :many
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND comment_id IS NULL
+  AND source_context_id IS NULL
+ORDER BY created_at ASC, id ASC
+`
+
+type ListSourceContextIssueAttachmentsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// Source snapshots keep issue-owned attachments separate from comment-owned
+// attachments. In this schema a comment attachment retains issue_id, so the
+// generic ListAttachmentsByIssue query is intentionally too broad here.
+func (q *Queries) ListSourceContextIssueAttachments(ctx context.Context, arg ListSourceContextIssueAttachmentsParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listSourceContextIssueAttachments, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAttachmentRow = `-- name: LockAttachmentRow :one
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE
+`
+
+type LockAttachmentRowParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Locks an attachment that has no owner to lock instead — a chat, avatar or
+// still-unbound upload. Reading it under its own lock is what keeps it from
+// gaining an owner between the read and the write, which would put the write
+// back in the attachment -> issue order issue teardown deadlocks with.
+func (q *Queries) LockAttachmentRow(ctx context.Context, arg LockAttachmentRowParams) (Attachment, error) {
+	row := q.db.QueryRow(ctx, lockAttachmentRow, arg.ID, arg.WorkspaceID)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.CommentID,
+		&i.UploaderType,
+		&i.UploaderID,
+		&i.Filename,
+		&i.Url,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.CreatedAt,
+		&i.ChatSessionID,
+		&i.ChatMessageID,
+		&i.TaskID,
+		&i.SourceContextID,
+		&i.Width,
+		&i.Height,
+	)
+	return i, err
+}
+
+const lockAttachmentsForCommentLink = `-- name: LockAttachmentsForCommentLink :many
+SELECT id FROM attachment
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND comment_id IS NULL
+  AND source_context_id IS NULL
+  AND id = ANY($3::uuid[])
+ORDER BY id
+FOR UPDATE
+`
+
+type LockAttachmentsForCommentLinkParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+}
+
+// CreateComment binds attachments in the transaction that created the comment,
+// after the CreateComment statement has taken the issue row: issue -> comment
+// -> child, the order every owner-first mutation here uses. This pins the
+// requested set under that lock and returns the ids still eligible, so the
+// caller can refuse before the comment is committed when a requested
+// attachment was deleted while the issue lock was contended.
+// Ownerless uploads are already pinned by LockUnboundAttachmentsForCommentLink.
+func (q *Queries) LockAttachmentsForCommentLink(ctx context.Context, arg LockAttachmentsForCommentLinkParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAttachmentsForCommentLink, arg.WorkspaceID, arg.IssueID, arg.AttachmentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAttachmentsForIssueLink = `-- name: LockAttachmentsForIssueLink :many
+SELECT id FROM attachment
+WHERE workspace_id = $1
+  AND issue_id IS NULL
+  AND source_context_id IS NULL
+  AND id = ANY($2::uuid[])
+ORDER BY id
+FOR UPDATE
+`
+
+type LockAttachmentsForIssueLinkParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+}
+
+// Issue updates bind attachments and then touch the owner row. Only rows that
+// belong to no issue yet are eligible, and nothing reaches those through an
+// issue — not teardown's cascade, not DeleteAttachment, which takes the owning
+// issue first — so locking them before the owner cannot deadlock.
+// Attachments that DO belong to the issue are locked after it; see
+// LockAttachmentsForCommentLink.
+func (q *Queries) LockAttachmentsForIssueLink(ctx context.Context, arg LockAttachmentsForIssueLinkParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAttachmentsForIssueLink, arg.WorkspaceID, arg.AttachmentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUnboundAttachmentsForCommentLink = `-- name: LockUnboundAttachmentsForCommentLink :many
+SELECT id FROM attachment
+WHERE workspace_id = $1
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+  AND uploader_type = $2
+  AND uploader_id = $3
+  AND id = ANY($4::uuid[])
+ORDER BY id
+FOR UPDATE
+`
+
+type LockUnboundAttachmentsForCommentLinkParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	UploaderType  string        `json:"uploader_type"`
+	UploaderID    pgtype.UUID   `json:"uploader_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+}
+
+// Like issue updates, comment creation locks ownerless uploads before the
+// issue row. Once it takes the issue, it locks existing issue children below.
+// This keeps both upload adoption and owner-first deletion in the same order.
+// Only the comment author's own uploads qualify (see LinkAttachmentsToComment).
+func (q *Queries) LockUnboundAttachmentsForCommentLink(ctx context.Context, arg LockUnboundAttachmentsForCommentLinkParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockUnboundAttachmentsForCommentLink,
+		arg.WorkspaceID,
+		arg.UploaderType,
+		arg.UploaderID,
+		arg.AttachmentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const replaceCommentAttachments = `-- name: ReplaceCommentAttachments :execrows
 UPDATE attachment
 SET comment_id = CASE
   WHEN id = ANY($3::uuid[]) THEN $1
   ELSE NULL
+END,
+issue_id = CASE
+  WHEN id = ANY($3::uuid[]) THEN issue_id
+  WHEN uploader_type = 'member' AND EXISTS (
+    SELECT 1 FROM member m
+    WHERE m.workspace_id = attachment.workspace_id
+      AND m.user_id = attachment.uploader_id
+      AND m.role = 'guest'
+  ) THEN NULL
+  ELSE issue_id
 END
 WHERE issue_id = $2
+  AND source_context_id IS NULL
   AND (
-    comment_id = $1
+    (comment_id = $1 AND NOT id = ANY($3::uuid[]))
     OR (comment_id IS NULL AND id = ANY($3::uuid[]))
   )
 `
@@ -704,7 +1568,29 @@ type ReplaceCommentAttachmentsParams struct {
 	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
 }
 
-func (q *Queries) ReplaceCommentAttachments(ctx context.Context, arg ReplaceCommentAttachmentsParams) error {
-	_, err := q.db.Exec(ctx, replaceCommentAttachments, arg.CommentID, arg.IssueID, arg.AttachmentIds)
-	return err
+// A file removed from the comment stays an issue attachment, except a guest's
+// (MUL-9420): a guest attaches files only through its comments, so its file
+// goes back to being its unbound draft rather than staying on the issue.
+func (q *Queries) ReplaceCommentAttachments(ctx context.Context, arg ReplaceCommentAttachmentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceCommentAttachments, arg.CommentID, arg.IssueID, arg.AttachmentIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sumWorkspaceAttachmentBytes = `-- name: SumWorkspaceAttachmentBytes :one
+SELECT COALESCE(SUM(size_bytes), 0)::bigint AS used_bytes
+FROM attachment
+WHERE workspace_id = $1
+`
+
+// Attachment bytes a workspace holds, for its storage limit (MUL-9489). Every
+// row counts, whatever owns it; thumbnails are not attachment rows. An
+// index-only scan on idx_attachment_workspace_size.
+func (q *Queries) SumWorkspaceAttachmentBytes(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, sumWorkspaceAttachmentBytes, workspaceID)
+	var used_bytes int64
+	err := row.Scan(&used_bytes)
+	return used_bytes, err
 }

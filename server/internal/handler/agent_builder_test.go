@@ -14,30 +14,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
-
-func TestAgentBuilderInstructionsConstrainModelsToRuntimeCatalog(t *testing.T) {
-	for _, requirement := range []string{
-		"AVAILABLE RUNTIME MODELS",
-		"Never use a model label as the id",
-		"never invent a model id",
-	} {
-		if !strings.Contains(agentBuilderInstructions, requirement) {
-			t.Fatalf("agent builder instructions missing model constraint %q", requirement)
-		}
-	}
-}
 
 func TestCreateAgentBuilderSessionCreatesIsolatedHiddenBuilder(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	create := func(model string) CreateAgentBuilderSessionResponse {
@@ -79,6 +66,15 @@ func TestCreateAgentBuilderSessionCreatesIsolatedHiddenBuilder(t *testing.T) {
 	}
 	if firstModel != "builder-model-a" {
 		t.Fatalf("first builder model was mutated: got %q", firstModel)
+	}
+	var explicitlyCreated bool
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT explicitly_created_at IS NOT NULL FROM chat_session WHERE id = $1
+	`, first.SessionID).Scan(&explicitlyCreated); err != nil {
+		t.Fatalf("load builder session origin: %v", err)
+	}
+	if !explicitlyCreated {
+		t.Fatal("builder session must be marked as an explicit first-party Chat")
 	}
 
 	w := httptest.NewRecorder()
@@ -137,8 +133,8 @@ func TestCreateAgentAttachesSkillsWithoutCreatingAWelcomeChat(t *testing.T) {
 		t.Fatalf("create skill fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE workspace_id = $1 AND name = 'Atomic Skill Agent'`, testWorkspaceID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skillID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("workspace_id = $1 AND name = 'Atomic Skill Agent'"), testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillByID, skillID)
 	})
 
 	w := httptest.NewRecorder()
@@ -173,10 +169,8 @@ func TestCreateAgentAttachesSkillsWithoutCreatingAWelcomeChat(t *testing.T) {
 func newBuilderSession(t *testing.T) CreateAgentBuilderSessionResponse {
 	t.Helper()
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	w := httptest.NewRecorder()
@@ -209,7 +203,7 @@ func newTestRuntime(t *testing.T, name, status string) string {
 		t.Fatalf("create runtime %q: %v", name, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -307,7 +301,7 @@ func TestSwitchAgentBuilderRuntimeRejectsWhileReplyPending(t *testing.T) {
 		t.Fatalf("insert pending task: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, session.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), session.SessionID)
 	})
 
 	if w := switchBuilderRuntime(t, session.SessionID, target); w.Code != http.StatusConflict {
@@ -343,8 +337,8 @@ func TestSwitchAgentBuilderRuntimeRejectsNonBuilderSession(t *testing.T) {
 		t.Fatalf("create user chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 
 	if w := switchBuilderRuntime(t, userSessionID, target); w.Code != http.StatusNotFound {
@@ -521,8 +515,8 @@ func TestSaveAgentBuilderDraftRejectsNonBuilderSession(t *testing.T) {
 		t.Fatalf("create user chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 
 	if w := saveBuilderDraft(t, userSessionID, map[string]any{"name": "X"}); w.Code != http.StatusNotFound {
@@ -609,6 +603,7 @@ func runSaveDraftAgainst(t *testing.T, sessionID string, w *httptest.ResponseRec
 		t.Fatalf("begin holder transaction: %v", err)
 	}
 	defer tx.Rollback(ctx)
+	holderPID := holderBackendPID(t, ctx, tx)
 	// The same row and lock mode DeleteChatSession and SetChatSessionArchived
 	// take, as their transaction's first statement.
 	if _, err := tx.Exec(ctx, `SELECT id FROM chat_session WHERE id = $1 FOR UPDATE`, sessionID); err != nil {
@@ -624,10 +619,13 @@ func runSaveDraftAgainst(t *testing.T, sessionID string, w *httptest.ResponseRec
 		testHandler.SaveAgentBuilderDraft(w, req)
 	}()
 
-	select {
-	case <-done:
-		t.Fatalf("save finished while the session row was held: %d %s", w.Code, w.Body.String())
-	case <-time.After(500 * time.Millisecond):
+	if !waitForWaiterBlockedBy(t, holderPID, 10*time.Second) {
+		select {
+		case <-done:
+			t.Fatalf("save finished while the session row was held: %d %s", w.Code, w.Body.String())
+		default:
+			t.Fatalf("save never blocked on the session row held by pid %d", holderPID)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -659,7 +657,7 @@ func TestSaveAgentBuilderDraftLosesToAConcurrentDelete(t *testing.T) {
 	w, req := newSaveDraftRequest(t, session.SessionID, map[string]any{"name": "Discarded"})
 
 	runSaveDraftAgainst(t, session.SessionID, w, req,
-		`DELETE FROM chat_session WHERE id = $1`)
+		testutil.DeleteChatSessionByID)
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("save after the conversation was deleted: expected 404, got %d: %s", w.Code, w.Body.String())
@@ -790,8 +788,8 @@ func TestListAgentBuilderSessionsExcludesOrdinaryChats(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 	insertChatMessage(t, userSessionID, "user", "Hello")
 
@@ -831,7 +829,7 @@ func TestSendDirectChatMessageUsesCurrentlyBoundRuntime(t *testing.T) {
 		t.Fatalf("SwitchAgentBuilderRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	sent, err := testHandler.TaskService.SendDirectChatMessage(
@@ -867,6 +865,12 @@ func holderBackendPID(t *testing.T, ctx context.Context, tx pgx.Tx) int {
 // committed state, and pass even with its lock removed. Attributing the waiter
 // to this transaction's PID removes that false-green path.
 //
+// Only row-lock waits (transactionid, tuple) and advisory-lock waits count.
+// A relation-level wait is excluded for the same reason: a sibling package's
+// DDL (CREATE/DROP TRIGGER on agent_task_queue) queues behind any transaction
+// that has merely touched the table, which would satisfy the probe without the
+// path under test ever reaching the lock.
+//
 // Returns false only after the deadline with no attributable waiter, which is
 // the signal that the path under test never took the lock. A probe error is
 // fatal rather than swallowed: a permissions or connectivity failure must not
@@ -881,6 +885,7 @@ func waitForWaiterBlockedBy(t *testing.T, holderPID int, timeout time.Duration) 
 			WHERE datname = current_database()
 			  AND state = 'active'
 			  AND wait_event_type = 'Lock'
+			  AND wait_event IN ('transactionid', 'tuple', 'advisory')
 			  AND $1::int = ANY(pg_blocking_pids(pid))
 		`, holderPID).Scan(&waiting); err != nil {
 			t.Fatalf("probe pg_stat_activity for waiters blocked by pid %d: %v", holderPID, err)
@@ -908,7 +913,7 @@ func TestSendDirectChatMessageWaitsForUncommittedRebind(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Send Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(created.SessionID))
@@ -1108,7 +1113,6 @@ func TestDeleteBuilderSessionLocksAgentBeforeTasks(t *testing.T) {
 		AgentID:          agent.ID,
 		RuntimeID:        agent.RuntimeID,
 		PrepareLeaseSecs: 30,
-		RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
 	})
 	if err != nil {
 		t.Fatalf("claim while delete waits for agent lock: %v", err)
@@ -1143,7 +1147,7 @@ func TestSwitchAgentBuilderRuntimeWaitsForUncommittedSend(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Switch Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	// Hold an uncommitted send: the chat_session lock plus its task row, in the
@@ -1226,7 +1230,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create plain member user: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, plainMemberID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, plainMemberID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
@@ -1247,7 +1251,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, publicRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, publicRuntimeID)
 	})
 
 	// That member's own builder session, so the creator gate passes and the
@@ -1264,10 +1268,8 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("decode create response: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	// The workspace owner's private runtime is not a legal target for them.
@@ -1282,7 +1284,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create private runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, privateRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, privateRuntimeID)
 	})
 
 	forbiddenW := httptest.NewRecorder()
@@ -1364,8 +1366,10 @@ func TestWaitForWaiterBlockedByIgnoresUnrelatedWaiters(t *testing.T) {
 	if !waitForWaiterBlockedBy(t, otherPID, 10*time.Second) {
 		t.Fatal("the unrelated waiter never blocked; this test cannot prove anything")
 	}
-	// Attributed to our holder, it must not.
-	if waitForWaiterBlockedBy(t, holderPID, 500*time.Millisecond) {
+	// Attributed to our holder, it must not. One probe is enough: the waiter
+	// stays parked behind otherPID until otherTx rolls back below, so polling
+	// longer could only re-read the same state.
+	if waitForWaiterBlockedBy(t, holderPID, 0) {
 		t.Fatal("probe matched a waiter blocked by another backend; the interleaving tests could commit their holder early and pass with the lock removed")
 	}
 

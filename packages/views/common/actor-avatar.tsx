@@ -9,13 +9,16 @@ import {
   HoverCardContent,
 } from "@multica/ui/components/ui/hover-card";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { AgentProfileCard } from "../agents/components/agent-profile-card";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
 import { SquadProfileCard } from "../squads/components/squad-profile-card";
 import { availabilityConfig } from "../agents/presence";
+import { useT } from "../i18n";
 import {
   resolveClickIntent,
   useIntentNavigate,
@@ -39,6 +42,15 @@ export type AgentHoverCardVariant = "profile" | "live";
 interface ActorAvatarProps {
   actorType: string;
   actorId: string;
+  /** Timeline-provided identity for actors no longer in the live directory. */
+  name?: string;
+  avatarUrl?: string | null;
+  /**
+   * Disable profile interactions after the live directory confirms that this
+   * actor no longer has a profile. Timeline surfaces opt in because their
+   * hydrated identity remains displayable after an actor leaves.
+   */
+  profileRequiresDirectoryEntry?: boolean;
   size?: AvatarSize;
   className?: string;
   /**
@@ -62,8 +74,10 @@ interface ActorAvatarProps {
    */
   hoverCardVariant?: AgentHoverCardVariant;
   /**
-   * Make the avatar click through to the actor page. Defaults on for members
-   * and agents, while picker/menu controls keep their own click behavior.
+   * Make the avatar click through to the actor page. Defaults on for members,
+   * agents, and squads, while picker/menu controls keep their own click
+   * behavior. Disabled until workspace membership resolves to a non-guest role,
+   * since guests cannot open actor directory pages.
    */
   profileLink?: boolean;
 }
@@ -71,11 +85,14 @@ interface ActorAvatarProps {
 const FOCUSABLE_ANCESTOR_SELECTOR =
   'a[href], button:not([disabled]), [role="button"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])';
 const PROFILE_LINK_CONTROL_SELECTOR =
-  'button, [role^="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="popover-trigger"]';
+  'button, [role^="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-trigger="popover"]';
 
 export function ActorAvatar({
   actorType,
   actorId,
+  name,
+  avatarUrl,
+  profileRequiresDirectoryEntry = false,
   size,
   className,
   enableHoverCard,
@@ -83,13 +100,28 @@ export function ActorAvatar({
   hoverCardVariant = "profile",
   profileLink,
 }: ActorAvatarProps) {
-  const { getActorName, getActorInitials, getActorAvatarUrl } = useActorName();
+  const {
+    getActorName,
+    getActorInitials,
+    getActorAvatarUrl,
+    hasActor,
+  } = useActorName();
+  const ws = useCurrentWorkspace();
+  const { role } = useCurrentMember(ws?.id ?? "");
+  const canOpenProfile = role !== null && role !== "guest";
   const paths = useWorkspacePaths();
+  const resolvedName = name ?? getActorName(actorType, actorId);
+  const resolvedAvatarUrl =
+    avatarUrl === undefined
+      ? getActorAvatarUrl(actorType, actorId)
+      : avatarUrl?.startsWith("/")
+        ? resolvePublicFileUrl(avatarUrl)
+        : avatarUrl;
   const avatar = (
     <ActorAvatarBase
-      name={getActorName(actorType, actorId)}
-      initials={getActorInitials(actorType, actorId)}
-      avatarUrl={getActorAvatarUrl(actorType, actorId)}
+      name={resolvedName}
+      initials={getActorInitials(actorType, actorId, resolvedName)}
+      avatarUrl={resolvedAvatarUrl}
       isAgent={actorType === "agent"}
       isSystem={actorType === "system"}
       isSquad={actorType === "squad"}
@@ -111,9 +143,15 @@ export function ActorAvatar({
   ) : (
     avatar
   );
+  const profileAvailable =
+    !profileRequiresDirectoryEntry || hasActor(actorType, actorId) !== false;
   const shouldLinkToProfile =
-    profileLink ??
-    (actorType === "member" || actorType === "agent" || actorType === "squad");
+    canOpenProfile &&
+    profileAvailable &&
+    (profileLink ??
+      (actorType === "member" ||
+        actorType === "agent" ||
+        actorType === "squad"));
   const profileHref = shouldLinkToProfile
     ? actorType === "member"
       ? paths.memberDetail(actorId)
@@ -129,7 +167,7 @@ export function ActorAvatar({
     dotted
   );
 
-  if (!enableHoverCard) {
+  if (!enableHoverCard || !profileAvailable) {
     return content;
   }
   if (actorType === "agent") {
@@ -217,15 +255,22 @@ function ActorAvatarProfileLink({
 export function AgentStatusDot({ agentId, size }: { agentId: string; size?: AvatarSize }) {
   const ws = useCurrentWorkspace();
   const detail = useAgentPresenceDetail(ws?.id, agentId);
+  const { t } = useT("agents");
   if (detail === "loading") return null;
 
-  const { dotClass, label } = availabilityConfig[detail.availability];
+  const { dotClass } = availabilityConfig[detail.availability];
   const px = size ? AVATAR_SIZE_PX[size] : 24;
   const dotSize = px >= 24 ? "h-1.5 w-1.5" : "h-1 w-1";
 
   return (
     <span
-      aria-label={`Status: ${label}`}
+      // The dot is the only presence signal on this avatar, so the aria-label
+      // is the whole accessible payload — it has to be translated, prefix
+      // included. It used to read `Status: ${availabilityConfig[...].label}`,
+      // which was English in every locale (#7411).
+      aria-label={t(($) => $.presence_status_aria, {
+        status: t(($) => $.availability[detail.availability]),
+      })}
       className={`absolute bottom-0 right-0 rounded-full ring-1 ring-background ${dotClass} ${dotSize}`}
     />
   );

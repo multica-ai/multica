@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Bell } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import { deriveAgentAvailability } from "@multica/core/agents";
+import { deriveAgentPresenceDetail } from "@multica/core/agents/derive-presence";
 import type { AgentTask, Issue } from "@multica/core/types";
+import { groupExecutionTasksByActor } from "../../issues/surface/execution-actors";
 import { workloadConfig } from "../presence";
 import { useT } from "../../i18n";
 
@@ -73,7 +75,10 @@ function AgentActivityTaskRow({
 
   const agent = agentById.get(task.agent_id);
   const runtime = runtimeFrom(agent?.runtime_id, runtimeById);
-  const availability = deriveAgentAvailability(runtime, now);
+  const availability = agent
+    ? deriveAgentPresenceDetail({ agent, runtime, tasks: [], now })
+        .availability
+    : "offline";
   const isRunning = task.status === "running";
   // queued/dispatched both read as "queued" in the user-facing copy —
   // `dispatched` is the daemon-acked sub-state of queued and not
@@ -108,6 +113,7 @@ function AgentActivityTaskRow({
       <span className="flex-1 truncate font-medium">
         {getActorName("agent", task.agent_id)}
       </span>
+      {task.wakeup_id && <Bell className="size-3 shrink-0 text-muted-foreground" aria-label={t(($) => $.wakeups.triggered_by_wakeup)} />}
       <span className="flex shrink-0 items-center gap-1.5">
         <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
         <span className={labelClass}>
@@ -136,8 +142,16 @@ export function AgentActivityHoverContent({
   const { t } = useT("issues");
   const now = useActivityNow();
   const { agentById, runtimeById } = useActivityLookups();
+  const { getActorName, getActorInitials, getActorAvatarUrl, hasActor } =
+    useActorName();
+  const isKnownSquad = hasActor
+    ? (id: string) => hasActor("squad", id) !== false
+    : null;
 
   if (tasks.length === 0) return null;
+
+  const groups = groupExecutionTasksByActor(tasks, isKnownSquad);
+  const hasSquadGroup = groups.some((g) => g.type === "squad");
 
   return (
     <div className="flex flex-col gap-2">
@@ -147,17 +161,66 @@ export function AgentActivityHoverContent({
             disagree with the row count below. */}
         {t(($) => $.agent_activity.hover_header_tasks, { count: tasks.length })}
       </div>
-      <div className="flex flex-col gap-1.5">
-        {tasks.map((task) => (
-          <AgentActivityTaskRow
-            key={task.id}
-            task={task}
-            now={now}
-            agentById={agentById}
-            runtimeById={runtimeById}
-          />
-        ))}
-      </div>
+      {hasSquadGroup ? (
+        <div className="flex flex-col gap-2">
+          {groups.map((group) =>
+            group.type === "squad" ? (
+              <div
+                key={`squad:${group.id}`}
+                className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-muted/20 p-2"
+              >
+                <div className="flex items-center gap-1.5 text-caption">
+                  <ActorAvatarBase
+                    name={getActorName("squad", group.id)}
+                    initials={getActorInitials("squad", group.id)}
+                    avatarUrl={getActorAvatarUrl("squad", group.id)}
+                    isSquad
+                    size="xs"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {getActorName("squad", group.id)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5 pl-1">
+                  {group.tasks.map((task) => (
+                    <AgentActivityTaskRow
+                      key={task.id}
+                      task={task}
+                      now={now}
+                      agentById={agentById}
+                      runtimeById={runtimeById}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div key={`agent:${group.id}`} className="flex flex-col gap-1.5">
+                {group.tasks.map((task) => (
+                  <AgentActivityTaskRow
+                    key={task.id}
+                    task={task}
+                    now={now}
+                    agentById={agentById}
+                    runtimeById={runtimeById}
+                  />
+                ))}
+              </div>
+            ),
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {tasks.map((task) => (
+            <AgentActivityTaskRow
+              key={task.id}
+              task={task}
+              now={now}
+              agentById={agentById}
+              runtimeById={runtimeById}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -206,13 +269,13 @@ export function WorkspaceAgentActivityHoverContent({
   }
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <div className="text-caption font-medium text-muted-foreground">
         {`${t(($) => $.agent_activity.issues_count, {
           count: issues.length,
         })} · ${t(($) => $.agent_activity.tasks_count, { count: taskCount })}`}
       </div>
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2">
         {issues.map((issue) => (
           <div key={issue.id} className="flex flex-col gap-1.5">
             <div className="flex items-baseline gap-1.5 text-caption">

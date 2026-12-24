@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,9 +113,9 @@ func TestInstallationTokenSingleflight(t *testing.T) {
 	}
 }
 
-// TestGraphQLRateLimited maps a 403 with Retry-After to a *RateLimitError so the
+// TestRESTRateLimited maps a 403 with Retry-After to a *RateLimitError so the
 // refresh manager can back off (acceptance criterion 3).
-func TestGraphQLRateLimited(t *testing.T) {
+func TestRESTRateLimited(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/access_tokens") {
 			w.WriteHeader(http.StatusCreated)
@@ -128,7 +129,7 @@ func TestGraphQLRateLimited(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv.URL)
-	_, err := c.graphQL(context.Background(), 1, "query{}", nil)
+	_, err := c.restGet(context.Background(), 1, "/repos/o/r/pulls/5")
 	rl, ok := err.(*RateLimitError)
 	if !ok {
 		t.Fatalf("err = %T (%v), want *RateLimitError", err, err)
@@ -160,6 +161,190 @@ func TestRateLimitFromResponse(t *testing.T) {
 				t.Fatalf("wait = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRESTUnauthorized(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		warm, recover bool
+		wantGets      int32
+	}{
+		{"replacement reused", true, true, 3},
+		{"replacement rejected", true, false, 2},
+		{"fresh mint rejected", false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mints, gets atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					mints.Add(1)
+					_, _ = w.Write([]byte(`{"token":"new","permissions":{"checks":"read"}}`))
+					return
+				}
+				gets.Add(1)
+				if tc.recover && r.Header.Get("Authorization") == "Bearer new" {
+					_, _ = w.Write([]byte(`{}`))
+					return
+				}
+				http.Error(w, "private response", http.StatusUnauthorized)
+			}))
+			defer srv.Close()
+			c := newTestClient(t, srv.URL)
+			old := cachedToken{token: "old", expiry: c.now().Add(time.Hour), permissions: map[string]string{"issues": "read"}}
+			c.tokens[2] = old
+			if tc.warm {
+				c.tokens[1] = old
+			}
+			_, err := c.restGet(t.Context(), 1, "/pulls")
+			if tc.recover {
+				if err != nil || !c.tokenCanRead(1, "checks") || c.tokenCanRead(1, "issues") {
+					t.Fatal("expected successful refresh with replacement permissions")
+				}
+				if _, err := c.restGet(t.Context(), 1, "/pulls"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err == nil || err.Error() != "github REST: unexpected status 401" {
+					t.Fatal("expected status-only 401 error")
+				}
+				if _, ok := c.cachedToken(1); ok {
+					t.Fatal("rejected token still cached")
+				}
+			}
+			if tok, ok := c.cachedToken(2); !ok || tok != old.token || !c.tokenCanRead(2, "issues") {
+				t.Fatal("unrelated installation changed")
+			}
+			if mints.Load() != 1 || gets.Load() != tc.wantGets {
+				t.Fatalf("mints=%d GETs=%d, want 1 and %d", mints.Load(), gets.Load(), tc.wantGets)
+			}
+		})
+	}
+}
+
+func TestRESTDelayedUnauthorized(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var mints, gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			mints.Add(1)
+			_, _ = w.Write([]byte(`{"token":"new","permissions":{"checks":"read"}}`))
+			return
+		}
+		if gets.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		if r.Header.Get("Authorization") != "Bearer new" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+	c.tokens[1] = cachedToken{token: "old", expiry: c.now().Add(time.Hour)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.restGet(t.Context(), 1, "/pulls")
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-done:
+		close(release)
+		t.Fatal("first GET failed before reaching server")
+	}
+	_, err := c.restGet(t.Context(), 1, "/pulls")
+	close(release)
+	if delayedErr := <-done; err != nil || delayedErr != nil {
+		t.Fatalf("refresh=%v delayed=%v", err, delayedErr)
+	}
+	if mints.Load() != 1 || gets.Load() != 4 || !c.tokenCanRead(1, "checks") {
+		t.Fatal("delayed rejection did not reuse replacement and permissions")
+	}
+}
+
+type cancelAfterResponse struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (tr cancelAfterResponse) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := tr.RoundTripper.RoundTrip(req)
+	tr.cancel()
+	return resp, err
+}
+
+func TestRESTUnauthorizedCanceled(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := newTestClient(t, srv.URL)
+	c.tokens[1] = cachedToken{token: "old", expiry: c.now().Add(time.Hour)}
+	c.httpClient.Transport = cancelAfterResponse{srv.Client().Transport, cancel}
+	_, err := c.restGet(ctx, 1, "/pulls")
+	if _, ok := c.cachedToken(1); ok || !errors.Is(err, context.Canceled) || requests.Load() != 1 {
+		t.Fatal("expected eviction and cancellation without retry")
+	}
+}
+
+func TestRESTErrorsKeepPermissionsSeparateFromRateLimits(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		headers map[string]string
+		body    string
+		limited bool
+	}{
+		{"permission denied", 403, nil, `{"message":"Resource not accessible by integration: ghs_secret"}`, false},
+		{"not found", 404, nil, `{"message":"private resource ghs_secret"}`, false},
+		{"upstream unavailable", 503, nil, `{"message":"ghs_secret"}`, false},
+		{"primary limit", 403, map[string]string{"X-RateLimit-Remaining": "0"}, `{}`, true},
+		{"retry after", 403, map[string]string{"Retry-After": "20"}, `{}`, true},
+		{"secondary limit", 403, nil, `{"message":"You have exceeded a secondary rate limit."}`, true},
+		{"too many requests", 429, nil, `{}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				for key, value := range tc.headers {
+					w.Header().Set(key, value)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := newTestClient(t, srv.URL)
+			c.tokens[1] = cachedToken{token: "cached", expiry: c.now().Add(time.Hour)}
+			_, err := c.restGet(t.Context(), 1, "/repos/o/r/pulls/5")
+			if tok, ok := c.cachedToken(1); !ok || tok != "cached" || requests.Load() != 1 {
+				t.Fatal("expected one request and unchanged cache")
+			}
+			var limited *RateLimitError
+			if err == nil || errors.As(err, &limited) != tc.limited {
+				t.Fatalf("err=%v, want rate limit=%v", err, tc.limited)
+			}
+			if strings.Contains(err.Error(), "ghs_secret") {
+				t.Fatal("response body leaked through error")
+			}
+		})
+	}
+}
+
+func TestRESTRejectsOversizedResponse(t *testing.T) {
+	srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat(" ", (8<<20)+1)))
+	})
+	defer srv.Close()
+	_, err := newTestClient(t, srv.URL).restGet(context.Background(), 1, "/repos/o/r/pulls/5")
+	if err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("error=%v", err)
 	}
 }
 

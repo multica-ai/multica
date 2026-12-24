@@ -289,7 +289,9 @@ func TestCancelTask_PointerAdvanceIsAtomicWithStatusFlip(t *testing.T) {
 	// While the pointer write is blocked, the cancellation must not be visible.
 	// Read on the holding transaction: it is READ COMMITTED, so it still sees
 	// whatever the cancel has committed, and it needs no new lock to do so.
-	time.Sleep(300 * time.Millisecond)
+	if !waitForWaiterBlockedBy(t, holderBackendPID(t, ctx, blockTx), 10*time.Second) {
+		t.Fatal("cancel never blocked on the held chat_session row")
+	}
 	var statusDuringBlock string
 	if err := blockTx.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&statusDuringBlock); err != nil {
 		t.Fatalf("read task status: %v", err)
@@ -470,7 +472,9 @@ func TestPinTaskSession_PointerAdvanceIsAtomicWithPin(t *testing.T) {
 	// Blocked on the chat row: the task row must not be carrying the new
 	// session yet, or a follow-up could claim the gap and resume turn1. Read on
 	// the holding transaction so this needs no new table lock.
-	time.Sleep(300 * time.Millisecond)
+	if !waitForWaiterBlockedBy(t, holderBackendPID(t, ctx, blockTx), 10*time.Second) {
+		t.Fatal("pin never blocked on the held chat_session row")
+	}
 	var pinnedSoFar *string
 	if err := blockTx.QueryRow(ctx, `SELECT session_id FROM agent_task_queue WHERE id = $1`, taskID).Scan(&pinnedSoFar); err != nil {
 		t.Fatalf("read task session: %v", err)
@@ -544,7 +548,9 @@ func TestCancelTask_TakesChatSessionLockBeforeTask(t *testing.T) {
 			service.CancelTaskOptions{ClientSupportsDraftRestore: true})
 		cancelDone <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	if !waitForWaiterBlockedBy(t, holderBackendPID(t, ctx, deleterTx), 10*time.Second) {
+		t.Fatal("cancel never blocked on the chat_session row held by the deleter")
+	}
 
 	// The deleter's next step would be cancelling the session's tasks. If the
 	// cancel already holds that row, the two are in a cycle.
@@ -621,8 +627,8 @@ func TestCancelTask_ConcurrentWithChatSessionDelete(t *testing.T) {
 		assertRaceSucceeded(t, i, "cancel", <-cancelErr)
 		assertRaceSucceeded(t, i, "chat delete", <-deleteErr)
 
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
-		testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 	}
 }
 
@@ -644,14 +650,14 @@ func TestTerminalReports_TakeChatSessionLockBeforeTask(t *testing.T) {
 			callCtx, cancel := raceCtx()
 			defer cancel()
 			_, err := testHandler.TaskService.CompleteTask(callCtx, parseUUID(taskID),
-				[]byte(`"done"`), "turn2-session", "/tmp/turn2-workdir", "", false, "")
+				[]byte(`"done"`), "turn2-session", "/tmp/turn2-workdir", "", false, "", "")
 			return err
 		},
 		"fail": func(taskID string) error {
 			callCtx, cancel := raceCtx()
 			defer cancel()
 			_, err := testHandler.TaskService.FailTask(callCtx, parseUUID(taskID),
-				"boom", "turn2-session", "/tmp/turn2-workdir", "", "agent_error", false, "")
+				"boom", "turn2-session", "/tmp/turn2-workdir", "", "agent_error", false, "", "")
 			return err
 		},
 	}
@@ -685,7 +691,9 @@ func TestTerminalReports_TakeChatSessionLockBeforeTask(t *testing.T) {
 
 			reportDone := make(chan error, 1)
 			go func() { reportDone <- run(taskID) }()
-			time.Sleep(300 * time.Millisecond)
+			if !waitForWaiterBlockedBy(t, holderBackendPID(t, ctx, holderTx), 10*time.Second) {
+				t.Fatalf("%s never blocked on the held chat_session row", name)
+			}
 
 			var probed string
 			if err := probeTx.QueryRow(ctx,
@@ -737,7 +745,7 @@ func TestCancelAndPin_ConcurrentWithTerminalReport(t *testing.T) {
 				callCtx, cancel := raceCtx()
 				defer cancel()
 				_, err := testHandler.TaskService.CompleteTask(callCtx, parseUUID(taskID),
-					[]byte(`"done"`), "turn2-session", "/tmp/turn2-workdir", "", false, "")
+					[]byte(`"done"`), "turn2-session", "/tmp/turn2-workdir", "", false, "", "")
 				return err
 			},
 		},
@@ -767,7 +775,7 @@ func TestCancelAndPin_ConcurrentWithTerminalReport(t *testing.T) {
 				callCtx, cancel := raceCtx()
 				defer cancel()
 				_, err := testHandler.TaskService.FailTask(callCtx, parseUUID(taskID),
-					"boom", "turn3-session", "/tmp/turn3-workdir", "", "agent_error", false, "")
+					"boom", "turn3-session", "/tmp/turn3-workdir", "", "agent_error", false, "", "")
 				return err
 			},
 		},
@@ -800,8 +808,8 @@ func TestCancelAndPin_ConcurrentWithTerminalReport(t *testing.T) {
 				assertRaceSucceeded(t, i, "first", <-firstErr)
 				assertRaceSucceeded(t, i, "other", <-otherErr)
 
-				testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-				testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+				testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+				testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 			}
 		})
 	}
@@ -904,8 +912,8 @@ func pinTaskSessionViaAPI(t *testing.T, taskID, daemonID, sessionID, workDir str
 	t.Helper()
 
 	w := httptest.NewRecorder()
-	req := newDaemonTokenRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/session",
-		map[string]any{"session_id": sessionID, "work_dir": workDir}, testWorkspaceID, daemonID)
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/session",
+		map[string]any{"session_id": sessionID, "work_dir": workDir})
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("taskId", taskID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -941,7 +949,7 @@ func TestPinTaskSession_LateCancelledPin(t *testing.T) {
 			VALUES ($1, $2, $3, 0, now(), now(), $4)
 			RETURNING id
 		`, agentID, runtimeID, status, session).Scan(&id)
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, id) })
 		return id
 	}
 	readSession := func(taskID string) string {

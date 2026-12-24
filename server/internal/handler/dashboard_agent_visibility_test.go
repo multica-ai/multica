@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // dashboardAgentPresence is the expected membership of the three agent ids that
@@ -59,7 +61,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 		t.Fatalf("create public agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, publicAgentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, publicAgentID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
@@ -81,7 +83,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	started := time.Now().UTC().Add(-30 * time.Minute)
 	completed := started.Add(10 * time.Minute) // 600s run
@@ -102,7 +104,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 			t.Fatalf("insert %s task: %v", status, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 		})
 		if _, err := testPool.Exec(ctx, `
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
@@ -199,10 +201,11 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 	// ---- agent-runtime -----------------------------------------------------
 
 	type runTimeRow struct {
-		AgentID      string `json:"agent_id"`
-		TotalSeconds int64  `json:"total_seconds"`
-		TaskCount    int32  `json:"task_count"`
-		FailedCount  int32  `json:"failed_count"`
+		AgentID          string `json:"agent_id"`
+		TotalSeconds     int64  `json:"total_seconds"`
+		TaskCount        int32  `json:"task_count"`
+		MeteredTaskCount int32  `json:"metered_task_count"`
+		FailedCount      int32  `json:"failed_count"`
 	}
 	var ownerRunTime, memberRunTime []runTimeRow
 	const runTimePath = "/api/dashboard/agent-runtime?days=7"
@@ -215,19 +218,20 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 	assertDashboardAgentPresence(t, "agent-runtime (member)", dashboardAgentIDSet(memberRunTime, runTimeID),
 		dashboardAgentPresence{privateAgent: false, publicAgent: true, sentinel: true}, privateAgentID, publicAgentID)
 
-	sumRunTime := func(rows []runTimeRow) (secs int64, tasks, failed int32) {
+	sumRunTime := func(rows []runTimeRow) (secs int64, tasks, metered, failed int32) {
 		for _, r := range rows {
 			secs += r.TotalSeconds
 			tasks += r.TaskCount
+			metered += r.MeteredTaskCount
 			failed += r.FailedCount
 		}
 		return
 	}
-	ownerSecs, ownerTasks, ownerFailed := sumRunTime(ownerRunTime)
-	memberSecs, memberTasks, memberFailed := sumRunTime(memberRunTime)
-	if ownerSecs != memberSecs || ownerTasks != memberTasks || ownerFailed != memberFailed {
-		t.Errorf("agent-runtime: folding changed the totals — owner (%ds, %d tasks, %d failed), member (%ds, %d tasks, %d failed)",
-			ownerSecs, ownerTasks, ownerFailed, memberSecs, memberTasks, memberFailed)
+	ownerSecs, ownerTasks, ownerMetered, ownerFailed := sumRunTime(ownerRunTime)
+	memberSecs, memberTasks, memberMetered, memberFailed := sumRunTime(memberRunTime)
+	if ownerSecs != memberSecs || ownerTasks != memberTasks || ownerMetered != memberMetered || ownerFailed != memberFailed {
+		t.Errorf("agent-runtime: folding changed the totals — owner (%ds, %d tasks, %d metered, %d failed), member (%ds, %d tasks, %d metered, %d failed)",
+			ownerSecs, ownerTasks, ownerMetered, ownerFailed, memberSecs, memberTasks, memberMetered, memberFailed)
 	}
 	// One bucket, not one row per hidden agent: how MANY private agents exist
 	// is itself part of what "private" hides.
@@ -318,7 +322,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	rollup := func(label string) {
 		t.Helper()
@@ -415,7 +419,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 		t.Fatalf("create builder carrier: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, carrierID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, carrierID)
 	})
 
 	started := time.Now().UTC().Add(-30 * time.Minute)
@@ -439,7 +443,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 			t.Fatalf("insert carrier %s task: %v", run.status, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 		})
 		if _, err := testPool.Exec(ctx, `
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)

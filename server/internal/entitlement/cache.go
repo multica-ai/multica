@@ -9,18 +9,32 @@ import (
 	"github.com/google/uuid"
 )
 
-var errVersionRegression = errors.New("entitlement policy version regression")
+var errVersionRegression = errors.New("entitlement subscription version regression")
 
 type policySnapshot struct {
 	policyRevision      int64
 	subscriptionVersion int64
 	cloudValidUntil     time.Time
 	gates               map[GateName]Gate
+	// gateReasons holds why an optional gate fell back to off (missing or
+	// malformed); a gate Cloud sent correctly has no entry.
+	gateReasons map[GateName]Reason
+	features    map[FeatureName]featureEntry
+}
+
+// featureEntry is one normalized paid feature. A feature Cloud did not send,
+// or sent malformed, is stored as off with the reason it fell back.
+type featureEntry struct {
+	action Action
+	reason Reason
 }
 
 type cacheEntry struct {
-	hasPolicy  bool
-	policy     policySnapshot
+	hasPolicy bool
+	policy    policySnapshot
+	// receivedAt is when the policy arrived; a forced refresh reuses a policy
+	// younger than minForcedRefreshAge instead of fetching again.
+	receivedAt time.Time
 	freshUntil time.Time
 	staleUntil time.Time
 	retryAfter time.Time
@@ -65,16 +79,13 @@ func (c *policyCache) put(workspaceID uuid.UUID, entry cacheEntry, receivedAt ti
 	defer c.mu.Unlock()
 	if elem, ok := c.entries[workspaceID]; ok {
 		current := elem.Value.(*cacheItem).entry
-		// The version guard prevents an out-of-order response from replacing a
-		// snapshot that is still usable for bounded stale observation. Once that
-		// window ends, accepting the current Cloud response lets an operator
-		// recover from an accidental revision rollback without a retry storm.
+		// The version guard prevents an out-of-order subscription response from
+		// replacing a snapshot that is still usable for bounded stale observation.
+		// Once that window ends, accepting the current Cloud response lets the
+		// service recover from a rollback without a retry storm.
 		guardVersions := current.hasPolicy && receivedAt.Before(current.staleUntil)
-		if guardVersions && entry.policy.policyRevision < current.policy.policyRevision {
-			return current, &revisionError{source: "policy"}
-		}
 		if guardVersions && entry.policy.subscriptionVersion < current.policy.subscriptionVersion {
-			return current, &revisionError{source: "subscription"}
+			return current, errVersionRegression
 		}
 		elem.Value.(*cacheItem).entry = entry
 		c.order.MoveToFront(elem)
@@ -114,10 +125,3 @@ func (c *policyCache) len() int {
 	defer c.mu.Unlock()
 	return len(c.entries)
 }
-
-type revisionError struct {
-	source string
-}
-
-func (e *revisionError) Error() string { return errVersionRegression.Error() }
-func (e *revisionError) Unwrap() error { return errVersionRegression }

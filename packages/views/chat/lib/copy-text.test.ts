@@ -2,7 +2,13 @@
 import { describe, it, expect } from "vitest";
 import type { ChatMessage } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
-import { splitTimeline, extractCopyText } from "./copy-text";
+import {
+  canonicalAnswerText,
+  extractCopyText,
+  liftLatestNarration,
+  resolveSettledAnswer,
+  splitTimeline,
+} from "./copy-text";
 
 const text = (seq: number, content: string): ChatTimelineItem => ({
   seq,
@@ -82,54 +88,116 @@ describe("splitTimeline", () => {
   });
 });
 
+describe("liftLatestNarration", () => {
+  it("lifts the latest contiguous text run and keeps the rest in order", () => {
+    const t1 = thinking(1);
+    const early = text(2, "early narration");
+    const u1 = tool(3);
+    const latest = text(4, "latest instruction");
+    const latestContinued = text(5, " continued");
+    const u2 = tool(6);
+    expect(
+      liftLatestNarration([t1, early, u1, latest, latestContinued, u2]),
+    ).toEqual({
+      fold: [t1, early, u1, u2],
+      narration: [latest, latestContinued],
+    });
+  });
+
+  it("skips a whitespace-only trailing run and lifts the earlier non-blank one", () => {
+    const u1 = tool(1);
+    const latest = text(2, "latest instruction");
+    const u2 = tool(3);
+    const blank = text(4, "  \n ");
+    expect(liftLatestNarration([u1, latest, u2, blank])).toEqual({
+      fold: [u1, u2, blank],
+      narration: [latest],
+    });
+  });
+
+  it("returns the input unchanged when no non-blank text exists", () => {
+    const items = [thinking(1), tool(2), text(3, "   ")];
+    expect(liftLatestNarration(items)).toEqual({ fold: items, narration: [] });
+  });
+});
+
+describe("canonicalAnswerText", () => {
+  it("uses persisted message content", () => {
+    expect(canonicalAnswerText(message("legacy body"))).toBe("legacy body");
+  });
+
+  it("applies a surface transform to hidden protocols", () => {
+    expect(
+      canonicalAnswerText(
+        message("visible<agent_draft>hidden</agent_draft>"),
+        (content) => content.replace(/<agent_draft>[\s\S]*<\/agent_draft>/, ""),
+      ),
+    ).toBe("visible");
+  });
+});
+
 describe("extractCopyText", () => {
-  it("falls back to message.content when timeline is empty (legacy)", () => {
-    expect(extractCopyText(message("legacy body"), [])).toBe("legacy body");
-  });
-
-  it("returns concatenated text segments for an all-text timeline", () => {
+  it("copies canonical message content without transcript inference", () => {
     expect(
-      extractCopyText(message(""), [text(1, "hello"), text(2, "world")]),
-    ).toBe("hello\n\nworld");
-  });
-
-  it("returns only the final text for the standard tool-using shape", () => {
-    expect(
-      extractCopyText(message(""), [
-        thinking(1),
-        tool(2),
-        text(3, "intermediate — should be excluded"),
-        tool(4),
-        text(5, "final answer"),
+      extractCopyText(message("complete canonical answer"), [
+        text(1, "partial timeline answer"),
+        thinking(2),
       ]),
-    ).toBe("final answer");
+    ).toBe("complete canonical answer");
   });
 
-  it("includes preface and final, excludes middle text", () => {
+  it("falls back to visible timeline text for legacy empty-content rows", () => {
     expect(
-      extractCopyText(message(""), [
-        text(1, "preface"),
-        tool(2),
-        text(3, "middle — excluded"),
-        tool(4),
-        text(5, "final"),
-      ]),
+      extractCopyText(message(""), [text(1, "preface"), tool(2), text(3, "final")]),
     ).toBe("preface\n\nfinal");
   });
 
-  it("falls back to message.content when timeline has no text items", () => {
-    expect(
-      extractCopyText(message("fallback body"), [thinking(1), tool(2)]),
-    ).toBe("fallback body");
+  it("returns empty text for an attachment-only row", () => {
+    expect(extractCopyText(message(""), [])).toBe("");
   });
 
-  it("joins multiple trailing text segments with blank-line separators", () => {
+  it("recovers only the trailing post-tool draft on a synthetic Stopped. row and never leaks preface", () => {
+    // Preface before tool + partial HTML after tool -> copy ONLY final, never preface.
     expect(
-      extractCopyText(message(""), [
-        tool(1),
-        text(2, "para 1"),
-        text(3, "para 2"),
+      extractCopyText(message("Stopped."), [
+        text(1, "pre-tool note"),
+        tool(2),
+        text(3, "```html\n<div>partial"),
       ]),
-    ).toBe("para 1\n\npara 2");
+    ).toBe("```html\n<div>partial");
+
+    // Stopped before any post-tool output -> keep "Stopped." (never leak preface).
+    expect(
+      extractCopyText(message("Stopped."), [
+        text(1, "pre-tool note"),
+        tool(2),
+      ]),
+    ).toBe("Stopped.");
+
+    // Normal completed reply whose text is literally "Stopped." -> no duplicate notice.
+    expect(
+      resolveSettledAnswer("Stopped.", [text(1, "Stopped.")]),
+    ).toEqual({ answer: "Stopped." });
+    expect(
+      extractCopyText(message("Stopped."), [text(1, "Stopped.")]),
+    ).toBe("Stopped.");
+
+    // Codex-style completed turn: progress narration immediately followed by
+    // final reply "Stopped." (persisted content is only "Stopped."). Must keep
+    // "Stopped." once for both display and Copy, never leaking progress text.
+    const progressPlusStopped = [
+      text(1, "Stopping the preview server."),
+      text(2, "Stopped."),
+    ];
+    expect(resolveSettledAnswer("Stopped.", progressPlusStopped)).toEqual({
+      answer: "Stopped.",
+    });
+    expect(extractCopyText(message("Stopped."), progressPlusStopped)).toBe("Stopped.");
+
+    // Completed turn carrying quick actions is never treated as stopped even if text is "Stopped.".
+    expect(
+      resolveSettledAnswer("Stopped.", [text(1, "```html\n<div>partial")], { hasQuickActions: true }),
+    ).toEqual({ answer: "Stopped." });
+    expect(extractCopyText(message("Stopped."), [])).toBe("Stopped.");
   });
 });

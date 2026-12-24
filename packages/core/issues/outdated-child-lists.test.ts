@@ -1,0 +1,100 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { discardCoalescedRefreshes } from "../realtime/coalesced-refresh";
+import { childIssuesOptions, issueKeys } from "./queries";
+import { onIssueCreated, onIssueUpdated } from "./ws-updaters";
+import type { Issue } from "../types";
+
+const WS_ID = "ws-1";
+const PARENT_ID = "parent";
+const key = issueKeys.children(WS_ID, PARENT_ID);
+
+function child(id: string, revision = 1): Issue {
+  return { id, workspace_id: WS_ID, title: id, status: "todo", parent_issue_id: PARENT_ID, revision } as Issue;
+}
+
+describe("children list outdated by a remote sub-issue", () => {
+  let qc: QueryClient;
+  let server: Issue[];
+  let unsubscribe: () => void;
+  let observer: QueryObserver<Issue[], Error, Issue[], Issue[], typeof key>;
+
+  /** The parent's page, with the children list loaded. */
+  function openParent(loaded: Issue[]) {
+    server = [...loaded];
+    qc.setQueryData(key, loaded);
+    observer = new QueryObserver(qc, {
+      ...childIssuesOptions(WS_ID, PARENT_ID),
+      queryFn: async () => {
+        const snapshot = [...server];
+        await new Promise((r) => setTimeout(r, 250));
+        return snapshot;
+      },
+      refetchOnMount: false,
+    });
+    unsubscribe = observer.subscribe(() => {});
+  }
+
+  /** Another client creates a sub-issue; this tab also has its detail cached. */
+  function createRemotely(issue: Issue) {
+    server.push(issue);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), issue);
+    onIssueCreated(qc, WS_ID, issue);
+  }
+
+  const outdated = () => observer.getCurrentResult().isStale;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    unsubscribe();
+    discardCoalescedRefreshes(qc);
+    qc.clear();
+    vi.useRealTimers();
+  });
+
+  it("stays outdated when an update to the new sub-issue rewrites the empty list", () => {
+    openParent([]);
+    createRemotely(child("c1"));
+    expect(outdated()).toBe(true);
+    // The update finds the parent through the cached detail and maps the
+    // empty list, which writes it back unchanged.
+    onIssueUpdated(qc, WS_ID, { id: "c1", title: "renamed", revision: 2 });
+    expect(qc.getQueryData(key)).toEqual([]);
+    expect(outdated()).toBe(true);
+  });
+
+  it("stays outdated when a sub-issue already listed is patched", () => {
+    openParent([child("c1")]);
+    qc.setQueryData(issueKeys.detail(WS_ID, "c1"), child("c1"));
+    createRemotely(child("c2"));
+    onIssueUpdated(qc, WS_ID, { id: "c1", title: "renamed", revision: 2 });
+    expect(qc.getQueryData<Issue[]>(key)?.[0]?.title).toBe("renamed");
+    expect(outdated()).toBe(true);
+  });
+
+  it("stays outdated when a request from before the sub-issue is cancelled", async () => {
+    openParent([]);
+    void observer.refetch();
+    createRemotely(child("c1"));
+    await qc.cancelQueries({ queryKey: key });
+    expect(qc.getQueryState(key)?.fetchStatus).toBe("idle");
+    expect(outdated()).toBe(true);
+  });
+
+  it("settles once a request that began after the sub-issue lands", async () => {
+    openParent([]);
+    createRemotely(child("c1"));
+    void observer.refetch();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(qc.getQueryData<Issue[]>(key)).toHaveLength(1);
+    expect(outdated()).toBe(false);
+    // Later writes leave a settled list alone.
+    onIssueUpdated(qc, WS_ID, { id: "c1", title: "renamed", revision: 2 });
+    expect(outdated()).toBe(false);
+  });
+});

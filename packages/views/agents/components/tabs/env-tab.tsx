@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { ClipboardEvent } from "react";
 import {
   Eye,
-  EyeOff,
   List,
   Loader2,
   Lock,
@@ -12,10 +11,13 @@ import {
   Save,
   Trash2,
   WrapText,
-} from "lucide-react";
+} from "@multica/ui/icons";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { api } from "@multica/core/api";
 import type { Agent } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { toast } from "sonner";
@@ -229,9 +231,13 @@ export function EnvTab({
       toast.error(
         formatted.reason === "duplicate"
           ? t(($) => $.tab_body.env.duplicate_keys_toast)
-          : t(($) => $.tab_body.env.bulk_unsupported_toast, {
-              key: formatted.key,
-            }),
+          : formatted.reason === "invalid_key"
+            ? t(($) => $.tab_body.env.bulk_invalid_key_toast, {
+                key: formatted.key,
+              })
+            : t(($) => $.tab_body.env.bulk_unsupported_toast, {
+                key: formatted.key,
+              }),
       );
       return;
     }
@@ -348,7 +354,7 @@ export function EnvTab({
             className="shrink-0"
           >
             {revealing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Eye className="h-3.5 w-3.5" />
             )}
@@ -368,11 +374,11 @@ export function EnvTab({
         <div className="space-y-1 text-caption text-muted-foreground">
           <p>
             {t(($) => $.tab_body.env.intro_prefix)}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-micro">
+            <code className="rounded-xs bg-muted px-1 py-0.5 font-mono text-micro">
               {"ANTHROPIC_API_KEY"}
             </code>
             {t(($) => $.tab_body.env.intro_separator)}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-micro">
+            <code className="rounded-xs bg-muted px-1 py-0.5 font-mono text-micro">
               {"ANTHROPIC_BASE_URL"}
             </code>
             {t(($) => $.tab_body.env.intro_suffix)}
@@ -454,32 +460,36 @@ export function EnvTab({
                   placeholder={t(($) => $.tab_body.env.value_placeholder)}
                   className="pr-8 font-mono text-caption"
                 />
-                <button
-                  type="button"
-                  onClick={() => toggleEnvVisibility(index)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={
+                <TooltipHint
+                  label={
                     entry.visible
                       ? t(($) => $.tab_body.env.hide_value_aria)
                       : t(($) => $.tab_body.env.show_value_aria)
                   }
                 >
-                  {entry.visible ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleEnvVisibility(index)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label={
+                      entry.visible
+                        ? t(($) => $.tab_body.env.hide_value_aria)
+                        : t(($) => $.tab_body.env.show_value_aria)
+                    }
+                  >
+                    <VisibilityToggleIcon visible={entry.visible} className="size-3.5" />
+                  </button>
+                </TooltipHint>
               </div>
-              <Button
+              <IconButton
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => removeEnvEntry(index)}
                 className="text-muted-foreground hover:text-destructive"
-                aria-label={t(($) => $.tab_body.env.remove_aria)}
+                label={t(($) => $.tab_body.env.remove_aria)}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+              </IconButton>
             </div>
           ))}
         </div>
@@ -501,7 +511,7 @@ export function EnvTab({
           size="sm"
         >
           {saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}

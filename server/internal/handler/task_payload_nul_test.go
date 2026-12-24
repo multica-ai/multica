@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -28,7 +31,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 		t.Fatalf("seed agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	// The task needs an issue: requireDaemonTaskAccess resolves the workspace
@@ -43,7 +46,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -53,7 +56,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 		t.Fatalf("seed running task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return agentID, taskID
 }
@@ -62,7 +65,7 @@ func seedNULTask(t *testing.T, label string) (agentID, taskID string) {
 // a chi URL param, the way the router does in production.
 func daemonTaskRequest(t *testing.T, path, taskID string, body any) *http.Request {
 	t.Helper()
-	req := newDaemonTokenRequest("POST", path, body, testWorkspaceID, "nul-regression-daemon")
+	req := newOwnerDaemonRequest("POST", path, body)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("taskId", taskID)
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -82,9 +85,10 @@ func TestCompleteTaskCallbackWithNULSucceeds(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := daemonTaskRequest(t, "/api/daemon/tasks/"+taskID+"/complete", taskID, map[string]any{
-		"output":     "done\x00 summary text",
-		"work_dir":   "/tmp/work\x00dir",
-		"session_id": "sess-nul-complete",
+		"output":           "done\x00 summary text",
+		"work_dir":         "/tmp/work\x00dir",
+		"durable_work_dir": "/Users/dev/pro\x00ject",
+		"session_id":       "sess-nul-complete",
 	})
 
 	testHandler.CompleteTask(w, req)
@@ -119,6 +123,9 @@ func TestCompleteTaskCallbackWithNULSucceeds(t *testing.T) {
 	}
 	if stored.WorkDir != "/tmp/workdir" {
 		t.Fatalf("stored work_dir = %q, want %q", stored.WorkDir, "/tmp/workdir")
+	}
+	if stored.DurableWorkDir != "/Users/dev/project" {
+		t.Fatalf("stored durable_work_dir = %q, want %q", stored.DurableWorkDir, "/Users/dev/project")
 	}
 }
 
@@ -198,6 +205,41 @@ func TestReportTaskMessagesCallbackWithNULSucceeds(t *testing.T) {
 	}
 }
 
+func TestReportTaskMessagesCreatesUUIDv7(t *testing.T) {
+	ctx := context.Background()
+	_, taskID := seedNULTask(t, "uuidv7-messages-agent")
+
+	w := httptest.NewRecorder()
+	req := daemonTaskRequest(t, "/api/daemon/tasks/"+taskID+"/messages", taskID, map[string]any{
+		"messages": []any{
+			map[string]any{
+				"seq":     1,
+				"type":    "text",
+				"content": "UUIDv7 task message",
+			},
+		},
+	})
+
+	testHandler.ReportTaskMessages(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ReportTaskMessages returned %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	var rawID string
+	if err := testPool.QueryRow(ctx, `
+		SELECT id::text
+		FROM task_message WHERE task_id = $1 AND seq = 1`, taskID).Scan(&rawID); err != nil {
+		t.Fatalf("read persisted task message id: %v", err)
+	}
+	messageID, err := uuid.Parse(rawID)
+	if err != nil {
+		t.Fatalf("parse task message id %q: %v", rawID, err)
+	}
+	if got := messageID.Version(); got != 7 {
+		t.Fatalf("task message UUID version = %d, want 7", got)
+	}
+}
+
 // TestPostgresRejectsUnsanitizedTaskPayloads is the control for both tests
 // above: it proves the database really does refuse these payloads, so the
 // handler tests are demonstrating a fix rather than a no-op. If PostgreSQL ever
@@ -238,23 +280,32 @@ func TestPostgresRejectsUnsanitizedTaskPayloads(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		if _, err := testHandler.Queries.CreateTaskMessage(ctx, db.CreateTaskMessageParams{
-			TaskID: util.MustParseUUID(taskID),
-			Seq:    99,
-			Type:   "tool_use",
-			Input:  raw,
-		}); err == nil {
+		if _, err := testHandler.Queries.CreateTaskMessages(ctx, oneTaskMessage(taskID, 99, "tool_use", string(raw))); err == nil {
 			t.Fatal("PostgreSQL accepted nested JSONB containing a NUL escape")
 		}
 	})
 
 	t.Run("task message type TEXT", func(t *testing.T) {
-		if _, err := testHandler.Queries.CreateTaskMessage(ctx, db.CreateTaskMessageParams{
-			TaskID: util.MustParseUUID(taskID),
-			Seq:    98,
-			Type:   "tool_use\x00",
-		}); err == nil {
+		if _, err := testHandler.Queries.CreateTaskMessages(ctx, oneTaskMessage(taskID, 98, "tool_use\x00", "")); err == nil {
 			t.Fatal("PostgreSQL accepted a TEXT value containing a NUL")
 		}
 	})
+}
+
+// oneTaskMessage is a one-message batch for CreateTaskMessages, the only
+// writer of task_message.
+func oneTaskMessage(taskID string, seq int32, msgType, input string) db.CreateTaskMessagesParams {
+	return db.CreateTaskMessagesParams{
+		TaskID:            util.MustParseUUID(taskID),
+		Ids:               []pgtype.UUID{util.MustParseUUID(uuid.NewString())},
+		Seqs:              []int32{seq},
+		Types:             []string{msgType},
+		Tools:             []string{""},
+		CallIds:           []string{""},
+		Contents:          []string{""},
+		Inputs:            []string{input},
+		Outputs:           []string{""},
+		CreatedAts:        []string{""},
+		OutputTruncations: []string{""},
+	}
 }

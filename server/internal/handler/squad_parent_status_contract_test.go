@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,12 +46,11 @@ func leaderCommentRuntimeBrief(t *testing.T, instructions string) string {
 // system comment ever arrives to carry an explicit status ask. The member
 // simply posts "done". The leader must still be able to close the parent out.
 func TestSquadAssignedLeaderCanWrapUpOnCommentTurn(t *testing.T) {
-	ctx := context.Background()
 	leaderID, _ := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Owning Squad", "")
 
 	// The issue is assigned to this squad → the server grants status ownership.
-	briefing := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true)
+	briefing := leaderBriefingForTest(t, squad, true, false)
 	brief := leaderCommentRuntimeBrief(t, briefing)
 
 	if !strings.Contains(briefing, "Own the parent issue status") {
@@ -66,11 +64,12 @@ func TestSquadAssignedLeaderCanWrapUpOnCommentTurn(t *testing.T) {
 			"which contradicts the Own-the-parent-issue-status grant")
 	}
 	for _, want := range []string{
-		// The carve-out must name the granting section, not gesture at it —
-		// the leader has to be able to tell whether it applies to this turn.
-		`Squad Operating Protocol's "Own the parent issue status"`,
-		"only appears when this issue is assigned to your squad",
-		"without waiting to be asked",
+		// MUL-6417: the brief's status rule is a fact judgment, and the
+		// leader bullet must point the same way as the briefing's grant —
+		// in_review is reached on the confirming turn, not on dispatch.
+		"dispatching members is not delivery",
+		"a dispatch turn leaves the parent `in_progress`",
+		"where you confirm the overall goal is met",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("leader runtime brief missing %q\n--- brief ---\n%s", want, brief)
@@ -90,12 +89,11 @@ func TestSquadAssignedLeaderCanWrapUpOnCommentTurn(t *testing.T) {
 // needs its roster — but no combination of the two halves may authorize a
 // status change on someone else's issue.
 func TestGuestLeaderCannotChangeStatusOnCommentTurn(t *testing.T) {
-	ctx := context.Background()
 	leaderID, _ := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Guest Squad", "")
 
 	// The issue is assigned to someone else → no status ownership.
-	briefing := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, false)
+	briefing := leaderBriefingForTest(t, squad, false, false)
 	brief := leaderCommentRuntimeBrief(t, briefing)
 
 	// The leader still gets the coordination context it was pulled in for —
@@ -111,8 +109,9 @@ func TestGuestLeaderCannotChangeStatusOnCommentTurn(t *testing.T) {
 		}
 	}
 
-	// But the grant is absent, so the runtime brief's grant branch has nothing
-	// to activate and its no-status-writes branch governs.
+	// But the grant is absent: the briefing's prohibition governs (Agent
+	// Identity outranks the workflow), and the brief's fact-judgment rule
+	// (MUL-6417) hands the guest no runnable status command to contradict it.
 	if strings.Contains(briefing, "Own the parent issue status") {
 		t.Errorf("guest leader must not receive the status-ownership grant:\n%s", briefing)
 	}

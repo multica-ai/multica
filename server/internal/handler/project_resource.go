@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -84,9 +87,10 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 }
 
 type githubRepoRef struct {
-	URL               string `json:"url"`
-	DefaultBranchHint string `json:"default_branch_hint,omitempty"`
-	Ref               string `json:"ref,omitempty"`
+	URL               string   `json:"url"`
+	DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
+	Ref               string   `json:"ref,omitempty"`
+	SparsePaths       []string `json:"sparse_paths,omitempty"`
 }
 
 func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
@@ -103,6 +107,14 @@ func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
 	}
 	payload.DefaultBranchHint = strings.TrimSpace(payload.DefaultBranchHint)
 	payload.Ref = strings.TrimSpace(payload.Ref)
+	if err := validateGitRef(payload.Ref); err != nil {
+		return nil, fmt.Errorf("github_repo: %w", err)
+	}
+	sparsePaths, err := util.NormalizeSparsePaths(payload.SparsePaths)
+	if err != nil {
+		return nil, fmt.Errorf("github_repo: %w", err)
+	}
+	payload.SparsePaths = sparsePaths
 	out, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -158,7 +170,14 @@ type localDirectoryRef struct {
 // Returns true to proceed; on false the 422 response has already been written,
 // using the same daemon_version_unsupported code as the quick-create gate so
 // clients can branch on it.
-func (h *Handler) requireWorktreeCapableDaemon(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, resourceType string, normalizedRef json.RawMessage) bool {
+//
+// Queries arrive as a parameter rather than off the handler: the update path
+// calls this while its transaction holds the resource row lock, and a
+// handler-level read would borrow a second connection from the pool for every
+// locked request — enough concurrent updates would drain the pool into
+// deadlock. Passing the caller's queries (the transaction there, the pool on
+// tx-free create paths) keeps every read on one connection.
+func requireWorktreeCapableDaemon(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID pgtype.UUID, resourceType string, normalizedRef json.RawMessage) bool {
 	if resourceType != "local_directory" {
 		return true
 	}
@@ -170,7 +189,7 @@ func (h *Handler) requireWorktreeCapableDaemon(w http.ResponseWriter, r *http.Re
 	// One machine hosts one runtime row per provider, all registered by the
 	// same daemon binary. A workspace has a handful of runtimes; the unfiltered
 	// list is a tiny read.
-	runtimes, err := h.Queries.ListAgentRuntimes(r.Context(), workspaceID)
+	runtimes, err := q.ListAgentRuntimes(r.Context(), workspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime capabilities")
 		return false
@@ -229,10 +248,16 @@ func daemonAdvertisesWorktree(runtimes []db.AgentRuntime, daemonID string) bool 
 	return runtimeHasCapability(newest.Metadata, protocol.DaemonCapabilityLocalWorktreeV1)
 }
 
-// runtimeSeenAfter orders two rows of the same daemon by last_seen_at. A row
+// runtimeSeenAfter orders two rows of the same daemon: an online row wins over
+// an offline one, then the later last_seen_at wins. Status comes first because
+// last_seen_at is not a heartbeat clock for online rows (MUL-10946): an online
+// row is by definition served by the binary running on the machine now. A row
 // that never reported (NULL) sorts oldest, so a live row always wins over one
 // that never checked in.
 func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
+	if candidateOnline, currentOnline := candidate.Status == "online", current.Status == "online"; candidateOnline != currentOnline {
+		return candidateOnline
+	}
 	if !candidate.LastSeenAt.Valid {
 		return false
 	}
@@ -249,8 +274,9 @@ func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
 // row reflects the binary currently running there.
 func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string {
 	current := ""
-	var currentSeen pgtype.Timestamptz
-	for _, rt := range runtimes {
+	var currentRow *db.AgentRuntime
+	for i := range runtimes {
+		rt := &runtimes[i]
 		if !rt.DaemonID.Valid || rt.DaemonID.String != daemonID {
 			continue
 		}
@@ -258,9 +284,9 @@ func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string 
 		if v == "" {
 			continue
 		}
-		if current == "" || (rt.LastSeenAt.Valid && rt.LastSeenAt.Time.After(currentSeen.Time)) {
+		if currentRow == nil || runtimeSeenAfter(rt, currentRow) {
 			current = v
-			currentSeen = rt.LastSeenAt
+			currentRow = rt
 		}
 	}
 	return current
@@ -402,6 +428,60 @@ func isDriveLetter(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
+// gitRefMaxLength caps the stored checkout ref. Git's own limit is the
+// filesystem's, but a loose ref has to fit in a file name, so 255 is the
+// conservative ceiling every platform honors — far past any real branch name.
+// The cap exists to stop a pasted document from reaching the database, not to
+// police naming.
+const gitRefMaxLength = 255
+
+// validateGitRef rejects input git itself could never resolve, and nothing
+// more. It mirrors the subset of `git check-ref-format` that applies to a ref a
+// user types, so every branch, tag and commit SHA we advertise stays
+// acceptable — the check is about SHAPE only.
+//
+// Whether the ref exists on the remote is a different question, answered at
+// checkout time by the daemon. It must not gate saving project config: the
+// daemon may be offline, the repository may be private, and the server cannot
+// inspect the repository at all. An empty ref is valid and means "use the
+// repository's default branch".
+//
+// Keep in sync with validateGitRef in packages/core/github/repo-ref.ts, which
+// gives the same verdict in the UI before the request is sent.
+func validateGitRef(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	if len(ref) > gitRefMaxLength {
+		return fmt.Errorf("ref must be at most %d characters", gitRefMaxLength)
+	}
+	// ASCII control characters, DEL, space, and the characters git reserves
+	// for its own revision syntax.
+	for _, r := range ref {
+		if r <= ' ' || r == '\x7f' || strings.ContainsRune("~^:?*[\\", r) {
+			return errors.New("ref must not contain spaces, control characters, or any of ~ ^ : ? * [ \\")
+		}
+	}
+	// Path-shape rules. "@{" is reflog syntax, a lone "@" is shorthand for
+	// HEAD, ".." would read as a range, and ".lock" is what git names its own
+	// lock files.
+	if strings.Contains(ref, "..") ||
+		strings.Contains(ref, "@{") ||
+		ref == "@" ||
+		strings.HasPrefix(ref, "/") ||
+		strings.HasSuffix(ref, "/") ||
+		strings.Contains(ref, "//") ||
+		strings.HasSuffix(ref, ".") {
+		return errors.New("ref is not a valid branch, tag, or commit")
+	}
+	for _, segment := range strings.Split(ref, "/") {
+		if strings.HasPrefix(segment, ".") || strings.HasSuffix(segment, ".lock") {
+			return errors.New("ref is not a valid branch, tag, or commit")
+		}
+	}
+	return nil
+}
+
 // isValidGitRepoURL accepts the three forms a user can paste from GitHub's
 // "Code" menu: https://, ssh:// (with explicit scheme), and the scp-like
 // shorthand `git@host:owner/repo.git`. The check is intentionally lax — we are
@@ -463,6 +543,9 @@ func (h *Handler) loadProjectForResource(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "project not found")
 		return db.Project{}, false
 	}
+	if !h.requireProjectVisible(w, r, uuidToString(wsUUID), project.ID, http.StatusNotFound, "project not found") {
+		return db.Project{}, false
+	}
 	return project, true
 }
 
@@ -510,7 +593,7 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if conflict, err := h.findLocalDirectoryConflict(r.Context(), project.ID, req.ResourceType, normalizedRef, pgtype.UUID{}); err != nil {
+	if conflict, err := findLocalDirectoryConflict(r.Context(), h.Queries, project.ID, req.ResourceType, normalizedRef, pgtype.UUID{}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check existing resources")
 		return
 	} else if conflict {
@@ -518,7 +601,7 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if !h.requireWorktreeCapableDaemon(w, r, project.WorkspaceID, req.ResourceType, normalizedRef) {
+	if !requireWorktreeCapableDaemon(w, r, h.Queries, project.WorkspaceID, req.ResourceType, normalizedRef) {
 		return
 	}
 
@@ -550,8 +633,20 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "this resource is already attached to the project")
 			return
 		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The project was deleted after it was loaded above.
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create project resource")
 		return
+	}
+
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after create failed", "project_id", uuidToString(project.ID), "error", err)
 	}
 
 	resp := projectResourceToResponse(resource)
@@ -585,7 +680,21 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	existing, err := h.Queries.GetProjectResourceInWorkspace(r.Context(), db.GetProjectResourceInWorkspaceParams{
+	// The read-decide-write flow below derives every column it writes back
+	// from the row read here. Two concurrent partial updates would otherwise
+	// interleave read→read→write→write, and the second writer's stale snapshot
+	// would silently revert the first writer's change (#9238). Taking the row
+	// lock at read time inside a short transaction serializes competitors:
+	// they block on this row until the write commits, then re-read fresh.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start update transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	existing, err := qtx.GetProjectResourceInWorkspaceForUpdate(r.Context(), db.GetProjectResourceInWorkspaceForUpdateParams{
 		ID: resourceUUID, WorkspaceID: project.WorkspaceID,
 	})
 	if err != nil {
@@ -617,7 +726,11 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		nextRef = normalized
 	}
 
-	if conflict, err := h.findLocalDirectoryConflict(r.Context(), project.ID, existing.ResourceType, nextRef, existing.ID); err != nil {
+	// Both checks read through the transaction (qtx) rather than the handler's
+	// pool queries: this request holds the resource row lock until commit, and
+	// a pool-level read would borrow a second connection per locked request,
+	// draining the pool under enough concurrent updates.
+	if conflict, err := findLocalDirectoryConflict(r.Context(), qtx, project.ID, existing.ResourceType, nextRef, existing.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check existing resources")
 		return
 	} else if conflict {
@@ -638,7 +751,7 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 	// after the mode was legitimately saved. The row already says worktree; the
 	// claim gate is what stops it from running somewhere that cannot.
 	if refProvided && !refRenameOnly {
-		if !h.requireWorktreeCapableDaemon(w, r, project.WorkspaceID, existing.ResourceType, nextRef) {
+		if !requireWorktreeCapableDaemon(w, r, qtx, project.WorkspaceID, existing.ResourceType, nextRef) {
 			return
 		}
 	}
@@ -725,7 +838,7 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	updated, err := h.Queries.UpdateProjectResource(r.Context(), db.UpdateProjectResourceParams{
+	updated, err := qtx.UpdateProjectResource(r.Context(), db.UpdateProjectResourceParams{
 		ID:          existing.ID,
 		ResourceRef: nextRef,
 		Label:       nextLabel,
@@ -738,6 +851,16 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		}
 		writeError(w, http.StatusInternalServerError, "failed to update project resource")
 		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update project resource")
+		return
+	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after update failed", "project_id", uuidToString(project.ID), "error", err)
 	}
 
 	resp := projectResourceToResponse(updated)
@@ -764,7 +887,12 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 // through. We do the daemon-scoped check here in application code instead.
 //
 // `excludeID` lets the update path ignore the row being edited.
-func (h *Handler) findLocalDirectoryConflict(ctx context.Context, projectID pgtype.UUID, resourceType string, normalizedRef json.RawMessage, excludeID pgtype.UUID) (bool, error) {
+//
+// Like requireWorktreeCapableDaemon, the read goes through the passed queries
+// so the update path can run it on its transaction: a handler-level read while
+// the transaction holds the row lock would borrow a second pooled connection
+// per locked request.
+func findLocalDirectoryConflict(ctx context.Context, q *db.Queries, projectID pgtype.UUID, resourceType string, normalizedRef json.RawMessage, excludeID pgtype.UUID) (bool, error) {
 	if resourceType != "local_directory" {
 		return false, nil
 	}
@@ -772,7 +900,7 @@ func (h *Handler) findLocalDirectoryConflict(ctx context.Context, projectID pgty
 	if err := json.Unmarshal(normalizedRef, &incoming); err != nil {
 		return false, err
 	}
-	rows, err := h.Queries.ListProjectResources(ctx, projectID)
+	rows, err := q.ListProjectResources(ctx, projectID)
 	if err != nil {
 		return false, err
 	}
@@ -827,6 +955,12 @@ func (h *Handler) DeleteProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to delete project resource")
 		return
 	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after delete failed", "project_id", uuidToString(project.ID), "error", err)
+	}
 	h.publish(
 		protocol.EventProjectResourceDeleted,
 		uuidToString(project.WorkspaceID),
@@ -864,15 +998,188 @@ func parseUUIDLoose(s string) (pgtype.UUID, error) {
 	return u, nil
 }
 
-// listProjectResourcesForProject is a small helper used by the daemon claim
-// handler to attach project resources to outgoing tasks.
-func (h *Handler) listProjectResourcesForProject(ctx context.Context, projectID pgtype.UUID) []db.ProjectResource {
+// claimProjectContext is the project-scoped context a daemon claim exposes to
+// the agent: the project identity the prompt names, the resource manifest
+// execenv materializes into .multica/project/resources.json, and the repo list
+// `multica repo checkout` reads.
+type claimProjectContext struct {
+	ProjectID   string
+	Title       string
+	Description string
+	Archived    bool
+	Resources   []ProjectResourceData
+	Repos       []RepoData
+}
+
+// applyTo copies the resolved context onto a claim response. Callers assign the
+// whole context or none of it, so a claim can never carry a project's title
+// without its resources.
+func (c claimProjectContext) applyTo(resp *AgentTaskResponse) {
+	resp.ProjectID = c.ProjectID
+	resp.ProjectTitle = c.Title
+	resp.ProjectDescription = c.Description
+	resp.ProjectArchived = c.Archived
+	if len(c.Resources) > 0 {
+		resp.ProjectResources = c.Resources
+	}
+	resp.Repos = c.Repos
+}
+
+// applyOwnershipTo copies ONLY project ownership metadata onto a claim
+// response, omitting execution-time context (project description/instructions,
+// project resources such as local_directory, and repositories). Used by
+// quick-create claims so issue creation preserves project ownership without
+// binding directories or tripping execution-only capability gates (MUL-11485).
+func (c claimProjectContext) applyOwnershipTo(resp *AgentTaskResponse) {
+	resp.ProjectID = c.ProjectID
+	resp.ProjectTitle = c.Title
+	resp.ProjectArchived = c.Archived
+}
+
+// resolveClaimProjectOwnership loads only project ownership metadata (ID,
+// title, archived state) within the claiming workspace. Unlike
+// resolveClaimProjectContext, it deliberately omits project description,
+// project resources (including local_directory), and repositories — used by
+// quick-create claims where only project ownership matters and execution-time
+// directory/worktree gating belongs on the subsequent issue run (MUL-11485).
+func (h *Handler) resolveClaimProjectOwnership(ctx context.Context, projectID, workspaceID pgtype.UUID) (claimProjectContext, error) {
 	if !projectID.Valid {
-		return nil
+		return claimProjectContext{}, nil
 	}
-	rows, err := h.Queries.ListProjectResources(ctx, projectID)
+	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: workspaceID,
+	})
+	switch {
+	case err == nil:
+		return claimProjectContext{
+			ProjectID: uuidToString(project.ID),
+			Title:     project.Title,
+			Archived:  project.ArchivedAt.Valid,
+		}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		// Stale/deleted/foreign reference: degrade to no project.
+		return claimProjectContext{}, nil
+	default:
+		return claimProjectContext{}, fmt.Errorf("get project: %w", err)
+	}
+}
+
+// resolveClaimProjectContext loads the project context for one daemon claim.
+//
+// Every claim path (issue, chat, autopilot, quick-create) resolves the same
+// thing from a soft project reference, so the tenant and failure rules live
+// here once rather than in a copy per path:
+//
+//   - Both reads are workspace-scoped. project_resource carries its own
+//     workspace_id, so a corrupt project reference cannot lift another tenant's
+//     repository URLs or local paths into a claim.
+//   - A read FAILURE is not "no project". It returns an error so the caller can
+//     preserve the task for redelivery; collapsing it into the workspace-repo
+//     fallback is what lets a transient DB error silently run an agent against
+//     the wrong repository (the same rule the chat-input load follows,
+//     MUL-4351).
+//   - A project that resolves to no row IS "no project": the reference is stale,
+//     deleted, or points outside this workspace, and the claim degrades to
+//     workspace context.
+//
+// Repo precedence: project-bound github_repo resources override workspace repos
+// when present. Mixing both would just confuse the agent — if a project
+// explicitly attached its repos, those are the authoritative set. With no
+// project, no github_repo resources, or a stale reference, the workspace repos
+// are the fallback.
+func (h *Handler) resolveClaimProjectContext(ctx context.Context, projectID, workspaceID pgtype.UUID) (claimProjectContext, error) {
+	var out claimProjectContext
+
+	if projectID.Valid {
+		project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+			ID:          projectID,
+			WorkspaceID: workspaceID,
+		})
+		switch {
+		case err == nil:
+			out.ProjectID = uuidToString(project.ID)
+			out.Title = project.Title
+			out.Description = project.Description.String
+			out.Archived = project.ArchivedAt.Valid
+
+			rows, resErr := h.Queries.ListProjectResourcesInWorkspace(ctx, db.ListProjectResourcesInWorkspaceParams{
+				ProjectID:   project.ID,
+				WorkspaceID: workspaceID,
+			})
+			if resErr != nil {
+				return claimProjectContext{}, fmt.Errorf("list project resources: %w", resErr)
+			}
+			out.Resources, out.Repos = projectResourcesForClaim(rows)
+		case errors.Is(err, pgx.ErrNoRows):
+			// Stale/deleted/foreign reference: degrade to workspace context.
+		default:
+			return claimProjectContext{}, fmt.Errorf("get project: %w", err)
+		}
+	}
+
+	if len(out.Repos) > 0 {
+		return out, nil
+	}
+
+	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
 	if err != nil {
-		return nil
+		return claimProjectContext{}, fmt.Errorf("get workspace: %w", err)
 	}
-	return rows
+	if ws.Repos != nil {
+		var repos []RepoData
+		if jsonErr := json.Unmarshal(ws.Repos, &repos); jsonErr != nil {
+			// Corrupt stored JSON is not transient: failing the claim would
+			// wedge every claim in this workspace until someone repairs the
+			// row. Degrade to no repos and leave a trail instead.
+			slog.Error("claim project context: workspace repos are not valid JSON; claiming without repos",
+				"workspace_id", uuidToString(workspaceID), "error", jsonErr)
+		} else if len(repos) > 0 {
+			out.Repos = repos
+		}
+	}
+	return out, nil
+}
+
+// projectResourcesForClaim maps resource rows onto the claim wire shape and
+// lifts github_repo resources into the repo list so `multica repo checkout` and
+// the meta-skill render them as the task's repos.
+func projectResourcesForClaim(rows []db.ProjectResource) ([]ProjectResourceData, []RepoData) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	resources := make([]ProjectResourceData, 0, len(rows))
+	var repos []RepoData
+	for _, row := range rows {
+		label := ""
+		if row.Label.Valid {
+			label = row.Label.String
+		}
+		ref := json.RawMessage(row.ResourceRef)
+		if len(ref) == 0 {
+			ref = json.RawMessage("{}")
+		}
+		resources = append(resources, ProjectResourceData{
+			ID:           uuidToString(row.ID),
+			ResourceType: row.ResourceType,
+			ResourceRef:  ref,
+			Label:        label,
+		})
+		if row.ResourceType == "github_repo" {
+			var payload struct {
+				URL         string   `json:"url"`
+				Ref         string   `json:"ref,omitempty"`
+				SparsePaths []string `json:"sparse_paths,omitempty"`
+			}
+			if json.Unmarshal(row.ResourceRef, &payload) == nil && payload.URL != "" {
+				sparsePaths, _ := util.NormalizeSparsePaths(payload.SparsePaths)
+				repos = append(repos, RepoData{
+					URL:         payload.URL,
+					Ref:         strings.TrimSpace(payload.Ref),
+					SparsePaths: sparsePaths,
+				})
+			}
+		}
+	}
+	return resources, repos
 }

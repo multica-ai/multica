@@ -17,6 +17,19 @@
 import "../issues/stores/draft-store";
 import "../issues/stores/quick-create-store";
 import "../issues/stores/comment-draft-store";
+import "../issues/stores/question-draft-store";
+import "../issues/stores/unsaved-issue-text-store";
 import "../projects/draft-store";
 import "../feedback/draft-store";
 import "../agents/manual-draft-store";
+import "../docs/draft-store";
+import { registerDraftCleanup } from "./cleanup-registry";
+
+// Retired: drafts for a running turn now live in the thread's reply draft.
+// Keep clearing the old persisted key so text written before the move never
+// outlives logout or workspace removal.
+registerDraftCleanup({
+  storageKey: "multica_task_supplement_drafts",
+  workspaceScoped: true,
+  resetInMemory: () => {},
+});

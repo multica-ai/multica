@@ -1,13 +1,14 @@
 // Package agent provides a unified interface for executing prompts via
 // coding agents (Claude Code, CodeBuddy, Codex, Copilot, OpenCode, DevEco Code,
 // OpenClaw, Hermes, Pi, Oh-My-Pi, Cursor, Kimi, Reasonix, Kiro, Antigravity, Qoder,
-// Trae, Grok, Qwen Code, QwenPaw, MiniMax Code). It
+// Trae, Grok, Qwen Code, QwenPaw, MiniMax Code, Meta Muse Code). It
 // mirrors the happy-cli AgentBackend pattern, translated to idiomatic Go.
 package agent
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -22,10 +23,26 @@ type Backend interface {
 	Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error)
 }
 
+// SessionMCPBinding holds the process-bound local MCP config and cleanup hooks
+// returned by ExecOptions.PrepareSessionMCP for one provider process launch.
+type SessionMCPBinding struct {
+	McpConfig json.RawMessage
+	Unbind    func()
+	Finish    func(parked bool, sessionID string)
+}
+
 // ExecOptions configures a single execution.
 type ExecOptions struct {
-	Cwd   string
-	Model string
+	// SkillInvocation is set only for validated member-authored skill selections.
+	SkillInvocation *SkillInvocation
+	// EnableTaskSupplement installs provider hooks only for runs whose daemon/server
+	// capability handshake enabled additional messages.
+	EnableTaskSupplement bool
+	Cwd                  string
+	Model                string
+	// PiSkillPaths contains only the SKILL.md files written for this task by
+	// the daemon. Pi loads them explicitly without trusting other project files.
+	PiSkillPaths []string
 	// SystemPrompt carries the Multica runtime brief for the few providers
 	// that cannot pick it up from disk. The daemon leaves it empty for every
 	// other provider (see daemon.providerNeedsInlineSystemPrompt), because the
@@ -40,8 +57,8 @@ type ExecOptions struct {
 	Timeout                   time.Duration
 	SemanticInactivityTimeout time.Duration
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
-	// no-progress ceiling — the window a turn may stay completely silent after
-	// the app-server reports turn/started before the watchdog fails it. Zero
+	// no-progress ceiling — the window a turn may go without model progress
+	// after the app-server accepts turn/start before the watchdog fails it. Zero
 	// keeps the provider default and the existing behaviour where
 	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
 	// sets it explicitly, upward included. This answers a different question than
@@ -56,10 +73,29 @@ type ExecOptions struct {
 	// tool continues to use the separate tool watchdog budget.
 	IdleWatchdogTimeout time.Duration
 	// HandshakeTimeout bounds startup RPCs for providers with a long-lived
-	// protocol transport. It is currently consumed by Codex app-server;
+	// protocol transport, including Codex app-server and Claude SDK hooks;
 	// zero uses the provider default rather than disabling the bound.
 	HandshakeTimeout time.Duration
-	ResumeSessionID  string // if non-empty, resume a previous agent session
+	// TurnInterruptTimeout bounds how long the Codex backend waits for the
+	// app-server to acknowledge turn/interrupt and emit turn/completed after a
+	// task is cancelled. Zero uses the provider default. A positive override is
+	// useful on slower hosts without coupling cancellation cleanup to the much
+	// longer execution or handshake budgets.
+	TurnInterruptTimeout time.Duration
+	// ThreadHandshakeTimeout optionally gives Codex's heavier thread/start and
+	// thread/resume RPCs a wider budget than initialize and turn/start. Zero
+	// preserves the legacy behavior for callers that explicitly set
+	// HandshakeTimeout; when both are zero Codex uses separate built-in defaults.
+	ThreadHandshakeTimeout time.Duration
+	ResumeSessionID        string // if non-empty, resume a previous agent session
+	// ConversationKey is the same for every run that may resume one
+	// conversation, including its first, and different for any other
+	// conversation, agent or daemon profile. Empty when nothing will resume the
+	// run. Currently used by the antigravity backend.
+	ConversationKey string
+	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
+	// prepared local worktree before resuming. Other runtimes ignore it.
+	RelocatePiSessionCwd bool
 	// ResumeExpected records that this task intended to continue a prior
 	// conversation, independent of ResumeSessionID (which a fallback retry may
 	// clear). When it is true but the backend ends up on a fresh thread — the
@@ -80,6 +116,40 @@ type ExecOptions struct {
 	// knows the resume is gone, and the backend covers only the case the daemon
 	// cannot see — a live resume RPC rejected mid-run.
 	ResumeContinuityNotice string
+	// FreshFallbackPrompt optionally holds the full Turn-1 prompt (with complete
+	// On Behalf Of, Managed Git Identity, and Connected Apps baselines) when the
+	// primary prompt omitted or delta-compressed them for an expected resume.
+	// Backends that fall back to a brand-new thread/session mid-run (e.g. Codex
+	// thread/resume -> thread/start, Hermes session/load fallback) send this
+	// instead of the deduplicated prompt so the fresh thread never loses identity
+	// or app context (MUL-11662).
+	FreshFallbackPrompt string
+	// SessionMCPBinding tracks one process launch's daemon session MCP proxy
+	// binding. PrepareSessionMCP invokes it only once a backend has confirmed
+	// whether it is reusing a checked-out parked warm process (warmHit=true) or
+	// spawning a brand-new process (warmHit=false, including internal startup
+	// retries such as Codex initialize/model-catalog retries).
+	//
+	// Lifecycle invariant:
+	//   1. Unbind revokes active turn credentials (strictly BEFORE WarmPool.Park).
+	//   2. Finish(true, sessionID) attaches the idle slot to the parked process
+	//      (called right before WarmPool.Park); if Park returns false or the
+	//      process closes without parking, Finish(false, "") destroys the slot.
+	PrepareSessionMCP func(warmHit bool) (*SessionMCPBinding, error)
+	// TaskToken is the task-scoped Multica API credential (mat_...) the server
+	// mints at claim time. CLI backends receive it as MULTICA_TOKEN in the
+	// subprocess environment. Backends that delegate remotely (museapp) forward
+	// it in their wire request so the remote worker can call the Multica API
+	// with the same scoped identity. Empty when the server did not provide one.
+	TaskToken string
+	// MulticaServerURL is the Multica API base URL (e.g.
+	// https://multica.example.com). Remote backends forward it so the worker
+	// knows where to call; CLI backends get it as MULTICA_SERVER_URL.
+	MulticaServerURL string
+	// MulticaWorkspaceID is the workspace UUID for this task. Remote backends
+	// forward it so the worker can pass it as a query param; CLI backends get
+	// it as MULTICA_WORKSPACE_ID.
+	MulticaWorkspaceID string
 	// ExtraArgs is honoured only by backends that opt in by reading it; the
 	// rest ignore it. Deliberately not enumerated here — the previous list
 	// went stale as backends were added, which is how MULTICA_QWENPAW_ARGS
@@ -100,7 +170,8 @@ type ExecOptions struct {
 	// incrementally without breaking unrelated agents).
 	ThinkingLevel string
 	// ServiceTier is a runtime-native Codex execution tier (for example
-	// "priority", displayed as Fast). Empty means inherit local Codex config.
+	// "priority", displayed as Fast). "default" explicitly selects standard
+	// routing; empty means inherit local Codex config.
 	// Other providers ignore this field.
 	ServiceTier string
 	// OpenclawMode chooses between local (embedded) and gateway routing for
@@ -114,10 +185,66 @@ type ExecOptions struct {
 	// ignore this field, mirroring ThinkingLevel's renderer-side fall-through
 	// pattern. See issue #3260.
 	OpenclawMode string
+	// OpenclawModelOverride is the claim-time snapshot of the agent's persistent
+	// underlying-model override. The setting applies to all newly claimed runs
+	// until changed or cleared. OpenClaw receives it as `--model <id>` alongside
+	// `--agent <id>`, preserving the identity, workspace, sessions, and memory
+	// selected by Model. Other backends ignore this field.
+	OpenclawModelOverride string
 	// ClaudeSettingsPath is a daemon-owned, task-local settings file passed
 	// through Claude Code's --settings flag. It currently carries restrictive
 	// runtime-skill overrides only; other providers ignore it.
 	ClaudeSettingsPath string
+	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
+	// otherwise unmanaged run. Claude should still load its native sources.
+	ClaudeMcpOverlayOnly bool
+	// SupplementHookCommand is the argv of the provider's multica hook relay
+	// (the daemon's own binary followed by CursorHookHelperArg or
+	// AntigravityHookHelperArg). The cursor and antigravity backends need it,
+	// with EnableTaskSupplement, to accept additional messages; other
+	// providers ignore it.
+	SupplementHookCommand []string
+	// OnUsage optionally receives the backend's cumulative usage snapshot while
+	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
+	// and the terminal report upsert the same (task, provider, model) rows
+	// instead of adding a second row the rollup would charge twice. Backends
+	// that cannot meter mid-run never call it.
+	//
+	// The callback runs on the backend's protocol reader goroutine and MUST NOT
+	// block: a daemon that reports from here holds the agent's stdout open and
+	// can trip its idle watchdog. Take the snapshot and report on your own
+	// goroutine.
+	OnUsage func(map[string]TokenUsage)
+	// OnRateLimits optionally receives the account's subscription rate-limit
+	// snapshot each time the agent CLI reports a change (Claude Code's
+	// rate_limit_event, Codex's account/rateLimits/updated). Every call carries
+	// the full merged view, so the latest call supersedes earlier ones.
+	// Backends whose CLI reports no rate limits never call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block.
+	OnRateLimits func(RateLimitSnapshot)
+	// McpLoginNotice optionally renders the transcript notice for an MCP server
+	// whose tools are missing from the run because it needs an OAuth login.
+	// Returning "" posts nothing. Backends whose CLI does not report a missing
+	// login (all but Codex) never call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block. A relaunch within the run may ask for the same server again;
+	// the same text is posted once.
+	McpLoginNotice func(server string) string
+	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
+	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
+	// changes between turns (e.g. edited persona, skills, or workspace context),
+	// the pool evicts the stale warm process and spawns fresh so the provider
+	// loads the updated instructions.
+	WarmPoolBriefHash string
+	// piMcpExtensionPath is set by piBackend.Execute after it writes the
+	// temporary MCP extension. The daemon does not fill it.
+	piMcpExtensionPath string
+	// antigravityMcpDir is set by antigravityBackend.Execute after it writes
+	// the run's MCP directory. The daemon does not fill it.
+	antigravityMcpDir string
 }
 
 // runContext derives the execution context for an agent subprocess from the
@@ -133,8 +260,61 @@ func runContext(ctx context.Context, timeout time.Duration) (context.Context, co
 	return context.WithCancel(ctx)
 }
 
+// ErrSupplementTurnEnded is returned (wrapped) by a Session.Supplement whose
+// target turn finished before the provider accepted the message. The daemon
+// reports it as turn_ended rather than as a provider rejection.
+var ErrSupplementTurnEnded = errors.New("turn ended before the message was accepted")
+
 // Session represents a running agent execution.
 type Session struct {
+	// CleanupRequired means Result is also the acknowledgement that the
+	// backend's bounded process cleanup finished. A missing acknowledgement
+	// must prevent automatic continuation, even after upstream cancellation.
+	CleanupRequired bool
+	// Supplement delivers an additional human instruction to the currently
+	// active provider turn. Nil means the backend cannot safely do so.
+	// Adapters bound their own transport calls; a hook-based adapter may wait
+	// for the next provider boundary until ctx or the execution is cancelled.
+	Supplement func(context.Context, string) error
+	// SupplementReady reports whether Supplement currently targets a live,
+	// provider-confirmed turn. The daemon must not claim durable input before
+	// this becomes true: claiming during provider initialization would convert
+	// a transient startup window into a user-visible delivery failure. Nil is
+	// fail-closed and means no run-scoped input may be claimed.
+	SupplementReady func() bool
+	// ToolActivity optionally reports backend-owned tool accounting and its last
+	// transition time, independent of the best-effort transcript. Nil uses the
+	// daemon's message-based accounting. The timestamp gives completed tools a
+	// fresh idle budget even when their transcript message has not drained yet.
+	// The timestamp is an awakeclock reading (see package awakeclock), the same
+	// clock the idle watchdog measures, so host sleep never counts as silence.
+	ToolActivity func() (int32, time.Duration)
+	// SleepActivity reports explicit backend sleep in awakeclock units.
+	// The last transition remains visible even after an early wake.
+	SleepActivity func() (changed, deadline time.Duration, active bool)
+	// InterruptBackgroundTools stops owned background tools at the daemon's
+	// tool watchdog boundary without cancelling the agent. True means at least
+	// one tool completed/was stopped and released from accounting; the watchdog
+	// gives the agent a fresh budget to report its authoritative result.
+	// Implementations must be concurrency-safe and return false after cleanup.
+	//
+	// This is reached only at the tool budget, so a zero tool budget never calls
+	// it: work that is genuinely in flight is what that setting declines to
+	// force-stop. The daemon's AgentToolWatchdog documentation states the
+	// operator-facing consequence.
+	InterruptBackgroundTools func() bool
+	// TerminalObserved reports whether the backend has already read its
+	// authoritative terminal result. Once true the run's outcome is decided and
+	// no liveness policy may reclassify it, however long the backend then takes
+	// to finish cleaning up. Backends must publish this before any cleanup that
+	// can block or fail, otherwise a completed run can still be re-tagged as a
+	// hang. Nil means the backend offers no such boundary.
+	//
+	// It must also be published before the backend sends on Result. The daemon
+	// reads it only after a result is in hand, so that ordering is what makes
+	// the read reliable instead of a race: delivering the result establishes
+	// the happens-before, and no flag read has to win a timing window.
+	TerminalObserved func() bool
 	// Messages streams events as the agent works. The channel is closed
 	// when the agent finishes (before Result is sent).
 	Messages <-chan Message
@@ -153,6 +333,7 @@ const (
 	MessageStatus     MessageType = "status"
 	MessageError      MessageType = "error"
 	MessageLog        MessageType = "log"
+	MessageNotice     MessageType = "notice" // Transcript guidance, never model output.
 )
 
 // Message is a unified event emitted by an agent during execution.
@@ -169,6 +350,10 @@ type Message struct {
 }
 
 // TokenUsage tracks token consumption for a single model.
+// Its four token counts are mutually exclusive: InputTokens excludes cache
+// reads and writes, and OutputTokens includes reasoning/thinking.
+// Breakdowns already included in a total must not be added to that total again.
+// Zero counters alone do not establish that the provider reported complete usage.
 type TokenUsage struct {
 	InputTokens      int64
 	OutputTokens     int64
@@ -199,8 +384,19 @@ type Result struct {
 	DurationMs int64
 	SessionID  string
 	Usage      map[string]TokenUsage // keyed by model name
+	// NoToolCallsStarted is set only for a failed prompt whose complete native
+	// turn history was observed without a tool call. Missing evidence is false.
+	NoToolCallsStarted bool
+	// ResidualProcesses accompanies Status "cleanup_unconfirmed" only when
+	// discovery was complete and the listed processes outlived forced cleanup.
+	// Their verified exit later proves the run left no process behind.
+	ResidualProcesses []ProcessIdentity
+
+	// QuotaRefusedModel identifies the model when the provider refused the
+	// first request before any model work. Empty leaves usage undetermined.
+	QuotaRefusedModel string
 	// ResumeRejected is positive evidence that this run's requested resume
-	// was itself refused — the transcript is gone, the session belongs to
+	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history
 	// can no longer be replayed to the provider (e.g. GH #5975: a stored
 	// image now exceeds the provider's max dimensions, so every resumed
@@ -229,6 +425,20 @@ type Result struct {
 	// shouldRetryWithFreshSession, where "was this run a resume?" is already
 	// known. Do not encode it here.
 	ResumeRejected bool
+	// ResumeRejectedTransient is positive evidence that this run's requested
+	// resume cannot proceed right now, but the session itself remains healthy.
+	// The daemon may use a fresh session for this turn, but must not retire the
+	// requested session from future lookups. Backends must not set this together
+	// with ResumeRejected; the latter means the session is permanently unusable.
+	ResumeRejectedTransient bool
+	// Parked reports that this turn's provider process was parked alive in the
+	// WarmSessionPool under SessionID for reuse by a matching resumed turn.
+	Parked bool
+	// ContextCompacted reports that the provider compacted conversation history
+	// during this turn (e.g. Codex thread/compacted, Claude compact_boundary),
+	// signalling the daemon to re-deliver per-turn baseline context on the next
+	// resumed turn rather than assuming earlier turns remain verbatim.
+	ContextCompacted bool
 	// codexInitializeRetrySafe is provider-internal evidence that an
 	// initialize timeout happened before semantic activity and after the
 	// process tree was reaped. It is intentionally not part of the public
@@ -243,14 +453,16 @@ type Result struct {
 
 // Config configures a Backend instance.
 type Config struct {
-	ExecutablePath string            // path to CLI binary (claude, codebuddy, codex, copilot, opencode, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, mcode)
-	CLIVersion     string            // detected version paired with ExecutablePath; observation only, never used to choose behavior
+	ExecutablePath string            // path to CLI binary (claude, codebuddy, codex, copilot, opencode, codearts, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, mcode, muse, dim, zeroclaw)
+	CLIVersion     string            // detected version paired with ExecutablePath; vendor-specific usage semantics also require BuiltinRuntime
 	Env            map[string]string // extra environment variables
 	Logger         *slog.Logger
 	TaskID         string
 	RuntimeID      string
 	DaemonVersion  string
 	CodexVersion   string
+	// CodexInheritUserHooks requests diagnostics for daemon-managed user hooks.
+	CodexInheritUserHooks bool
 	// BuiltinRuntime reports that ExecutablePath is the provider's own
 	// discovered binary rather than a custom runtime profile's command. A
 	// custom profile keeps its protocol family as the provider, so the
@@ -261,6 +473,10 @@ type Config struct {
 	// vendor's binary; it defaults to false so an unset caller fails
 	// closed onto standard behavior.
 	BuiltinRuntime bool
+	// provider is the runtime/provider identity used in safe launch logs. New
+	// fills it from the protocol family; NewRuntime preserves the concrete
+	// built-in runtime identity instead (for example omp rather than pi).
+	provider string
 	// LaunchPrefix is the argv prefix that belongs to ExecutablePath itself —
 	// a custom runtime profile's fixed_args. It is spliced in directly after
 	// the executable, ahead of every argument a backend builds, because a
@@ -271,10 +487,14 @@ type Config struct {
 	// Command boundary applies it to every process the package spawns, task
 	// launches and CLI probes alike. Backends never read it directly.
 	LaunchPrefix []string
+	// WarmPool optionally enables warm provider process reuse across turns of
+	// the same conversation for supported backends (Codex, Claude Code). Nil
+	// disables pooling and preserves one-process-per-turn behavior.
+	WarmPool *WarmSessionPool
 }
 
 // New creates a Backend for the given agent type.
-// Supported types: "claude", "codebuddy", "codex", "copilot", "opencode", "deveco", "openclaw", "hermes", "pi", "cursor", "kimi", "reasonix", "dsh", "kiro", "antigravity", "qoder", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "mcode".
+// Supported types: "claude", "codebuddy", "codex", "copilot", "opencode", "codearts", "deveco", "openclaw", "hermes", "pi", "cursor", "kimi", "reasonix", "dsh", "kiro", "antigravity", "qoder", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "mcode", "muse".
 //
 // SupportedTypes is the canonical whitelist of agent types eligible to back a
 // custom runtime profile. It MUST stay in lockstep with the
@@ -282,10 +502,10 @@ type Config struct {
 // migration 134 to add qoder, migration 136 to add traecli, migration 175 to
 // add deveco, migration 179 to add grok, migration 202 to add qwen,
 // migration 242 to add qoderclicn, migration 253 to add qwenpaw,
-// migration 254 to add reasonix, migration 313 to add dsh, migration 327 to
-// add mcode): a
-// custom runtime profile may only
-// be based on a backend Multica officially supports.
+// migration 254 to add reasonix, migration 313 to add dsh, migration 342 to
+// add mcode, migration 370 to add dim, migration 403 to add zeroclaw, and
+// migration 441 to add codearts): a custom runtime profile may
+// only be based on a backend Multica officially supports.
 // qoder and qoderclicn share the same ACP backend; keeping both provider keys
 // lets the daemon auto-detect and register the international and China-region
 // binaries independently. traecli (Trae) has a New backend, launch
@@ -299,6 +519,7 @@ var SupportedTypes = []string{
 	"codex",
 	"copilot",
 	"opencode",
+	"codearts",
 	"deveco",
 	"openclaw",
 	"hermes",
@@ -315,7 +536,15 @@ var SupportedTypes = []string{
 	"grok",
 	"qwen",
 	"qwenpaw",
+	"droid",
+	"amp",
 	"mcode",
+	"muse",
+	"dim",
+	"devin",
+	"zeroclaw",
+	"museapp",
+	"zcode",
 }
 
 // IsSupportedType reports whether agentType is in the SupportedTypes whitelist.
@@ -342,11 +571,16 @@ func IsSupportedType(agentType string) bool {
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
 // entry as soon as its backend learns to report rejections.
 var resumeRejectionUndetectable = map[string]bool{
+	// antigravity sets ResumeRejected when the resumed conversation is gone.
+	// Every other startup failure still has no rejection signal.
 	"antigravity": true,
 	"copilot":     true,
 	"cursor":      true,
 	"deveco":      true,
 	"opencode":    true,
+	"codearts":    true,
+	"droid":       true,
+	"amp":         true,
 }
 
 // ResumeRejectionUndetectable reports whether agentType is a backend that
@@ -360,6 +594,9 @@ func ResumeRejectionUndetectable(agentType string) bool {
 func New(agentType string, cfg Config) (Backend, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if cfg.provider == "" {
+		cfg.provider = agentType
 	}
 	// Filter the launch prefix here, at the one point that knows both the
 	// prefix and the protocol family. Doing it per-backend would be the same
@@ -379,6 +616,8 @@ func New(agentType string, cfg Config) (Backend, error) {
 		return &copilotBackend{cfg: cfg}, nil
 	case "opencode":
 		return &opencodeBackend{cfg: cfg}, nil
+	case "codearts":
+		return newCodeArtsBackend(cfg)
 	case "deveco":
 		return &devecoBackend{cfg: cfg}, nil
 	case "openclaw":
@@ -395,6 +634,8 @@ func New(agentType string, cfg Config) (Backend, error) {
 		return &reasonixBackend{cfg: cfg}, nil
 	case "dsh":
 		return &dshBackend{cfg: cfg}, nil
+	case "dim":
+		return &dimBackend{cfg: cfg}, nil
 	case "kiro":
 		return &kiroBackend{cfg: cfg}, nil
 	case "antigravity":
@@ -409,8 +650,22 @@ func New(agentType string, cfg Config) (Backend, error) {
 		return &qwenBackend{cfg: cfg}, nil
 	case "qwenpaw":
 		return &qwenpawBackend{cfg: cfg}, nil
+	case "droid":
+		return &droidBackend{cfg: cfg}, nil
+	case "amp":
+		return &ampBackend{cfg: cfg}, nil
 	case "mcode":
 		return &mcodeBackend{cfg: cfg}, nil
+	case "devin":
+		return &devinBackend{cfg: cfg}, nil
+	case "muse":
+		return &museBackend{cfg: cfg}, nil
+	case "zeroclaw":
+		return &zeroclawBackend{cfg: cfg}, nil
+	case "museapp":
+		return &museappBackend{cfg: cfg}, nil
+	case "zcode":
+		return &zcodeBackend{cfg: cfg}, nil
 	default:
 		return nil, fmt.Errorf("unknown agent type: %q (supported: %s)", agentType, strings.Join(SupportedTypes, ", "))
 	}
@@ -439,6 +694,7 @@ var launchHeaders = map[string]string{
 	"codex":       "codex app-server",
 	"copilot":     "copilot (json)",
 	"cursor":      "cursor-agent (stream-json)",
+	"codearts":    "codearts run (json)",
 	"deveco":      "deveco run (json)",
 	"hermes":      "hermes acp",
 	"kimi":        "kimi acp",
@@ -454,7 +710,15 @@ var launchHeaders = map[string]string{
 	"grok":        "grok agent stdio",
 	"qwen":        "qwen -p (stream-json)",
 	"qwenpaw":     "qwenpaw acp",
+	"droid":       "droid exec (stream-json)",
+	"amp":         "amp --execute (stream-json)",
+	"dim":         "dim acp",
+	"devin":       "devin acp",
 	"mcode":       "mcode acp",
+	"muse":        "muse serve (msp)",
+	"zeroclaw":    "zeroclaw acp",
+	"museapp":     "museapp (remote receptionist)",
+	"zcode":       "zcode app-server",
 }
 
 // LaunchHeader returns the user-visible launch skeleton for agentType, or an

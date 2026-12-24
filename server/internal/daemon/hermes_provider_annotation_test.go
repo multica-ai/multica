@@ -115,25 +115,43 @@ func TestAnnotationCannotChangeMachineDecisions(t *testing.T) {
 	}
 }
 
-// TestAnnotationAvoidsPersistedRowGuards covers the one reader the test above
-// cannot execute: the SQL text guards in pkg/db/queries/agent.sql, which scan
-// agent_task_queue.error long after the daemon that wrote it is gone. Keep this
-// list in sync with GetLastTaskSession / GetLastChatTaskSession — a hint that
-// matched one of these would quietly exclude healthy sessions from resume.
-func TestAnnotationAvoidsPersistedRowGuards(t *testing.T) {
+func TestAnnotateHermesProfileLogin(t *testing.T) {
 	t.Parallel()
 
-	hint := strings.ToLower(hermesProviderUnconfiguredHint)
-	forbidden := []string{
-		"400", "invalid_request_error",
-		"image dimensions exceed max allowed size", "image.source.base64.data",
-		"could not resolve authentication method",
-		"must not be empty", "must be non-empty", "must have non-empty",
-		"non-empty content", "cannot be empty", "should not be empty",
+	const turnFailed = `hermes session/prompt failed: session/prompt: Internal error (code=-32603, data={"details":"admitted_turn_failed"})`
+	const noLogin = "No Codex credentials stored. Run `hermes auth add openai-codex --type oauth` to authenticate."
+
+	cases := []struct {
+		name, errMsg, reply, profile, want string
+	}{
+		{"command in the reply", turnFailed, noLogin, "code-reviewer", "`hermes -p code-reviewer auth add openai-codex --type oauth`"},
+		{"command in the error", "hermes session/new failed: " + noLogin, "", "code-reviewer", "`hermes -p code-reviewer auth add openai-codex --type oauth`"},
+		{"command without a type", turnFailed, "run 'hermes auth add anthropic' to sign in", "research", "`hermes -p research auth add anthropic`"},
+		{"default profile", turnFailed, noLogin, "", ""},
+		{"command already names a profile", turnFailed, "Run `hermes -p other auth add nous`", "code-reviewer", ""},
+		{"unrelated failure", turnFailed, "The provider is overloaded.", "code-reviewer", ""},
+		// A profile name must never decide whether a session can be resumed.
+		{"name that reads as a rejected request", turnFailed, noLogin, "400-invalid_request_error", ""},
 	}
-	for _, phrase := range forbidden {
-		if strings.Contains(hint, phrase) {
-			t.Errorf("hint contains %q, which a persisted-row resume guard matches on", phrase)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := annotateHermesProfileLogin(tc.errMsg, tc.reply, tc.profile)
+			if tc.want == "" {
+				if got != tc.errMsg {
+					t.Fatalf("error text must be untouched, got: %s", got)
+				}
+				return
+			}
+			if !strings.HasPrefix(got, tc.errMsg) || !strings.Contains(got, tc.want) {
+				t.Errorf("got %q, want the original error followed by %s", got, tc.want)
+			}
+			if before, after := taskfailure.Classify(tc.errMsg), taskfailure.Classify(got); before != after {
+				t.Errorf("hint moved the failure reason: %q -> %q", before, after)
+			}
+			if service.ResumeUnsafeFailure("agent_error.unknown", got) {
+				t.Error("hint made the session look unsafe to resume")
+			}
+		})
 	}
 }

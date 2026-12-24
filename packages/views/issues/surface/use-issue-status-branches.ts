@@ -8,21 +8,26 @@ import {
   useState,
 } from "react";
 import {
+  hashKey,
   useQueries,
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { ALL_STATUSES } from "@multica/core/issues/config";
-import { statusCategoryOfKey } from "@multica/core/issues";
+import { statusColumnKeys } from "@multica/core/issues";
+import {
+  isBuiltInIssueStatus,
+} from "@multica/core/issue-statuses";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
   issueKeys,
   issueTableRowPageOptions,
 } from "@multica/core/issues/queries";
+import type { SortDirection, SortField } from "@multica/core/issues/stores/view-store";
+import { sortIssues } from "../utils/sort";
 import type {
   Issue,
-  IssueStatusCategory,
+  IssueStatus,
   IssueTableFacetsResponse,
   IssueTableQuerySpec,
   IssueTableRowsResponse,
@@ -39,18 +44,15 @@ export interface IssueStatusPageState {
   retry: () => void;
 }
 
-export type IssueStatusPagination = Record<
-  IssueStatusCategory,
-  IssueStatusPageState
->;
+export type IssueStatusPagination = Record<IssueStatus, IssueStatusPageState>;
 
 interface StatusCursorState {
   identity: string;
-  cursors: Record<IssueStatusCategory, Array<string | null>>;
+  cursors: Record<IssueStatus, Array<string | null>>;
 }
 
 interface StatusPageTarget {
-  status: IssueStatusCategory;
+  status: IssueStatus;
   cursor: string | null;
 }
 
@@ -68,33 +70,22 @@ interface StatusBranchData {
   headPending: boolean;
 }
 
-// Every "status" in this hook is a board COLUMN, and columns are categories:
-// a workspace's custom statuses live inside their category's column rather than
-// adding one of their own. (MUL-6243)
-function statusGroupKey(status: IssueStatusCategory, byCategory: boolean) {
-  return byCategory ? `status_category:${status}` : `status:${status}`;
+// Page each concrete status independently, including custom statuses.
+function statusGroupKey(status: IssueStatus) {
+  return `status:${status}`;
 }
 
-/**
- * The grouping contract this hook pages with.
- *
- * `status_category` is a server contract this feature introduced, so it is only
- * sent once the workspace is KNOWN to have custom statuses — see
- * `IssueStatusCatalog.hasCustomStatuses` for why that is both the
- * rolling-deploy guard and the cold-load guard. Everyone else keeps the exact
- * request they made before. (MUL-6243)
- */
-const CATEGORY_GROUP = { kind: "status_category" } as const;
+/** Exact-key grouping keeps sibling statuses in independent branches. */
 const STATUS_GROUP = { kind: "status" } as const;
 
 function initialCursorState(
   identity: string,
-  statuses: readonly IssueStatusCategory[],
+  statuses: readonly IssueStatus[],
 ): StatusCursorState {
   const cursors = Object.fromEntries(
-    ALL_STATUSES.map((status) => [
+    statuses.map((status) => [
       status,
-      statuses.includes(status) ? [null] : [],
+      [null],
     ]),
   ) as StatusCursorState["cursors"];
   return { identity, cursors };
@@ -103,13 +94,13 @@ function initialCursorState(
 function rebaseCursorState(
   state: StatusCursorState,
   identity: string,
-  statuses: readonly IssueStatusCategory[],
+  statuses: readonly IssueStatus[],
 ) {
   const current =
     state.identity === identity ? state : initialCursorState(identity, statuses);
   let cursors: StatusCursorState["cursors"] | null = null;
   for (const status of statuses) {
-    if (current.cursors[status].length > 0) continue;
+    if ((current.cursors[status]?.length ?? 0) > 0) continue;
     cursors ??= { ...current.cursors };
     cursors[status] = [null];
   }
@@ -117,43 +108,27 @@ function rebaseCursorState(
 }
 
 /**
- * The column an issue belongs to.
- *
- * `status_category` is filled by the server for every issue payload, so this is
- * a plain read in the normal case. The fallback covers a row that predates the
- * field (an older backend, or an optimistic client-side patch): a built-in key
- * IS its own category, so it still resolves exactly, and a custom key with no
- * category lands in `todo` rather than disappearing.
- */
-function rowCategory(issue: Issue): IssueStatusCategory {
-  return issue.status_category ?? statusCategoryOfKey(issue.status);
-}
-
-/**
- * Per-column totals from the server's status facet.
- *
- * The facet is keyed by concrete status KEY, while columns are categories, so
- * custom keys are folded into their category instead of being discarded —
- * dropping them made a column's total disagree with the cards it rendered.
- *
- * A key the LOADED catalog does not know is dropped rather than guessed into
- * `todo`: `categoryOf` cannot distinguish "custom status created seconds ago
- * elsewhere" from "not a status at all", and inflating an arbitrary column's
- * header is worse than a total that is briefly one card short. Before the
- * catalog loads there is nothing to fold, so only built-ins are counted — which
- * is exactly the pre-feature behavior. (MUL-6243)
+ * Per-status totals, never folded into lifecycle categories. The facet is
+ * disjunctive, so apply the status filter to it here: keep the selected keys,
+ * or drop them when the filter is negated. Unknown keys wait for catalog
+ * refresh instead of inflating another column.
  */
 function statusCountsFromFacets(
   facets: IssueTableFacetsResponse | undefined,
   catalog: Pick<IssueStatusCatalog, "entryOf" | "isLoaded">,
+  selectedStatuses: readonly string[] | undefined,
+  negated: boolean,
 ) {
-  const counts = new Map<IssueStatusCategory, number>();
+  const counts = new Map<IssueStatus, number>();
+  const selected =
+    selectedStatuses && selectedStatuses.length > 0
+      ? new Set(selectedStatuses)
+      : null;
   const statusFacet = facets?.facets.find((facet) => facet.kind === "status");
   for (const value of statusFacet?.values ?? []) {
-    const builtIn = ALL_STATUSES.find((category) => category === value.key);
-    const category = builtIn ?? (catalog.isLoaded ? catalog.entryOf(value.key)?.category : undefined);
-    if (!category || !ALL_STATUSES.includes(category)) continue;
-    counts.set(category, (counts.get(category) ?? 0) + value.count);
+    if (selected && selected.has(value.key) === negated) continue;
+    if (!isBuiltInIssueStatus(value.key) && !catalog.entryOf(value.key)) continue;
+    counts.set(value.key, value.count);
   }
   return counts;
 }
@@ -168,6 +143,74 @@ export interface IssueStatusBranches {
   isRefreshing: boolean;
 }
 
+interface RelocatedIssueEntry {
+  issue: Issue;
+  fromStatus: IssueStatus;
+  toStatus: IssueStatus;
+  facetsAtPatch: IssueTableFacetsResponse | undefined;
+  facetsUpdatedAtAtPatch: number;
+  targetFetchSeqAtPatch: number;
+  rowSettled: boolean;
+  patchedAt: number;
+}
+
+const EMPTY_COUNT_DELTAS = new Map<IssueStatus, number>();
+
+function statusHeadQueryHash(
+  wsId: string,
+  query: IssueTableQuerySpec,
+  status: IssueStatus,
+): string {
+  return hashKey(
+    issueTableRowPageOptions(wsId, {
+      query,
+      group: STATUS_GROUP,
+      group_key: statusGroupKey(status),
+      hierarchy: { enabled: false },
+      parent_id: null,
+      page: { limit: 50, cursor: null },
+    }).queryKey,
+  );
+}
+
+function statusMatchesQueryFilter(
+  status: IssueStatus,
+  selectedStatuses: readonly string[] | undefined,
+  negated: boolean,
+): boolean {
+  if (!selectedStatuses || selectedStatuses.length === 0) return true;
+  return selectedStatuses.includes(status) !== negated;
+}
+
+function insertRelocatedIssues(
+  existing: readonly Issue[],
+  relocated: readonly { issue: Issue; patchedAt: number }[],
+  sort: IssueTableQuerySpec["sort"] | undefined,
+  statusOrder: readonly IssueStatus[],
+): Issue[] {
+  if (relocated.length === 0) return [...existing];
+  const field = (sort?.field ?? "position") as SortField;
+  const direction = (sort?.direction ?? "asc") as SortDirection;
+  const patchedById = new Map(relocated.map((entry) => [entry.issue.id, entry.patchedAt]));
+  // Local optimistic patches leave `updated_at` at its pre-edit timestamp until
+  // the server responds. Under `updated_at desc`, give relocated issues an
+  // effective timestamp at patch time so they land where the server will place
+  // them instead of jumping twice on settle.
+  const combined = [...existing, ...relocated.map((entry) => entry.issue)];
+  if (field === "updated_at") {
+    const dir = direction === "desc" ? -1 : 1;
+    const effectiveTime = (issue: Issue) => {
+      const parsed = new Date(issue.updated_at).getTime();
+      const patchedAt = patchedById.get(issue.id);
+      return patchedAt !== undefined && direction === "desc"
+        ? Math.max(Number.isFinite(parsed) ? parsed : 0, patchedAt)
+        : parsed;
+    };
+    return combined.toSorted((a, b) => dir * (effectiveTime(a) - effectiveTime(b)));
+  }
+  return sortIssues(combined, field, direction, statusOrder);
+}
+
 /**
  * Server-authoritative status branches shared by List and status-grouped
  * Board. Every branch page is the same keyset-paged `/table/rows` contract
@@ -179,30 +222,52 @@ export function useIssueStatusBranches({
   query,
   statuses,
   facets,
+  facetsUpdatedAt = 0,
   facetsPending,
   facetsFetching,
+  relocateLiveStatusPatches = false,
   enabled,
 }: {
   wsId: string;
   query: IssueTableQuerySpec;
-  statuses: readonly IssueStatusCategory[];
+  statuses: readonly IssueStatus[];
   facets: IssueTableFacetsResponse | undefined;
+  facetsUpdatedAt?: number;
   facetsPending: boolean;
   facetsFetching: boolean;
+  /** Opt-in atomic cross-branch relocation for live status patches (List only). */
+  relocateLiveStatusPatches?: boolean;
   enabled: boolean;
 }): IssueStatusBranches {
   const queryClient = useQueryClient();
+  // Track real server fetches (queryFn completions) per queryHash, distinct
+  // from synchronous local cache patches (`qc.setQueryData`, which TanStack
+  // Query dispatches with `action.manual === true`). Registered before
+  // `useQueries` so initial and refetched completions are never missed.
+  const serverFetchSeqRef = useRef(new Map<string, number>());
+  useEffect(() => {
+    const cache = queryClient.getQueryCache();
+    return cache.subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.action.type === "success" &&
+        !event.action.manual
+      ) {
+        const hash = event.query.queryHash;
+        serverFetchSeqRef.current.set(
+          hash,
+          (serverFetchSeqRef.current.get(hash) ?? 0) + 1,
+        );
+      } else if (event.type === "removed") {
+        serverFetchSeqRef.current.delete(event.query.queryHash);
+      }
+    });
+  }, [queryClient]);
   const catalog = useIssueStatuses(wsId);
-  const { hasCustomStatuses } = catalog;
-  const group = hasCustomStatuses ? CATEGORY_GROUP : STATUS_GROUP;
-  // The grouping contract is part of the cursor identity, not just the query:
-  // it flips from `status` to `status_category` the moment the catalog lands,
-  // and a cursor minted against the old contract is meaningless to the new one.
-  // Without this, catalog arrival carried stale `status:` cursors into
-  // `status_category:` requests. (MUL-6243)
+  const group = STATUS_GROUP;
   const identity = useMemo(
-    () => JSON.stringify({ query, group: group.kind }),
-    [group.kind, query],
+    () => JSON.stringify({ wsId, query, group: group.kind }),
+    [group.kind, query, wsId],
   );
   const [cursorState, setCursorState] = useState<StatusCursorState>(() =>
     initialCursorState(identity, statuses),
@@ -223,7 +288,7 @@ export function useIssueStatusBranches({
     () =>
       enabled
         ? statuses.flatMap((status) =>
-            activeCursorState.cursors[status].map((cursor) => ({
+            (activeCursorState.cursors[status] ?? []).map((cursor) => ({
               status,
               cursor,
             })),
@@ -231,9 +296,18 @@ export function useIssueStatusBranches({
         : [],
     [activeCursorState.cursors, enabled, statuses],
   );
-  const headPlaceholderRef = useRef(
-    new Map<IssueStatusCategory, IssueTableRowsResponse>(),
+  const scopeIdentity = useMemo(
+    () => JSON.stringify({ wsId, scope: query.scope }),
+    [query.scope, wsId],
   );
+  const headPlaceholderRef = useRef(
+    new Map<IssueStatus, IssueTableRowsResponse>(),
+  );
+  const placeholderScopeRef = useRef(scopeIdentity);
+  if (placeholderScopeRef.current !== scopeIdentity) {
+    headPlaceholderRef.current.clear();
+    placeholderScopeRef.current = scopeIdentity;
+  }
   const pageQueries = useMemo(
     () =>
       pageTargets.map(({ status, cursor }) => {
@@ -243,20 +317,20 @@ export function useIssueStatusBranches({
           ...issueTableRowPageOptions(wsId, {
             query,
             group,
-            group_key: statusGroupKey(status, hasCustomStatuses),
+            group_key: statusGroupKey(status),
             hierarchy: { enabled: false },
             parent_id: null,
             page: { limit: 50, cursor },
           }),
           // useQueries replaces observers when the query hash changes, so its
           // built-in keepPreviousData cannot bridge a filter/sort transition.
-          // Retain only the last settled HEAD per fixed status branch. Tails
+          // Retain only the last settled HEAD per concrete status branch. Tails
           // are deliberately detached; exact facets remain server-owned.
           ...(placeholder ? { placeholderData: () => placeholder } : {}),
           enabled,
         };
       }),
-    [enabled, group, hasCustomStatuses, pageTargets, query, wsId],
+    [enabled, group, pageTargets, query, wsId],
   );
   const pageResults = useQueries({ queries: pageQueries }) as Array<
     UseQueryResult<IssueTableRowsResponse, Error>
@@ -279,8 +353,19 @@ export function useIssueStatusBranches({
     headPlaceholderRef.current = next;
   }, [pageResults, pageTargets]);
 
-  const branchData = useMemo(() => {
-    const result = new Map<IssueStatusCategory, StatusBranchData>();
+  const statusesNegated = query.filters.negate?.includes("statuses") ?? false;
+  const statusOrder = useMemo(() => statusColumnKeys(catalog, true), [catalog]);
+  // Bridges live status patches (`applyIssueChange`) across the gap before the
+  // destination branch and status facets refetch. Kept pure during render:
+  // `useMemo` computes `nextBridge` from the committed ref, and `useEffect`
+  // persists it after commit.
+  const relocatedBridgeRef = useRef<{
+    identity: string;
+    entries: Map<string, RelocatedIssueEntry>;
+  }>({ identity, entries: new Map() });
+
+  const { branchData, countDeltas, nextBridge } = useMemo(() => {
+    const result = new Map<IssueStatus, StatusBranchData>();
     for (const status of statuses) {
       result.set(status, {
         rows: [],
@@ -294,20 +379,28 @@ export function useIssueStatusBranches({
       });
     }
 
-    const headFetching = new Set<IssueStatusCategory>();
+    const headFetching = new Set<IssueStatus>();
     for (let index = 0; index < pageTargets.length; index += 1) {
       const target = pageTargets[index];
       const queryResult = pageResults[index];
       if (
         target?.cursor === null &&
         queryResult?.isFetching &&
-        activeCursorState.cursors[target.status].length > 1
+        (activeCursorState.cursors[target.status]?.length ?? 0) > 1
       ) {
         headFetching.add(target.status);
       }
     }
 
-    const seenByStatus = new Map<IssueStatusCategory, Set<string>>();
+    const seenByStatus = new Map<IssueStatus, Set<string>>();
+    const seenNativeStatus = new Map<string, IssueStatus>();
+    const mismatched: Array<{
+      fromStatus: IssueStatus;
+      toStatus: IssueStatus;
+      issue: Issue;
+      pageUpdatedAt: number;
+    }> = [];
+
     for (let index = 0; index < pageTargets.length; index += 1) {
       const target = pageTargets[index];
       const queryResult = pageResults[index];
@@ -323,14 +416,24 @@ export function useIssueStatusBranches({
       if (page) {
         const seen = seenByStatus.get(target.status) ?? new Set<string>();
         for (const row of page.rows) {
-          // Realtime can patch an issue's status before the broad query
-          // invalidation has moved it between branch caches. Never render a
-          // patched card under a column it no longer belongs to. The comparison
-          // is against the CATEGORY, so a custom status stays in its column
-          // instead of being dropped for not equalling the column key.
-          if (rowCategory(row.issue) !== target.status) continue;
+          // Realtime or optimistic writes can patch an issue's status inside
+          // its old branch cache before the broad invalidation refetches both
+          // branches and facets. Collect mismatches when List relocation is
+          // enabled; otherwise drop mismatched rows just like Board expects.
+          if (row.issue.status !== target.status) {
+            if (relocateLiveStatusPatches) {
+              mismatched.push({
+                fromStatus: target.status,
+                toStatus: row.issue.status,
+                issue: row.issue,
+                pageUpdatedAt: queryResult.dataUpdatedAt,
+              });
+            }
+            continue;
+          }
           if (seen.has(row.issue.id)) continue;
           seen.add(row.issue.id);
+          seenNativeStatus.set(row.issue.id, target.status);
           current.rows.push(row.issue);
         }
         seenByStatus.set(target.status, seen);
@@ -345,34 +448,186 @@ export function useIssueStatusBranches({
         current.headPending = queryResult.isPending;
       }
     }
-    return result;
+
+    if (!relocateLiveStatusPatches) {
+      return {
+        branchData: result,
+        countDeltas: EMPTY_COUNT_DELTAS,
+        nextBridge: { identity, entries: new Map<string, RelocatedIssueEntry>() },
+      };
+    }
+
+    const prevEntries =
+      relocatedBridgeRef.current.identity === identity
+        ? relocatedBridgeRef.current.entries
+        : new Map<string, RelocatedIssueEntry>();
+    const nextEntries = new Map<string, RelocatedIssueEntry>();
+    const mismatchedIds = new Set(mismatched.map((item) => item.issue.id));
+    const getServerFetchSeq = (status: IssueStatus) =>
+      serverFetchSeqRef.current.get(statusHeadQueryHash(wsId, query, status)) ?? 0;
+
+    // 1. Carry forward still-in-flight entries, keeping row settlement
+    //    (`rowSettled`, confirmed only by native landing or a real server
+    //    fetch — never local `setQueryData`) independent from facet summary
+    //    confirmation (`facetsRefreshed`), while honoring rollbacks at once.
+    for (const [issueId, entry] of prevEntries) {
+      const nativeStatus = seenNativeStatus.get(issueId);
+      // Rollback (or authoritative move elsewhere): the issue appeared natively
+      // in a status other than `entry.toStatus`, so drop both row overlay and
+      // optimistic count delta immediately.
+      if (nativeStatus !== undefined && nativeStatus !== entry.toStatus) {
+        continue;
+      }
+
+      const stillMismatched = mismatchedIds.has(issueId);
+      const destBranch = result.get(entry.toStatus);
+      const destServerFetched =
+        destBranch !== undefined &&
+        getServerFetchSeq(entry.toStatus) !== entry.targetFetchSeqAtPatch;
+      const rowSettled =
+        entry.rowSettled ||
+        nativeStatus === entry.toStatus ||
+        destServerFetched;
+      const facetsRefreshed =
+        facets !== entry.facetsAtPatch ||
+        facetsUpdatedAt !== entry.facetsUpdatedAtAtPatch;
+      const rowNeedsBridge = !rowSettled && destBranch !== undefined;
+
+      // Evict only when both row placement and facet summary are confirmed —
+      // and while the stale source mismatch is still present, keep the
+      // original `facetsAtPatch` anchor so fresh facets cannot be double-counted.
+      if (!rowNeedsBridge && facetsRefreshed && !stillMismatched) continue;
+
+      nextEntries.set(
+        issueId,
+        rowSettled === entry.rowSettled ? entry : { ...entry, rowSettled },
+      );
+    }
+
+    // 2. Apply live status mismatches observed in source branch caches.
+    for (const item of mismatched) {
+      const nativeStatus = seenNativeStatus.get(item.issue.id);
+      if (nativeStatus !== undefined && nativeStatus !== item.toStatus) continue;
+      const existing = nextEntries.get(item.issue.id) ?? prevEntries.get(item.issue.id);
+      const sameTarget = existing?.toStatus === item.toStatus;
+      const destBranch = result.get(item.toStatus);
+      const targetFetchSeqAtPatch = sameTarget
+        ? existing.targetFetchSeqAtPatch
+        : getServerFetchSeq(item.toStatus);
+      const destServerFetched =
+        sameTarget &&
+        destBranch !== undefined &&
+        getServerFetchSeq(item.toStatus) !== targetFetchSeqAtPatch;
+      const rowSettled =
+        nativeStatus === item.toStatus ||
+        destServerFetched;
+
+      nextEntries.set(item.issue.id, {
+        issue: item.issue,
+        fromStatus: existing?.fromStatus ?? item.fromStatus,
+        toStatus: item.toStatus,
+        facetsAtPatch: existing?.facetsAtPatch ?? facets,
+        facetsUpdatedAtAtPatch: existing?.facetsUpdatedAtAtPatch ?? facetsUpdatedAt,
+        targetFetchSeqAtPatch,
+        rowSettled,
+        patchedAt:
+          item.pageUpdatedAt > 0
+            ? item.pageUpdatedAt
+            : (existing?.patchedAt ?? Date.now()),
+      });
+    }
+
+    const deltas = new Map<IssueStatus, number>();
+    const relocatedByStatus = new Map<
+      IssueStatus,
+      Array<{ issue: Issue; patchedAt: number }>
+    >();
+
+    for (const entry of nextEntries.values()) {
+      const destAllowed = statusMatchesQueryFilter(
+        entry.toStatus,
+        query.filters.statuses,
+        statusesNegated,
+      );
+      const destBranch = result.get(entry.toStatus);
+      const destAlreadyHasRow =
+        seenByStatus.get(entry.toStatus)?.has(entry.issue.id) ?? false;
+
+      if (!entry.rowSettled && destAllowed && destBranch && !destAlreadyHasRow) {
+        const list = relocatedByStatus.get(entry.toStatus) ?? [];
+        list.push({ issue: entry.issue, patchedAt: entry.patchedAt });
+        relocatedByStatus.set(entry.toStatus, list);
+      }
+
+      // Apply optimistic count delta independently of row settlement for as
+      // long as the server status facet still reflects the pre-patch snapshot.
+      const facetsStillPrePatch =
+        facets !== undefined &&
+        facets === entry.facetsAtPatch &&
+        facetsUpdatedAt === entry.facetsUpdatedAtAtPatch;
+      if (facetsStillPrePatch) {
+        deltas.set(entry.fromStatus, (deltas.get(entry.fromStatus) ?? 0) - 1);
+        if (destAllowed) {
+          deltas.set(entry.toStatus, (deltas.get(entry.toStatus) ?? 0) + 1);
+        }
+      }
+    }
+
+    for (const [status, relocated] of relocatedByStatus) {
+      const branch = result.get(status);
+      if (!branch) continue;
+      branch.rows = insertRelocatedIssues(
+        branch.rows,
+        relocated,
+        query.sort,
+        statusOrder,
+      );
+    }
+
+    return {
+      branchData: result,
+      countDeltas: deltas,
+      nextBridge: { identity, entries: nextEntries },
+    };
   }, [
     activeCursorState.cursors,
+    facets,
+    facetsUpdatedAt,
+    identity,
     pageResults,
     pageTargets,
+    query,
+    relocateLiveStatusPatches,
+    statusOrder,
     statuses,
+    statusesNegated,
+    wsId,
   ]);
+
+  useEffect(() => {
+    relocatedBridgeRef.current = nextBridge;
+  }, [nextBridge]);
 
   // Once a head page refreshes, its old cursor chain no longer belongs to the
   // current snapshot. Match Table's branch behavior by dropping every tail.
   const headRevisionRef = useRef<{
     identity: string;
-    revisions: Partial<Record<IssueStatusCategory, number>>;
+    revisions: Partial<Record<IssueStatus, number>>;
   }>({ identity, revisions: {} });
   useEffect(() => {
     const previous =
       headRevisionRef.current.identity === identity
         ? headRevisionRef.current.revisions
         : {};
-    const next: Partial<Record<IssueStatusCategory, number>> = {};
-    const trim = new Set<IssueStatusCategory>();
+    const next: Partial<Record<IssueStatus, number>> = {};
+    const trim = new Set<IssueStatus>();
     for (const status of statuses) {
       const branch = branchData.get(status);
       if (!branch || branch.headUpdatedAt === 0) continue;
       next[status] = branch.headUpdatedAt;
       const seen = previous[status];
       if (
-        activeCursorState.cursors[status].length > 1 &&
+        (activeCursorState.cursors[status]?.length ?? 0) > 1 &&
         (branch.headFetching ||
           (seen !== undefined && seen !== branch.headUpdatedAt))
       ) {
@@ -394,17 +649,29 @@ export function useIssueStatusBranches({
     statuses,
   ]);
 
-  const counts = useMemo(
-    () => statusCountsFromFacets(facets, catalog),
-    [facets, catalog],
-  );
+  const counts = useMemo(() => {
+    const base = statusCountsFromFacets(
+      facets,
+      catalog,
+      query.filters.statuses,
+      statusesNegated,
+    );
+    if (countDeltas.size === 0) return base;
+    const adjusted = new Map(base);
+    for (const [status, delta] of countDeltas) {
+      if (delta === 0) continue;
+      const next = Math.max(0, (adjusted.get(status) ?? 0) + delta);
+      adjusted.set(status, next);
+    }
+    return adjusted;
+  }, [facets, catalog, query.filters.statuses, statusesNegated, countDeltas]);
   const loadMore = useCallback(
-    (status: IssueStatusCategory) => {
+    (status: IssueStatus) => {
       const cursor = branchData.get(status)?.nextCursor;
       if (!cursor) return;
       setCursorState((previous) => {
         if (previous.identity !== identity) return previous;
-        const current = previous.cursors[status];
+        const current = previous.cursors[status] ?? [null];
         if (current.includes(cursor)) return previous;
         return {
           ...previous,
@@ -418,13 +685,13 @@ export function useIssueStatusBranches({
     [branchData, identity],
   );
   const retry = useCallback(
-    (status: IssueStatusCategory) => {
+    (status: IssueStatus) => {
       void queryClient.refetchQueries({
         queryKey: issueKeys.tableRows(
           wsId,
           query,
           group,
-          statusGroupKey(status, hasCustomStatuses),
+          statusGroupKey(status),
           false,
           null,
         ),
@@ -432,12 +699,12 @@ export function useIssueStatusBranches({
         type: "active",
       });
     },
-    [group, hasCustomStatuses, query, queryClient, wsId],
+    [group, query, queryClient, wsId],
   );
 
   const pagination = useMemo<IssueStatusPagination>(() => {
     return Object.fromEntries(
-      ALL_STATUSES.map((status) => {
+      statusOrder.map((status) => {
         const branch = branchData.get(status);
         const loaded = branch?.rows.length ?? 0;
         const total = counts.get(status) ?? loaded;
@@ -456,7 +723,7 @@ export function useIssueStatusBranches({
         ];
       }),
     ) as IssueStatusPagination;
-  }, [branchData, counts, enabled, loadMore, retry]);
+  }, [branchData, counts, enabled, loadMore, retry, statusOrder]);
 
   const issues = useMemo(
     () => statuses.flatMap((status) => branchData.get(status)?.rows ?? []),
@@ -464,16 +731,32 @@ export function useIssueStatusBranches({
   );
   const isTotalKnown = facets !== undefined;
   const total = facets?.total ?? issues.length;
-  // Surface-level loading reflects only each branch's HEAD page. A tail page
-  // (load-more) is pending/fetching while the already-rendered rows stay on
-  // screen, so it must never re-trigger the full-surface skeleton or the
-  // global refreshing indicator — the per-branch sentinel owns "loading more".
+  const settledScopeRef = useRef<string | null>(null);
+  // Surface-level loading reflects only each branch's HEAD page on the initial
+  // load of this scope. Once the surface has settled, incrementally observing
+  // another status branch (expanding a collapsed List group or unhiding a
+  // hidden column) must keep the surface mounted while that branch renders its
+  // own inline loading state, instead of unmounting the whole view into a
+  // full-surface skeleton (MUL-11745). Tail (load-more) pages remain owned by
+  // each branch's sentinel.
   const headsPending = statuses.some(
     (status) => branchData.get(status)?.headPending,
   );
   const headsFetching = statuses.some(
     (status) => branchData.get(status)?.headFetching,
   );
+  const isInitialSettle = enabled && !facetsPending && !headsPending;
+  useEffect(() => {
+    if (!enabled) {
+      settledScopeRef.current = null;
+    } else if (isInitialSettle) {
+      settledScopeRef.current = scopeIdentity;
+    }
+  }, [enabled, isInitialSettle, scopeIdentity]);
+
+  const hasSettled = enabled && settledScopeRef.current === scopeIdentity;
+  const isLoading =
+    enabled && (facetsPending || (!hasSettled && headsPending));
 
   return {
     enabled,
@@ -481,11 +764,10 @@ export function useIssueStatusBranches({
     pagination,
     total,
     isTotalKnown,
-    isLoading: enabled && (facetsPending || headsPending),
+    isLoading,
     isRefreshing:
       enabled &&
-      !facetsPending &&
-      !headsPending &&
-      (facetsFetching || headsFetching),
+      !isLoading &&
+      (facetsFetching || headsPending || headsFetching),
   };
 }

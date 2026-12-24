@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -188,7 +187,7 @@ func TestFetchFromSkillsSh_FallbackDoesNotDoubleEscapeDirectoryNames(t *testing.
 	}
 }
 
-func TestFetchFromSkillsSh_LogsSubdirectoryFailures(t *testing.T) {
+func TestFetchFromSkillsSh_RejectsSubdirectoryFailures(t *testing.T) {
 	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("X-Test-Original-Host") {
 		case "api.github.com":
@@ -226,30 +225,12 @@ func TestFetchFromSkillsSh_LogsSubdirectoryFailures(t *testing.T) {
 		}
 	})
 
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	t.Cleanup(func() {
-		slog.SetDefault(prev)
-	})
-
 	result, err := fetchFromSkillsSh(t.Context(), client, "https://skills.sh/acme/skills/pptx")
-	if err != nil {
-		t.Fatalf("fetchFromSkillsSh: %v", err)
+	if result != nil || !errors.Is(err, errImportSourceUnavailable) {
+		t.Fatalf("expected incomplete listing to fail, got result=%+v error=%v", result, err)
 	}
-	if len(result.files) != 0 {
-		t.Fatalf("expected no files when subdirectory listing fails, got %v", importedFilePaths(result.files))
-	}
-
-	logOutput := logs.String()
-	if !strings.Contains(logOutput, "github import: failed to list subdirectory") {
-		t.Fatalf("expected warning log, got %q", logOutput)
-	}
-	if !strings.Contains(logOutput, "status=404") {
-		t.Fatalf("expected status in warning log, got %q", logOutput)
-	}
-	if !strings.Contains(logOutput, "skills/pptx/scripts?ref=main") {
-		t.Fatalf("expected subdirectory URL in warning log, got %q", logOutput)
+	if !strings.Contains(err.Error(), "HTTP 404") || !strings.Contains(err.Error(), "skills/pptx/scripts?ref=main") {
+		t.Fatalf("error must identify the failed subdirectory and status: %v", err)
 	}
 }
 
@@ -559,7 +540,7 @@ func TestFetchFromSkillsSh_TreeTotalByteCapFailsFast(t *testing.T) {
 	}
 }
 
-// A skill under the raised 256-file cap imports its full supporting-file set
+// A skill under the file-count cap imports its full supporting-file set
 // from the tree via concurrent downloads, in a stable path order regardless of
 // completion timing.
 func TestFetchFromSkillsSh_TreeEnumerationImportsManyFiles(t *testing.T) {
@@ -951,6 +932,156 @@ func TestImportFetchErrorResponse(t *testing.T) {
 	}
 	if status, _ := importFetchErrorResponse(context.Background(), fmt.Errorf("boom")); status != http.StatusBadGateway {
 		t.Fatalf("generic error status = %d, want 502", status)
+	}
+	// RefreshSkill uses importFetchErrorResponse and must keep returning 502
+	// when a previously imported upstream disappears.
+	inputErr := wrapImportInputError(fmt.Errorf("skill not found on ClawHub: gone"))
+	if status, _ := importFetchErrorResponse(context.Background(), inputErr); status != http.StatusBadGateway {
+		t.Fatalf("refresh input error status = %d, want 502", status)
+	}
+}
+
+func TestImportSkillErrorResponse(t *testing.T) {
+	capErr := fmt.Errorf("%w: import bundle would contain 999 files", errImportCapExceeded)
+	if status, _ := importSkillErrorResponse(context.Background(), capErr); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("cap error status = %d, want 413", status)
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), context.DeadlineExceeded); status != http.StatusGatewayTimeout {
+		t.Fatalf("deadline error status = %d, want 504", status)
+	}
+	unavailErr := fmt.Errorf("%w: could not read tree", errImportSourceUnavailable)
+	if status, _ := importSkillErrorResponse(context.Background(), unavailErr); status != http.StatusServiceUnavailable {
+		t.Fatalf("source-unavailable status = %d, want 503", status)
+	}
+	wantMsg := "SKILL.md not found at the root of acme/skills@main. For multi-skill repositories, point to a specific directory using github.com/acme/skills/tree/main/<skill-dir>"
+	inputErr := wrapImportInputError(errors.New(wantMsg))
+	status, msg := importSkillErrorResponse(context.Background(), inputErr)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("input error status = %d, want 422", status)
+	}
+	if msg != wantMsg {
+		t.Fatalf("input error message = %q, want %q", msg, wantMsg)
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), fmt.Errorf("boom")); status != http.StatusBadGateway {
+		t.Fatalf("generic error status = %d, want 502", status)
+	}
+}
+
+func TestFetchFromGitHub_ErrorClassification(t *testing.T) {
+	t.Run("multi-skill repo root without SKILL.md maps to 422", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills" {
+					writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.NotFound(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills")
+		if err == nil {
+			t.Fatal("expected error for multi-skill repo root without SKILL.md")
+		}
+		status, msg := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+		if !strings.Contains(msg, "For multi-skill repositories, point to a specific directory using github.com/acme/skills/tree/main/<skill-dir>") {
+			t.Fatalf("unexpected message: %q", msg)
+		}
+	})
+
+	t.Run("missing SKILL.md in subdirectory maps to 422", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills/commits/main" {
+					writeJSON(w, http.StatusOK, map[string]any{"sha": "abc"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.NotFound(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills/tree/main/skills/missing")
+		if err == nil {
+			t.Fatal("expected error for missing SKILL.md in subdirectory")
+		}
+		status, msg := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+		if !strings.Contains(msg, "SKILL.md not found at skills/missing/SKILL.md in acme/skills@main") {
+			t.Fatalf("unexpected message: %q", msg)
+		}
+	})
+
+	t.Run("upstream 500 on raw.githubusercontent.com stays 502", func(t *testing.T) {
+		client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("X-Test-Original-Host") {
+			case "api.github.com":
+				if r.URL.Path == "/repos/acme/skills" {
+					writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+					return
+				}
+				http.NotFound(w, r)
+			case "raw.githubusercontent.com":
+				http.Error(w, "upstream failure", http.StatusInternalServerError)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		_, err := fetchFromGitHub(context.Background(), client, "https://github.com/acme/skills")
+		if err == nil {
+			t.Fatal("expected error when upstream returns 500")
+		}
+		status, msg := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+		}
+		if want := "could not fetch SKILL.md from GitHub (acme/skills@main): HTTP 500"; msg != want {
+			t.Fatalf("message = %q, want %q", msg, want)
+		}
+	})
+
+	t.Run("malformed GitHub URL maps to 422", func(t *testing.T) {
+		_, err := fetchFromGitHub(context.Background(), &http.Client{}, "https://github.com/acme/skills/issues/1")
+		if err == nil {
+			t.Fatal("expected error for unsupported GitHub URL form")
+		}
+		status, _ := importSkillErrorResponse(context.Background(), err)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+		}
+	})
+}
+
+func TestFetchFromClawHub_NotFoundMapsTo422OnImport(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	prev := clawHubAPIBase
+	clawHubAPIBase = srv.URL + "/api/v1"
+	t.Cleanup(func() { clawHubAPIBase = prev; srv.Close() })
+
+	_, err := fetchFromClawHub(context.Background(), srv.Client(), "https://clawhub.ai/acme/missing-skill")
+	if err == nil {
+		t.Fatal("expected error for missing ClawHub skill")
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), err); status != http.StatusUnprocessableEntity {
+		t.Fatalf("import status = %d, want 422 (err=%v)", status, err)
+	}
+	if status, _ := importFetchErrorResponse(context.Background(), err); status != http.StatusBadGateway {
+		t.Fatalf("refresh status = %d, want 502 (err=%v)", status, err)
 	}
 }
 
@@ -1570,49 +1701,41 @@ func TestFetchFromGitHub_UnresolvableRefFailsLoudly(t *testing.T) {
 	}
 }
 
-// When the GitHub API responds 403 (rate-limited or auth-blocked) on the
-// ref-resolution probe, the import should NOT fail outright. The optimistic
-// single-segment split (ref = first segment, rest = path) is correct for
-// the overwhelming majority of URLs, so we fall back to it and let the raw
-// SKILL.md fetch be the source of truth. This covers the common case of
-// self-hosted servers hitting GitHub's 60-req/hour unauthenticated limit.
+// Ref resolution may use the optimistic split, but supporting-file enumeration
+// must still succeed before that bundle can be published.
 func TestFetchFromGitHub_FallsBackOnAPIBlocked(t *testing.T) {
-	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.Header.Get("X-Test-Original-Host") {
-		case "api.github.com":
-			// Simulate rate-limit on every commits probe and on contents.
-			if strings.HasPrefix(r.URL.Path, "/repos/anthropics/skills/commits/") {
-				http.Error(w, "rate limit", http.StatusForbidden)
+	for _, enumerationBlocked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enumeration_blocked_%t", enumerationBlocked), func(t *testing.T) {
+			client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Header.Get("X-Test-Original-Host") {
+				case "api.github.com":
+					if strings.Contains(r.URL.Path, "/contents/") && !enumerationBlocked {
+						writeJSON(w, 200, []githubContentEntry{})
+						return
+					}
+					http.Error(w, "rate limit", http.StatusForbidden)
+				case "raw.githubusercontent.com":
+					if r.URL.Path == "/anthropics/skills/main/skills/pptx/SKILL.md" {
+						fmt.Fprint(w, "---\nname: pptx\ndescription: PowerPoint skill\n---\nbody")
+						return
+					}
+					http.NotFound(w, r)
+				}
+			})
+			result, err := fetchFromGitHub(t.Context(), client, "https://github.com/anthropics/skills/tree/main/skills/pptx")
+			if enumerationBlocked {
+				if result != nil || !errors.Is(err, errImportSourceUnavailable) {
+					t.Fatalf("expected blocked enumeration to fail, got result=%+v error=%v", result, err)
+				}
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/repos/anthropics/skills/contents/") {
-				http.Error(w, "rate limit", http.StatusForbidden)
-				return
+			if err != nil {
+				t.Fatal(err)
 			}
-			http.NotFound(w, r)
-		case "raw.githubusercontent.com":
-			switch r.URL.Path {
-			case "/anthropics/skills/main/skills/pptx/SKILL.md":
-				w.Write([]byte("---\nname: pptx\ndescription: PowerPoint skill\n---\nbody"))
-			default:
-				http.NotFound(w, r)
+			if result.name != "pptx" || result.origin["ref"] != "main" || result.origin["path"] != "skills/pptx" {
+				t.Fatalf("unexpected optimistic ref fallback: %+v", result)
 			}
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	result, err := fetchFromGitHub(t.Context(), client, "https://github.com/anthropics/skills/tree/main/skills/pptx")
-	if err != nil {
-		t.Fatalf("fetchFromGitHub: %v", err)
-	}
-	if result.origin["ref"] != "main" {
-		t.Fatalf("origin ref = %v, want main (optimistic fallback)", result.origin["ref"])
-	}
-	if result.origin["path"] != "skills/pptx" {
-		t.Fatalf("origin path = %v, want skills/pptx (optimistic fallback)", result.origin["path"])
-	}
-	if result.name != "pptx" {
-		t.Fatalf("name = %q, want pptx", result.name)
+		})
 	}
 }
 
@@ -1749,4 +1872,83 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// A failed ClawHub version lookup leaves no file list to find SKILL.md in; it
+// is an upstream failure, not a missing skill, so import keeps 502.
+func TestFetchFromClawHub_VersionLookupFailureStays502OnImport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/versions/") {
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"skill": map[string]any{"displayName": "Real Skill", "tags": map[string]any{"latest": "1.0.0"}},
+		})
+	}))
+	prev := clawHubAPIBase
+	clawHubAPIBase = srv.URL + "/api/v1"
+	t.Cleanup(func() { clawHubAPIBase = prev; srv.Close() })
+
+	_, err := fetchFromClawHub(context.Background(), srv.Client(), "https://clawhub.ai/acme/real-skill")
+	if err == nil {
+		t.Fatal("expected error when the ClawHub version lookup fails")
+	}
+	status, msg := importSkillErrorResponse(context.Background(), err)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+	}
+	if want := "ClawHub returned status 500 for version 1.0.0 of real-skill"; msg != want {
+		t.Fatalf("message = %q, want %q", msg, want)
+	}
+}
+
+// When the complete tree lists the conventional SKILL.md but its raw fetch
+// fails, the skill exists upstream, so import keeps 502 instead of reporting
+// the skill as missing.
+func TestFetchFromSkillsSh_ListedSkillMdFetchFailureStays502OnImport(t *testing.T) {
+	tree := []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob", Size: 20}}
+	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills":
+				writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{Tree: tree})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	_, err := fetchFromSkillsSh(context.Background(), client, "https://skills.sh/acme/skills/foo")
+	if err == nil {
+		t.Fatal("expected error when the listed SKILL.md cannot be fetched")
+	}
+	status, msg := importSkillErrorResponse(context.Background(), err)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (err=%v)", status, err)
+	}
+	if want := "could not fetch skills/foo/SKILL.md from GitHub (acme/skills@main)"; msg != want {
+		t.Fatalf("message = %q, want %q", msg, want)
+	}
+}
+
+// A skill absent from a complete tree is still reported as missing (422).
+func TestFetchFromSkillsSh_SkillAbsentFromTreeMapsTo422OnImport(t *testing.T) {
+	tree := []githubTreeEntry{{Path: "skills/other/SKILL.md", Type: "blob", Size: 20}}
+	client, _ := newGitHubFixtureClient(t, treeOnlySkillFixture(tree))
+
+	_, err := fetchFromSkillsSh(context.Background(), client, "https://skills.sh/acme/skills/foo")
+	if err == nil {
+		t.Fatal("expected error for a skill absent from the tree")
+	}
+	if status, _ := importSkillErrorResponse(context.Background(), err); status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (err=%v)", status, err)
+	}
 }

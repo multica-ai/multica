@@ -8,6 +8,7 @@ import type { NavigationAdapter } from "../navigation/types";
 import { CurrentIssueRenderContextProvider } from "../issues/current-issue-render-context";
 
 vi.mock("../issues/components/issue-chip", () => ({
+  useChipIssue: () => undefined,
   IssueChip: ({
     issueId,
     children,
@@ -59,6 +60,7 @@ function adapter(): NavigationAdapter {
     back: vi.fn(),
     pathname: "/",
     searchParams: new URLSearchParams(),
+    hash: "",
     getShareableUrl: (path) => `https://app.example${path}`,
   };
 }
