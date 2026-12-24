@@ -51,12 +51,23 @@ multica skill refresh <skill-id>
 
 Le skill est retéléchargé depuis sa source et remplacé sur place :
 
-- **Conservé** : l'identité du skill, c'est-à-dire les rattachements aux agents, les étiquettes, le créateur et la date de création. Les agents conservent le skill sans avoir à le rajouter.
+- **Conservé** : l'identité du skill, c'est-à-dire les rattachements aux agents, le groupe, les étiquettes, le créateur et la date de création. Les agents conservent le skill sans avoir à le rajouter.
 - **Remplacé** : le nom (si la source l'a renommé), la description, `SKILL.md` et tous les fichiers annexes. Les modifications locales du skill sont écrasées.
 
 Le créateur du skill ainsi que les `owner` et `admin` de l'espace de travail peuvent mettre à jour depuis la source. Les skills créés manuellement, importés depuis un fichier d'archive ou copiés depuis un runtime n'ont pas de source hébergée et ne peuvent pas être mis à jour de cette façon : réimportez-les.
 
 Pour mettre à jour plusieurs skills à la fois, sélectionnez-les dans la liste des skills et choisissez **Mettre à jour** dans la barre d'outils de sélection. Chaque skill sélectionné disposant d'une source hébergée est retéléchargé depuis celle-ci ; les autres sont ignorés.
+
+## Organiser les skills en groupes [#groups]
+
+Les membres de l'espace de travail peuvent organiser les skills dans des groupes personnalisés sur la page **Skills** :
+
+- **Créer un groupe** : ouvrez le menu **Nouveau skill** puis choisissez **Nouveau groupe**, ou saisissez un nouveau nom directement dans un sélecteur de groupe.
+- **Classer des skills** : chaque skill appartient au plus à un groupe (ou reste **Sans groupe**). Déplacez des skills depuis le menu d'une ligne, la barre d'outils de sélection multiple, le panneau des propriétés du skill ou lors de la création / de l'import.
+- **Parcourir et filtrer** : dès qu'au moins un groupe existe, la liste affiche des sections repliables suivies de **Sans groupe**. Basculez entre la vue groupée et la vue à plat dans **Affichage**, filtrez par groupe dans **Filtrer**, ou réordonnez les groupes depuis le menu d'en-tête d'un groupe.
+- **Suppression non destructive** : supprimer un groupe replace ses skills dans **Sans groupe** sans supprimer les skills ni modifier leurs rattachements aux agents.
+
+Tout membre non invité de l'espace de travail peut gérer les groupes et classer les skills qu'il peut voir. Les groupes servent uniquement à organiser le catalogue — ils ne modifient ni l'[accès](#access) aux skills ni leur transmission aux agents.
 
 ## Contenu d'un skill
 

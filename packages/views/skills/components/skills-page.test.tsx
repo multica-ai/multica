@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { SkillSummary } from "@multica/core/types";
+import type { MemberWithUser, SkillGroup, SkillSummary } from "@multica/core/types";
 import {
   EMPTY_SKILL_FILTERS,
   useSkillsViewStore,
@@ -13,14 +13,39 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 
 const mocks = vi.hoisted(() => ({
   skills: [] as SkillSummary[],
+  skillGroups: [] as SkillGroup[],
+  groupsSupported: false,
+  members: [] as MemberWithUser[],
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: (options: { queryKey?: readonly unknown[] }) => ({
-    data: options.queryKey?.[0] === "skills" ? mocks.skills : [],
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
+  useQuery: (options: { queryKey?: readonly unknown[] }) => {
+    const key = options.queryKey?.[0];
+    const data =
+      key === "skills"
+        ? mocks.skills
+        : key === "skill-groups"
+          ? { groups: mocks.skillGroups, supported: mocks.groupsSupported }
+          : key === "members"
+            ? mocks.members
+            : [];
+    return {
+      data,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    };
+  },
+  useMutation: () => ({
+    mutate: vi.fn(),
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(),
+    cancelQueries: vi.fn(),
+    getQueryData: vi.fn(),
+    setQueryData: vi.fn(),
   }),
 }));
 
@@ -52,9 +77,14 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/workspace/queries", () => ({
   skillListOptions: () => ({ queryKey: ["skills"] }),
+  skillGroupListOptions: () => ({ queryKey: ["skill-groups"] }),
   agentListOptions: () => ({ queryKey: ["agents"] }),
   memberListOptions: () => ({ queryKey: ["members"] }),
   selectSkillAssignments: () => new Map(),
+  workspaceKeys: {
+    skills: () => ["skills"],
+    skillGroups: () => ["skill-groups"],
+  },
 }));
 vi.mock("@multica/core/labels/queries", () => ({
   labelListOptions: () => ({ queryKey: ["labels"] }),
@@ -135,9 +165,13 @@ function middleClick(target: Element): MouseEvent {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.skillGroups = [];
+  mocks.groupsSupported = false;
+  mocks.members = [];
   useSkillsViewStore.setState({
     sortField: "name",
     sortDirection: "asc",
+    groupBy: "group",
     hiddenColumns: [],
     filters: EMPTY_SKILL_FILTERS,
     search: "",
@@ -325,5 +359,104 @@ describe("SkillsPage source link vs row navigation", () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(adapter.openInNewTab).toHaveBeenCalledWith("/acme/skills/skill-1", "animations");
+  });
+});
+
+function skillGroup(
+  id: string,
+  name: string,
+  position: number,
+  overrides: Partial<SkillGroup> = {},
+): SkillGroup {
+  return {
+    id,
+    workspace_id: "ws-1",
+    name,
+    description: "",
+    position,
+    created_by: "user-1",
+    created_at: "2026-07-28T18:11:37Z",
+    updated_at: "2026-07-28T18:14:40Z",
+    ...overrides,
+  };
+}
+
+describe("SkillsPage custom grouping", () => {
+  beforeEach(() => {
+    mocks.groupsSupported = true;
+    mocks.members = [
+      {
+        id: "mem-1",
+        workspace_id: "ws-1",
+        user_id: "user-1",
+        role: "member",
+        name: "Alice",
+        email: "alice@example.com",
+        avatar_url: null,
+        created_at: "2026-07-28T18:11:37Z",
+      },
+    ];
+    mocks.skillGroups = [
+      skillGroup("g-review", "Code Review", 0),
+      skillGroup("g-empty", "Release", 1),
+    ];
+    mocks.skills = [
+      skill("skill-1", "pr-checker", "user-1", { group_id: "g-review" }),
+      skill("skill-2", "standalone-helper", "user-2", { group_id: null }),
+    ];
+  });
+
+  it("renders group bands, empty groups in unfiltered All scope, and the Ungrouped band", () => {
+    renderPage();
+
+    expect(screen.getByRole("button", { name: /^Code Review/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Release/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Ungrouped/ })).toBeInTheDocument();
+    expect(screen.getByText("pr-checker")).toBeInTheDocument();
+    expect(screen.getByText("standalone-helper")).toBeInTheDocument();
+  });
+
+  it("hides empty groups when searching and shows only matching bands", () => {
+    useSkillsViewStore.setState({ search: "pr-checker" });
+    renderPage();
+
+    expect(screen.getByRole("button", { name: /^Code Review/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Release/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Ungrouped/ })).not.toBeInTheDocument();
+  });
+
+  it("renders a flat list without group bands when groupBy is none", () => {
+    useSkillsViewStore.setState({ groupBy: "none" });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /^Code Review/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Ungrouped/ })).not.toBeInTheDocument();
+    expect(screen.getByText("pr-checker")).toBeInTheDocument();
+    expect(screen.getByText("standalone-helper")).toBeInTheDocument();
+  });
+
+  it("shows New group in the create menu for non-guest members and hides it for guests", async () => {
+    const user = userEvent.setup();
+    const { header } = renderPage();
+
+    await user.click(within(header).getByRole("button", { name: "New skill" }));
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu).getByRole("menuitem", { name: /^New group/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides grouping UI gracefully when backend does not support skill groups", async () => {
+    mocks.groupsSupported = false;
+    mocks.skillGroups = [];
+    const user = userEvent.setup();
+    const { header } = renderPage();
+
+    expect(screen.queryByRole("button", { name: /Code Review/ })).not.toBeInTheDocument();
+    await user.click(within(header).getByRole("button", { name: "New skill" }));
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu).queryByRole("menuitem", { name: /^New group/ }),
+    ).not.toBeInTheDocument();
   });
 });

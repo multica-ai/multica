@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { SkillListFilters } from "@multica/core/skills/stores";
 import type { Agent, Label, SkillSummary } from "@multica/core/types";
 import {
+  UNGROUPED_SKILL_GROUP_ID,
   matchesSkillSearch,
   rowMatchesFilters,
   type SkillRow,
 } from "./skill-list-filter";
+import type { SkillGroup } from "@multica/core/types";
 
 function makeSkill(overrides: Partial<SkillSummary> = {}): SkillSummary {
   return {
@@ -55,6 +57,7 @@ const EMPTY_FILTERS: SkillListFilters = {
   agents: [],
   creators: [],
   labels: [],
+  groups: [],
 };
 
 function withLabels(filters: SkillListFilters, ...ids: string[]): SkillListFilters {
@@ -131,5 +134,72 @@ describe("rowMatchesFilters — labels dimension", () => {
     };
     expect(rowMatchesFilters(used, filters)).toBe(true);
     expect(rowMatchesFilters(unused, filters)).toBe(false);
+  });
+});
+
+function makeGroup(id: string, name = id): SkillGroup {
+  return {
+    id,
+    workspace_id: "ws-1",
+    name,
+    description: "",
+    position: 0,
+    created_by: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+describe("rowMatchesFilters — groups dimension", () => {
+  const noFilters = EMPTY_FILTERS;
+
+  it("empty groups filter passes grouped and ungrouped rows", () => {
+    const grouped = makeRow({ group_id: "g-1" }, { group: makeGroup("g-1") });
+    const ungrouped = makeRow({ group_id: null }, { group: null });
+    expect(rowMatchesFilters(grouped, noFilters)).toBe(true);
+    expect(rowMatchesFilters(ungrouped, noFilters)).toBe(true);
+  });
+
+  it("matches selected group IDs with OR semantics", () => {
+    const g1 = makeRow({ group_id: "g-1" }, { group: makeGroup("g-1") });
+    const g2 = makeRow({ group_id: "g-2" }, { group: makeGroup("g-2") });
+    const g3 = makeRow({ group_id: "g-3" }, { group: makeGroup("g-3") });
+    const ungrouped = makeRow({ group_id: null }, { group: null });
+    const filters: SkillListFilters = { ...noFilters, groups: ["g-1", "g-2"] };
+    expect(rowMatchesFilters(g1, filters)).toBe(true);
+    expect(rowMatchesFilters(g2, filters)).toBe(true);
+    expect(rowMatchesFilters(g3, filters)).toBe(false);
+    expect(rowMatchesFilters(ungrouped, filters)).toBe(false);
+  });
+
+  it("treats null group and dangling group_id as ungrouped", () => {
+    const ungrouped = makeRow({ group_id: null }, { group: null });
+    const dangling = makeRow({ group_id: "deleted-group" }, { group: null });
+    const grouped = makeRow({ group_id: "g-1" }, { group: makeGroup("g-1") });
+    const filters: SkillListFilters = {
+      ...noFilters,
+      groups: [UNGROUPED_SKILL_GROUP_ID],
+    };
+    expect(rowMatchesFilters(ungrouped, filters)).toBe(true);
+    expect(rowMatchesFilters(dangling, filters)).toBe(true);
+    expect(rowMatchesFilters(grouped, filters)).toBe(false);
+  });
+
+  it("combines groups with labels via AND", () => {
+    const match = makeRow(
+      { group_id: "g-1", labels: [makeLabel("lab-1")] },
+      { group: makeGroup("g-1") },
+    );
+    const wrongLabel = makeRow(
+      { group_id: "g-1", labels: [makeLabel("lab-2")] },
+      { group: makeGroup("g-1") },
+    );
+    const filters: SkillListFilters = {
+      ...noFilters,
+      groups: ["g-1"],
+      labels: ["lab-1"],
+    };
+    expect(rowMatchesFilters(match, filters)).toBe(true);
+    expect(rowMatchesFilters(wrongLabel, filters)).toBe(false);
   });
 });

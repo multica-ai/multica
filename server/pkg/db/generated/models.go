@@ -2284,6 +2284,7 @@ type Skill struct {
 	Visibility string `json:"visibility"`
 	// User ids granted view access when visibility = members; never includes the creator, empty for workspace. Pruned when a member leaves the workspace.
 	VisibleTo []pgtype.UUID `json:"visible_to"`
+	GroupID   pgtype.UUID   `json:"group_id"`
 }
 
 type SkillFile struct {
@@ -2293,6 +2294,17 @@ type SkillFile struct {
 	Content   string             `json:"content"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SkillGroup struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Position    int32              `json:"position"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type SkillToLabel struct {

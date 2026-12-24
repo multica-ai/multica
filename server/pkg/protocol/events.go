@@ -91,6 +91,13 @@ const (
 	EventSkillUpdated = "skill:updated"
 	EventSkillDeleted = "skill:deleted"
 
+	// Skill group events
+	EventSkillGroupCreated   = "skill_group:created"
+	EventSkillGroupUpdated   = "skill_group:updated"
+	EventSkillGroupDeleted   = "skill_group:deleted"
+	EventSkillGroupReordered = "skill_group:reordered"
+	EventSkillGroupAssigned  = "skill_group:assigned"
+
 	// Chat events
 	EventChatMessage         = "chat:message"
 	EventProjectChatActivity = "chat:project_activity"

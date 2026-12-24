@@ -1,12 +1,22 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Download, HardDrive, History, Pencil } from "@multica/ui/icons";
+import {
+  ChevronRight,
+  Download,
+  Folder,
+  HardDrive,
+  History,
+  Pencil,
+} from "@multica/ui/icons";
+import { toast } from "sonner";
 import type { AgentRuntime, MemberWithUser, Skill } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { resourceLabelsOptions } from "@multica/core/labels";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
+import { useAssignSkillGroup } from "@multica/core/skills/mutations";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
+import { skillGroupListOptions } from "@multica/core/workspace/queries";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import {
   Popover,
@@ -26,6 +36,7 @@ import { LabelPicker } from "../../issues/components/pickers/label-picker";
 import { useT, useTimeAgo } from "../../i18n";
 import { originSourceUrl, totalFileCount, type OriginInfo } from "../lib/origin";
 import { SkillAccessSection } from "./skill-access-section";
+import { SkillGroupPicker } from "./skill-group-dialogs";
 
 function ReadOnlySkillLabels({ skillId }: { skillId: string }) {
   const wsId = useWorkspaceId();
@@ -213,6 +224,7 @@ export function SkillPropertiesPanel({
   name,
   description,
   canEdit,
+  canManageGroups = false,
   origin,
   originRuntime,
   creator,
@@ -225,6 +237,8 @@ export function SkillPropertiesPanel({
   name: string;
   description: string;
   canEdit: boolean;
+  /** Non-guest workspace member — allowed to assign a skill to a group. */
+  canManageGroups?: boolean;
   origin: OriginInfo;
   originRuntime: AgentRuntime | null;
   creator: MemberWithUser | null;
@@ -234,8 +248,37 @@ export function SkillPropertiesPanel({
   onOpenVersions: () => void;
 }) {
   const { t } = useT("skills");
+  const wsId = useWorkspaceId();
   const timeAgo = useTimeAgo();
   const historyLabel = t(($) => $.detail.menu.version_history);
+  const { data: groupList } = useQuery(skillGroupListOptions(wsId));
+  const groupsSupported = groupList?.supported ?? false;
+  const groups = groupList?.groups ?? [];
+  const currentGroup = skill.group_id
+    ? groups.find((g) => g.id === skill.group_id) ?? null
+    : null;
+  const assignGroup = useAssignSkillGroup(wsId, {
+    onError: (err) => {
+      toast.error(err.message || t(($) => $.groups.move_failed));
+    },
+  });
+
+  const handleGroupSelect = (groupId: string | null, groupName?: string) => {
+    const currentId = currentGroup?.id ?? null;
+    if (groupId === currentId) return;
+    void assignGroup
+      .mutateAsync({ skillIds: [skill.id], groupId })
+      .then(() => {
+        toast.success(
+          groupId && groupName
+            ? t(($) => $.groups.moved_toast, { count: 1, group: groupName })
+            : t(($) => $.groups.unassigned_toast, { count: 1 }),
+        );
+      })
+      .catch(() => {
+        // Handled by hook-level onError toast.
+      });
+  };
 
   return (
     <div className="space-y-5">
@@ -311,6 +354,43 @@ export function SkillPropertiesPanel({
         <ObjectProperty label={t(($) => $.detail.sections.files)}>
           {t(($) => $.detail.header.files, { count: totalFileCount(skill) })}
         </ObjectProperty>
+        {groupsSupported && (
+          <ObjectProperty label={t(($) => $.table.group)}>
+            {canManageGroups ? (
+              <SkillGroupPicker
+                wsId={wsId}
+                groups={groups}
+                value={currentGroup?.id ?? null}
+                onSelect={handleGroupSelect}
+                disabled={assignGroup.isPending}
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      !currentGroup && "text-muted-foreground",
+                    )}
+                  >
+                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">
+                      {currentGroup
+                        ? currentGroup.name
+                        : t(($) => $.groups.ungrouped)}
+                    </span>
+                  </button>
+                }
+              />
+            ) : currentGroup ? (
+              <>
+                <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{currentGroup.name}</span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </ObjectProperty>
+        )}
         <ObjectProperty label={t(($) => $.detail.overview.labels)}>
           {canEdit ? (
             <LabelPicker skillId={skill.id} align="start" />

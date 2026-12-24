@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
+  FolderInput,
   Loader2,
   Plus,
   RotateCw,
@@ -13,8 +14,9 @@ import {
 } from "@multica/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Agent, SkillSummary } from "@multica/core/types";
+import type { Agent, SkillGroup, SkillSummary } from "@multica/core/types";
 import { api } from "@multica/core/api";
+import { useAssignSkillGroup } from "@multica/core/skills/mutations";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -53,6 +55,10 @@ import {
 } from "../../layout/collection-list";
 import { isRefreshableOrigin, readOrigin } from "../lib/origin";
 import { RefreshSkillDialog } from "./refresh-skill-dialog";
+import {
+  SkillGroupPicker,
+  SkillGroupRowSubmenu,
+} from "./skill-group-dialogs";
 import type { SkillRow } from "./skill-list-filter";
 
 // Shared context the row kebab and the batch toolbar both need. Assembled
@@ -63,6 +69,11 @@ export interface SkillActionsContext {
   currentUserId: string | null;
   /** Workspace owner/admin — may manage every agent, not only their own. */
   isAdmin: boolean;
+  /** Workspace custom skill groups (optional for callers that don't load them). */
+  groups?: SkillGroup[];
+  groupsSupported?: boolean;
+  /** Non-guest workspace member — allowed to organize skills into groups. */
+  canManageGroups?: boolean;
 }
 
 // Add-to-agent dialog (multi-select; shared by row kebab and batch toolbar)
@@ -654,6 +665,11 @@ export function SkillRowActions({
 
   const origin = readOrigin(row.skill);
   const canRefresh = row.canEdit && isRefreshableOrigin(origin);
+  const canAssignGroup = !!ctx.groupsSupported && !!ctx.canManageGroups;
+  const currentGroupId =
+    row.group !== undefined
+      ? row.group?.id ?? null
+      : row.skill.group_id ?? null;
 
   return (
     <>
@@ -675,6 +691,14 @@ export function SkillRowActions({
           <Plus className="size-3.5" />
           {t(($) => $.actions.add_to_agent)}
         </DropdownMenuItem>
+        {canAssignGroup && (
+          <SkillGroupRowSubmenu
+            wsId={ctx.wsId}
+            skillId={row.skill.id}
+            currentGroupId={currentGroupId}
+            groups={ctx.groups ?? []}
+          />
+        )}
         {canRefresh && (
           <DropdownMenuItem onClick={() => setRefreshOpen(true)}>
             <RotateCw className="size-3.5" />
@@ -735,10 +759,39 @@ export function SkillBatchToolbar({
   const [updateOpen, setUpdateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
+  const assignGroup = useAssignSkillGroup(ctx.wsId, {
+    onError: (err) => {
+      toast.error(err.message || t(($) => $.groups.move_failed));
+    },
+  });
+
+  const canAssignGroup = !!ctx.groupsSupported && !!ctx.canManageGroups;
   const allDeletable = rows.every((r) => r.canEdit);
   const updatable = rows.filter(
     (r) => r.canEdit && isRefreshableOrigin(readOrigin(r.skill)),
   );
+
+  const handleBatchGroupSelect = (
+    groupId: string | null,
+    groupName?: string,
+  ) => {
+    const skillIds = rows.map((r) => r.skill.id);
+    if (skillIds.length === 0) return;
+    const count = skillIds.length;
+    void assignGroup
+      .mutateAsync({ skillIds, groupId })
+      .then(() => {
+        toast.success(
+          groupId && groupName
+            ? t(($) => $.groups.moved_toast, { count, group: groupName })
+            : t(($) => $.groups.unassigned_toast, { count }),
+        );
+        onClear();
+      })
+      .catch(() => {
+        // Handled by hook-level onError toast.
+      });
+  };
 
   const updateButton = (
     <Button
@@ -776,6 +829,23 @@ export function SkillBatchToolbar({
           <Plus className="mr-1 size-3.5" />
           {t(($) => $.actions.add_to_agent)}
         </Button>
+
+        {canAssignGroup && (
+          <SkillGroupPicker
+            wsId={ctx.wsId}
+            groups={ctx.groups ?? []}
+            side="top"
+            align="center"
+            onSelect={handleBatchGroupSelect}
+            disabled={assignGroup.isPending}
+            trigger={
+              <Button variant="ghost" size="sm" disabled={assignGroup.isPending}>
+                <FolderInput className="mr-1 size-3.5" />
+                {t(($) => $.groups.move_to_group)}
+              </Button>
+            }
+          />
+        )}
 
         {updatable.length > 0 ? (
           updateButton

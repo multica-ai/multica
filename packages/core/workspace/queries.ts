@@ -23,6 +23,7 @@ export const workspaceKeys = {
   squadBriefs: (wsId: string, squadId: string) =>
     ["workspaces", wsId, "squads", squadId, "briefs"] as const,
   skills: (wsId: string) => ["workspaces", wsId, "skills"] as const,
+  skillGroups: (wsId: string) => ["workspaces", wsId, "skill-groups"] as const,
   mcpServers: (wsId: string) => ["workspaces", wsId, "mcp-servers"] as const,
 };
 
@@ -144,6 +145,13 @@ export function skillListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.skills(wsId),
     queryFn: () => api.listSkills(),
+  });
+}
+
+export function skillGroupListOptions(wsId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.skillGroups(wsId),
+    queryFn: () => api.listSkillGroups(),
   });
 }
 

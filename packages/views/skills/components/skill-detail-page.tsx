@@ -997,6 +997,9 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
       name={name}
       description={description}
       canEdit={canEdit}
+      canManageGroups={
+        myRole === "owner" || myRole === "admin" || myRole === "member"
+      }
       origin={origin}
       originRuntime={originRuntime}
       creator={creator}

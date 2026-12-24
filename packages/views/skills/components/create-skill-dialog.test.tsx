@@ -32,6 +32,7 @@ vi.mock("@multica/core/api", async () => {
     ApiError,
     api: {
       listSkills: (...args: unknown[]) => mockListSkills(...args),
+      listSkillGroups: () => Promise.resolve({ groups: [], supported: false }),
       importSkillArchive: (...args: unknown[]) =>
         mockImportSkillArchive(...args),
     },

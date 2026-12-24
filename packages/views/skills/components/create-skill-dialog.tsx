@@ -3,22 +3,24 @@
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   AlertCircle,
+  ChevronDown,
   Download,
   FileArchive,
+  Folder,
   FolderOpen,
   Loader2,
   Pencil,
   X as XIcon,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import {
   getCurrentSlug,
   getCurrentWsId,
   subscribeToCurrentSlug,
 } from "@multica/core/platform";
-import type { Skill } from "@multica/core/types";
+import type { Skill, SkillGroup } from "@multica/core/types";
 import {
   discoverSkillArchivesFromPickerFiles,
   wrapExistingSkillArchive,
@@ -29,6 +31,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import {
   skillDetailOptions,
+  skillGroupListOptions,
   workspaceKeys,
 } from "@multica/core/workspace/queries";
 import {
@@ -50,10 +53,61 @@ import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { cn } from "@multica/ui/lib/utils";
 import { openExternal } from "../../platform";
 import { RuntimeLocalSkillImportPanel } from "./runtime-local-skill-import-panel";
+import { SkillGroupPicker } from "./skill-group-dialogs";
 import { useT } from "../../i18n";
 import { isNameConflictError } from "../lib/utils";
 
 export type CreateSkillMethod = "manual" | "local" | "url" | "runtime";
+
+function GroupField({
+  wsId,
+  groups,
+  value,
+  onChange,
+  disabled,
+}: {
+  wsId: string;
+  groups: SkillGroup[];
+  value: string | null;
+  onChange: (groupId: string | null) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useT("skills");
+  const selected = value ? groups.find((g) => g.id === value) ?? null : null;
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-caption text-muted-foreground">
+        {t(($) => $.table.group)}
+      </Label>
+      <SkillGroupPicker
+        wsId={wsId}
+        groups={groups}
+        value={selected?.id ?? null}
+        onSelect={(gid) => onChange(gid)}
+        disabled={disabled}
+        trigger={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            className="w-full justify-between font-normal"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+              <span
+                className={cn("truncate", !selected && "text-muted-foreground")}
+              >
+                {selected ? selected.name : t(($) => $.groups.ungrouped)}
+              </span>
+            </span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          </Button>
+        }
+      />
+    </div>
+  );
+}
 
 function seedAfterCreate(
   qc: ReturnType<typeof useQueryClient>,
@@ -69,9 +123,17 @@ function seedAfterCreate(
 // Manual form
 
 function ManualForm({
+  groups,
+  showGroupField,
+  groupId,
+  onGroupChange,
   onCreated,
   onCancel,
 }: {
+  groups: SkillGroup[];
+  showGroupField: boolean;
+  groupId: string | null;
+  onGroupChange: (groupId: string | null) => void;
   onCreated: (skill: Skill) => void;
   onCancel: () => void;
 }) {
@@ -94,6 +156,7 @@ function ManualForm({
       const skill = await api.createSkill({
         name: trimmed,
         description: description.trim(),
+        ...(groupId ? { group_id: groupId } : {}),
       });
       seedAfterCreate(qc, wsId, skill);
       toast.success(t(($) => $.create.manual.toast_created));
@@ -154,6 +217,16 @@ function ManualForm({
             className="resize-none"
           />
         </div>
+
+        {showGroupField && (
+          <GroupField
+            wsId={wsId}
+            groups={groups}
+            value={groupId}
+            onChange={onGroupChange}
+            disabled={loading}
+          />
+        )}
 
         {error && (
           <div
@@ -243,9 +316,17 @@ function SourceCard({
 }
 
 function UrlForm({
+  groups,
+  showGroupField,
+  groupId,
+  onGroupChange,
   onCreated,
   onCancel,
 }: {
+  groups: SkillGroup[];
+  showGroupField: boolean;
+  groupId: string | null;
+  onGroupChange: (groupId: string | null) => void;
   onCreated: (skill: Skill) => void;
   onCancel: () => void;
 }) {
@@ -265,7 +346,10 @@ function UrlForm({
     setLoading(true);
     setError("");
     try {
-      const skill = await api.importSkill({ url: trimmed });
+      const skill = await api.importSkill({
+        url: trimmed,
+        ...(groupId ? { group_id: groupId } : {}),
+      });
       seedAfterCreate(qc, wsId, skill);
       toast.success(t(($) => $.create.url.toast_imported));
       onCreated(skill);
@@ -337,6 +421,16 @@ function UrlForm({
           </div>
         </div>
 
+        {showGroupField && (
+          <GroupField
+            wsId={wsId}
+            groups={groups}
+            value={groupId}
+            onChange={onGroupChange}
+            disabled={loading}
+          />
+        )}
+
         {error && (
           <div
             role="alert"
@@ -392,6 +486,10 @@ function LocalForm({
   prepared,
   preparing,
   selectionWorkspace,
+  groups,
+  showGroupField,
+  groupId,
+  onGroupChange,
   onCreated,
   onCancel,
   onChooseFolder,
@@ -401,6 +499,10 @@ function LocalForm({
   prepared: SkillArchiveDiscovery | null;
   selectionWorkspace: { wsId: string; slug: string | null };
   preparing: boolean;
+  groups: SkillGroup[];
+  showGroupField: boolean;
+  groupId: string | null;
+  onGroupChange: (groupId: string | null) => void;
   onCreated: (skill: Skill) => void;
   onCancel: () => void;
   onChooseFolder: () => void;
@@ -510,6 +612,7 @@ function LocalForm({
           uploading = true;
           const skill = await api.importSkillArchive(archive.file, "fail", {
             workspaceSlug: owner.slug,
+            ...(groupId ? { groupId } : {}),
           });
           if (skill.workspace_id !== owner.wsId)
             throw new Error("Import response workspace mismatch");
@@ -646,6 +749,15 @@ function LocalForm({
             {t(($) => $.create.local.choose_archive)}
           </Button>
         </div>
+        {showGroupField && (
+          <GroupField
+            wsId={wsId}
+            groups={groups}
+            value={groupId}
+            onChange={onGroupChange}
+            disabled={loading || workspaceChanged}
+          />
+        )}
         {preparing && (
           <p role="status" className="text-caption text-muted-foreground">
             {t(($) => $.create.local.importing)}
@@ -809,15 +921,23 @@ function LocalForm({
 
 export function CreateSkillDialog({
   method,
+  initialGroupId = null,
   onClose,
   onCreated,
 }: {
   method: CreateSkillMethod;
+  initialGroupId?: string | null;
   onClose: () => void;
   onCreated?: (skill: Skill) => void;
 }) {
   const { t } = useT("skills");
   const wsId = useWorkspaceId();
+  const { data: groupList } = useQuery(skillGroupListOptions(wsId));
+  const groupsSupported = groupList?.supported ?? false;
+  const groups = groupList?.groups ?? [];
+  const [groupId, setGroupId] = useState<string | null>(initialGroupId);
+  const showGroupField =
+    groupsSupported && (groups.length > 0 || groupId !== null);
   const localSelectionWorkspace = useRef({ wsId, slug: getCurrentSlug() });
   const [localPrepared, setLocalPrepared] =
     useState<SkillArchiveDiscovery | null>(null);
@@ -978,11 +1098,22 @@ export function CreateSkillDialog({
 
         {/* Method body — each form owns its scroll middle + footer */}
         {method === "manual" && (
-          <ManualForm onCreated={handleCreated} onCancel={onClose} />
+          <ManualForm
+            groups={groups}
+            showGroupField={showGroupField}
+            groupId={groupId}
+            onGroupChange={setGroupId}
+            onCreated={handleCreated}
+            onCancel={onClose}
+          />
         )}
         {method === "local" && (
           <LocalForm
             key={localEpoch}
+            groups={groups}
+            showGroupField={showGroupField}
+            groupId={groupId}
+            onGroupChange={setGroupId}
             onBusyChange={setLocalBusyState}
             selectionWorkspace={localSelectionWorkspace.current}
             prepared={localPrepared}
@@ -994,7 +1125,14 @@ export function CreateSkillDialog({
           />
         )}
         {method === "url" && (
-          <UrlForm onCreated={handleCreated} onCancel={onClose} />
+          <UrlForm
+            groups={groups}
+            showGroupField={showGroupField}
+            groupId={groupId}
+            onGroupChange={setGroupId}
+            onCreated={handleCreated}
+            onCancel={onClose}
+          />
         )}
         {method === "runtime" && (
           <RuntimeLocalSkillImportPanel

@@ -1069,6 +1069,45 @@ export interface SkillSummary {
    * creator; workspace owners and admins can view it regardless.
    */
   visible_to?: string[];
+  /** Custom workspace skill group this skill belongs to, or null when ungrouped. */
+  group_id?: string | null;
+}
+
+export interface SkillGroup {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  position: number;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillGroupListResult {
+  groups: SkillGroup[];
+  /** False when talking to an older backend that does not serve /api/skill-groups. */
+  supported: boolean;
+}
+
+export interface CreateSkillGroupRequest {
+  name: string;
+  description?: string;
+}
+
+export interface UpdateSkillGroupRequest {
+  name?: string;
+  description?: string;
+}
+
+export interface AssignSkillGroupRequest {
+  skill_ids: string[];
+  group_id: string | null;
+}
+
+export interface AssignSkillGroupResponse {
+  group_id: string | null;
+  updated_skill_ids: string[];
 }
 
 export type SkillVisibility = "workspace" | "members";
@@ -1121,6 +1160,7 @@ export interface CreateSkillRequest {
   files?: { path: string; content: string }[];
   visibility?: SkillVisibility;
   visible_to?: string[];
+  group_id?: string | null;
 }
 
 /** Structured body of POST /api/skills/import when uploading an archive. */

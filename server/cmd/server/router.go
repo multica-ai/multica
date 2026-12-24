@@ -2980,6 +2980,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Put("/{sessionId}/draft", h.SaveAgentBuilderDraft)
 			})
 
+			// Skill groups
+			r.Route("/api/skill-groups", func(r chi.Router) {
+				r.Get("/", h.ListSkillGroups)
+				r.Post("/", h.CreateSkillGroup)
+				r.Put("/reorder", h.ReorderSkillGroups)
+				r.Post("/assign", h.AssignSkillGroup)
+				r.Route("/{id}", func(r chi.Router) {
+					r.Patch("/", h.UpdateSkillGroup)
+					r.Delete("/", h.DeleteSkillGroup)
+				})
+			})
+
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
 				r.Get("/", h.ListSkills)

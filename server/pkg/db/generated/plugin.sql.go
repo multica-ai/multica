@@ -1558,7 +1558,7 @@ ON CONFLICT (workspace_id, name) DO UPDATE SET
     content = EXCLUDED.content,
     updated_at = now()
 WHERE skill.plugin_installation_id = EXCLUDED.plugin_installation_id
-RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to
+RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to, group_id
 `
 
 type UpsertPluginSkillParams struct {
@@ -1603,6 +1603,7 @@ func (q *Queries) UpsertPluginSkill(ctx context.Context, arg UpsertPluginSkillPa
 		&i.Revision,
 		&i.Visibility,
 		&i.VisibleTo,
+		&i.GroupID,
 	)
 	return i, err
 }

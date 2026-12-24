@@ -123,10 +123,12 @@ import type {
   ShareLink,
   ShareLinkInfo,
   Skill,
+  SkillGroup,
   SkillImportResult,
   SkillSummary,
   SkillVersion,
   SkillVersionSummary,
+  AssignSkillGroupResponse,
   Squad,
   TimelineEntry,
   User,
@@ -5699,6 +5701,8 @@ export const SkillSummarySchema = z.object({
   // a newer server cannot hide a skill behind a value this client can't show.
   visibility: z.enum(["workspace", "members"]).catch("workspace"),
   visible_to: z.array(z.string()).catch([]),
+  // Older backends omit group_id; treat missing or malformed values as ungrouped.
+  group_id: z.string().nullable().catch(null),
 }).loose();
 
 export const EMPTY_SKILL_SUMMARY: SkillSummary = {
@@ -5713,6 +5717,47 @@ export const EMPTY_SKILL_SUMMARY: SkillSummary = {
   labels: [],
   visibility: "workspace",
   visible_to: [],
+  group_id: null,
+};
+
+export const SkillGroupSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().catch(""),
+  name: z.string().catch(""),
+  description: z.string().catch(""),
+  position: z.number().catch(0),
+  created_by: z.string().nullable().catch(null),
+  created_at: z.string().catch(""),
+  updated_at: z.string().catch(""),
+}).loose();
+
+export const EMPTY_SKILL_GROUP: SkillGroup = {
+  id: "",
+  workspace_id: "",
+  name: "",
+  description: "",
+  position: 0,
+  created_by: null,
+  created_at: "",
+  updated_at: "",
+};
+
+export const SkillGroupListResponseSchema = z.object({
+  groups: z.array(SkillGroupSchema).catch([]),
+}).loose();
+
+export const EMPTY_SKILL_GROUP_LIST_RESPONSE: { groups: SkillGroup[] } = {
+  groups: [],
+};
+
+export const AssignSkillGroupResponseSchema = z.object({
+  group_id: z.string().nullable().catch(null),
+  updated_skill_ids: z.array(z.string()).catch([]),
+}).loose();
+
+export const EMPTY_ASSIGN_SKILL_GROUP_RESPONSE: AssignSkillGroupResponse = {
+  group_id: null,
+  updated_skill_ids: [],
 };
 
 export const SkillSchema = SkillSummarySchema.extend({

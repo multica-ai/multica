@@ -23,6 +23,8 @@ type skillCreateInput struct {
 	// Access is who may view the new skill; the zero value is the whole
 	// workspace.
 	Access skillAccess
+	// GroupID optionally places the new skill into a workspace skill_group.
+	GroupID pgtype.UUID
 	// VersionSource labels the skill's first version. Empty means
 	// skillVersionSourceCreate.
 	VersionSource string
@@ -56,8 +58,12 @@ func createSkillWithFilesInTx(ctx context.Context, qtx *db.Queries, input skillC
 		CreatedBy:   input.CreatorID,
 		Visibility:  visibility,
 		VisibleTo:   visibleTo,
+		GroupID:     input.GroupID,
 	})
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) && input.GroupID.Valid {
+			return SkillWithFilesResponse{}, errSkillGroupNotFound
+		}
 		return SkillWithFilesResponse{}, err
 	}
 
