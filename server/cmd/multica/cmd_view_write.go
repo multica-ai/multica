@@ -207,7 +207,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.String("direction", "", "Sort direction: asc or desc (default: desc for created_at and updated_at, asc otherwise)")
 	f.Bool("show-sub-issues", true, "Show sub-issues (--show-sub-issues=false lists top-level issues only)")
 
-	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited view get output); flags apply on top`)
+	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited "view get" output); flags apply on top`)
 	if clearable {
 		f.Bool("clear-filters", false, "Drop every saved filter before the filter flags apply")
 	}
