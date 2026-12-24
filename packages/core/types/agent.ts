@@ -353,6 +353,7 @@ export interface AgentTask {
   /** Set once an admin has cleared this run's log; absent otherwise. */
   transcript_purged_at?: string | null;
   transcript_purged_by?: string;
+  /** Always null on an agent's run history: that list does not return it. */
   result: unknown;
   error: string | null;
   // Empty string when the task is not in a failed state (the backend uses

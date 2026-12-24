@@ -69,8 +69,13 @@ var agentRestoreCmd = &cobra.Command{
 var agentTasksCmd = &cobra.Command{
 	Use:   "tasks <id>",
 	Short: "List runs for an agent",
-	Args:  exactArgs(1),
-	RunE:  runAgentTasks,
+	Long: `List an agent's runs, newest first.
+
+Rows do not carry a run's final output: with --output json, "result" is always
+null. To read it, list the issue's runs with
+"multica issue runs <issue-id> --output json".`,
+	Args: exactArgs(1),
+	RunE: runAgentTasks,
 }
 
 var agentAvatarCmd = &cobra.Command{
