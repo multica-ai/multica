@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806/807/808/809/814/815/816/817/818/819/820/821/824/825/826/827/828/829/830/831/832/833/834/835/836/837/838/839/840/841/842/858/859/951/952/966/967/984/985/989/990
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806/807/808/809/814/815/816/817/818/819/820/821/824/825/826/827/828/829/830/831/832/833/834/835/836/837/838/839/840/841/842/858/859/951/952/966/967/984/985/989/990/993/994
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -48,6 +48,7 @@
 --   966_issue_origin_sharecrm_chat / 967_issue_origin_sharecrm_chat_validate
 --   984_issue_origin_sharecrm_chat / 985_issue_origin_sharecrm_chat_validate
 --   989_issue_origin_sharecrm_chat / 990_issue_origin_sharecrm_chat_validate
+--   993_issue_origin_sharecrm_chat / 994_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -405,11 +406,22 @@
 -- 990_issue_origin_sharecrm_chat_validate. A database that already
 -- recorded 989_issue_origin_sharecrm_chat /
 -- 990_issue_origin_sharecrm_chat_validate still runs 989-992 and this
+-- file: the ledger key is the whole filename.
+-- 993-1026 drop remaining legacy foreign keys. 1027 builds
+-- idx_agent_task_queue_runtime_unfinished. 1028 records
+-- issue.pending_report. 1029 adds autopilot quiet hours. 1030 adds
+-- project check-in instructions. 1031-1033 add project channels and
+-- chat_session.project_channel. 1034 records chat_message quoted
+-- messages. 1035 restores quoted-message chat drafts. Those filenames
+-- are not 993_issue_origin_sharecrm_chat /
+-- 994_issue_origin_sharecrm_chat_validate. A database that already
+-- recorded 993_issue_origin_sharecrm_chat /
+-- 994_issue_origin_sharecrm_chat_validate still runs 993-1035 and this
 -- file: the ledger key is the whole filename. This release ships the
--- widen as 993_issue_origin_sharecrm_chat.
+-- widen as 1036_issue_origin_sharecrm_chat.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 994 validates.
+-- catalog swap. Migration 1037 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the
