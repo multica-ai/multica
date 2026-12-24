@@ -87,3 +87,66 @@ func TestEnsureCodexMcpConfigKeepsExplicitEnvKeys(t *testing.T) {
 		},
 		[]string{`"OTHER_ID"`, `bearer_token_env_var = "OTHER"`})
 }
+
+// Codex applies env_http_headers before the bearer token and matches header
+// names case-insensitively, so a translated reference must yield to an explicit
+// key whatever its case, and must not add a bearer token over it.
+func TestEnsureCodexMcpConfigExplicitEnvHeadersWinIgnoringCase(t *testing.T) {
+	t.Parallel()
+
+	got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"url":"https://mcp.example.test/x",
+		"env_http_headers":{"authorization":"EXPLICIT_AUTH","Cookie":"EXPLICIT_COOKIE"},
+		"headers":{"Authorization":"Bearer ${OTHER}","cookie":"${OTHER_COOKIE}"}}}}`)
+
+	assertCodexMcpRender(t, got,
+		[]string{`env_http_headers = { Cookie = "EXPLICIT_COOKIE", authorization = "EXPLICIT_AUTH" }`},
+		[]string{`bearer_token_env_var`, `OTHER`, "\nhttp_headers = "})
+}
+
+// An explicit bearer token replaces every Authorization reference.
+func TestEnsureCodexMcpConfigExplicitBearerDropsAuthorizationReference(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"Bearer ${OTHER}", "${OTHER}"} {
+		got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"url":"https://mcp.example.test/x",
+			"bearer_token_env_var":"EXPLICIT_TOKEN","headers":{"authorization":"`+value+`"}}}}`)
+
+		assertCodexMcpRender(t, got,
+			[]string{`bearer_token_env_var = "EXPLICIT_TOKEN"`},
+			[]string{`OTHER`, `http_headers`})
+	}
+}
+
+// Codex cannot express a default, so dropping it would silently lose the
+// header when the variable is unset. Those references stay literal.
+func TestEnsureCodexMcpConfigLeavesDefaultedReferencesLiteral(t *testing.T) {
+	t.Parallel()
+
+	got := renderCodexMcpForTest(t, `{"mcpServers":{"remote":{"url":"https://mcp.example.test/x",
+		"headers":{"Authorization":"Bearer ${TOKEN:-anonymous}","X-Region":"${REGION:-eu}"}}}}`)
+
+	assertCodexMcpRender(t, got,
+		[]string{`http_headers = { Authorization = "Bearer ${TOKEN:-anonymous}", X-Region = "${REGION:-eu}" }`},
+		[]string{`bearer_token_env_var`, `env_http_headers`})
+}
+
+// Servers merged in from the user's own Codex config carry http_headers (with
+// a headers copy, see normalizeRuntimeMcpEntry in the daemon). Codex sends
+// those verbatim, so adding a managed server must not start expanding them.
+func TestEnsureCodexMcpConfigKeepsNativeHTTPHeadersVerbatim(t *testing.T) {
+	t.Parallel()
+
+	got := renderCodexMcpForTest(t, `{"mcpServers":{
+		"local":{"type":"http","url":"https://local.example.test/mcp",
+			"headers":{"Authorization":"Bearer ${LOCAL_TOKEN}","X-Id":"${LOCAL_ID}"},
+			"http_headers":{"Authorization":"Bearer ${LOCAL_TOKEN}","X-Id":"${LOCAL_ID}"}},
+		"managed":{"type":"http","url":"https://mcp.example.test/mcp",
+			"headers":{"Authorization":"Bearer ${MANAGED_TOKEN}"}}}}`)
+
+	assertCodexMcpRender(t, got,
+		[]string{
+			`http_headers = { Authorization = "Bearer ${LOCAL_TOKEN}", X-Id = "${LOCAL_ID}" }`,
+			`bearer_token_env_var = "MANAGED_TOKEN"`,
+		},
+		[]string{`"LOCAL_TOKEN"`, `"LOCAL_ID"`, `env_http_headers`})
+}
