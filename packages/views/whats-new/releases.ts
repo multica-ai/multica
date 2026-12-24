@@ -2,7 +2,7 @@ import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, Circl
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUESTION_NOTES_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,55 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.3",
+    date: "2026-12-24",
+    highlights: [
+      {
+        id: "question-notes",
+        icon: Quote,
+        hero: QUESTION_NOTES_HERO,
+        copy: {
+          en: {
+            title: "Comment on a plan as you answer",
+            body: "While an agent's question is open, select text in its comment, write a note, and click Add to answer. Your notes go out when you click Submit answer. Skip any question you'd rather leave to the agent.",
+          },
+          "zh-Hans": {
+            title: "回答提问时，顺手批注方案",
+            body: "智能体的提问还没回答时，选中它评论里的文字，写下意见并点「加入回答」，点「提交回答」时会一起发出。想让智能体自己判断的问题，点「跳过」即可。",
+          },
+          "zh-Hant": {
+            title: "回答提問時，順手批註方案",
+            body: "AI 代理的提問還沒回答時，選取它評論裡的文字，寫下意見並點選「加入回答」，點選「提交回答」時會一起送出。想讓 AI 代理自行判斷的問題，點選「跳過」即可。",
+          },
+          ja: {
+            title: "質問に答えながら提案にコメント",
+            body: "エージェントの質問が未回答のうちに、コメントのテキストを選んでメモを書き、「回答に追加」をクリックします。メモは「回答を送信」をクリックすると一緒に送られます。エージェントに任せたい質問は「スキップ」できます。",
+          },
+          ko: {
+            title: "질문에 답하면서 제안에 의견 남기기",
+            body: "에이전트의 질문에 아직 답하지 않았다면, 댓글에서 텍스트를 선택해 의견을 적고 '답변에 추가'를 누르세요. '답변 보내기'를 누르면 함께 전송됩니다. 에이전트에게 맡기고 싶은 질문은 '건너뛰기'를 누르면 됩니다.",
+          },
+          fr: {
+            title: "Commentez un plan en répondant",
+            body: "Tant que la question d'un agent est ouverte, sélectionnez du texte dans son commentaire, écrivez une note et cliquez sur Ajouter à la réponse. Vos notes partent quand vous cliquez sur Envoyer la réponse. Cliquez sur Passer pour laisser une question à l'agent.",
+          },
+          es: {
+            title: "Comenta un plan mientras respondes",
+            body: "Mientras la pregunta de un agente siga abierta, selecciona texto en su comentario, escribe una nota y haz clic en Añadir a la respuesta. Tus notas se envían al hacer clic en Enviar respuesta. Pulsa Omitir en las preguntas que prefieras dejar al agente.",
+          },
+          ru: {
+            title: "Комментируйте план, отвечая на вопрос",
+            body: "Пока вопрос агента открыт, выделите текст в его комментарии, напишите заметку и нажмите «Добавить к ответу». Заметки уйдут вместе с ответом, когда вы нажмёте «Отправить ответ». Вопросы, которые решит сам агент, можно пропустить кнопкой «Пропустить».",
+          },
+          "pt-BR": {
+            title: "Comente um plano enquanto responde",
+            body: "Enquanto a pergunta de um agente estiver aberta, selecione um texto no comentário dele, escreva uma nota e clique em Adicionar à resposta. Suas notas são enviadas quando você clica em Enviar resposta. Clique em Pular nas perguntas que preferir deixar para o agente.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.17.2",
     date: "2026-12-23",

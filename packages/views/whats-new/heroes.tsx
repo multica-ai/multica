@@ -1353,6 +1353,47 @@ function CreateIssueArt() {
   );
 }
 
+/* ── Notes on a plan, held in the open question card and sent with the answer ── */
+
+function QuestionNotesArt() {
+  const { t } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[22rem]">
+        <div className="px-3 pt-3">
+          <TextLine words={[34, 52, 22, 40, 60, 28]} selected={[1, 3]} />
+          <TextLine words={[44, 30, 58, 36, 26, 48]} />
+          <TextLine words={[50, 38, 24, 46]} />
+        </div>
+        <div className="mx-3 mt-2 mb-3 rounded-lg ring-1 ring-border">
+          <div className="p-1">
+            <QuestionOptionArt selected>
+              <span className="h-1.5 w-20 rounded-full bg-foreground/55" />
+            </QuestionOptionArt>
+          </div>
+          <div className="flex items-center gap-2 border-t border-surface-border px-2 py-1.5">
+            <span className="inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-micro font-medium ring-1 ring-border">
+              <MessageSquare className="size-3 shrink-0" />
+              <span className="truncate">{t(($) => $.reply.annotations.count, { count: 1 })}</span>
+            </span>
+            <span className="ml-auto inline-flex h-6 shrink-0 items-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+              {t(($) => $.comment.question.submit)}
+            </span>
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[3.25rem] left-[5.5rem] flex w-[17rem] items-center gap-2 py-1 pr-1 pl-3">
+        <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
+          {t(($) => $.reply.annotations.note_placeholder)}
+        </span>
+        <span className="inline-flex h-6 shrink-0 items-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.reply.annotations.add_answer)}
+        </span>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1378,3 +1419,4 @@ export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTrigg
 export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
+export const QUESTION_NOTES_HERO: WhatsNewHero = { ground: "orange", Art: QuestionNotesArt };
