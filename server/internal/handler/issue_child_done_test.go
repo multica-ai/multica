@@ -646,9 +646,10 @@ func TestChildDoneAndConditionRuleWakeOnce(t *testing.T) {
 	}
 }
 
-// The system rule shares runaway protection: past the hourly limit it pauses
-// with a visible reason instead of starting another run.
-func TestChildDoneRateLimitPausesRule(t *testing.T) {
+// The system rule keeps the platform's hourly cap as a hold, not a permanent
+// stop: the rule stays enabled with the wake pending, and fires once the
+// window drains.
+func TestChildDoneRateLimitHoldsRuleArmed(t *testing.T) {
 	fx := newChildDoneFixture(t, "in_progress")
 	agentID := handlerTestAgentID(t)
 	setIssueAssigneeDirect(t, fx.parent.ID, "agent", agentID)
@@ -669,11 +670,18 @@ func TestChildDoneRateLimitPausesRule(t *testing.T) {
 	var paused pgtype.Text
 	var enabled bool
 	dbfx.QueryRow(t, `SELECT paused_reason, enabled FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done'`, fx.parent.ID).Scan(&paused, &enabled)
-	if paused.String != "rate" || enabled {
-		t.Fatalf("rule paused=%q enabled=%v, want paused for rate", paused.String, enabled)
+	if !enabled || paused.Valid {
+		t.Fatalf("rule enabled=%v paused=%q, want armed while the hourly cap holds", enabled, paused.String)
 	}
 	if got := countPendingTasksForAgent(t, fx.parent.ID, agentID); got != 0 {
-		t.Fatalf("a paused rule started %d runs", got)
+		t.Fatalf("an over-cap rule started %d runs", got)
+	}
+
+	// Once the hourly window drains, the held wake fires without another event.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET created_at = now() - interval '2 hours' WHERE issue_id = $1 AND status = 'completed'`, fx.parent.ID)
+	runWakeupTick(t)
+	if got := countPendingTasksForAgent(t, fx.parent.ID, agentID); got != 1 {
+		t.Fatalf("held wake started %d runs after the window drained, want 1", got)
 	}
 }
 

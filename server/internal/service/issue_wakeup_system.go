@@ -742,6 +742,13 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	// Dependency completion is the queue's automatic admission path; it cannot be paused.
 	if recent >= wakeupHourlyRunLimit && w.SystemRule.String != SystemRuleBlockersDone {
+		// A platform rule holds the event instead of switching itself off: the
+		// pending receipts stay for the scheduler's input lane, so the wake
+		// fires once the hourly window drains. Pausing a system rule here
+		// permanently loses every later wave on the issue.
+		if w.SystemRule.Valid {
+			return commit()
+		}
 		if err = q.PauseIssueWakeup(ctx, db.PauseIssueWakeupParams{ID: w.ID, PausedReason: pgtype.Text{String: wakeupPausedRate, Valid: true}, BlockRuns: true}); err != nil {
 			return err
 		}
