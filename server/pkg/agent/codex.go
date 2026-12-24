@@ -1309,7 +1309,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		acceptNotification:       turnNotificationGate.accept,
 		guardianRateLimitCircuit: &codexGuardianRateLimitCircuit{},
 		rateLimits:               newRateLimitTracker(opts.OnRateLimits),
-		mcpLoginNotice:           opts.McpLoginNotice,
+		onMcpLogin:               opts.OnMcpLogin,
 		// A reused thread keeps its cumulative usage total so this turn's
 		// usage is the delta since the previous turn.
 		preserveUsageBaseline: warmHit,
@@ -2684,8 +2684,7 @@ type codexClient struct {
 	// rateLimits merges account/rateLimits/updated notifications; nil when
 	// the caller does not collect rate limits.
 	rateLimits *rateLimitTracker
-	// mcpLoginNotice renders the notice for an MCP server that needs a login.
-	mcpLoginNotice func(server string) string
+	onMcpLogin func(server string, needed bool)
 	// mcpLoginMissing records that this process started without such a server,
 	// so it is not kept warm for the next turn.
 	mcpLoginMissing atomic.Bool

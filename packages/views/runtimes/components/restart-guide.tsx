@@ -12,7 +12,7 @@ import {
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../../i18n";
 
-function Command({ value }: { value: string }) {
+export function RuntimeCommand({ value }: { value: string }) {
   const { t } = useT("runtimes");
   const [copied, setCopied] = useState<boolean>();
   return (
@@ -65,9 +65,9 @@ export function RestartGuide({
       <AnimatedHeight>
         {commands && valid ? (
           <div className="space-y-3 text-caption">
-            <Command value={"multica daemon status" + args + " --output json"} />
+            <RuntimeCommand value={"multica daemon status" + args + " --output json"} />
             <p>{t(($) => $.restart.before, { profile: named ? input : '""' })}</p>
-            <Command value={"multica daemon restart" + args} />
+            <RuntimeCommand value={"multica daemon restart" + args} />
             <p>{t(($) => $.restart.after)}</p>
           </div>
         ) : (

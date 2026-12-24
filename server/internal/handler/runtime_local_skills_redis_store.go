@@ -79,15 +79,16 @@ func NewRedisLocalSkillListStore(rdb redis.UniversalClient) *RedisLocalSkillList
 	return &RedisLocalSkillListStore{rdb: rdb}
 }
 
-func (s *RedisLocalSkillListStore) Create(ctx context.Context, runtimeID string) (*RuntimeLocalSkillListRequest, error) {
+func (s *RedisLocalSkillListStore) Create(ctx context.Context, runtimeID string, mcpLoginsOnly bool) (*RuntimeLocalSkillListRequest, error) {
 	now := time.Now()
 	req := &RuntimeLocalSkillListRequest{
-		ID:        randomID(),
-		RuntimeID: runtimeID,
-		Status:    RuntimeLocalSkillPending,
-		Supported: true,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:                          randomID(),
+		RuntimeID:                   runtimeID,
+		Status:                      RuntimeLocalSkillPending,
+		McpLoginsOnly:               mcpLoginsOnly,
+		RuntimeLocalSkillListResult: RuntimeLocalSkillListResult{Supported: true},
+		CreatedAt:                   now,
+		UpdatedAt:                   now,
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
@@ -230,7 +231,7 @@ func (s *RedisLocalSkillListStore) PopPending(ctx context.Context, runtimeID str
 	return nil, nil
 }
 
-func (s *RedisLocalSkillListStore) Complete(ctx context.Context, id string, skills []RuntimeLocalSkillSummary, supported bool, mcpServers []RuntimeLocalMcpServerSummary, mcpSupported bool) error {
+func (s *RedisLocalSkillListStore) Complete(ctx context.Context, id string, result RuntimeLocalSkillListResult) error {
 	req, err := s.loadListRequest(ctx, id)
 	if err != nil {
 		return err
@@ -238,12 +239,7 @@ func (s *RedisLocalSkillListStore) Complete(ctx context.Context, id string, skil
 	if req == nil {
 		return nil
 	}
-	req.Status = RuntimeLocalSkillCompleted
-	req.Skills = skills
-	req.Supported = supported
-	req.McpServers = mcpServers
-	req.McpSupported = mcpSupported
-	req.UpdatedAt = time.Now()
+	req.complete(result)
 	return s.persistListRequest(ctx, req)
 }
 

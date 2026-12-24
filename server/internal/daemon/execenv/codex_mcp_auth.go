@@ -166,6 +166,26 @@ func codexMcpCredentialsLinked(codexHome, authHome string) bool {
 	return err == nil && os.SameFile(task, store)
 }
 
+// CodexMcpLoginServers returns the names that can still use a login in this
+// task. A nil result means the config could not be checked.
+func CodexMcpLoginServers(codexHome string) map[string]bool {
+	var config struct {
+		Servers map[string]map[string]any `toml:"mcp_servers"`
+	}
+	data, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	if err != nil || toml.Unmarshal(data, &config) != nil {
+		return nil
+	}
+	servers := make(map[string]bool)
+	for name, server := range config.Servers {
+		enabled, set := server["enabled"].(bool)
+		if (!set || enabled) && codexMcpServerTakesLogin(server) {
+			servers[name] = true
+		}
+	}
+	return servers
+}
+
 // PrepareCodexMcpLogin makes authHome a Codex home from which `codex mcp login
 // <server>` saves a login the agent's runs read. A task's own home is no place
 // to log in from: it is removed with the task. Only the servers a run asked a

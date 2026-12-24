@@ -566,6 +566,7 @@ type Daemon struct {
 	repoCache              repoCacheBackend
 	skillCache             *SkillBundleCache
 	warmPool               *agent.WarmSessionPool
+	mcpLogins              mcpLoginStatus
 	sessionMCPProxyMu      sync.Mutex
 	sessionMCPProxy        *daemonSessionMCPProxy
 	larkProxyMu            sync.Mutex
@@ -5415,7 +5416,13 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	}
 	if resp.PendingLocalSkills != nil {
 		if rt := d.findRuntime(runtimeID); rt != nil {
-			go d.handleLocalSkillList(ctx, *rt, resp.PendingLocalSkills.ID)
+			if resp.PendingLocalSkills.McpLoginsOnly {
+				go d.reportLocalSkillListResult(ctx, *rt, resp.PendingLocalSkills.ID, map[string]any{
+					"status": "completed", "mcp_logins": d.mcpLogins.snapshot(rt.ID),
+				})
+			} else {
+				go d.handleLocalSkillList(ctx, *rt, resp.PendingLocalSkills.ID)
+			}
 		}
 	}
 	// Prefer the batch field (new backend); fall back to singular (old backend).
@@ -11352,7 +11359,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Warn(env.CodexHooksFallback)
 		d.reportTaskNotice(ctx, task.ID, "Multica: This run continued without inherited Codex hooks. The runtime owner can check the daemon log. The next run will retry inheritance.", &msgSeq, taskLog)
 	}
-	var pendingCursorLoginCheck *cursorMcpLoginCheck
+	var cursorLoginCheck *cursorMcpLoginCheck
+	loginScope := mcpLoginScope{runtime: task.RuntimeID, agent: task.AgentID}
+	loginRun := time.Now()
 	if provider == "cursor" && (env.CursorDataDir != "" || env.CursorUserDataDir != "") {
 		check := cursorMcpLoginCheck{
 			TaskWorkDir:       env.WorkDir,
@@ -11360,7 +11369,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			AuthSource:        cursorMcpAuthSource,
 			AuthStore:         cursorMcpAuthStore,
 			McpConfig:         effectiveMcpConfig,
-			Host:              d.cfg.DeviceName,
 			GOOS:              runtime.GOOS,
 		}
 		if env.CursorDataDir == "" {
@@ -11370,9 +11378,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if !usesCustomProfileCommand {
 			check.Executable = entry.Path
 		}
-		if !d.reportCursorMcpLoginNotice(ctx, task.ID, check, &msgSeq, taskLog) {
-			pendingCursorLoginCheck = &check
-		}
+		cursorLoginCheck = &check
+		d.mcpLogins.cursor(loginScope, loginRun, cursorMcpLoginNoticeFor(check, taskLog))
 	}
 	stopCursorMcpAuthMirror := startCursorMcpAuthMirror(env.CursorMcpAuthMirror, cursorMcpAuthSyncInterval, taskLog)
 	defer stopCursorMcpAuthMirror()
@@ -11400,14 +11407,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		login := codexMcpLogin{
 			TaskCodexHome: env.CodexHome,
 			AuthHome:      codexMcpAuthHome,
-			Host:          d.cfg.DeviceName,
 			GOOS:          runtime.GOOS,
 			Log:           taskLog,
 		}
 		if !usesCustomProfileCommand {
 			login.Executable = entry.Path
 		}
-		execOpts.McpLoginNotice = login.notice
+		d.mcpLogins.beginCodex(loginScope, loginRun, env.CodexHome)
+		execOpts.OnMcpLogin = func(server string, needed bool) {
+			d.mcpLogins.codex(loginScope, loginRun, login, server, needed)
+		}
 	}
 	initialPriorSessionID := task.PriorSessionID
 	ledgerSettled := false
@@ -11545,8 +11554,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	stopCursorMcpAuthMirror()
 	// Cursor records a server's OAuth challenge only after connecting to it, so
 	// an agent's first run can only learn about a missing login here.
-	if pendingCursorLoginCheck != nil {
-		d.reportCursorMcpLoginNotice(ctx, task.ID, *pendingCursorLoginCheck, &msgSeq, taskLog)
+	if cursorLoginCheck != nil {
+		d.mcpLogins.cursor(loginScope, loginRun, cursorMcpLoginNoticeFor(*cursorLoginCheck, taskLog))
 	}
 
 	// MUL-8188: a resumed run that was cancelled after minutes of total

@@ -122,7 +122,7 @@ func countSkillFiles(t *testing.T, skillID string) int {
 func TestInMemoryLocalSkillListStore_PreservesSummaries(t *testing.T) {
 	ctx := context.Background()
 	store := NewInMemoryLocalSkillListStore()
-	req, err := store.Create(ctx, "runtime-xyz")
+	req, err := store.Create(ctx, "runtime-xyz", false)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestInMemoryLocalSkillListStore_PreservesSummaries(t *testing.T) {
 		t.Fatalf("unmarshal report body: %v", err)
 	}
 
-	if err := store.Complete(ctx, req.ID, parsed.Skills, true, nil, false); err != nil {
+	if err := store.Complete(ctx, req.ID, RuntimeLocalSkillListResult{Skills: parsed.Skills, Supported: true}); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	got, err := store.Get(ctx, req.ID)
@@ -183,10 +183,11 @@ func TestInMemoryLocalSkillListStore_PreservesSummaries(t *testing.T) {
 func TestInMemoryLocalSkillListStore_TimesOutRunningRequests(t *testing.T) {
 	ctx := context.Background()
 	store := NewInMemoryLocalSkillListStore()
-	req, err := store.Create(ctx, "runtime-xyz")
+	req, err := store.Create(ctx, "runtime-xyz", false)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	req = store.requests[req.ID]
 	req.Status = RuntimeLocalSkillRunning
 	startedAt := time.Now().Add(-61 * time.Second)
 	req.RunStartedAt = &startedAt
@@ -217,6 +218,7 @@ func TestInMemoryLocalSkillImportStore_TimesOutRunningRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	req = store.requests[req.ID]
 	req.Status = RuntimeLocalSkillRunning
 	startedAt := time.Now().Add(-61 * time.Second)
 	req.RunStartedAt = &startedAt
@@ -796,4 +798,68 @@ func TestCleanOptionalString(t *testing.T) {
 
 func ptr[T any](value T) *T {
 	return &value
+}
+
+func TestRuntimeMcpLoginsOwnerOnly(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	rid := createRuntimeLocalSkillTestRuntime(t, testUserID)
+	admin := createRuntimeLocalSkillTestMember(t, "admin")
+	if _, err := testPool.Exec(t.Context(), "UPDATE agent_runtime SET visibility='public' WHERE id=$1", rid); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/runtimes/" + rid + "/local-skills"
+	start := func(user string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		testHandler.InitiateListLocalSkills(w, withURLParams(newRequestAsUser(user, http.MethodPost, path+"?mcp_logins_only=true", nil), "runtimeId", rid))
+		return w
+	}
+	if w := start(admin); w.Code != http.StatusForbidden {
+		t.Fatalf("nonowner request = %d", w.Code)
+	}
+	if w := start(testUserID); w.Code != http.StatusOK {
+		t.Fatalf("owner request = %d %s", w.Code, w.Body)
+	}
+	pending, err := testHandler.LocalSkillListStore.PopPending(t.Context(), rid)
+	if err != nil || pending == nil || !pending.McpLoginsOnly {
+		t.Fatalf("pending = %+v, err = %v", pending, err)
+	}
+	report := map[string]any{"status": "completed", "mcp_logins": []map[string]string{{"agent_id": "agent", "server": "design", "command": "login design", "token": "discarded"}}}
+	w := httptest.NewRecorder()
+	testHandler.ReportLocalSkillListResult(w, withURLParams(newRequestAsUser(testUserID, http.MethodPost, path+"/"+pending.ID, report), "runtimeId", rid, "requestId", pending.ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("report = %d %s", w.Code, w.Body)
+	}
+	poll := func(user string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		testHandler.GetLocalSkillListRequest(w, withURLParams(newRequestAsUser(user, http.MethodGet, path+"/"+pending.ID, nil), "runtimeId", rid, "requestId", pending.ID))
+		return w
+	}
+	if w := poll(admin); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "login design") {
+		t.Fatalf("nonowner poll = %d %s", w.Code, w.Body)
+	}
+	if w := poll(testUserID); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "login design") || strings.Contains(w.Body.String(), "discarded") {
+		t.Fatalf("owner poll = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestRuntimeMcpLoginSnapshotIsolation(t *testing.T) {
+	store := NewInMemoryLocalSkillListStore()
+	for _, only := range []bool{true, false} {
+		req, err := store.Create(t.Context(), "rt", only)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Complete(t.Context(), req.ID, RuntimeLocalSkillListResult{
+			McpLogins:  []protocol.RuntimeMcpLogin{{Server: "private"}},
+			McpServers: []RuntimeLocalMcpServerSummary{{Name: "shared"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Get(t.Context(), req.ID)
+		if err != nil || (len(got.McpLogins) > 0) != only || (len(got.McpServers) > 0) == only {
+			t.Fatalf("result = %+v, err = %v", got, err)
+		}
+	}
 }

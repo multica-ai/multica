@@ -274,7 +274,7 @@ func TestDaemonWSHeartbeat_PipelinedProbesFindQueuedWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create model list request: %v", err)
 	}
-	skills, err := h.LocalSkillListStore.Create(ctx, runtimeID)
+	skills, err := h.LocalSkillListStore.Create(ctx, runtimeID, false)
 	if err != nil {
 		t.Fatalf("create local skill list request: %v", err)
 	}

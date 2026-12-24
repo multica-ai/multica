@@ -73,6 +73,13 @@
     "dialog_title": "Where should Mika run?",
     "cancel": "Cancel"
   },
+  "mcp_login": {
+    "title": "MCP sign-in required",
+    "hint": "Run these commands on the runtime machine. Sign-in takes effect on the agent’s next run.",
+    "unencrypted": "Credentials will be saved unencrypted. Anyone who can read the login folder can use them.",
+    "keyring": "Set mcp_oauth_credentials_store to \"auto\" in the machine’s Codex configuration, then run the agent again.",
+    "unavailable": "Couldn’t prepare sign-in. Check the daemon log on this machine."
+  },
   "restart": {
     "action": "Restart CLI...",
     "terminal": "Restart in terminal...",

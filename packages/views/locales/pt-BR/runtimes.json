@@ -73,6 +73,13 @@
     "dialog_title": "Onde a Mika deve executar?",
     "cancel": "Cancelar"
   },
+  "mcp_login": {
+    "title": "Serviços MCP que exigem login",
+    "hint": "Execute estes comandos na máquina do runtime. O login valerá a partir da próxima execução do agente.",
+    "unencrypted": "As credenciais serão salvas sem criptografia. Quem puder ler a pasta de login poderá usá-las.",
+    "keyring": "Altere mcp_oauth_credentials_store para \"auto\" na configuração do Codex nesta máquina e execute o agente novamente.",
+    "unavailable": "Não foi possível preparar o login. Verifique o log do daemon nesta máquina."
+  },
   "restart": {
     "action": "Reiniciar CLI…",
     "terminal": "Reiniciar no terminal…",

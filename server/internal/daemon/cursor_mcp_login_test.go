@@ -1,12 +1,10 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,19 +19,10 @@ func TestCursorMcpLoginNoticePosixCommand(t *testing.T) {
 		WorkDir:       "/Users/me/multica_workspaces/ws/mul-1-abc/workdir",
 		CursorDataDir: "/Users/me/multica_workspaces/ws/mul-1-abc/cursor-data",
 		Executable:    "/Users/me/.local/bin/cursor-agent",
-		Host:          "Jiayuan's MacBook",
 		GOOS:          "darwin",
-	}.String()
-	for _, want := range []string{
-		"Cursor MCP login needed: mobbin, plugin-mobbin-mobbin.",
-		"on the runtime machine (Jiayuan's MacBook)",
-		"    cd /Users/me/multica_workspaces/ws/mul-1-abc/workdir && CURSOR_DATA_DIR=/Users/me/multica_workspaces/ws/mul-1-abc/cursor-data /Users/me/.local/bin/cursor-agent mcp login mobbin\n",
-		"cursor-agent mcp login plugin-mobbin-mobbin\n",
-		"its next runs use it",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("notice missing %q:\n%s", want, got)
-		}
+	}.loginCommand("mobbin")
+	if got != "cd /Users/me/multica_workspaces/ws/mul-1-abc/workdir && CURSOR_DATA_DIR=/Users/me/multica_workspaces/ws/mul-1-abc/cursor-data /Users/me/.local/bin/cursor-agent mcp login mobbin" {
+		t.Fatalf("command = %s", got)
 	}
 }
 
@@ -45,31 +34,25 @@ func TestCursorMcpLoginNoticeQuotesAndDefaults(t *testing.T) {
 		WorkDir:       "/tmp/it's here",
 		CursorDataDir: "/tmp/data dir",
 		GOOS:          "linux",
-	}.String()
+	}.loginCommand("mobbin")
 	if !strings.Contains(posix, `cd '/tmp/it'\''s here' && CURSOR_DATA_DIR='/tmp/data dir' cursor-agent mcp login mobbin`) {
 		t.Fatalf("posix quoting or executable fallback wrong:\n%s", posix)
 	}
-	if !strings.Contains(posix, "on the runtime machine. Run") {
-		t.Fatalf("notice without a host name should not print an empty name:\n%s", posix)
-	}
-
 	windows := cursorMcpLoginNotice{
 		Servers:       []string{"mobbin"},
 		WorkDir:       `C:\Users\o'neil\workdir`,
 		CursorDataDir: `C:\Users\o'neil\cursor-data`,
 		Executable:    `C:\Tools\cursor-agent.cmd`,
 		GOOS:          "windows",
-	}.String()
+	}.loginCommand("mobbin")
 	if !strings.Contains(windows, `Set-Location -LiteralPath 'C:\Users\o''neil\workdir'; $env:CURSOR_DATA_DIR = 'C:\Users\o''neil\cursor-data'; & 'C:\Tools\cursor-agent.cmd' mcp login 'mobbin'`) {
 		t.Fatalf("windows command wrong:\n%s", windows)
 	}
 
-	if (cursorMcpLoginNotice{}).String() != "" {
-		t.Fatal("no servers should produce no notice")
-	}
 }
 
-func TestReportCursorMcpLoginNoticePostsOnlyWhenLoginMissing(t *testing.T) {
+func TestCursorMcpLoginStatus(t *testing.T) {
+
 	t.Parallel()
 
 	root := t.TempDir()
@@ -92,24 +75,29 @@ func TestReportCursorMcpLoginNoticePostsOnlyWhenLoginMissing(t *testing.T) {
 		GOOS:              "darwin",
 	}
 
-	d, rec := newTranscriptRecorder(t)
-	var seq atomic.Int32
-	if d.reportCursorMcpLoginNotice(context.Background(), "task-1", check, &seq, quietTaskLog()) {
-		t.Fatal("no auth file should post nothing")
+	var status mcpLoginStatus
+	scope := mcpLoginScope{"rt", "agent-1"}
+	start := time.Now()
+	checkLogin := func() { status.cursor(scope, start, cursorMcpLoginNoticeFor(check, quietTaskLog())) }
+	checkLogin()
+	if len(status.snapshot("rt")) != 0 {
+		t.Fatal("unexpected login request")
 	}
-
 	if err := os.WriteFile(authPath, []byte(`{"mobbin":{"clientInfo":{"client_id":"c"}}}`), 0o600); err != nil {
 		t.Fatalf("write challenge: %v", err)
 	}
-	if !d.reportCursorMcpLoginNotice(context.Background(), "task-1", check, &seq, quietTaskLog()) {
-		t.Fatal("a missing login should post a notice")
-	}
-	rows := rec.snapshot()
+	checkLogin()
+	checkLogin()
+	rows := status.snapshot("rt")
 	loginDir := filepath.Join(filepath.Dir(store), "login")
-	if len(rows) != 1 || rows[0].Type != "text" || rows[0].Seq != 1 ||
-		!strings.Contains(rows[0].Content, "mcp login mobbin") || !strings.Contains(rows[0].Content, loginDir) ||
-		strings.Contains(rows[0].Content, taskRoot) {
-		t.Fatalf("notice should point at the agent's login workspace, not the task: %+v", rows)
+	if len(rows) != 1 || rows[0].Server != "mobbin" || !strings.Contains(rows[0].Command, "mcp login mobbin") ||
+		!strings.Contains(rows[0].Command, loginDir) || strings.Contains(rows[0].Command, taskRoot) {
+		t.Fatalf("expected one command pointing to the agent login workspace: %+v", rows)
+	}
+	status.cursor(scope, start.Add(time.Second), cursorMcpLoginNotice{})
+	checkLogin()
+	if len(status.snapshot("rt")) != 0 {
+		t.Fatal("late report resurrected a resolved login")
 	}
 
 	// The command must still work once the task directory is gone.

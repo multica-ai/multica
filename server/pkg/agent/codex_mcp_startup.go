@@ -6,10 +6,20 @@ import "strings"
 // this thread. Codex starts the turn without them and says so only in this
 // notification.
 func (c *codexClient) handleMcpStartupStatus(params map[string]any) {
-	if status, _ := params["status"].(string); status != "failed" {
+	server, _ := params["name"].(string)
+	if server == "" {
 		return
 	}
-	server, _ := params["name"].(string)
+	switch params["status"] {
+	case "ready":
+		if c.onMcpLogin != nil {
+			c.onMcpLogin(server, false)
+		}
+		return
+	case "failed":
+	default:
+		return
+	}
 	message, _ := params["error"].(string)
 	c.cfg.Logger.Warn("codex MCP server unavailable", "task_id", c.cfg.TaskID,
 		"server", server, "error", sanitizeCodexDiagnostic(message))
@@ -21,10 +31,7 @@ func (c *codexClient) handleMcpStartupStatus(params map[string]any) {
 	}
 	// The process keeps running without these tools after someone logs in.
 	c.mcpLoginMissing.Store(true)
-	if c.mcpLoginNotice == nil || c.onMessage == nil {
-		return
-	}
-	if notice := c.mcpLoginNotice(server); notice != "" {
-		c.onMessage(Message{Type: MessageNotice, Content: notice})
+	if c.onMcpLogin != nil {
+		c.onMcpLogin(server, true)
 	}
 }

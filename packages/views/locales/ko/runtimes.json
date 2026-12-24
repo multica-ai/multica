@@ -73,6 +73,13 @@
     "dialog_title": "Mika를 어디에서 실행할까요?",
     "cancel": "취소"
   },
+  "mcp_login": {
+    "title": "로그인이 필요한 MCP 서비스",
+    "hint": "런타임이 있는 컴퓨터에서 다음 명령을 실행하세요. 에이전트의 다음 실행부터 로그인이 적용됩니다.",
+    "unencrypted": "인증 정보는 암호화되지 않은 채 저장됩니다. 로그인 폴더를 읽을 수 있는 누구나 사용할 수 있습니다.",
+    "keyring": "이 컴퓨터의 Codex 설정에서 mcp_oauth_credentials_store를 \"auto\"로 변경한 뒤 에이전트를 다시 실행하세요.",
+    "unavailable": "로그인을 준비하지 못했습니다. 이 컴퓨터의 데몬 로그를 확인하세요."
+  },
   "restart": {
     "action": "CLI 다시 시작…",
     "terminal": "터미널에서 다시 시작…",

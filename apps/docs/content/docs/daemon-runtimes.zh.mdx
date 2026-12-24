@@ -179,9 +179,9 @@ Cursor 按项目目录保存 MCP 的 OAuth 登录，而每次运行都有自己�
 
 如果上层 Git 仓库会让 Cursor 把托管的 MCP 配置或登录信息关联到该仓库，守护进程会在自己的运行目录或登录目录中初始化一个空 Git 仓库，隔离这些配置。使用托管 MCP 原地运行时，请选择仓库根目录。如果要从子目录启动，请使用 worktree 模式。
 
-没有 MCP 配置时，有两种运行不放副本，因为它们对应的 Cursor 项目你自己也在用，副本会替换掉你在那里的登录：在项目本地目录里原地工作的运行，以及目录外层套着一个 git 仓库的运行，例如主目录下的 dotfiles 仓库（Cursor 会把这个仓库当作项目）。这些运行使用 Cursor 在该目录下已有的登录，运行记录里也不会给出登录命令；需要时自己在该目录里执行 `cursor-agent mcp login <server>` 登录。
+没有 MCP 配置时，有两种运行不放副本，因为它们对应的 Cursor 项目你自己也在用，副本会替换掉你在那里的登录：在项目本地目录里原地工作的运行，以及目录外层套着一个 git 仓库的运行，例如主目录下的 dotfiles 仓库（Cursor 会把这个仓库当作项目）。这些运行使用 Cursor 在该目录下已有的登录。如需登录，请在该目录里执行 `cursor-agent mcp login <server>`。
 
-如果某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令。有 MCP 配置的智能体，例如：
+只有运行时所有者能看到登录提示。打开**运行时**，选择对应电脑和 Cursor，在该电脑上执行受影响智能体的登录命令。以下是有 MCP 配置时的示例。
 
 ```bash
 cd ~/.multica/cursor-mcp-auth/<agent-id>/login/workdir && CURSOR_DATA_DIR=~/.multica/cursor-mcp-auth/<agent-id>/login/cursor-data cursor-agent mcp login mobbin
@@ -206,7 +206,7 @@ Codex 把 MCP 的 OAuth 登录存在哪里，取决于运行时所在电脑：
 
 两种情况下，其他成员触发的运行也会使用这份登录。
 
-如果智能体配置里的某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令，例如：
+智能体发现有服务需要登录时，运行时所有者可以打开**运行时**，选择对应电脑和 Codex，在**需要登录的 MCP 服务**下找到命令。每个服务只列一次，后续运行确认连接成功后，对应智能体的提示就会消失。以下命令以 Canva 为例。
 
 ```bash
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva

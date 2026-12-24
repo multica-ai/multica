@@ -73,6 +73,13 @@
     "dialog_title": "¿Dónde debe ejecutarse Mika?",
     "cancel": "Cancelar"
   },
+  "mcp_login": {
+    "title": "Servicios MCP que requieren inicio de sesión",
+    "hint": "Ejecuta estos comandos en el equipo del entorno de ejecución. La sesión se aplicará en la próxima ejecución del agente.",
+    "unencrypted": "Las credenciales se guardarán sin cifrar. Cualquiera que pueda leer la carpeta de inicio de sesión podrá usarlas.",
+    "keyring": "Cambia mcp_oauth_credentials_store a \"auto\" en la configuración de Codex de este equipo y vuelve a ejecutar el agente.",
+    "unavailable": "No se pudo preparar el inicio de sesión. Consulta el registro del demonio en este equipo."
+  },
   "restart": {
     "action": "Reiniciar CLI…",
     "terminal": "Reiniciar en la terminal…",
