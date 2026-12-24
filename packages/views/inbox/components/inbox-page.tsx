@@ -21,6 +21,7 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
+import { inboxItemTarget, type InboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
@@ -130,6 +131,7 @@ import {
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
   placeV1InboxItem,
+  presentV1InboxItem,
 } from "./v1-inbox-sections";
 import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
@@ -287,6 +289,19 @@ export function InboxPage() {
   // "Active" is the same running-or-queued rule the row's activity badge uses.
   const { activityByIssueId } = useIssueSurfaceActivity();
   const activeIssueIds = useMemo(() => new Set(activityByIssueId.keys()), [activityByIssueId]);
+  const {
+    placement: v1Placement,
+    waiting: {
+      waitingByIssueId: v1WaitingByIssueId,
+      waitingIssueIds: v1WaitingIssueIds,
+      isLoading: v1WaitingLoading,
+      failed: v1WaitingFailed,
+      retry: retryV1Waiting,
+      retrying: v1WaitingRetrying,
+    },
+    appRequestsLoading: v1AppRequestsLoading,
+  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1Enabled);
+  const presentsV1Item = v1Enabled && !isArchivedView;
   // Only an agent selection reads the snapshot, so task churn leaves the
   // list alone while it is off.
   const agentFilterIssueIds = effectiveFilters.agent ? activeIssueIds : undefined;
@@ -305,8 +320,15 @@ export function InboxPage() {
       : null;
   const pinnedKey = pinnedUnreadKey ?? pinnedAgentKey;
   const filterContext = useMemo(
-    () => ({ activeIssueIds: agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey }),
-    [agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey],
+    () => ({
+      activeIssueIds: agentFilterIssueIds,
+      pinnedUnreadKey,
+      pinnedAgentKey,
+      present: presentsV1Item
+        ? (matches: readonly InboxItem[]) => presentV1InboxItem(matches, v1Placement)
+        : undefined,
+    }),
+    [agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey, presentsV1Item, v1Placement],
   );
   const filterRows = isArchivedView ? archivedItems : activeRows;
   const filteredItems = useMemo(
@@ -408,17 +430,6 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
-  const {
-    placement: v1Placement,
-    waiting: {
-      waitingByIssueId: v1WaitingByIssueId,
-      waitingIssueIds: v1WaitingIssueIds,
-      isLoading: v1WaitingLoading,
-      failed: v1WaitingFailed,
-      retry: retryV1Waiting,
-      retrying: v1WaitingRetrying,
-    },
-  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1Enabled);
   const v1LiveSplit = useMemo(
     () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
     [v1Enabled, tab, visibleItems, v1Placement],
@@ -881,7 +892,7 @@ export function InboxPage() {
   // nor sees a new URL.
   const landingRequest = useInboxSelectionStore((s) => s.landing);
   const completeLanding = useInboxSelectionStore((s) => s.completeLanding);
-  const selectedIssueId = selected?.issue_id ?? null;
+  const selectedIssueId = selected?.issue_id ?? (selectedIsV1WorkingIssue ? selectedKey : null);
   const [answeredLanding, setAnsweredLanding] = useState(landingRequest?.token ?? 0);
   if (landingRequest && landingRequest.token !== answeredLanding && landingRequest.issueId === selectedIssueId) {
     setAnsweredLanding(landingRequest.token);
@@ -902,21 +913,43 @@ export function InboxPage() {
     openFromList(nextKey);
   };
 
-  // The comment a notification opens at is chosen once per opening or
-  // re-click. Opening reads the issue, which moves the row's anchor from the
-  // oldest unread comment to the newest; following it would land a second
-  // time, past the comments the reader came for. Taken from the selected row,
+  // Where a notification opens is chosen once per opening or re-click.
+  // Opening reads the issue, and more notifications can arrive on it, and
+  // either can change what the row stands for; following it would land a
+  // second time, past what the reader came for. Taken from the selected row,
   // not the deferred detail, which renders only after the read has landed.
-  const [landing, setLanding] = useState<{ key: string; token: number; commentId: string | undefined } | null>(null);
-  if (selected && (landing?.key !== selectedKey || landing.token !== highlightRequestToken)) {
-    setLanding({ key: selectedKey, token: highlightRequestToken, commentId: selected.details?.comment_id ?? undefined });
+  //
+  // Multica 1.0 opens at the notification the row shows. Working rows stand
+  // for the issue and open it as it was left. What a row shows is settled only
+  // once everything that places it has loaded.
+  const [landing, setLanding] = useState<({ key: string; token: number } & InboxItemTarget) | null>(null);
+  const landingReady =
+    !v1Enabled || tab !== "inbox" || (!loading && !selectionTabPending && !v1AppRequestsLoading);
+  if (
+    (selected || selectedIsV1WorkingIssue) &&
+    landingReady &&
+    (landing?.key !== selectedKey || landing.token !== highlightRequestToken)
+  ) {
+    const opensIssue = !selected || selectedV1Section === "working" || selectedV1Section === "waiting";
+    const target: InboxItemTarget = !v1Enabled
+      ? { commentId: selected?.details?.comment_id }
+      : opensIssue
+        ? {}
+        : inboxItemTarget(selected);
+    setLanding({ key: selectedKey, token: highlightRequestToken, ...target });
   } else if (landing && !selectedKey && !detailKey) {
     // Back on the list: opening the row again chooses afresh.
     setLanding(null);
   }
   const detailItemKey = detailItem ? (detailItem.issue_id ?? detailItem.id) : null;
-  const landingCommentId =
-    landing?.key === detailItemKey ? landing.commentId : (detailItem?.details?.comment_id ?? undefined);
+  const detailLanding: InboxItemTarget = v1Enabled
+    ? landing && landing.key === detailItemKey
+      ? landing
+      : {}
+    : {
+        commentId: landing?.key === detailItemKey ? landing.commentId : detailItem?.details?.comment_id,
+        appRequestId: detailItem?.type.startsWith("app_") ? detailItem.details?.request_id : undefined,
+      };
 
   const handleMarkRead = (id: string) => {
     // Reading it back explicitly cancels an earlier park on the same row.
@@ -1746,7 +1779,7 @@ export function InboxPage() {
           issueId={detailIssueId}
           defaultSidebarOpen={false}
           layoutId="multica_inbox_issue_detail_layout"
-          highlightCommentId={landingCommentId}
+          highlightCommentId={detailLanding.commentId}
           highlightRequestToken={highlightRequestToken}
           // A row clicked on another page could not clear this page's record
           // that it already landed there.
@@ -1756,9 +1789,7 @@ export function InboxPage() {
           onHighlightLanded={() => {
             if (landingRequest) completeLanding(landingRequest.token);
           }}
-          highlightAppRequestId={
-            detailItem?.type.startsWith("app_") ? (detailItem.details?.request_id ?? undefined) : undefined
-          }
+          highlightAppRequestId={detailLanding.appRequestId}
           // The inbox reads the row it selected itself (see the auto-read
           // effect above), and must keep a row marked unread while it is open.
           // Waiting opens the issue itself, which reads it as its own page does.

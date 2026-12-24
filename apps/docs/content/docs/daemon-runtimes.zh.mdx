@@ -290,7 +290,7 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 
 ### Codex 用户级 Hooks [#codex-hooks]
 
-在 Desktop 的**设置 → 守护进程 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
+在 Desktop 的**设置 → 守护进程 → 高级 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
 
 在守护进程所在机器上执行 `multica config set codex_inherit_user_hooks true` 并重启守护进程后，它启动的所有 Codex 任务都会继承用户级 Hooks。共享运行环境中，其他成员发起的任务也可能触发你的本地命令，请确认可以接受后再开启。默认关闭。将当前配置中的值改为 `false` 并重启即可关闭。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 优先于配置文件。
 

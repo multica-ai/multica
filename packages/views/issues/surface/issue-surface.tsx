@@ -12,7 +12,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { hashKey, useQuery } from "@tanstack/react-query";
 import {
   workspaceWaitingSummariesOptions,
@@ -277,8 +277,9 @@ function IssueSurfaceContent({
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
-  const guest = useIsGuest(workspaceId);
-  const canCreate = allowCreate && !guest;
+  const { role, isLoading: roleLoading } = useCurrentMember(workspaceId);
+  const guest = role === "guest";
+  const canCreate = allowCreate && !guest && !roleLoading;
   // One polling owner for the whole surface; individual cards only select cache data.
   // Realtime refreshes the summary on wakeup activity, run ends and status
   // changes; the slow poll only catches what changes without them.
@@ -412,7 +413,7 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
-                onCreateIssue={canCreate ? openCreateIssue : undefined}
+                onCreateIssue={allowCreate && roleLoading ? null : canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination}
                 groupBranches={controller.groupBranches}
               />
@@ -440,7 +441,7 @@ function IssueSurfaceContent({
                 search={controller.tableSearch}
                 onSearchChange={controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
-                onCreateIssue={guest ? undefined : openCreateIssue}
+                onCreateIssue={guest || roleLoading ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}
                 resolveExportLookups={controller.resolveTableExportLookups}
               />

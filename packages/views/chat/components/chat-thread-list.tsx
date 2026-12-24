@@ -97,6 +97,7 @@ function toPreview(content: string): string {
 export function ChatThreadList({
   sessions,
   agents,
+  agentsLoading,
   activeSessionId,
   onSelectSession,
   onArchive,
@@ -104,6 +105,7 @@ export function ChatThreadList({
 }: {
   sessions: ChatSession[];
   agents: Agent[];
+  agentsLoading?: boolean;
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
   // Archiving is owned by the parent so the selection advance stays layout-
@@ -533,7 +535,7 @@ export function ChatThreadList({
           </div>
 
           {/* Line 2: preview + unread badge, or an inline confirm prompt */}
-          <div className="mt-0.5 flex items-center gap-2">
+          <div className="mt-0.5 flex min-h-4 items-center gap-2">
             {isConfirmingDelete ? (
                 <ConfirmRow
                   label={t(($) => $.session_history.delete_dialog.title)}
@@ -573,7 +575,7 @@ export function ChatThreadList({
                         </span>
                       </>
                     )}
-                    <div className="min-w-0 flex-1 overflow-hidden">{previewNode}</div>
+                    <div className="min-w-0 flex-1 overflow-hidden">{agentsLoading && !agent ? null : previewNode}</div>
                   </div>
                   {unread > 0 && (
                     <span

@@ -211,6 +211,7 @@
       "new_agent": "新建智能体",
       "needs_attention": "需要处理",
       "stuck_other": "{{count}} 个运行正在等待离线运行时",
+      "machine_offline_other": "{{machine}} 已离线 · {{count}} 个运行在等待",
       "working_now": "正在工作",
       "show_more_agents": "再显示 {{count}} 项...",
       "show_fewer_agents": "收起",

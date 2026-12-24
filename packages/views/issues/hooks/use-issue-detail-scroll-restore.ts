@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { listenForUserScroll } from "../utils/scroll-to-timeline-comment";
 
 type UseIssueDetailScrollRestoreArgs = {
   restoreKey: string;
@@ -49,6 +50,15 @@ export function useIssueDetailScrollRestore({
     };
   }, [scrollContainerEl, restoreKey, ready, disabled]);
 
+  // The page is already scrollable while the timeline loads. A reader who
+  // starts there has chosen a position, so this visit has nothing to restore.
+  useLayoutEffect(() => {
+    if (!scrollContainerEl || ready) return;
+    return listenForUserScroll(scrollContainerEl, () => {
+      restoredKeyRef.current = restoreKey;
+    });
+  }, [scrollContainerEl, restoreKey, ready]);
+
   useLayoutEffect(() => {
     if (!scrollContainerEl || !ready) return;
     if (disabled) {
@@ -82,17 +92,24 @@ function saveScrollPosition(restoreKey: string, scrollTop: number) {
 
 function restoreScrollTopWithRetry(el: HTMLElement, target: number) {
   let cancelled = false;
+  let frameId = 0;
   let attempts = 0;
   let stableFrames = 0;
   const maxAttempts = 30;
   const requiredStableFrames = 2;
 
+  const stop = () => {
+    cancelled = true;
+    cancelAnimationFrame(frameId);
+    detachListeners();
+  };
+  const detachListeners = listenForUserScroll(el, stop);
+
   el.scrollTop = target;
 
-  let frameId: number;
-
   const tick = () => {
-    if (cancelled || !el.isConnected) return;
+    if (cancelled) return;
+    if (!el.isConnected) return stop();
 
     attempts += 1;
 
@@ -107,7 +124,7 @@ function restoreScrollTopWithRetry(el: HTMLElement, target: number) {
     // may reset a synchronous scroll write. Requiring stability across frames
     // keeps the restore alive long enough to outlast that initialization.
     if (stableFrames >= requiredStableFrames || attempts >= maxAttempts) {
-      return;
+      return stop();
     }
 
     frameId = requestAnimationFrame(tick);
@@ -115,8 +132,5 @@ function restoreScrollTopWithRetry(el: HTMLElement, target: number) {
 
   frameId = requestAnimationFrame(tick);
 
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(frameId);
-  };
+  return stop;
 }
