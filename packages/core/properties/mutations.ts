@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { propertyKeys } from "./queries";
 import { useWorkspaceId } from "../hooks";
@@ -10,7 +10,7 @@ import {
 } from "../issues/ws-updaters";
 import { flushIssueProjectionRefresh } from "../issues/projection-refresh";
 import { findIssueLocation } from "../issues/cache-helpers";
-import type { IssueFlatCache } from "../issues/cache-coordinator";
+import { tableRowEntries, type IssueFlatCache } from "../issues/cache-coordinator";
 import type {
   CreatePropertyRequest,
   UpdatePropertyRequest,
@@ -53,10 +53,8 @@ export function useUpdateProperty() {
 }
 
 /**
- * Read the issue's current property bag from whichever cache holds it: the
- * detail cache first, then any list cache bucket. Board/list surfaces never
- * populate the detail cache, so stopping there would make the optimistic
- * merge below overwrite the whole bag with a single key.
+ * A table or grouped board row can be the only cached copy of an issue.
+ * Read its full property bag both for the optimistic merge and for rollback.
  */
 function readIssueProperties(qc: ReturnType<typeof useQueryClient>, wsId: string, issueId: string): IssuePropertyValues | undefined {
   const detail = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
@@ -74,6 +72,10 @@ function readIssueProperties(qc: ReturnType<typeof useQueryClient>, wsId: string
       if (issue) return issue.properties ?? {};
     }
   }
+  for (const [, page] of tableRowEntries(qc, wsId)) {
+    const row = page.rows.find(({ issue }) => issue.id === issueId);
+    if (row) return row.issue.properties ?? {};
+  }
   for (const [, data] of qc.getQueriesData<Issue[]>({
     queryKey: issueKeys.childrenAll(wsId),
   })) {
@@ -88,13 +90,21 @@ async function cancelIssuePropertyMutationQueries(
   wsId: string,
   issueId: string,
 ) {
+  const interruptedPages = tableRowEntries(qc, wsId)
+    .filter(([key, page]) =>
+      qc.getQueryState(key)?.fetchStatus === "fetching" &&
+      page.rows.some(({ issue }) => issue.id === issueId),
+    )
+    .map(([key]) => key);
   await Promise.all([
     qc.cancelQueries({ queryKey: issueKeys.detail(wsId, issueId) }),
     qc.cancelQueries({ queryKey: issueKeys.list(wsId) }),
     qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) }),
+    ...interruptedPages.map((queryKey) => qc.cancelQueries({ queryKey, exact: true })),
     qc.cancelQueries({ queryKey: issueKeys.childrenAll(wsId) }),
     qc.cancelQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) }),
   ]);
+  return interruptedPages;
 }
 
 /**
@@ -105,7 +115,7 @@ async function cancelIssuePropertyMutationQueries(
  *     `scope`, so full-bag responses cannot land out of order and rapid
  *     multi-select toggles cannot interleave.
  *   - The optimistic patch merges into the bag read from ANY cache
- *     (detail or list) — never replaces it — so board-only surfaces keep
+ *     (detail, list or table) — never replaces it — so board-only surfaces keep
  *     the issue's other property values.
  *   - Failure restores the snapshot; if no snapshot existed, it falls back
  *     to invalidation.
@@ -124,10 +134,10 @@ export function useSetIssueProperty() {
     onMutate: async ({ issueId, propertyId, value }) => {
       // A response snapshotted before this write must not land after the
       // optimistic patch and revert any denormalized issue projection.
-      await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
+      const interruptedPages = await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
       const prev = readIssueProperties(qc, wsId, issueId);
       patchIssueProperties(qc, wsId, issueId, { ...(prev ?? {}), [propertyId]: value });
-      return { prevValue: prev?.[propertyId], hadBag: prev !== undefined, issueId, propertyId };
+      return { prevValue: prev?.[propertyId], hadBag: prev !== undefined, issueId, propertyId, interruptedPages };
     },
     onError: (_err, _vars, ctx) => {
       if (!ctx) return;
@@ -152,14 +162,14 @@ export function useUnsetIssueProperty() {
     scope: { id: `issue-properties:${wsId}` },
     mutationKey: ["issue-properties", wsId],
     onMutate: async ({ issueId, propertyId }) => {
-      await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
+      const interruptedPages = await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
       const prev = readIssueProperties(qc, wsId, issueId);
       if (prev) {
         const next = { ...prev };
         delete next[propertyId];
         patchIssueProperties(qc, wsId, issueId, next);
       }
-      return { prevValue: prev?.[propertyId], hadBag: prev !== undefined, issueId, propertyId };
+      return { prevValue: prev?.[propertyId], hadBag: prev !== undefined, issueId, propertyId, interruptedPages };
     },
     onError: (_err, _vars, ctx) => {
       if (!ctx) return;
@@ -184,7 +194,13 @@ export function useUnsetIssueProperty() {
 function rollbackSingleKey(
   qc: ReturnType<typeof useQueryClient>,
   wsId: string,
-  ctx: { prevValue: IssuePropertyValue | undefined; hadBag: boolean; issueId: string; propertyId: string },
+  ctx: {
+    prevValue: IssuePropertyValue | undefined;
+    hadBag: boolean;
+    issueId: string;
+    propertyId: string;
+    interruptedPages: QueryKey[];
+  },
 ) {
   if (!ctx.hadBag) {
     qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, ctx.issueId) });
@@ -195,6 +211,10 @@ function rollbackSingleKey(
   if (ctx.prevValue === undefined) delete next[ctx.propertyId];
   else next[ctx.propertyId] = ctx.prevValue;
   patchIssueProperties(qc, wsId, ctx.issueId, next);
+  // A failed edit has no success event to restart a cancelled page refresh.
+  for (const queryKey of ctx.interruptedPages) {
+    void qc.invalidateQueries({ queryKey, exact: true });
+  }
 }
 
 /** Authoritative reconcile once the LAST in-flight property write settles. */

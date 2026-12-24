@@ -273,7 +273,7 @@ function BoardViewImpl({
 }: {
   issues: Issue[];
   visibleStatuses: IssueStatus[];
-  onMoveIssue: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
+  onMoveIssue: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => Promise<boolean>;
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
   /** When set, the per-column "+" pre-fills the project on the create form. */
@@ -307,7 +307,7 @@ function BoardViewImpl({
   const setIssuePropertyMutation = useSetIssueProperty();
   const unsetIssuePropertyMutation = useUnsetIssueProperty();
   const applyPropertyGroupValue = useCallback(
-    (group: BoardColumnGroup, issueId: string) => {
+    async (group: BoardColumnGroup, issueId: string) => {
       if (group.propertyId === undefined) return;
       // Surface failures like status/assignee drags do (use-issue-surface-
       // actions): the mutation rolls the card back, but without a toast the
@@ -320,19 +320,17 @@ function BoardViewImpl({
         );
       };
       if (group.propertyOptionId === null) {
-        unsetIssuePropertyMutation.mutate(
-          { issueId, propertyId: group.propertyId },
-          { onError },
-        );
+        await unsetIssuePropertyMutation
+          .mutateAsync({ issueId, propertyId: group.propertyId })
+          .catch(onError);
       } else if (group.propertyOptionId !== undefined) {
-        setIssuePropertyMutation.mutate(
-          {
+        await setIssuePropertyMutation
+          .mutateAsync({
             issueId,
             propertyId: group.propertyId,
             value: group.propertyOptionId,
-          },
-          { onError },
-        );
+          })
+          .catch(onError);
       }
     },
     [setIssuePropertyMutation, t, unsetIssuePropertyMutation],
@@ -646,6 +644,25 @@ function BoardViewImpl({
     [groupIds, groups, catalog, sortBy, recentlyMovedRef, setColumns, statusWorkflowOfIssue],
   );
 
+  // Moves can finish out of order. Queue only the follow-up writes for
+  // the same card and property, in drop order, without blocking other cards.
+  const pendingDrops = useRef(new Map<string, Promise<void>>());
+  const moveCard = useCallback(
+    (group: BoardColumnGroup, issueId: string, updates: DragMoveUpdates) => {
+      const moved = onMoveIssue(issueId, updates, beginSettle());
+      if (group.propertyId === undefined) return;
+      const key = `${issueId}:${group.propertyId}`;
+      const pending = pendingDrops.current;
+      const write = Promise.all([moved, pending.get(key)])
+        .then(([accepted]) => accepted ? applyPropertyGroupValue(group, issueId) : undefined)
+        .finally(() => {
+          if (pending.get(key) === write) pending.delete(key);
+        });
+      pending.set(key, write);
+    },
+    [onMoveIssue, beginSettle, applyPropertyGroupValue],
+  );
+
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const { active, over } = event;
@@ -736,7 +753,11 @@ function BoardViewImpl({
       if (sortBy !== "position") {
         // Cross-column: only update group (status/assignee), keep original position.
         const currentIssue = map.get(activeId);
-        if (!currentIssue || issueMatchesGroup(currentIssue, finalGroup)) {
+        // A previous drop may be visible before its property write has started.
+        const sameColumn = finalGroup.propertyId !== undefined
+          ? activeCol === overCol
+          : currentIssue && issueMatchesGroup(currentIssue, finalGroup);
+        if (!currentIssue || sameColumn) {
           resetColumns();
           if (activeId !== overId) {
             toast.info(t(($) => $.board.manual_reorder_hint), {
@@ -775,15 +796,10 @@ function BoardViewImpl({
           const fromIds = (prev[activeCol] ?? []).filter((cid) => cid !== activeId);
           return { ...prev, [activeCol]: fromIds, [overCol]: targetIds };
         });
-        onMoveIssue(
-          activeId,
-          {
-            ...getMoveUpdates(finalGroup, currentIssue.position, currentIssue),
-            ...getMoveAnchors(targetIds, activeId),
-          },
-          beginSettle(),
-        );
-        applyPropertyGroupValue(finalGroup, activeId);
+        moveCard(finalGroup, activeId, {
+          ...getMoveUpdates(finalGroup, currentIssue.position, currentIssue),
+          ...getMoveAnchors(targetIds, activeId),
+        });
         return;
       }
 
@@ -815,17 +831,12 @@ function BoardViewImpl({
       // success (onSuccess already patched the moved card in place), the revert
       // on error (onError restored the snapshot). Without it a failed move would
       // strand the card at the drop target, since onSettled no longer refetches.
-      onMoveIssue(
-        activeId,
-        {
-          ...getMoveUpdates(finalGroup, newPosition, currentIssue),
-          ...getMoveAnchors(finalIds, activeId),
-        },
-        beginSettle(),
-      );
-      applyPropertyGroupValue(finalGroup, activeId);
+      moveCard(finalGroup, activeId, {
+        ...getMoveUpdates(finalGroup, newPosition, currentIssue),
+        ...getMoveAnchors(finalIds, activeId),
+      });
     },
-    [onMoveIssue, groupIds, groupMap, sortBy, beginSettle, clearColumns, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
+    [moveCard, groupIds, groupMap, sortBy, clearColumns, columnsRef, isDraggingRef, setColumns, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
   );
 
   // An aborted drag (pointercancel, window resize, tab hide, Escape) fires
