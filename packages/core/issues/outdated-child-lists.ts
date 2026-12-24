@@ -1,4 +1,5 @@
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
+import type { Issue } from "../types";
 import { issueKeys } from "./queries";
 
 /**
@@ -18,10 +19,14 @@ import { issueKeys } from "./queries";
  * began after the mark lands. Writes that cannot answer it include a cache
  * patch of a sub-issue already listed (setQueryData), an older request
  * landing, and a cancelled request reverting.
+ *
+ * An issue's loaded detail is held the same way: opening the issue again
+ * refetches it only while it is flagged, and an update patched in meanwhile
+ * does not carry its blockers (onIssueUpdated).
  */
 
 interface ClientState {
-  /** Query hash -> sequence number of the list's latest mark. */
+  /** Query hash -> sequence number of the query's latest mark. */
   marks: Map<string, number>;
   /** Query hash -> sequence number of the start of its latest request. */
   requestStarts: Map<string, number>;
@@ -31,10 +36,12 @@ const states = new WeakMap<QueryClient, ClientState>();
 /** Orders marks and request starts against each other. */
 let sequence = 0;
 
-function isLoadedChildList({ queryKey, state }: Query): boolean {
-  const [scope, , kind] = queryKey;
+function isHeld({ queryKey, state }: Query): boolean {
+  const [scope, , kind, id] = queryKey;
   const [listScope, , listKind] = issueKeys.childrenAll("");
-  return scope === listScope && kind === listKind && state.data !== undefined;
+  if (scope !== listScope || state.data === undefined) return false;
+  // An identifier-keyed detail only resolves the UUID (useCanonicalIssue).
+  return kind === listKind || (kind === "detail" && (state.data as Issue | null)?.id === id);
 }
 
 function stateOf(qc: QueryClient): ClientState {
@@ -54,11 +61,11 @@ function stateOf(qc: QueryClient): ClientState {
     if (markedAt === undefined) {
       // A first load is left out: the invalidation joins its request, and
       // nothing would refetch the open list afterwards.
-      if (action.type === "invalidate" && isLoadedChildList(event.query)) state.marks.set(hash, ++sequence);
+      if (action.type === "invalidate" && isHeld(event.query)) state.marks.set(hash, ++sequence);
       return;
     }
     if (action.type === "fetch") {
-      // Only marked lists need their starts: one with none recorded began
+      // Only marked queries need their starts: one with none recorded began
       // before the mark.
       state.requestStarts.set(hash, ++sequence);
     } else if (action.type === "success" && !action.manual && (state.requestStarts.get(hash) ?? 0) > markedAt) {
@@ -72,8 +79,8 @@ function stateOf(qc: QueryClient): ClientState {
   return state;
 }
 
-/** Start holding invalidations of `qc`'s children lists. */
-export function trackOutdatedChildLists(qc: QueryClient) {
+/** Start holding invalidations of `qc`'s children lists and issue details. */
+export function trackOutdatedIssueQueries(qc: QueryClient) {
   stateOf(qc);
 }
 
