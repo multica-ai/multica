@@ -689,12 +689,13 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     expect(storedBody()).toBe("Steps and the last words");
   });
 
-  it("saves text typed inside the editor's pause when the page goes away", async () => {
+  // Safari closes a tab after `beforeunload`, without a `pagehide`.
+  it.each([["beforeunload"], ["pagehide"], ["beforeunload", "pagehide"]])("saves text typed inside the editor's pause when the page goes away (%s %s)", async (...events) => {
     mount(doc.content);
     fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });
     expect(apiMock.updateDoc).not.toHaveBeenCalled();
 
-    window.dispatchEvent(new Event("pagehide"));
+    for (const type of events) window.dispatchEvent(new Event(type));
 
     expect(apiMock.updateDoc).toHaveBeenCalledExactlyOnceWith(
       doc.id,

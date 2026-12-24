@@ -121,6 +121,44 @@ it.each([
   expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(Array(times).fill("Renamed"));
 });
 
+// Safari closes a tab after `beforeunload`, without a `pagehide`.
+it.each([
+  ["typed just before", "", ["Renamed"]],
+  ["undone behind a save in flight", doc.title, ["Renamed", doc.title]],
+  ["changed behind a save in flight", "Final", ["Renamed", "Final"]],
+])("sends a title %s on beforeunload, and only once", async (_state, latest, sent) => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  if (latest) {
+    vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    act(() => view.result.current.change(latest));
+  }
+  const titles = () => vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title);
+  act(() => { window.dispatchEvent(new Event("beforeunload")); });
+  expect(titles()).toEqual(sent);
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(titles()).toEqual(sent);
+});
+
+it("sends a title again when its save was cut off between beforeunload and pagehide", async () => {
+  vi.mocked(api.updateDoc).mockRejectedValue(new TypeError("Load failed"));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+});
+
+it("sends a title typed between beforeunload and pagehide", () => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  act(() => { window.dispatchEvent(new Event("beforeunload")); });
+  act(() => view.result.current.change("Final"));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(["Renamed", "Final"]);
+});
+
 it("saves at once when the field loses focus", async () => {
   const view = mount({ doc, enabled: true });
   act(() => view.result.current.change("Renamed"));

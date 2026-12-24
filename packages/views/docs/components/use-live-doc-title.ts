@@ -5,7 +5,7 @@ import { api } from "@multica/core/api";
 import { docKeys } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { Doc } from "@multica/core/types";
-import { isUnanswered, useSaveOnLeave } from "../../common/use-save-on-leave";
+import { isClosing, isUnanswered, useSaveOnLeave } from "../../common/use-save-on-leave";
 
 const SAVE_DELAY_MS = 800;
 
@@ -26,6 +26,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   // The title of the save in flight: undoing it has to be saved too.
   const sending = useRef<string | null>(null);
   const unanswered = useRef(false);
+  /** The save in flight was sent as the page was closing, so it outlives it. */
+  const sentClosing = useRef(false);
   // Read when sending, not watched: live body edits bump the revision every
   // few seconds and must not keep restarting the title's debounce.
   const latest = useRef({ doc, enabled, typed });
@@ -48,6 +50,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     const attempt = ++sequence.current;
     sending.current = title.trim();
     unanswered.current = true;
+    sentClosing.current = false;
     api
       .updateDoc(current.id, { baseRevision: current.revision, title })
       .then((updated) => {
@@ -62,6 +65,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
         if (attempt !== sequence.current) return;
         sending.current = null;
         unanswered.current = isUnanswered(error);
+        sentClosing.current = false;
         setFailed(true);
       });
   };
@@ -83,8 +87,12 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   useSaveOnLeave((event) => {
     // The server may have the unanswered title, so undoing it is sent too. One
     // still in flight is lost only if the page itself closes.
-    const again = unanswered.current && (event.type === "pagehide" || sending.current === null);
-    if (timer.current || again) send(again);
+    const closing = isClosing(event);
+    const again =
+      unanswered.current && (sending.current === null || (closing && !sentClosing.current));
+    if (!timer.current && !again) return;
+    send(again);
+    sentClosing.current = closing;
   });
 
   return {

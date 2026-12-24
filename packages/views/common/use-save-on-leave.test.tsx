@@ -35,7 +35,7 @@ function type(value: string) {
 const leave = (event: Event) => act(() => { window.dispatchEvent(event); });
 
 describe("useSaveOnLeave", () => {
-  it.each(["pagehide", "popstate"])("saves the field being edited on %s", (type_) => {
+  it.each(["beforeunload", "pagehide", "popstate"])("saves the field being edited on %s", (type_) => {
     const onSave = vi.fn();
     render(<Field onSave={onSave} />);
     type("2");

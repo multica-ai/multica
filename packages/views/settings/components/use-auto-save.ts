@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isUnanswered, useSaveOnLeave } from "../../common/use-save-on-leave";
+import { isClosing, isUnanswered, useSaveOnLeave } from "../../common/use-save-on-leave";
 import type { SettingsSaveStatus } from "./settings-layout";
 
 interface UseAutoSaveOptions<T> {
@@ -41,6 +41,8 @@ export function useAutoSave<T>({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingRef = useRef(false);
   const unansweredRef = useRef(false);
+  /** The latest edit is on its way in a request that outlives the page. */
+  const sentClosingRef = useRef(false);
   const queuedRef = useRef<{ value: T } | null>(null);
   const latestValueRef = useRef(value);
   const persistedRef = useRef(savedValue);
@@ -67,6 +69,7 @@ export function useAutoSave<T>({
     if (!enabledRef.current) {
       return;
     }
+    sentClosingRef.current = false;
     if (savingRef.current) {
       queuedRef.current = { value: next };
       return;
@@ -89,6 +92,7 @@ export function useAutoSave<T>({
       onErrorRef.current?.(error);
     } finally {
       savingRef.current = false;
+      sentClosingRef.current = false;
       const queued = queuedRef.current;
       queuedRef.current = null;
       if (queued && !isEqualRef.current(queued.value, persistedRef.current)) {
@@ -163,7 +167,8 @@ export function useAutoSave<T>({
   // The debounce dies with the page, and so does a save still on its way.
   useSaveOnLeave((event) => {
     if (!enabledRef.current) return;
-    if (!timerRef.current && !queuedRef.current && !unansweredRef.current) return;
+    const unsaved = queuedRef.current !== null || unansweredRef.current;
+    if (!timerRef.current && (sentClosingRef.current || !unsaved)) return;
     const inFlight = savingRef.current;
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
@@ -172,9 +177,10 @@ export function useAutoSave<T>({
     // Behind a save in flight that only queues it, and a closing page never sees
     // that save settle: send it now as well. If the back/forward cache brings the
     // page back, the queue sends it once more, so it ends up last.
-    if (inFlight && event.type === "pagehide") {
+    if (inFlight && isClosing(event)) {
       void onSaveRef.current(latestValueRef.current).catch(() => {});
     }
+    sentClosingRef.current = isClosing(event);
   });
 
   return { status, flush, saveNow };

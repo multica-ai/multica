@@ -405,12 +405,17 @@ function DocEditor({
   }, []);
   useEffect(() => {
     if (!solo) return;
-    const onPageHide = () => {
+    const onClose = () => {
       flushSoloEditor();
       saveOnLeave();
     };
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
+    // Safari closes one of several tabs without a `pagehide`.
+    window.addEventListener("beforeunload", onClose);
+    window.addEventListener("pagehide", onClose);
+    return () => {
+      window.removeEventListener("beforeunload", onClose);
+      window.removeEventListener("pagehide", onClose);
+    };
   }, [solo, flushSoloEditor, saveOnLeave]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);

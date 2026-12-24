@@ -116,7 +116,8 @@ describe("useAutoSave reverted drafts", () => {
     const onSave = vi
       .fn<(value: string) => Promise<void>>()
       .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise);
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValue(undefined);
     const onSuccess = vi.fn();
     const onError = vi.fn();
     const hook = renderHook(
@@ -323,6 +324,50 @@ describe("useAutoSave reverted drafts", () => {
       window.dispatchEvent(new Event("pagehide"));
     });
     expect(hook.onSave.mock.calls).toEqual([["B"], ["B"]]);
+  });
+
+  describe("on a close announced by beforeunload", () => {
+    const announce = (type: string) => act(() => { window.dispatchEvent(new Event(type)); });
+
+    // Safari closes a tab after `beforeunload`, without a `pagehide`.
+    it.each(["A", "C"])("sends an edit (%s) behind a save in flight at once, and only once", (latest) => {
+      const hook = setup();
+      hook.edit(latest);
+      announce("beforeunload");
+      expect(hook.onSave.mock.calls).toEqual([["B"], [latest]]);
+      announce("pagehide");
+      expect(hook.onSave.mock.calls).toEqual([["B"], [latest]]);
+    });
+
+    it.each(["still debouncing", "queued by blur"])("sends an edit made before the page is gone (%s)", (state) => {
+      const hook = setup();
+      announce("beforeunload");
+      hook.edit("C");
+      if (state === "queued by blur") act(() => hook.result.current.flush());
+      announce("pagehide");
+      expect(hook.onSave.mock.calls).toEqual([["B"], ["B"], ["C"]]);
+    });
+
+    it("sends the edit again when it was cut off before the page was gone", async () => {
+      const onSave = vi.fn<(value: string) => Promise<void>>().mockRejectedValue(new TypeError("Load failed"));
+      const hook = renderHook(
+        ({ value }) => useAutoSave({ value, savedValue: "A", onSave, isEqual: equalStrings }),
+        { initialProps: { value: "A" } },
+      );
+      hook.rerender({ value: "B" });
+      await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
+      announce("pagehide");
+      expect(onSave.mock.calls).toEqual([["B"], ["B"]]);
+    });
+
+    it("saves as usual when the page stays", async () => {
+      const hook = setup();
+      announce("beforeunload");
+      await act(async () => hook.first.resolve());
+      hook.edit("C");
+      announce("beforeunload");
+      expect(hook.onSave.mock.calls).toEqual([["B"], ["B"], ["C"]]);
+    });
   });
 
   it("does not repeat a refused save on a close", async () => {
