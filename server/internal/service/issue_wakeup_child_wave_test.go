@@ -199,6 +199,10 @@ func TestChildDoneTurnedOnSkipsEarlierCloses(t *testing.T) {
 				Condition: condition(t, map[string]any{"type": "children_done"})})
 			turn(false)
 			c.set(t, child, "done")
+			// A handoff racing with the switch-off can leave its hint behind.
+			c.Exec(t, `INSERT INTO issue_wakeup_receipt(id,wakeup_id,revision,event_key,event_type,payload)
+				SELECT gen_random_uuid(),id,revision,'children:raced','children.changed',jsonb_build_object('changes',ARRAY['closed'],'closed_child_ids',ARRAY[$2::text])
+				FROM issue_wakeup WHERE issue_id=$1 AND system_rule='child_done'`, c.issue, child)
 			turn(true)
 			c.pass(t)
 			c.tick(t)
@@ -239,6 +243,101 @@ func TestChildDoneWaveWhileParentParked(t *testing.T) {
 	c.set(t, parent, "in_progress")
 	c.tick(t)
 	c.woke(t, "parked again", 2)
+}
+
+// Stages work the same while the parent is parked. A next stage that is only
+// added there closes nothing, so leaving backlog does not repeat the wake for
+// the stage before it; one that also closes there wakes once.
+func TestChildDoneStageAddedWhileParentParked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+		closes bool
+		want   int
+	}{
+		{"parked stage stays open", "backlog", false, 1},
+		{"unassigned stage stays open", "todo", false, 1},
+		{"parked stage closes", "backlog", true, 2},
+		{"unassigned stage closes", "todo", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newChildWave(t)
+			parent := util.UUIDToString(c.issue)
+			first := c.child(t, "in_progress", 1)
+			c.pass(t)
+			c.set(t, first, "done")
+			c.pass(t)
+			c.woke(t, "stage 1 closed", 1)
+
+			c.set(t, parent, "backlog")
+			c.tick(t)
+			next := c.child(t, tc.status, 2)
+			c.pass(t)
+			if tc.closes {
+				c.set(t, next, "done")
+				c.pass(t)
+			}
+			c.woke(t, "parked", 1)
+
+			c.set(t, parent, "in_progress")
+			c.tick(t)
+			c.woke(t, "left backlog", tc.want)
+
+			if !tc.closes {
+				c.set(t, next, "done")
+				c.pass(t)
+				c.woke(t, "stage 2 closed afterwards", 2)
+			}
+		})
+	}
+}
+
+// A change of the parent's own status that reaches the rule together with an
+// added stage does not make the addition a boundary either.
+func TestChildDoneStageAddedRightAfterParentStatusChange(t *testing.T) {
+	for _, tc := range []struct{ name, status string }{{"active", "todo"}, {"parked", "backlog"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newChildWave(t)
+			parent := util.UUIDToString(c.issue)
+			first := c.child(t, "in_progress", 1)
+			c.pass(t)
+			c.set(t, first, "done")
+			c.pass(t)
+			c.woke(t, "stage 1 closed", 1)
+
+			c.set(t, parent, tc.status)
+			next := c.child(t, "backlog", 2)
+			c.pass(t)
+			c.woke(t, "stage 2 added", 1)
+			c.set(t, parent, "in_progress")
+			c.tick(t)
+			c.woke(t, "parent in progress", 1)
+
+			c.set(t, next, "done")
+			c.pass(t)
+			c.woke(t, "stage 2 closed", 2)
+		})
+	}
+}
+
+// A close the parked parent still owes a wake for is not lost to a stage added
+// after it.
+func TestChildDoneParkedCloseSurvivesAnAddedStage(t *testing.T) {
+	c := newChildWave(t)
+	parent := util.UUIDToString(c.issue)
+	first := c.child(t, "in_progress", 1)
+	c.pass(t)
+	c.set(t, parent, "backlog")
+	c.tick(t)
+	c.set(t, first, "done")
+	c.pass(t)
+	c.child(t, "backlog", 2)
+	c.pass(t)
+	c.woke(t, "parked", 0)
+	c.set(t, parent, "in_progress")
+	c.child(t, "backlog", 3)
+	c.pass(t)
+	c.woke(t, "left backlog and added another stage", 1)
 }
 
 // A hint recorded by a server that does not name the closed sub-issues yet is

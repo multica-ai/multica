@@ -476,10 +476,12 @@ type conditionHints struct {
 	closing bool
 	// closed are the sub-issues whose closing these hints hand over.
 	closed map[pgtype.UUID]bool
-	// other reports a change that closed cannot account for: a sub-issue
-	// leaving or changing stage, a change of the rule's own issue, or a close
-	// recorded by a server that does not name the sub-issue yet.
+	// other reports a sub-issue change that closed cannot account for: one
+	// leaving or changing stage, or a close recorded by a server that does not
+	// name the sub-issue yet.
 	other bool
+	// own reports a change of the rule's own issue.
+	own bool
 	// people are the members and agent runs that changed the rule's own issue.
 	people []wakeCause
 }
@@ -517,7 +519,7 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 			complete = false
 		}
 		if eventType != childChangeHint {
-			hints.other = true
+			hints.own = true
 			if p.person() {
 				hints.people = append(hints.people, p.wakeCause)
 			}
