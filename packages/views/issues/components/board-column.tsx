@@ -251,7 +251,7 @@ export const BoardColumn = memo(function BoardColumn({
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2 px-1.5">
         <BoardGroupHeading group={group} count={totalCount ?? issueIds.length} />
 
         {/* Right: step handler + add + menu */}

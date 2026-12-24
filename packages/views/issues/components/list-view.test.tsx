@@ -225,14 +225,14 @@ function renderListView(
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   queryClient.setQueryData(issueStatusKeys.list("ws-1"), { statuses });
-  return render(
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
         <IssueContextMenuProvider>
           <ScrollRestorationProvider adapter={scrollAdapter}>
             <ListView
               issues={issues}
-              visibleStatuses={visibleStatuses}
+              visibleStatuses={[...visibleStatuses]}
               statusPagination={pagination}
               compact={compact}
               onMoveIssue={onMoveIssue}
@@ -241,8 +241,10 @@ function renderListView(
           </ScrollRestorationProvider>
         </IssueContextMenuProvider>
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return { ...view, refresh: () => view.rerender(tree()) };
 }
 
 describe("ListView status header collapse", () => {
@@ -348,11 +350,17 @@ describe("ListView status header collapse", () => {
         identifier: `MUL-${index + 100}`,
         position: index,
       }));
-      renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
+      const view = renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
         todo: { ...emptyPage, total: 50 },
       } as unknown as IssueStatusPagination);
 
-      const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      const getPanel = () => document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      expect(getPanel()?.style.getPropertyValue("--accordion-panel-max-height")).toBe("");
+      mockViewState.listCollapsedStatuses = ["todo"];
+      view.refresh();
+      mockViewState.listCollapsedStatuses = [];
+      view.refresh();
+      const panel = getPanel();
       expect(panel).not.toBeNull();
       expect(panel?.className).toContain("transition-[height,opacity]");
       expect(panel?.className).toContain(

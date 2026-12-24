@@ -303,9 +303,11 @@ export function RuntimesPage({
   const showThisComputerRow =
     !filtering && !isDesktop && machineList.length === 0;
   const showAddMachineRow = !filtering && machineList.length === 0;
+  // Machine rows can render immediately, but the footer belongs below
+  // the cloud rows even when their request settles last.
+  const rowsReady = !listLoading && !qoderLoading;
   const showIntro =
-    !listLoading &&
-    !qoderLoading &&
+    rowsReady &&
     !filtering &&
     !isDesktop &&
     machineList.length === 0 &&
@@ -549,7 +551,8 @@ export function RuntimesPage({
             }
           />
           <div className="flex flex-col gap-6 px-6 pt-6 pb-16 empty:hidden">
-            {!agentsLoading &&
+            {rowsReady &&
+              !agentsLoading &&
               !chatSessionsLoading &&
               memberNeedsMikaSetup(agents, chatSessions) &&
               runtimes.some((runtime) => runtime.provider !== "qoder_cloud") && (
@@ -562,7 +565,7 @@ export function RuntimesPage({
                   currentUserId={currentUserId ?? null}
                 />
               )}
-            {orphanProfileRuntimes.length > 0 && (
+            {rowsReady && orphanProfileRuntimes.length > 0 && (
               <OrphanRuntimeProfiles
                 runtimes={orphanProfileRuntimes}
                 now={now}

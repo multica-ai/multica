@@ -1030,6 +1030,11 @@ function StatusAccordionItem({
       wasVirtualized: false,
     };
   }
+  // On a restored tab, Base UI measures an already-open panel before
+  // marking it settled. Capping that first measurement to one viewport
+  // clamps the scroll root. Only cap after a real collapse or expand.
+  const [openSinceMount, setOpenSinceMount] = useState(isExpanded);
+  if (openSinceMount && !isExpanded) setOpenSinceMount(false);
   const isVirtualizedPanel = isExpanded
     ? !usePlainRows
     : closingSnapshotRef.current.wasVirtualized;
@@ -1200,7 +1205,7 @@ function StatusAccordionItem({
       </div>
       <AccordionPanel
         animated={canAnimatePanel}
-        maxTransitionHeight={isVirtualizedPanel ? virtualMaxTransitionHeight : undefined}
+        maxTransitionHeight={isVirtualizedPanel && !openSinceMount ? virtualMaxTransitionHeight : undefined}
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
             closingSnapshotRef.current = {

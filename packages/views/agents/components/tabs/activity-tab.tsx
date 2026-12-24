@@ -36,6 +36,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
 import {
@@ -392,6 +393,8 @@ function RecentWorkSection({
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
   }, []);
+  // The larger touch targets make the actual row 30px + 16px padding.
+  const rowHeight = useIsCoarsePointer() ? 46 : RECENT_ROW_HEIGHT;
   const renderRow = useCallback((_index: number, task: AgentTask) => (
     <RecentTaskRow task={task} agentName={agent.name} onOpenTranscript={openTranscript} />
   ), [agent.name, openTranscript]);
@@ -423,7 +426,7 @@ function RecentWorkSection({
             <Virtuoso
               data={tasks}
               customScrollParent={scrollParent}
-              defaultItemHeight={RECENT_ROW_HEIGHT}
+              defaultItemHeight={rowHeight}
               initialItemCount={Math.min(RECENT_INITIAL, tasks.length)}
               increaseViewportBy={200}
               components={RECENT_LIST_COMPONENTS}
@@ -435,7 +438,7 @@ function RecentWorkSection({
             <VirtuosoSeed
               data={tasks}
               count={RECENT_INITIAL}
-              estimatedItemHeight={RECENT_ROW_HEIGHT}
+              estimatedItemHeight={rowHeight}
               computeItemKey={recentTaskKey}
               itemContent={renderRow}
             />
@@ -513,7 +516,7 @@ function useTaskRowModel(task: AgentTask) {
   const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
   const wsId = useWorkspaceId();
-  const { data: issue } = useQuery({
+  const { data: issue, isLoading: issueLoading } = useQuery({
     ...issueDetailOptions(wsId, task.issue_id),
     enabled: hasIssue,
   });
@@ -576,6 +579,7 @@ function useTaskRowModel(task: AgentTask) {
     cfg,
     hasIssue,
     issue,
+    issueLoading,
     issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
@@ -693,8 +697,8 @@ function LiveTaskRow({
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
-          <span className={cn("shrink-0", issue && "font-mono")}>
-            {issue?.identifier ?? sourceFallback ?? sourceLabel}
+          <span className={cn("shrink-0", (issue || task.issue_identifier) && "font-mono")}>
+            {issue?.identifier ?? (task.issue_identifier || sourceFallback) ?? sourceLabel}
           </span>
           <span aria-hidden="true">·</span>
           <span className={cn("truncate", cfg.color)}>{statusLabel}</span>
@@ -763,7 +767,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
+  const { cfg, hasIssue, issue, issueLoading, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
@@ -776,17 +780,21 @@ const RecentTaskRow = memo(function RecentTaskRow({
   }
 
   return (
-    <div className="group flex min-h-10 items-center gap-3 px-3 py-2 transition-colors hover:bg-accent/40">
+    <div className="group flex min-h-10 items-center gap-2 px-3 py-2 transition-colors sm:gap-3 hover:bg-accent/40">
       <Icon className={cn("size-4 shrink-0", cfg.color)} aria-hidden="true" />
-      {issue ? (
+      {issue || task.issue_identifier ? (
         <span className="shrink-0 font-mono text-caption text-muted-foreground">
-          {issue.identifier}
+          {issue?.identifier ?? task.issue_identifier}
         </span>
       ) : (
         <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
       )}
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <TaskTitle task={task} title={title} />
+        {issueLoading ? (
+          <Skeleton className="h-3.5 w-3/5" />
+        ) : (
+          <TaskTitle task={task} title={title} />
+        )}
         {/* The localized reason is the whole user-facing explanation here;
             the raw `task.error` (untranslated, with absolute paths, #7411)
             lives in the transcript's Run details instead. */}

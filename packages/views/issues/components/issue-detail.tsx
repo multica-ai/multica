@@ -3371,7 +3371,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Inline replies live after the list. Keep their first mount out of
   // Virtuoso's zero-height measurement frame. Never unmount a live editor
   // on a filter change, a background update or an empty-to-populated list.
-  const inlineReady = timelineReady && !childrenLoading && !membersLoading &&
+  const resolvingSubIssues = childrenLoading || membersLoading;
+  const inlineReady = timelineReady && !resolvingSubIssues &&
     (items.length === 0 || timelineMeasured || !!timelineError);
   const [inlineComposerIssue, setInlineComposerIssue] = useState<string | null>(null);
   const showComposer = desktopPage || (!landingChromeHeld && (
@@ -5417,10 +5418,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
-            {childrenLoading || membersLoading ? <Skeleton className={isMobile && showTimelineFilter ? "h-14 w-36" : "h-7 w-36"} /> : (
+            {resolvingSubIssues ? <Skeleton className={isMobile && showTimelineFilter ? "h-15 w-36" : "h-7 w-36"} /> : (
             <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
+                <h2 className="flex min-h-7 items-center text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 {showTimelineFilter && (
                   <div
                     role="tablist"
@@ -5664,7 +5665,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 </Button>
               </div>
             )}
-            {timelineLoading && timelineView.groups.length === 0 ? (
+            {/* Sub-issues sit above the first comment. Keep the local skeleton
+                until that section has a height. A targeted landing still needs
+                the virtual list to mount so it can measure its destination. */}
+            {(timelineLoading && timelineView.groups.length === 0) ||
+            (resolvingSubIssues && !pendingHighlight && !readingAnchor && !timelineMeasured) ? (
               <TimelineSkeleton />
             ) : (
               !scrollContainerEl ? (
