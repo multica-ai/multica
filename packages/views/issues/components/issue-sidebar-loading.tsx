@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useFeatureEnabled } from "@multica/core/config";
 import { issueAppCallsOptions } from "@multica/core/connected-apps";
@@ -9,7 +9,7 @@ import { issuePullRequestsOptions } from "@multica/core/github";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueWakeupsOptions } from "@multica/core/issues";
 import { issueDuplicatesOptions, issueEnvironmentsOptions, issueTasksOptions } from "@multica/core/issues/queries";
-import type { IssueSidebarSection } from "@multica/core/issues/stores";
+import { useExecutionLogStore, type IssueSidebarSection } from "@multica/core/issues/stores";
 import { pluginInstallationsOptions } from "@multica/core/plugins";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { IssueSidebarSections } from "./issue-sidebar-settings";
@@ -48,6 +48,10 @@ export function IssueSidebarSectionsInOrder({
   const environments = useQuery({ ...issueEnvironmentsOptions(wsId, issueId), enabled: shown("environments") });
   const apps = useQuery({ ...issueAppCallsOptions(wsId, issueId), enabled: appsEnabled && shown("apps") });
   const runs = useQuery({ ...issueTasksOptions(issueId), enabled: shown("execution_log") });
+  // The choice as the page opened: ticking the box later loads inside the
+  // section instead of hiding it again.
+  const [includeSubIssues] = useState(() => useExecutionLogStore.getState().includeSubIssues);
+  const subIssueRuns = useQuery({ ...issueTasksOptions(issueId, true), enabled: includeSubIssues && shown("execution_log") });
   return (
     <IssueSidebarSections
       {...props}
@@ -60,7 +64,7 @@ export function IssueSidebarSectionsInOrder({
         pull_requests: awaitingFirstAnswer(pullRequests),
         environments: awaitingFirstAnswer(environments),
         apps: awaitingFirstAnswer(apps),
-        execution_log: awaitingFirstAnswer(runs),
+        execution_log: awaitingFirstAnswer(runs) || (includeSubIssues && awaitingFirstAnswer(subIssueRuns)),
       }}
     />
   );
