@@ -53,8 +53,8 @@ interface DialogState {
 
 /**
  * One sign-in method, or the group of passkeys: its icon, its name, what is
- * known about it, and the one thing to do with it. The description starts
- * under the name, not under the icon.
+ * known about it, and the one thing to do with it. The icon hangs in the
+ * margin, so the name, the description and the action share one left edge.
  */
 function MethodRow({
   icon: Icon,
@@ -68,19 +68,21 @@ function MethodRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-14 items-center gap-4 px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-3 text-label font-medium leading-5 text-foreground">
+    // The text keeps a width it can be read at. An action that does not fit
+    // beside it (a long label, a narrow window) wraps underneath.
+    <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-4 pl-12">
+      <div className="min-w-36 flex-1">
+        <div className="relative text-label font-medium leading-5 text-foreground">
           <span
             aria-hidden="true"
-            className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+            className="absolute -left-8 flex size-5 items-center justify-center text-muted-foreground"
           >
             <Icon className="size-4" />
           </span>
           {label}
         </div>
         {description ? (
-          <div className="mt-0.5 pl-8 text-caption leading-4 text-pretty text-muted-foreground">
+          <div className="mt-0.5 text-caption leading-4 text-pretty text-muted-foreground">
             {description}
           </div>
         ) : null}

@@ -194,7 +194,7 @@ export function TwoFactorCodeEntry({
 /** Why a second step was turned down, under the control it is about. */
 export function TwoFactorError({ children }: { children: ReactNode }) {
   return (
-    <p role="alert" className="text-center text-body text-pretty text-destructive">
+    <p role="alert" className="text-center text-body text-balance text-destructive">
       {children}
     </p>
   );

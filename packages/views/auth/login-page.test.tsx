@@ -1169,6 +1169,34 @@ describe("LoginPage", () => {
         expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
       });
 
+      it("hands the keyboard to the passkey button when it is picked again", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        // Arriving leaves the button alone.
+        expect(screen.getByRole("button", { name: "Continue with passkey" })).not.toHaveFocus();
+
+        // Over to the authenticator app and back, with the keyboard only.
+        screen.getByRole("button", { name: "Use your authenticator app" }).focus();
+        await user.keyboard("{Enter}");
+        await waitFor(() => expect(getOTPInput()).toHaveFocus());
+        await user.tab();
+        expect(screen.getByRole("button", { name: "Use a passkey" })).toHaveFocus();
+        await user.keyboard("{Enter}");
+
+        await waitFor(() => {
+          expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
+        });
+        // Picking it is not pressing it.
+        expect(mockApiBeginTwoFactorLoginPasskey).not.toHaveBeenCalled();
+        // And the next stop is the first other method, as the page reads.
+        await user.tab();
+        expect(screen.getByRole("button", { name: "Use your authenticator app" })).toHaveFocus();
+      });
+
       it("stays on the step when the browser's prompt is dismissed", async () => {
         mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
         mockGetPasskey.mockRejectedValueOnce(promptDismissed());

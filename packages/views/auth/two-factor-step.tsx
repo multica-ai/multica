@@ -89,11 +89,22 @@ export function TwoFactorStep({
   });
   const { method, busy } = entry;
   const inputRef = useRef<HTMLInputElement>(null);
+  const passkeyRef = useRef<HTMLButtonElement>(null);
+  // Set when the person picks another method here, as opposed to arriving.
+  const picked = useRef(false);
 
-  // On arrival, after switching method, and when a rejected code hands the
-  // (disabled while sending) input back.
+  // The code input takes focus on arrival, after switching method, and when a
+  // rejected code hands the (disabled while sending) input back. The passkey
+  // button takes it only when it was just picked: the row that was pressed
+  // is gone, and the next Tab would otherwise skip the button.
   useEffect(() => {
-    if (!busy) inputRef.current?.focus();
+    if (busy) return;
+    if (method === "passkey") {
+      if (picked.current) passkeyRef.current?.focus();
+    } else {
+      inputRef.current?.focus();
+    }
+    picked.current = false;
   }, [busy, method]);
 
   const description = passkeyOutOfReach
@@ -122,6 +133,7 @@ export function TwoFactorStep({
       <CardContent className="flex flex-col gap-2">
         {method === "passkey" ? (
           <Button
+            ref={passkeyRef}
             type="button"
             className="w-full"
             size="lg"
@@ -172,15 +184,19 @@ export function TwoFactorStep({
         ) : null}
         {method !== null ? (
           <>
-            {/* One line is always kept for the rejection, so a wrong code
-                does not push the other methods down. */}
-            <div className="min-h-lh text-body">
+            {/* Room is always kept for the rejection, so it does not push the
+                other methods down. Two lines: none of them runs longer in any
+                language, down to a 320px window. */}
+            <div className="min-h-[2lh] text-body">
               {entry.error ? <TwoFactorError>{entry.error}</TwoFactorError> : null}
             </div>
             <TwoFactorMethodSwitch
               methods={offered}
               method={method}
-              onMethodChange={entry.setMethod}
+              onMethodChange={(next) => {
+                picked.current = true;
+                entry.setMethod(next);
+              }}
               disabled={busy}
             />
           </>
