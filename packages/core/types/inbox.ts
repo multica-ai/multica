@@ -53,6 +53,8 @@ export type InboxItemType =
   // app call, or to connect their account.
   | "app_action_requested"
   | "agent_question"
+  // Dismissed without an answer. The existing personal action stays in Inbox.
+  | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
   | "app_action_result";
@@ -66,6 +68,15 @@ export type InboxItemType =
 export interface InboxWorkspaceUnread {
   workspace_id: string;
   count: number;
+}
+
+/**
+ * Outcome of restoring a notification: `count` covers its issue's whole group,
+ * and is null when the server did not say.
+ */
+export interface InboxUnarchiveResult {
+  archived: boolean;
+  count: number | null;
 }
 
 export interface InboxItem {

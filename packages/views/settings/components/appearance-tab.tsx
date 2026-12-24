@@ -203,7 +203,7 @@ function ColorSection() {
 
   const option = (manifest: Theme, author?: string) => (
     <SelectItem key={manifest.id} value={manifest.id}>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      <span className="flex min-w-0 flex-1 items-center gap-2">
         <ThemeSwatch theme={manifest} mode={appliedMode} />
         <span className="truncate">{themeLabelFor(manifest)}</span>
         {author ? (
@@ -655,7 +655,7 @@ function ThemeOptionRow({
       return (
         <SettingsRow label={label} description={description}>
           {swatches ? (
-            <div role="radiogroup" aria-label={label} className="flex items-center gap-2.5">
+            <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
                 <ColorSwatch
                   key={choice.value}

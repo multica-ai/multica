@@ -2227,7 +2227,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     const retryBtn = screen.getByRole("button", { name: enChat.message_list.retry_action });
     fireEvent.click(retryBtn);
     expect(onResendMessage).toHaveBeenCalledTimes(1);
-    expect(onResendMessage).toHaveBeenCalledWith("Check staging logs");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-2", content: "Check staging logs" }),
+    );
   });
 
   const makeTestWakeup = (overrides: Partial<import("@multica/core/types").ChatWakeup>): import("@multica/core/types").ChatWakeup => ({
@@ -2440,7 +2442,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_action }));
-    expect(onResendMessage).toHaveBeenCalledWith("Inspect flaky retry");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-auto", content: "Inspect flaky retry" }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_report }));
     expect(onRetryWakeup).toHaveBeenCalledWith("wk-auto");
@@ -2560,7 +2564,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
       name: enChat.message_list.retry_fresh_context,
     });
     fireEvent.click(retryFreshBtn);
-    expect(onResendMessage).toHaveBeenCalledWith("Summarize all project blockers");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-proj-ctx", content: "Summarize all project blockers" }),
+    );
   });
 
   it("treats cleanup_unconfirmed and cleanup_blocked as non-retryable action blockers (MUL-11898)", () => {

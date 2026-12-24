@@ -142,6 +142,50 @@ describe("scrollToTimelineComment", () => {
     container.scrollTop = rowTop + (lastVirtuosoTarget.current?.offset ?? 0);
     expect(card.getBoundingClientRect().top).toBe(56 + 16 + 44);
   });
+
+  it("scrolls to the comment's placeholder first when a selector target is not mounted yet (MUL-12051)", async () => {
+    const container = document.createElement("div");
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+    Object.defineProperty(container, "clientHeight", { value: 600 });
+    const placeholder = anchor(container, 14_000);
+    placeholder.dataset.virtualThreadMounted = "false";
+    container.append(placeholder);
+    document.body.append(container);
+    // Like VirtualThreadRow: the reply renders its card only near the viewport.
+    const mountNearViewport = () => {
+      if (placeholder.dataset.virtualThreadMounted === "true") return;
+      if (Math.abs(placeholder.getBoundingClientRect().top) > 1400) return;
+      placeholder.dataset.virtualThreadMounted = "true";
+      const card = document.createElement("div");
+      card.setAttribute("data-open-question-id", "target");
+      card.getBoundingClientRect = () => new DOMRect(0, 14_900 - container.scrollTop, 400, 200);
+      placeholder.append(card);
+    };
+
+    const virtualizer = { scrollIntoView: vi.fn(), scrollToIndex: vi.fn() };
+    const onMounted = vi.fn();
+    const onComplete = vi.fn();
+    scrollToTimelineComment({
+      container,
+      virtualizer: virtualizer as never,
+      index: 1,
+      commentId: "target",
+      selector: '[data-open-question-id="target"]',
+      align: "start",
+      onMounted,
+      onComplete,
+    });
+    for (let i = 0; i < 20 && !onComplete.mock.calls.length; i++) {
+      await frame();
+      mountNearViewport();
+    }
+
+    expect(onMounted).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    // The thread is rendered already, so the jump never passes through its start.
+    expect(virtualizer.scrollIntoView).not.toHaveBeenCalled();
+    expect(container.scrollTop).toBe(14_900 - 16);
+  });
 });
 
 describe("revealTimelineList", () => {

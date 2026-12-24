@@ -966,6 +966,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
+  inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
   showDocs: z.boolean().optional().catch(undefined),
   showAutomation: z.boolean().optional().catch(undefined),
   hiddenSections: z
@@ -1237,6 +1238,15 @@ const ChatQuickActionSchema = z.object({
   primary: z.boolean().optional(),
 }).loose();
 
+// A malformed quote only drops the quote line, never the message carrying it.
+const ChatQuotedMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(["user", "assistant"]).optional().catch(undefined),
+  content: z.string().optional().catch(undefined),
+  attachment_name: z.string().optional().catch(undefined),
+  unavailable: z.boolean().optional().catch(undefined),
+}).loose().optional().catch(undefined);
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   chat_session_id: z.string(),
@@ -1256,6 +1266,7 @@ export const ChatMessageSchema = z.object({
   // must not hide the assistant reply that contains it.
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -1391,6 +1402,7 @@ const AgentQuestionAnswerSchema = z.object({
     option_ids: z.array(z.string()).catch([]),
     other: z.string().optional().catch(undefined),
   })),
+  annotations: z.array(z.object({ quote: z.string(), note: z.string() })).optional().catch(undefined),
   note: z.string().optional().catch(undefined),
 }).nullable().optional().catch(undefined);
 
@@ -2117,6 +2129,10 @@ export const ProjectSchema = z.object({
   }).optional().catch(undefined),
   checkin_enabled: z.boolean().optional().catch(false),
   checkin_interval_seconds: z.number().optional().catch(14400),
+  checkin_daily_time: z.object({
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    timezone: z.string().min(1),
+  }).optional().catch(undefined),
   checkin_paused_reason: z.string().nullable().optional().catch(null),
   checkin_last_checked_at: z.string().nullable().optional().catch(null),
   checkin_last_outcome: z.string().nullable().optional().catch(null),
@@ -2141,6 +2157,8 @@ export const ListProjectsResponseSchema = z.object({
 }).loose();
 
 export const ProjectCheckinStatusSchema = z.object({
+  instructions: z.string().optional().catch(undefined),
+  default_instructions: z.string().optional().catch(undefined),
   quiet: z.boolean().optional().catch(undefined),
   quiet_boundary: z.string().optional().catch(undefined),
   status: z.enum(["idle", "running", "silent", "reported", "failed", "timeout", "offline", "cancelled", "unknown"]).catch("unknown"),
@@ -3002,6 +3020,7 @@ const CancelledChatMessageSchema = z.object({
   // Attachments detached from the deleted message so a restored draft can
   // re-bind them on re-send. Absent on servers that predate the field.
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
 }).loose();
 
 export const CancelTaskResponseSchema = AgentTaskSchema.extend({
@@ -3080,6 +3099,7 @@ const ChatDraftRestoreSchema = z.object({
   task_id: z.string().optional(),
   content: z.string().default(""),
   attachments: z.array(AttachmentSchema).optional(),
+  quoted_message: ChatQuotedMessageSchema,
   created_at: z.string().optional(),
 }).loose();
 
@@ -3104,6 +3124,7 @@ export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
     "project_checkin",
   ]).optional().catch(undefined),
   content: z.string().optional(),
+  quoted_message: ChatQuotedMessageSchema,
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();
 
@@ -3595,8 +3616,8 @@ export const EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE: ListWebhookDeliveriesRespon
 
 // Autopilot list schema. Enums (`status`, `execution_mode`, `trigger_kinds`,
 // `last_run_status`) stay `z.string()` so future server-side values degrade
-// to a generic UI fallback. The three derived fields (trigger_kinds /
-// next_run_at / last_run_status) are list-endpoint-only and absent on older
+// to a generic UI fallback. The derived fields (trigger_kinds / next_run_at /
+// last_run_status / schedules) are list-endpoint-only and absent on older
 // servers — optional by contract, the list renders "—" without them.
 
 const AutopilotListItemSchema = z.object({
@@ -3620,6 +3641,11 @@ const AutopilotListItemSchema = z.object({
   trigger_kinds: z.array(z.string()).optional(),
   next_run_at: z.string().nullable().optional(),
   last_run_status: z.string().nullable().optional(),
+  // Only describes the row, so a malformed value must not cost the list.
+  schedules: z
+    .array(z.object({ cron_expression: z.string(), timezone: z.string().default("UTC") }))
+    .optional()
+    .catch(undefined),
   // Per-caller write capability; absent on older servers (treated as unknown).
   can_write: z.boolean().optional(),
   // Narrower per-caller access-management capability (detail endpoint only).
@@ -3910,6 +3936,16 @@ export const IssueInboxReadSchema = z
 // Deletion returns the number of notifications removed from the selected view.
 export const InboxDeleteSchema = z
   .object({ count: z.number().int().nonnegative() })
+  .loose();
+
+// Restoring a notification (`/api/inbox/{id}/unarchive`): whether the item is
+// still archived and how many notifications of its issue came back. A closed
+// question stays archived; older servers send no count.
+export const InboxUnarchiveSchema = z
+  .object({
+    archived: z.boolean().catch(false),
+    count: z.number().int().nonnegative().nullable().catch(null),
+  })
   .loose();
 
 // The viewer's subscribed issue ids (`/api/issues/subscribed` GET), behind the
@@ -4322,6 +4358,10 @@ export const WorkspaceSubscriptionEntitlementsSchema = z
     }),
   );
 
+const BillingInstantSchema = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)));
+
 export const WorkspaceSubscriptionSummarySchema = z
   .object({
     entitlement: WorkspaceSubscriptionEntitlementsSchema,
@@ -4365,6 +4405,8 @@ export const WorkspaceSubscriptionSummarySchema = z
       // Absent on a cloud that predates plan switching: no switch is offered.
       change_plan: z.boolean().optional(),
       check_plan_change: z.boolean().optional(),
+      // Absent on a cloud that predates scheduled plan changes.
+      cancel_scheduled_plan_change: z.boolean().optional().catch(undefined),
       // Absent on a cloud that predates add-ons; a malformed value offers none.
       purchase_autopilot_runs: z.boolean().optional().catch(undefined),
       // Absent on a cloud that predates starting a trial; malformed offers none.
@@ -4391,6 +4433,18 @@ export const WorkspaceSubscriptionSummarySchema = z
         // the state that asks the user to wait rather than act.
         state: z.enum(["confirming", "unresolved"]).catch("confirming"),
         since: z.string().min(1),
+      })
+      .loose()
+      .nullable()
+      .optional()
+      .catch(null),
+    // Absent on a cloud that predates scheduled plan changes, and a malformed
+    // value reads as none: the current plan is in effect either way.
+    scheduled_plan_change: z
+      .object({
+        target_plan: z.string().min(1),
+        effective_at: BillingInstantSchema,
+        seats: z.number().int().positive().nullable().optional().catch(null),
       })
       .loose()
       .nullable()
@@ -4463,6 +4517,8 @@ export const WorkspaceSubscriptionSummarySchema = z
         purchaseSeats: value.available_actions.purchase_seats,
         changePlan: value.available_actions.change_plan ?? false,
         checkPlanChange: value.available_actions.check_plan_change ?? false,
+        cancelScheduledPlanChange:
+          value.available_actions.cancel_scheduled_plan_change ?? false,
         purchaseAutopilotRuns:
           value.available_actions.purchase_autopilot_runs ?? false,
         startTrial: value.available_actions.start_trial ?? false,
@@ -4479,6 +4535,13 @@ export const WorkspaceSubscriptionSummarySchema = z
             targetPlan: value.plan_change.target_plan,
             state: value.plan_change.state,
             since: value.plan_change.since,
+          }
+        : null,
+      scheduledPlanChange: value.scheduled_plan_change
+        ? {
+            targetPlan: value.scheduled_plan_change.target_plan,
+            effectiveAt: value.scheduled_plan_change.effective_at,
+            seats: value.scheduled_plan_change.seats ?? null,
           }
         : null,
       trial: value.trial
@@ -5064,6 +5127,9 @@ export const WorkspacePlanChangePreviewSchema = z
     next_invoice_amount: z.number().int().nonnegative(),
     invoice_now: z.boolean(),
     quoted_at: z.string().min(1),
+    // Absent when the change applies on confirmation. A malformed value fails
+    // the quote: its terms cannot be shown, so it must not be confirmed.
+    effective_at: BillingInstantSchema.nullable().optional(),
     // Absent on a cloud that predates add-ons.
     autopilot_runs_limit_after: z
       .number()
@@ -5089,6 +5155,7 @@ export const WorkspacePlanChangePreviewSchema = z
       nextInvoiceAmount: value.next_invoice_amount,
       invoiceNow: value.invoice_now,
       quotedAt: value.quoted_at,
+      effectiveAt: value.effective_at ?? null,
       autopilotRunsLimitAfter: value.autopilot_runs_limit_after ?? null,
     }),
   );
@@ -5102,6 +5169,7 @@ export const ChangeWorkspacePlanResponseSchema = z
     currency: z.string().regex(/^[a-z]{3}$/),
     proration_amount: z.number().int(),
     invoice_now: z.boolean(),
+    effective_at: BillingInstantSchema.nullable().optional(),
   })
   .loose()
   .transform(
@@ -5113,6 +5181,7 @@ export const ChangeWorkspacePlanResponseSchema = z
       currency: value.currency,
       prorationAmount: value.proration_amount,
       invoiceNow: value.invoice_now,
+      effectiveAt: value.effective_at ?? null,
     }),
   );
 
@@ -5812,6 +5881,10 @@ export const IssueWaitingSummaryRowSchema = IssueWakeupSchema.pick({
   // Latest wait boundary across all overlapping active continuations on the
   // issue (null = unbounded, undefined = older server).
   waiting_until: z.string().nullable().optional(),
+  // Optional hydrated issue metadata (absent on older servers).
+  issue_title: z.string().nullable().optional(),
+  issue_identifier: z.string().nullable().optional(),
+  issue_status: z.string().nullable().optional(),
 });
 
 export const WorkspaceWakeupPageSchema = z.object({

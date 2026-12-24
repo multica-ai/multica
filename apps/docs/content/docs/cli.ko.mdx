@@ -170,10 +170,10 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 `issue comment add`가 시간 초과되거나 연결이 끊겨도 댓글은 이미 저장되었을 수 있습니다. 에이전트 실행 안에서는 같은 명령을 그대로 다시 실행해도 안전합니다. CLI가 실행, 태스크, 상위 댓글, 내용, `--steer` 및 `--steer-active` 설정, 해석된 `--action` 값, 첨부 파일 경로와 내용으로 멱등 키를 만들고, 서버는 저장된 댓글을 돌려줄 뿐 다시 게시하지 않습니다. 그 밖의 경우에는 시도할 때마다 같은 `--idempotency-key <key>`를 넘기면 같은 보호를 받습니다. 이전 버전 서버는 이 키를 무시합니다.
 
-사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
+사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--attachment`는 설명에 첨부할 이미지와 파일, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 같은 프로젝트, 같은 상위 태스크 아래에 제목이 같은(대소문자와 여분의 공백은 구분하지 않음) 닫히지 않은 태스크가 이미 있으면 `issue create`는 생성을 거부하고 그 태스크를 알려 줍니다. 그래도 만들려면 `--allow-duplicate`를 붙이세요. 한 태스크를 다른 태스크의 중복으로 표시하려면 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`을 실행합니다.
@@ -527,7 +527,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 
 ### 태스크 첨부 파일
 
-`issue create`, `issue update`, `issue comment add`의 각 `--attachment`는 파일 이름에 쉼표나 큰따옴표가 들어 있어도 리터럴 파일 경로 하나로 받습니다. 여러 파일을 첨부하려면 `--attachment 'report,final.csv' --attachment notes.txt`처럼 flag를 반복합니다. flag를 생략하면 첨부하지 않으며, 빈 경로를 명시하면 오류가 발생합니다. 모든 로컬 경로를 확인한 뒤에 업로드를 시작합니다.
+`issue create`, `issue update`, `issue comment add`, `issue question ask`의 각 `--attachment`는 파일 이름에 쉼표나 큰따옴표가 들어 있어도 리터럴 파일 경로 하나로 받습니다. 여러 파일을 첨부하려면 `--attachment 'report,final.csv' --attachment notes.txt`처럼 flag를 반복합니다. flag를 생략하면 첨부하지 않으며, 빈 경로를 명시하면 오류가 발생합니다. 모든 로컬 경로를 확인한 뒤에 업로드를 시작합니다.
 
 이전 CSV 파싱 방식에서의 전환: 두 파일을 첨부할 때는 `--attachment a,b`를 `--attachment a --attachment b`로 바꾸세요. 앞의 표기는 이제 이름이 `a,b`인 단일 파일을 가리킵니다. 예전 우회 방식인 `--attachment '"report,final.csv"'`의 여분 CSV 큰따옴표도 제거하고, 파일 이름 자체에 큰따옴표가 들어 있는 경우가 아니라면 `--attachment 'report,final.csv'`를 사용하세요.
 
@@ -553,7 +553,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `pull-requests link <id> <pr-url>` | 제목과 브랜치에 태스크 키가 없는 동기화된 PR 연결 | `unlink`로 제거한 PR 복원에도 사용 |
 | | `pull-requests unlink <id> <pr>` | 연결된 PR을 제거하고 이후 자동으로 다시 연결하지 않음 | `<pr>`은 PR URL, 번호 또는 id |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
-| | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | 활동 기록과 댓글을 시간순으로 표시 | `--action`(반복 가능), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 태스크 깨우기 관리. 자세한 내용은 [태스크 깨우기](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind`(`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` 조건, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`. `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | 구독자 관리 | `--user`, `--user-id`(생략하면 현재 사용자) |

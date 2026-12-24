@@ -99,7 +99,7 @@ func newSquadBriefingClaimFixture(t *testing.T, ctx context.Context, name string
 	`, testWorkspaceID, name+" squad", agentID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	return squadBriefingClaimFixture{
 		RuntimeID: runtimeID,
@@ -125,7 +125,7 @@ func enqueueClaimTask(t *testing.T, ctx context.Context, fx squadBriefingClaimFi
 	`, fx.AgentID, fx.RuntimeID, fx.IssueID, isLeader, squadArg).Scan(&taskID); err != nil {
 		t.Fatalf("enqueue claim task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return taskID
 }
 
@@ -293,7 +293,7 @@ func TestClaim_LeaderTaskWithDanglingSquadID_NoBriefing(t *testing.T) {
 
 	// Hard-delete the squad AFTER enqueue, leaving task.squad_id dangling.
 	// There is no FK (migration 127), so the task row is untouched.
-	if _, err := testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, fx.SquadID); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteSquadByID, fx.SquadID); err != nil {
 		t.Fatalf("delete squad: %v", err)
 	}
 	// Confirm the task still carries the (now orphaned) squad_id — i.e. the

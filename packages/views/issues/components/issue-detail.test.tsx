@@ -19,13 +19,16 @@ import {
 import { IssueDetail } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 import { useIssuePeekActions } from "../surface/peek-context";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Attachment, Issue } from "@multica/core/types";
+import type { Attachment, Issue, Label } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
+import { useAppearanceStore } from "@multica/core/appearance";
+import { useAuthStore } from "@multica/core/auth";
+import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
 describe("IssueDetail (shared)", () => {
@@ -588,14 +591,12 @@ describe("IssueDetail (shared)", () => {
     expect(contentEditorMounts.count).toBe(mountsBeforeSwitch + 1);
   });
 
-  it("renders the issue title leaf as a link to the issue detail page", async () => {
+  it("renders the identifier in the header as a link to the issue detail page", async () => {
     renderIssueDetail();
 
-    // The breadcrumb leaf is the whole "identifier + title" string wrapped in a
-    // single link to the issue's own detail route (used to open the full page
-    // from the inline Inbox pane). A bare issue has no ancestor crumbs.
-    const leaf = await screen.findByText("TES-1 Implement authentication");
-    expect(leaf.closest("a")).toHaveAttribute("href", "/test/issues/TES-1");
+    // The title is right below, so the header names only the identifier.
+    const leaf = await screen.findByRole("link", { name: "TES-1" });
+    expect(leaf).toHaveAttribute("href", "/test/issues/TES-1");
   });
 
   it("omits the project breadcrumb segment when the issue has no project_id", async () => {
@@ -603,7 +604,7 @@ describe("IssueDetail (shared)", () => {
     renderIssueDetail();
 
     // Leaf renders once loaded; a bare issue has no ancestor crumbs at all.
-    await screen.findByText("TES-1 Implement authentication");
+    await screen.findByRole("link", { name: "TES-1" });
 
     // Project is never fetched and no project crumb appears.
     expect(mockApiObj.getProject).not.toHaveBeenCalled();
@@ -647,7 +648,7 @@ describe("IssueDetail (shared)", () => {
     // Core rows — always rendered regardless of whether the issue has a value.
     expect(screen.getByText("Status")).toBeInTheDocument();
     expect(screen.getByText("Assignee")).toBeInTheDocument();
-    // Project is optional: the fixture has none, so its row waits in Add property.
+    // Project is optional: the fixture has none, so its row waits in the add menu.
     expect(screen.queryByTestId("project-picker")).not.toBeInTheDocument();
     // priority="high" + due_date are set in the fixture, so both optional rows show.
     expect(screen.getByText("Priority")).toBeInTheDocument();
@@ -655,12 +656,8 @@ describe("IssueDetail (shared)", () => {
     // No labels are attached in the fixture — the Labels optional row
     // must stay hidden by default.
     expect(screen.queryByText("Labels")).not.toBeInTheDocument();
-    // Parent issue lives in its own section and only renders when the
-    // issue actually has a parent — the fixture has none.
-    expect(screen.queryByText("Parent issue")).not.toBeInTheDocument();
-    // The "+ Add property" affordance is always offered while any
-    // optional field is still hidden.
-    expect(screen.getByRole("button", { name: "Add property" })).toBeInTheDocument();
+    // Offered while there is anything left to add.
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
   it("hides every optional property row when none are set", async () => {
@@ -682,9 +679,26 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByText("Due date")).not.toBeInTheDocument();
     expect(screen.queryByText("Labels")).not.toBeInTheDocument();
     expect(screen.queryByTestId("project-picker")).not.toBeInTheDocument();
-    // No parent → no standalone Parent issue section either.
-    expect(screen.queryByText("Parent issue")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add property" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
+  });
+
+  it("shows labels from the issue and holds custom property rows while their queries load", async () => {
+    const label = { id: "l-1", workspace_id: "ws-1", name: "Needs design", color: "#8b5cf6" } as Label;
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [label], properties: { "p-1": "3.8.0" } });
+    mockApiObj.listLabelsForIssue.mockReturnValue(new Promise(() => {}));
+    let answer!: (value: unknown) => void;
+    mockApiObj.listProperties.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { container } = renderIssueDetail();
+
+    const sidebar = () => container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!;
+    await waitFor(() => expect(within(sidebar()).getByText("Needs design")).toBeInTheDocument());
+    const rows = () => within(sidebar()).getByText("Status").closest(".grid")!.childElementCount;
+    const before = rows();
+    await act(async () => {
+      answer({ properties: [{ id: "p-1", workspace_id: "ws-1", name: "Release", type: "text", config: {}, position: 0, archived: false }], total: 1 });
+    });
+    expect(await within(sidebar()).findByText("Release")).toBeInTheDocument();
+    expect(rows()).toBe(before);
   });
 
   it("shows the Project row once the issue has a project, and offers it otherwise", async () => {
@@ -696,27 +710,26 @@ describe("IssueDetail (shared)", () => {
 
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
-    expect(await screen.findByRole("button", { name: "Project" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("menuitem", { name: "Project" })).toBeInTheDocument();
   });
 
   it("keeps the Properties header free of add and settings buttons", async () => {
     renderIssueDetail();
     const disclosure = await screen.findByRole("button", { name: "Properties" });
     const header = disclosure.parentElement!;
-    expect(within(header).queryByRole("button", { name: "Add property" })).not.toBeInTheDocument();
+    expect(within(header).queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Properties options" })).not.toBeInTheDocument();
-    // Folding the section hides the inline Add property row with the rest of the grid.
+    // Folding the section hides the add row with the rest of the grid.
     fireEvent.click(disclosure);
-    expect(screen.queryByRole("button", { name: "Add property" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   });
 
-  it("adds an optional field from the inline Add property row and closes the popover", async () => {
+  it("adds an optional field from the add row and closes its menu", async () => {
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start date" }));
-    // The popover closes (its other options are gone) and the new row is rendered.
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Labels" })).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Start date" }));
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Labels" })).not.toBeInTheDocument());
     expect(screen.getAllByText("Start date")[0]).toBeVisible();
   });
 
@@ -836,12 +849,15 @@ describe("IssueDetail (shared)", () => {
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {
-    renderIssueDetail();
+    const { container } = renderIssueDetail();
     await screen.findByText("Implement authentication");
+    const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
 
-    const link = screen.getByRole("link", { name: `${mockIssue.identifier} ${mockIssue.title}` });
+    const link = await screen.findByRole("link", { name: /TES-1\s*Implement authentication/ });
     // jsdom never lays out the header: model the clip the actions leave the leaf.
-    const leaf = link.firstElementChild as HTMLElement;
+    const leaf = link.lastElementChild as HTMLElement;
     leaf.style.overflowX = "hidden";
     Object.defineProperties(leaf, {
       scrollWidth: { configurable: true, value: 320 },
@@ -878,12 +894,21 @@ describe("IssueDetail (shared)", () => {
     });
   });
 
+  // PanelDisclosure tests cover the exit animation. Here the closed notice
+  // should unmount without waiting for jsdom to deliver animation frames.
+  function skipNoticeAnimation() {
+    const { reduceMotion } = useAppearanceStore.getState();
+    onTestFinished(() => { useAppearanceStore.setState({ reduceMotion }); });
+    useAppearanceStore.setState({ reduceMotion: true });
+  }
+
   // Descriptions are last-write-wins (MUL-6971). The baseline still ships as
   // channel-media merge metadata, but a rejected save no longer opens a compare
   // panel — that panel fired on the editor's own autosave and wedged the
   // session, and the title/comment editors keep the compare flow they can
   // actually satisfy.
   it("keeps editing after a failed description save without a compare panel", async () => {
+    skipNoticeAnimation();
     mockApiObj.updateIssue.mockRejectedValueOnce({
       body: { code: "revision_conflict" },
     });
@@ -911,8 +936,10 @@ describe("IssueDetail (shared)", () => {
       screen.queryByRole("button", { name: "Use the latest version" }),
     ).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("My local description")).toBeVisible();
+    expect(await screen.findByTestId("issue-description-unsaved")).toHaveTextContent("Description not saved");
 
     // The save gate reopened: the next edit still reaches the server.
+    mockApiObj.updateIssue.mockResolvedValueOnce({ ...mockIssue, description: "My next description", revision: 4 });
     fireEvent.change(editor, { target: { value: "My next description" } });
     await waitFor(() =>
       expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
@@ -920,6 +947,43 @@ describe("IssueDetail (shared)", () => {
         expect.objectContaining({ description: "My next description" }),
       ),
     );
+    await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
+    expect(screen.getByDisplayValue("My next description")).toBeVisible();
+  });
+
+  it("shows a description that failed to save again on the next visit, until it is discarded", async () => {
+    skipNoticeAnimation();
+    mockApiObj.updateIssue.mockRejectedValueOnce(new Error("raw server text"));
+    const { unmount } = renderIssueDetail();
+    fireEvent.change(await screen.findByDisplayValue("Add JWT auth to the backend"), { target: { value: "My local description" } });
+    await screen.findByTestId("issue-description-unsaved");
+    expect(document.body).not.toHaveTextContent("raw server text");
+    unmount();
+
+    renderIssueDetail();
+    expect(await screen.findByDisplayValue("My local description")).toBeVisible();
+    fireEvent.click(within(screen.getByTestId("issue-description-unsaved")).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
+    expect(screen.queryByDisplayValue("My local description")).not.toBeInTheDocument();
+    expect(mockApiObj.updateIssue).toHaveBeenCalledOnce();
+  });
+
+  it("still links the files of a description that failed to save, when it is edited after a reload", async () => {
+    const image = "![](https://api.example.com/api/attachments/file-1/download)";
+    setUnsavedIssueText(issueTextKey("test", "issue-1", "description"), {
+      text: `Mine ${image}`, base: "Add JWT auth to the backend", attachmentIds: ["file-1"], failed: true,
+    });
+    mockApiObj.updateIssue.mockRejectedValue(new Error("boom"));
+    renderIssueDetail();
+    const editor = await screen.findByDisplayValue(`Mine ${image}`);
+
+    fireEvent.change(editor, { target: { value: `Mine ${image} more` } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+    expect(mockApiObj.updateIssue.mock.calls[0]![1]).toMatchObject({ description: `Mine ${image} more`, attachment_ids: ["file-1"] });
+
+    fireEvent.change(editor, { target: { value: "Mine, without it" } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+    expect(mockApiObj.updateIssue.mock.calls[1]![1].attachment_ids).toBeUndefined();
   });
 
   it("serializes description saves and rebases the queued draft on submitted content", async () => {
@@ -956,6 +1020,137 @@ describe("IssueDetail (shared)", () => {
         description: "Second local description",
         description_base: "First local description",
       }),
+    );
+  });
+
+  describe("a description edit queued when its issue leaves the screen", () => {
+    const issue2: Issue = {
+      ...mockIssue,
+      id: "issue-2",
+      identifier: "TES-2",
+      description: "Second issue description",
+    };
+
+    // The page around the issue stays, as a list does around its side peek.
+    async function leaveWithQueuedEdit(next: "nothing" | "issue-2") {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["issues", "ws-1", "detail", "issue-2"], issue2);
+      mockApiObj.getIssue.mockImplementation((issueId: string) =>
+        Promise.resolve(issueId === "issue-2" ? issue2 : mockIssue),
+      );
+      let resolveFirst!: () => void;
+      const firstSave = new Promise<Issue>((resolve) => {
+        resolveFirst = () =>
+          resolve({ ...mockIssue, description: "First local description", revision: 4 });
+      });
+      mockApiObj.updateIssue
+        .mockReturnValueOnce(firstSave)
+        .mockResolvedValue({ ...mockIssue, description: "Second local description", revision: 5 });
+      const ui = (issueId: string | null) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            {issueId && <IssueDetail issueId={issueId} />}
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { rerender } = render(ui("issue-1"));
+      const editor = await screen.findByDisplayValue("Add JWT auth to the backend");
+      fireEvent.change(editor, { target: { value: "First local description" } });
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+      fireEvent.change(editor, { target: { value: "Second local description" } });
+
+      rerender(ui(next === "nothing" ? null : next));
+      if (next === "issue-2") await screen.findByDisplayValue("Second issue description");
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+
+      const finishFirstSave = async () => {
+        await act(async () => {
+          resolveFirst();
+          await firstSave;
+          await new Promise((done) => setTimeout(done, 0));
+        });
+      };
+      return { finishFirstSave, reopen: () => rerender(ui("issue-1")) };
+    }
+
+    it.each(["nothing", "issue-2"] as const)("is sent once, to that issue (then shows %s)", async (next) => {
+      const { finishFirstSave } = await leaveWithQueuedEdit(next);
+      await finishFirstSave();
+
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({
+          description: "Second local description",
+          description_base: "First local description",
+        }),
+      );
+    });
+
+    it("is what the issue shows, and goes on from, when reopened before it is sent", async () => {
+      const { finishFirstSave, reopen } = await leaveWithQueuedEdit("nothing");
+      reopen();
+      const editor = await screen.findByDisplayValue("Second local description");
+      fireEvent.change(editor, { target: { value: "Second local description, continued" } });
+      await finishFirstSave();
+
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({
+          description: "Second local description, continued",
+          description_base: "First local description",
+        }),
+      );
+    });
+
+    it("is dropped once someone else is signed in", async () => {
+      const { finishFirstSave } = await leaveWithQueuedEdit("nothing");
+      const signedIn = vi.spyOn(useAuthStore, "getState").mockReturnValue({
+        ...useAuthStore.getState(),
+        user: { id: "someone-else" },
+      } as ReturnType<typeof useAuthStore.getState>);
+      try {
+        await finishFirstSave();
+        expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+      } finally {
+        signedIn.mockRestore();
+      }
+    });
+  });
+
+  it("keeps saving the description after a title save overlapped one", async () => {
+    // Leaving the page saves both at once; the back/forward cache can then
+    // bring the same page back for more editing.
+    let resolveDescription!: (issue: Issue) => void;
+    const descriptionSave = new Promise<Issue>((resolve) => {
+      resolveDescription = resolve;
+    });
+    mockApiObj.updateIssue
+      .mockReturnValueOnce(descriptionSave)
+      .mockResolvedValue({ ...mockIssue, title: "My local title", revision: 5 });
+    renderIssueDetail();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Implement authentication" }));
+    const title = await screen.findByTestId("title-editor");
+    const description = await screen.findByDisplayValue("Add JWT auth to the backend");
+    fireEvent.change(description, { target: { value: "First local description" } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+    fireEvent.change(title, { target: { value: "My local title" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      resolveDescription({ ...mockIssue, description: "First local description", revision: 4 });
+      await descriptionSave;
+    });
+
+    fireEvent.change(description, { target: { value: "Second local description" } });
+
+    await waitFor(() =>
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
+        "issue-1",
+        expect.objectContaining({ description: "Second local description" }),
+      ),
     );
   });
 
@@ -1069,8 +1264,6 @@ describe("IssueDetail (shared)", () => {
         screen.queryByText("The title was changed concurrently. Compare both versions."),
       ).not.toBeInTheDocument(),
     );
-    // TitleEditor takes its text at mount, so the remount is what puts the
-    // server title back — see titleResetToken.
     expect(await screen.findByDisplayValue("Implement authentication")).toBeVisible();
     // Taking the server version is local-only: the server already holds it.
     expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(callsBeforeDiscard);

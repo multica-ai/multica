@@ -1,6 +1,7 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { ArchivedInboxPage } from "../types/inbox";
 import { EMPTY_INBOX_FILTERS, archivedInboxQuery, type ArchivedInboxFilters } from "./filters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { groupInboxItemsByIssue } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
@@ -24,7 +25,10 @@ export const inboxKeys = {
 export function inboxListOptions(wsId: string) {
   return queryOptions({
     queryKey: inboxKeys.list(wsId),
-    queryFn: ({ signal }) => api.listInbox(signal),
+    queryFn: ({ signal, client }) =>
+      isInboxReadFresh(client, wsId)
+        ? api.listInbox(signal, { fresh: true })
+        : api.listInbox(signal),
   });
 }
 
@@ -69,7 +73,13 @@ export function archivedInboxPagesOptions(wsId: string, filters: ArchivedInboxFi
   return infiniteQueryOptions({
     queryKey: [...inboxKeys.pages(wsId), normalizedInboxFilters(filters)],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api.listArchivedInboxPage(filters, { cursor: pageParam, signal }),
+    queryFn: ({ pageParam, signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { cursor: pageParam, signal, fresh: true }
+          : { cursor: pageParam, signal },
+      ),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     placeholderData: (previousData, previousQuery) =>
       isSameWorkspace(previousQuery?.queryKey, wsId) ? keepPreviousData(previousData) : undefined,
@@ -81,7 +91,13 @@ export function archivedInboxLookupOptions(wsId: string, groupId: string, filter
   const prefix = inboxKeys.lookup(wsId);
   return queryOptions({
     queryKey: [...prefix, groupId, normalizedInboxFilters(filters)],
-    queryFn: ({ signal }) => api.listArchivedInboxPage(filters, { groupId, signal }),
+    queryFn: ({ signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { groupId, signal, fresh: true }
+          : { groupId, signal },
+      ),
     enabled: !!groupId,
     retry: false,
     // A filter change re-asks for the same group. Its last answer stays up
@@ -134,7 +150,10 @@ export function patchArchivedInboxCaches(qc: QueryClient, wsId: string, patch: (
 export function inboxUnreadSummaryOptions() {
   return queryOptions({
     queryKey: inboxKeys.unreadSummary(),
-    queryFn: ({ signal }) => api.getInboxUnreadSummary(signal),
+    queryFn: ({ signal, client }) =>
+      isAnyInboxReadFresh(client)
+        ? api.getInboxUnreadSummary(signal, { fresh: true })
+        : api.getInboxUnreadSummary(signal),
     enabled: () => focusManager.isFocused(),
     refetchOnWindowFocus: true,
   });

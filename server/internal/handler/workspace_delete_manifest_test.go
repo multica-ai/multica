@@ -100,6 +100,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_description_revision":         workspaceDelete,
 	"issue_label":                        workspaceDelete,
 	"issue_notify_cursor":                workspaceDelete,
+	"issue_pending_report":               workspaceDelete,
 	"issue_notify_sweep_state":           workspaceDeleteKeep, // Global sweeper scan cursor, not workspace-owned.
 	"issue_property":                     workspaceDelete,
 	"issue_pr_automation":                workspaceDelete,
@@ -147,6 +148,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"plugin_package_version":             workspaceDelete,
 	"plugin_package_file":                workspaceDelete,
 	"project":                            workspaceDelete,
+	"project_channel_post":               workspaceDelete,
+	"project_channel_reader":             workspaceDelete,
 	"project_folder":                     workspaceDelete,
 	"project_member":                     workspaceDelete,
 	"project_subscriber":                 workspaceDelete,

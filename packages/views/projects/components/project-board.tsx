@@ -249,7 +249,7 @@ function ProjectBoardCardContent({
   const progress = getProjectProgress(project);
 
   return (
-    <div className="flex flex-col gap-2 rounded-board-card border-[0.5px] border-board-card-border bg-board-card px-[var(--board-card-padding-x,0.625rem)] py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] shadow-board-card transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-board-card-hover">
+    <div className="flex flex-col gap-2 rounded-board-card border-[0.5px] border-board-card-border bg-board-card px-[var(--board-card-padding-x,var(--space-sm,0.75rem))] py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] shadow-board-card transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-board-card-hover">
       <div className="flex min-w-0 items-center gap-2 pr-6">
         <ProjectIcon project={project} size="sm" />
         <span className="min-w-0 flex-1 truncate text-body font-medium">{project.title}</span>

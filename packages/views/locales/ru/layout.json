@@ -186,6 +186,7 @@
       "working_now": "Работают сейчас",
       "running_tasks_one": "Выполняется {{count}} запуск",
       "running_tasks_other": "Выполняется {{count}} запуска",
+      "running_and_waiting_tasks": "В работе: {{running}} · Ожидают: {{waiting}}",
       "all_agents": "Все агенты",
       "my_agents": "Мои агенты",
       "squads_and_members": "Отряды и участники",

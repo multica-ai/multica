@@ -456,7 +456,7 @@ export const BoardColumn = memo(function BoardColumn({
                 <div data-slot="board-column-loading" aria-busy="true" className="pointer-events-none">
                   {Array.from({ length: Math.min(totalCount ?? 1, 3) }).map((_, index) => (
                     <div key={index} className={index === 0 ? undefined : "pt-[var(--board-card-gap,var(--space-xs,0.5rem))]"}>
-                      <div className="rounded-lg border-[0.5px] border-surface-border bg-surface px-2.5 py-3">
+                      <div className="rounded-lg border-[0.5px] border-surface-border bg-surface p-3">
                         <div className="flex h-4 items-center">
                           <Skeleton className="h-3 w-14" />
                         </div>

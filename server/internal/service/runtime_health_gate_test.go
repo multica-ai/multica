@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -112,7 +113,7 @@ func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	var taskID string

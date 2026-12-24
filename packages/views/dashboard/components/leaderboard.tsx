@@ -305,7 +305,7 @@ export function Leaderboard({
   return (
     <div className="rounded-lg border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {selectedSquad ? (
             <div className="flex items-center gap-2">
               <ActorAvatarBase

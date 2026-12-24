@@ -34,6 +34,7 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
+  ChatMessageSchema,
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
@@ -690,6 +691,17 @@ describe("TimelineEntriesSchema", () => {
     expect(parsed[1]?.question).toBeUndefined();
   });
 
+  it("keeps an answer's annotations and drops only a malformed list (MUL-12053)", () => {
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const annotations = [{ quote: "send an email", note: "Use the inbox" }];
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "a-1", question_answer: { question_comment_id: "q-1", answers, annotations } },
+      { ...base, id: "a-2", question_answer: { question_comment_id: "q-1", answers, annotations: "nope" } },
+    ]);
+    expect(parsed[0]?.question_answer).toEqual({ question_comment_id: "q-1", answers, annotations });
+    expect(parsed[1]?.question_answer).toEqual({ question_comment_id: "q-1", answers });
+  });
+
   it("preserves question_answer.note when valid and drops only malformed note without losing answers (MUL-11998)", () => {
     const answers = [
       { question_id: "scope", option_ids: ["filtered"] },
@@ -1134,6 +1146,28 @@ describe("ChatDraftRestoresResponseSchema", () => {
       { endpoint: "test" },
     );
     expect(parsed).toEqual(EMPTY_CHAT_DRAFT_RESTORES);
+  });
+});
+
+describe("quoted chat messages", () => {
+  const message = { id: "m2", chat_session_id: "s1", role: "user", content: "change this" };
+
+  it("reads the quote wherever a message can carry one", () => {
+    const quoted_message = { id: "m1", role: "assistant", content: "Plan A" };
+    expect(ChatMessageSchema.parse({ ...message, quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatQueuedTaskSchema.parse({ task_id: "t1", quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatDraftRestoresResponseSchema.parse({ restores: [{ ...message, quoted_message }] })
+      .restores[0]?.quoted_message).toEqual(quoted_message);
+  });
+
+  it("drops a malformed quote, not the message", () => {
+    for (const quoted_message of [null, "m1", {}, { id: 7 }]) {
+      const parsed = ChatMessageSchema.parse({ ...message, quoted_message });
+      expect(parsed.quoted_message).toBeUndefined();
+      expect(parsed.content).toBe("change this");
+    }
+    expect(ChatMessageSchema.parse({ ...message, quoted_message: { id: "m1", role: "robot" } }).quoted_message)
+      .toEqual({ id: "m1" });
   });
 });
 
@@ -3250,10 +3284,16 @@ describe("IssueWaitingSummaryRowSchema", () => {
     const selfRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
       waiting_until: "2026-12-20T02:00:00Z",
+      issue_title: "Wait for CI",
+      issue_identifier: "MUL-42",
+      issue_status: "in_review",
     });
     expect(selfRow.waiting_source).toBe("self");
     expect(selfRow.agent_id).toBe("agent-1");
     expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+    expect(selfRow.issue_title).toBe("Wait for CI");
+    expect(selfRow.issue_identifier).toBe("MUL-42");
+    expect(selfRow.issue_status).toBe("in_review");
 
     const unboundedRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
@@ -3263,6 +3303,9 @@ describe("IssueWaitingSummaryRowSchema", () => {
 
     const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
     expect(legacyRow.waiting_until).toBeUndefined();
+    expect(legacyRow.issue_title).toBeUndefined();
+    expect(legacyRow.issue_identifier).toBeUndefined();
+    expect(legacyRow.issue_status).toBeUndefined();
 
     const childRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,

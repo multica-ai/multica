@@ -21,6 +21,7 @@ import {
   computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
+  computeSetInboxWorkingShowInSidebar,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   v1SidebarPrefsFromDoc,
@@ -131,6 +132,8 @@ export function useV1SidebarActions(
         commit((prev) => computeSetInboxWorkingCompact(prev, compact)),
       setInboxWorkingScope: (scope: V1InboxWorkingScope) =>
         commit((prev) => computeSetInboxWorkingScope(prev, scope)),
+      setInboxWorkingShowInSidebar: (showInSidebar: boolean) =>
+        commit((prev) => computeSetInboxWorkingShowInSidebar(prev, showInSidebar)),
       setTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) =>
         commit((prev) => computeSetTopItemVisible(prev, item, visible)),
       setSectionVisible: (section: V1SidebarSectionKey, visible: boolean) =>

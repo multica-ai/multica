@@ -443,8 +443,8 @@ func TestCreateCommentWithAttachmentFollowsOwnerFirstLockOrder(t *testing.T) {
 	}
 }
 
-// The symmetric side: issue teardown holds the issue and then reaches the
-// attachment through the issue_id cascade. A create that took the attachment
+// The symmetric side: issue teardown holds the issue and then deletes the
+// attachment by issue_id (DeleteIssueDependents). A create that took the attachment
 // first would deadlock with it; taking the issue first means the create simply
 // waits, and then finds the issue gone.
 func TestCreateCommentWithAttachmentDoesNotDeadlockWithIssueTeardown(t *testing.T) {
@@ -462,9 +462,10 @@ func TestCreateCommentWithAttachmentDoesNotDeadlockWithIssueTeardown(t *testing.
 	}
 	defer teardown.Rollback(context.Background())
 	qtx := testHandler.Queries.WithTx(teardown)
+	issue := db.Issue{ID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID)}
 	if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
-		ID:          parseUUID(issueID),
-		WorkspaceID: parseUUID(testWorkspaceID),
+		ID:          issue.ID,
+		WorkspaceID: issue.WorkspaceID,
 	}); err != nil {
 		t.Fatalf("lock issue for teardown: %v", err)
 	}
@@ -477,11 +478,8 @@ func TestCreateCommentWithAttachmentDoesNotDeadlockWithIssueTeardown(t *testing.
 	}()
 	waitForCommentMutationLock(t, "CreateComment", done)
 
-	// The cascade reaches the attachment the blocked create asked for.
-	deleteErr := qtx.DeleteIssue(ctx, db.DeleteIssueParams{
-		ID:          parseUUID(issueID),
-		WorkspaceID: parseUUID(testWorkspaceID),
-	})
+	// The delete reaches the attachment the blocked create asked for.
+	deleteErr := deleteIssueRows(ctx, qtx, issue)
 	if deleteErr == nil {
 		deleteErr = teardown.Commit(ctx)
 	}

@@ -40,7 +40,8 @@
       "check_status": "状態を確認",
       "billing_and_invoices": "請求と領収書",
       "compare_plans": "プランを比較",
-      "compare_all_plans": "すべてのプランを比較"
+      "compare_all_plans": "すべてのプランを比較",
+      "keep_plan": "{{plan}} を継続"
     },
     "errors": {
       "action_title": "請求操作に失敗しました",
@@ -101,6 +102,9 @@
       "title_with_seats": "サブスクリプションと席数",
       "renews_on": "{{date}} に更新",
       "ends_on": "{{date}} に終了",
+      "scheduled_change": "{{date}} に {{plan}} へ変更",
+      "scheduled_change_description": "それまでは {{current}} を利用できます。次回の更新から {{plan}} の料金になります。",
+      "scheduled_change_renewal": "更新時の請求は、その日のメンバーと保留中の招待の数で決まります。現時点：{{renewal}}。",
       "dashboard_history_meta": "分析履歴 {{days}} 日間",
       "unlimited_members": "メンバー無制限・定額プラン",
       "scale_savings_title": "Scale でコストを削減",
@@ -278,6 +282,11 @@
       "error_title": "プランを変更できませんでした",
       "success_title": "プランを変更しました",
       "success_description": "このワークスペースは {{plan}} になりました。",
+      "scheduled_title": "プラン変更を予約しました",
+      "scheduled_description": "このワークスペースは {{date}} に {{plan}} へ変わります。",
+      "kept_title": "変更の予約を取り消しました",
+      "kept_description": "このワークスペースは {{plan}} のままです。",
+      "keep_failed": "変更の予約を取り消せませんでした。もう一度お試しください。",
       "unresolved": "前回のプラン変更を確認できませんでした。プランを変更する前にサポートにお問い合わせください。",
       "check_failed": "プラン変更を確認できませんでした。再度お試しください。",
       "addon_downgrade_notice": "切り替え後、今月の上限は追加購入分を含めて {{limit}} 回になります。今月はすでに {{used}} 回使用しています。",
@@ -285,10 +294,13 @@
       "unlimited_members": "メンバー無制限",
       "immediate_description": "即時に有効になります。",
       "credit_description": "即時に有効になります。未使用分の差額は次回請求に充当されます。",
+      "period_end_description": "{{date}} までは {{current}} を利用でき、次回の更新から {{plan}} の料金になります。現在の期間分の返金や充当はありません。",
       "next_invoice_charge_description": "即時に有効になります。残期間の差額は次回請求に加算されます。",
       "business_features_retained": "設定済みの Business 設定は引き続き有効で削除もできますが、新規追加には Business が必要です。",
       "per_seat_resumes": "現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
       "scale_to_business_note": "Business 機能はすべてそのまま利用でき、現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
+      "business_features_stay": "Business 機能はすべてそのまま利用できます。",
+      "per_seat_at_renewal": "以降はシート課金になります。更新時の請求は、その日のメンバーと保留中の招待の数で決まるため、それまでに人数が増えると金額も上がります。",
       "scale_flat_note": "Business の全機能が含まれ、メンバー無制限の定額課金になります。",
       "next_invoice_adjustment": "次回請求に加算"
     },
@@ -315,7 +327,8 @@
       "title": "プランを比較",
       "description": "すべてのプランでエージェントとランタイムは無制限で、席を消費しません。",
       "current_badge": "現在のプラン",
-      "active_plan": "利用中"
+      "active_plan": "利用中",
+      "scheduled": "{{date}} に開始"
     }
   },
   "return_page": {

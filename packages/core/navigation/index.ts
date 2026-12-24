@@ -17,6 +17,7 @@ export {
   computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
+  computeSetInboxWorkingShowInSidebar,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   getV1FirstChatByAgent,

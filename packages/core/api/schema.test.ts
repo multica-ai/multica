@@ -764,6 +764,7 @@ describe("ApiClient schema fallback", () => {
             trigger_kinds: ["schedule", "some_future_kind"],
             next_run_at: "2026-06-13T09:00:00Z",
             last_run_status: "some_future_status",
+            schedules: [{ cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" }, { cron_expression: "0 1 * * *" }],
           },
         ],
         total: 1,
@@ -776,6 +777,18 @@ describe("ApiClient schema fallback", () => {
       ]);
       expect(res.autopilots[0]?.next_run_at).toBe("2026-06-13T09:00:00Z");
       expect(res.autopilots[0]?.last_run_status).toBe("some_future_status");
+      expect(res.autopilots[0]?.schedules).toEqual([
+        { cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" },
+        { cron_expression: "0 1 * * *", timezone: "UTC" },
+      ]);
+    });
+
+    it("keeps the row when its schedules are malformed", async () => {
+      stubFetchJson({ autopilots: [{ ...baseAutopilot, schedules: [{ cron: 5 }] }], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.listAutopilots();
+      expect(res.autopilots).toHaveLength(1);
+      expect(res.autopilots[0]?.schedules).toBeUndefined();
     });
   });
 
@@ -1722,12 +1735,14 @@ describe("workspace subscription contract", () => {
       purchaseSeats: false,
       changePlan: true,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       // An older cloud sends no add-on action and no add-on summary.
       purchaseAutopilotRuns: false,
       startTrial: false,
     });
     expect(summary?.autopilotAddon).toBeNull();
     expect(summary?.planChange).toBeNull();
+    expect(summary?.scheduledPlanChange).toBeNull();
     expect(summary?.trial).toBeNull();
   });
 
@@ -2325,15 +2340,113 @@ describe("workspace subscription contract", () => {
       nextInvoiceAmount: 57600,
       invoiceNow: false,
       quotedAt: "2026-11-18T08:00:00Z",
+      effectiveAt: null,
       autopilotRunsLimitAfter: null,
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/plan-changes/preview",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ plan: "pro" }),
+        body: JSON.stringify({ plan: "pro", accept_period_end: true }),
       }),
     );
+  });
+
+  it("quotes, confirms and cancels a downgrade for the end of the period", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const quote = {
+      current_plan: "scale",
+      target_plan: "pro",
+      interval: "month",
+      seats: 2,
+      subscription_version: 7,
+      currency: "usd",
+      proration_amount: 0,
+      next_invoice_amount: 3000,
+      invoice_now: false,
+      quoted_at: "2026-11-18T08:00:00Z",
+      effective_at: "2026-12-01T00:00:00Z",
+    };
+    stubFetchJson(quote);
+    const preview = await client.previewWorkspacePlanChange({ plan: "pro" });
+    expect(preview?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+
+    stubFetchJson({
+      plan: "pro",
+      previous_plan: "scale",
+      interval: "month",
+      seats: 2,
+      currency: "usd",
+      proration_amount: 0,
+      invoice_now: false,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+    const response = await client.changeWorkspacePlan({
+      plan: "pro",
+      expectedSubscriptionVersion: 7,
+      quotedAt: "2026-11-18T08:00:00Z",
+      acceptedProrationAmount: 0,
+      currency: "usd",
+      idempotencyKey: "plan-change-3",
+      effectiveAt: "2026-12-01T00:00:00Z",
+    });
+    expect(response?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+    expect(
+      JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body)),
+    ).toMatchObject({
+      accepted_proration_amount: 0,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+    );
+    await expect(
+      client.cancelScheduledWorkspacePlanChange(),
+    ).resolves.toBeUndefined();
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/plan-changes/scheduled",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it.each([
+    [
+      "a scheduled change",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: 30 },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: 30 },
+    ],
+    [
+      "malformed seats",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: "many" },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: null },
+    ],
+    ["none", null, null],
+    ["a malformed date", { target_plan: "pro", effective_at: "soon" }, null],
+  ])("reads %s in scheduled_plan_change", async (_name, scheduled, expected) => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: true,
+        cancel_scheduled_plan_change: true,
+      },
+      scheduled_plan_change: scheduled,
+    });
+    const summary = await new ApiClient(
+      "https://api.example.test",
+    ).getWorkspaceSubscriptionSummary();
+    expect(summary?.availableActions.cancelScheduledPlanChange).toBe(true);
+    expect(summary?.scheduledPlanChange).toEqual(expected);
   });
 
   it("returns null for a malformed plan change preview", async () => {
@@ -2353,6 +2466,7 @@ describe("workspace subscription contract", () => {
 
     for (const malformed of [
       { ...valid, target_plan: "enterprise" },
+      { ...valid, effective_at: "soon" },
       { ...valid, target_plan: "pro" },
       { ...valid, proration_amount: 45.5 },
       { ...valid, invoice_now: undefined },
@@ -2384,6 +2498,7 @@ describe("workspace subscription contract", () => {
         acceptedProrationAmount: 4500,
         currency: "usd",
         idempotencyKey: "plan-change-1",
+        effectiveAt: null,
       }),
     ).resolves.toEqual({
       plan: "business",
@@ -2393,6 +2508,7 @@ describe("workspace subscription contract", () => {
       currency: "usd",
       prorationAmount: 4500,
       invoiceNow: true,
+      effectiveAt: null,
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/plan-changes",
@@ -2419,6 +2535,7 @@ describe("workspace subscription contract", () => {
         acceptedProrationAmount: 4500,
         currency: "usd",
         idempotencyKey: "plan-change-2",
+        effectiveAt: null,
       }),
     ).resolves.toBeNull();
   });

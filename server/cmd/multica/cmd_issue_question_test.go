@@ -29,6 +29,7 @@ func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
 	cmd.Flags().Bool("allow-external-file", false, "")
+	cmd.Flags().StringArray("attachment", nil, "")
 	cmd.Flags().String("parent", "", "")
 	cmd.Flags().String("idempotency-key", "", "")
 	cmd.Flags().String("output", "json", "")
@@ -122,6 +123,115 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 	}
 	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || !strings.HasPrefix(keys[0], "cli-question-v1:") {
 		t.Fatalf("a rerun in the same run must send the same derived key, got %q", keys)
+	}
+}
+
+// A question carries its own screenshots, so the text, the images and the card
+// are one comment and the inbox opens at its start (MUL-12055).
+func TestRunIssueQuestionAskCarriesAttachments(t *testing.T) {
+	const (
+		issueID     = "11111111-1111-4111-8111-111111111111"
+		markdownURL = "https://app.example/api/attachments/att-1/download"
+	)
+	workdir := withWorkdir(t)
+	for name, data := range map[string]string{
+		"questions.json": questionFileJSON,
+		"why.md":         "Today\n\n![Today](./today.png)\n",
+		"absolute.md":    "![Today](" + workdir + "/today.png)\n",
+		"today.png":      "png",
+	} {
+		if err := os.WriteFile(name, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var posted map[string]any
+	var key string
+	uploads, posts := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-1"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID+"/comments/idempotent":
+			if posted == nil || r.Header.Get("Idempotency-Key") != key {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Idempotent-Replayed", "true")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1", "question": posted["question"]})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/upload-file":
+			uploads++
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "att-1", "filename": "today.png", "content_type": "image/png", "markdown_url": markdownURL})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			posts++
+			key = r.Header.Get("Idempotency-Key")
+			_ = json.NewDecoder(r.Body).Decode(&posted)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1", "question": posted["question"]})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	t.Setenv("MULTICA_TASK_ID", "22222222-2222-4222-8222-222222222222")
+
+	run := func(contentFile string, attachments ...string) (string, error) {
+		t.Helper()
+		cmd := newIssueQuestionAskTestCmd()
+		_ = cmd.Flags().Set("file", "questions.json")
+		_ = cmd.Flags().Set("content-file", contentFile)
+		_ = cmd.Flags().Set("output", "table")
+		for _, path := range attachments {
+			_ = cmd.Flags().Set("attachment", path)
+		}
+		stderr := captureStderr(t)
+		defer stderr.restore()
+		err := runIssueQuestionAsk(cmd, []string{issueID})
+		return stderr.read(), err
+	}
+
+	if _, err := run("absolute.md"); err == nil || !strings.Contains(err.Error(), "Attach the file with `--attachment <path>`") {
+		t.Fatalf("a local image that is not attached should name --attachment, got %v", err)
+	}
+	if _, err := run("why.md", "today.png", "missing.png"); err == nil || uploads != 0 || posts != 0 {
+		t.Fatalf("a bad path must stop before any upload: err %v, uploads %d, posts %d", err, uploads, posts)
+	}
+
+	if _, err := run("why.md", "today.png"); err != nil {
+		t.Fatalf("runIssueQuestionAsk: %v", err)
+	}
+	if want := "Today\n\n![Today](" + markdownURL + ")"; posted["content"] != want {
+		t.Errorf("content = %q, want %q", posted["content"], want)
+	}
+	if ids, _ := posted["attachment_ids"].([]any); len(ids) != 1 || ids[0] != "att-1" {
+		t.Errorf("attachment_ids = %#v, want [att-1]", posted["attachment_ids"])
+	}
+	if posted["question"] == nil {
+		t.Error("the card must travel with its attachments")
+	}
+
+	// A rerun finds the saved question before it uploads anything.
+	report, err := run("why.md", "today.png")
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if uploads != 1 || posts != 1 || !strings.Contains(report, "already posted") || !strings.Contains(report, questionPostedNextStep) {
+		t.Errorf("rerun: uploads %d, posts %d, stderr %q; want 1, 1 and the already-posted notice", uploads, posts, report)
+	}
+
+	// An edited screenshot is a different question.
+	if err := os.WriteFile("today.png", []byte("png-v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	firstKey := key
+	if _, err := run("why.md", "today.png"); err != nil {
+		t.Fatalf("edited rerun: %v", err)
+	}
+	if posts != 2 || key == firstKey {
+		t.Errorf("edited file: posts %d, key changed %v; want 2 and true", posts, key != firstKey)
 	}
 }
 

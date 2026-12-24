@@ -81,25 +81,25 @@ type PendingScrollTarget =
 
 function TreeSkeleton() {
   const cardCls =
-    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-2.5";
+    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-3";
   return (
     <div className="relative h-full min-h-[280px] w-full overflow-hidden">
       <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 44 }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-40 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
         <div className="mt-1.5 h-2.5 w-28 rounded-xs bg-muted" />
       </div>
       <div className={cardCls} style={{ left: "calc(50% - 348px)", top: 184 }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-36 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-36 rounded-xs bg-muted" />
       </div>
       <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 184 }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-32 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-32 rounded-xs bg-muted" />
       </div>
       <div className={cardCls} style={{ left: "calc(50% + 132px)", top: 184 }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-40 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
       </div>
     </div>
   );
@@ -909,7 +909,7 @@ export function IssueTreeDialog({
       >
         <div
           className={cn(
-            "flex shrink-0 items-center gap-2.5 border-b border-surface-border px-4",
+            "flex shrink-0 items-center gap-2 border-b border-surface-border px-4",
             isCompactHeight ? "h-11" : "h-[46px]",
           )}
         >

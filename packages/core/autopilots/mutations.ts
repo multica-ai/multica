@@ -136,6 +136,8 @@ export function useCreateAutopilotTrigger() {
       api.createAutopilotTrigger(autopilotId, data),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }
@@ -148,6 +150,8 @@ export function useUpdateAutopilotTrigger() {
       api.updateAutopilotTrigger(autopilotId, triggerId, data),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }
@@ -160,6 +164,8 @@ export function useDeleteAutopilotTrigger() {
       api.deleteAutopilotTrigger(autopilotId, triggerId),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.autopilotId) });
+      // List rows show each routine's schedules.
+      qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
   });
 }

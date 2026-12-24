@@ -186,7 +186,7 @@ export function StorageReviewPanel({ review, checking }: Pick<ReturnType<typeof 
         <span>{t(($) => $.storage_limit.used, { size: size(used) })}</span>
         <span>{t(($) => $.storage_limit.available, { size: size(limit - used) })}</span>
       </div>
-      <div className="mt-3 flex items-center gap-1.5 border-t pt-2.5 wrap-anywhere">
+      <div className="mt-3 flex items-center gap-1.5 border-t pt-3 wrap-anywhere">
         {fits ? <CircleCheck className="size-4 shrink-0 text-success" /> : <CircleAlert className="size-4 shrink-0 text-destructive" />}
         {fits
           ? upload.filename

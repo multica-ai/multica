@@ -40,7 +40,8 @@
       "check_status": "Verificar status",
       "billing_and_invoices": "Cobrança e faturas",
       "compare_plans": "Comparar planos",
-      "compare_all_plans": "Comparar todos os planos"
+      "compare_all_plans": "Comparar todos os planos",
+      "keep_plan": "Manter {{plan}}"
     },
     "errors": {
       "action_title": "Falha na ação de faturamento",
@@ -102,6 +103,9 @@
       "title_with_seats": "Assinatura e assentos",
       "renews_on": "Renova em {{date}}",
       "ends_on": "Termina em {{date}}",
+      "scheduled_change": "Muda para {{plan}} em {{date}}",
+      "scheduled_change_description": "{{current}} continua ativo até lá. A próxima renovação é cobrada como {{plan}}.",
+      "scheduled_change_renewal": "A renovação conta os membros e convites pendentes naquele dia. Neste momento: {{renewal}}.",
       "dashboard_history_meta": "Histórico de análises: {{days}} dias",
       "unlimited_members": "Membros ilimitados, preço fixo",
       "scale_savings_title": "Economize com o Scale",
@@ -284,6 +288,11 @@
       "error_title": "Não foi possível alterar o plano",
       "success_title": "Plano alterado",
       "success_description": "Este espaço de trabalho agora está no plano {{plan}}.",
+      "scheduled_title": "Alteração de plano agendada",
+      "scheduled_description": "Este espaço de trabalho muda para {{plan}} em {{date}}.",
+      "kept_title": "Alteração agendada cancelada",
+      "kept_description": "Este espaço de trabalho continua no plano {{plan}}.",
+      "keep_failed": "Não foi possível cancelar a alteração agendada. Tente novamente.",
       "unresolved": "Não foi possível confirmar a alteração de plano anterior. Entre em contato com o suporte antes de alterar o plano.",
       "check_failed": "Não foi possível verificar a alteração de plano. Tente novamente.",
       "addon_downgrade_notice": "O limite deste mês passa a ser de {{limit}} execuções após a mudança, incluindo as execuções compradas. {{used}} execuções foram usadas este mês.",
@@ -291,10 +300,13 @@
       "unlimited_members": "Membros ilimitados",
       "immediate_description": "Entra em vigor imediatamente.",
       "credit_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na próxima fatura.",
+      "period_end_description": "{{current}} continua ativo até {{date}}; depois, a próxima renovação é cobrada como {{plan}}. O período atual não gera reembolso nem crédito.",
       "next_invoice_charge_description": "Entra em vigor imediatamente. A diferença pelo restante deste ciclo será adicionada à próxima fatura.",
       "business_features_retained": "As configurações do Business já aplicadas continuam funcionando; você ainda pode remover, mas adicionar requer Business.",
       "per_seat_resumes": "A cobrança volta a ser por assento com base nos membros atuais e convites pendentes.",
       "scale_to_business_note": "Todos os recursos do Business continuam ativos e a cobrança volta a ser por assento com base nos membros atuais e convites pendentes.",
+      "business_features_stay": "Todos os recursos do Business continuam ativos.",
+      "per_seat_at_renewal": "A partir de então, a cobrança é por assento. A renovação conta os membros e convites pendentes naquele dia, então adicionar pessoas antes disso aumenta o valor.",
       "scale_flat_note": "Inclui todos os recursos do Business com membros ilimitados e preço fixo.",
       "next_invoice_adjustment": "Adicionado à próxima fatura"
     },
@@ -321,7 +333,8 @@
       "title": "Comparar planos",
       "description": "Agentes e runtimes são ilimitados em todos os planos e nunca ocupam um assento.",
       "current_badge": "Plano atual",
-      "active_plan": "Plano atual"
+      "active_plan": "Plano atual",
+      "scheduled": "Começa em {{date}}"
     }
   },
   "return_page": {

@@ -89,7 +89,8 @@ export function hasActiveWorkspaceSeatCapacity(
 
 /**
  * All paid plans an active subscription can switch to, or empty when Cloud
- * does not offer a switch. Scale is included once Cloud prices it (or when
+ * does not offer a switch. The plan already scheduled for the next period is
+ * left out. Scale is included once Cloud prices it (or when
  * the workspace is already on Scale).
  */
 export function resolvePlanChangeTargets(
@@ -103,7 +104,10 @@ export function resolvePlanChangeTargets(
     current === "scale"
       ? ["pro", "business", "scale"]
       : availablePaidPlans(prices);
-  return pool.filter((plan) => plan !== current);
+  return pool.filter(
+    (plan) =>
+      plan !== current && plan !== summary.scheduledPlanChange?.targetPlan,
+  );
 }
 
 /**
@@ -119,7 +123,8 @@ export function resolvePlanChangeTarget(
     case "pro":
       return "business";
     case "business":
-      return "pro";
+      // Already scheduled: the card offers to keep Business instead.
+      return summary.scheduledPlanChange?.targetPlan === "pro" ? null : "pro";
     default:
       return null;
   }

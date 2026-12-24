@@ -411,7 +411,7 @@ export function ObjectSectionEmpty({
       data-mc="empty-state"
       data-variant="section"
       className={cn(
-        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input py-2.5 pr-2.5 pl-3.5 text-muted-foreground",
+        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input px-3 py-2 text-muted-foreground",
         className,
       )}
     >

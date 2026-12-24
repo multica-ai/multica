@@ -2,24 +2,49 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { autopilotDetailOptions } from "@multica/core/autopilots/queries";
 import {
   EMPTY_AUTOPILOT_FILTERS,
   useAutopilotsViewStore,
 } from "@multica/core/autopilots/stores";
-import type { Autopilot } from "@multica/core/types";
+import { projectListOptions } from "@multica/core/projects/queries";
+import { memberListOptions, workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
+import type { Autopilot, MemberWithUser, Workspace } from "@multica/core/types";
 import { NavigationProvider } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AutopilotsPage } from "./autopilots-page";
 
-vi.mock("@multica/core/api", () => ({ api: { listAutopilots: vi.fn() } }));
+const mockV1Enabled = vi.hoisted(() => ({ current: false }));
+
+vi.mock("@multica/core/api", () => ({
+  api: {
+    listAutopilots: vi.fn(),
+    updateWorkspace: vi.fn(),
+    listProjects: vi.fn(async () => []),
+    listMembers: vi.fn(async () => []),
+    listWorkspaces: vi.fn(async () => []),
+  },
+}));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (s: { user: { id: string } | null }) => unknown) =>
+    selector({ user: { id: "user-admin" } }),
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => {
+    const { data } = useQuery({ ...workspaceListOptions(), enabled: false });
+    return data?.find((w) => w.id === "ws");
+  },
   useWorkspacePaths: () => ({
     autopilots: () => "/ws/autopilots",
     autopilotDetail: (id: string) => `/ws/autopilots/${id}`,
+    projectDetail: (id: string) => `/ws/projects/${id}`,
   }),
+}));
+vi.mock("../../layout/app-shell-context", () => ({
+  useAppShell: () => ({ v1Enabled: mockV1Enabled.current }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Lambda" }),
@@ -197,5 +222,95 @@ describe("AutopilotsPage", () => {
 
     expect(await screen.findByText("Autopilots unavailable")).toBeVisible();
     expect(screen.getByRole("button", { name: "New autopilot" })).toBeVisible();
+  });
+
+  it("refreshes routine list and detail caches without reload when enabling workspace default quiet hours", async () => {
+    const user = userEvent.setup();
+    mockV1Enabled.current = true;
+    try {
+      const initialWs: Workspace = {
+        id: "ws",
+        name: "Acme",
+        slug: "ws",
+        description: null,
+        context: null,
+        settings: {},
+        repos: [],
+        issue_prefix: "ACM",
+        avatar_url: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      };
+      const members: MemberWithUser[] = [
+        {
+          id: "m-1",
+          workspace_id: "ws",
+          user_id: "user-admin",
+          role: "admin",
+          created_at: "2026-01-01T00:00:00Z",
+          name: "Admin",
+          email: "admin@acme.test",
+          avatar_url: null,
+        },
+      ];
+      // Use local-timezone-safe timestamps so the formatted wall-clock hours
+      // shift deterministically from 02:00 to 08:00 regardless of runner TZ.
+      const at02 = new Date(2099, 11, 24, 2, 0, 0).toISOString();
+      const at08 = new Date(2099, 11, 24, 8, 0, 0).toISOString();
+      let currentNextRun = at02;
+
+      vi.mocked(api.listMembers).mockResolvedValue(members);
+      vi.mocked(api.listProjects).mockResolvedValue({ projects: [], total: 0 });
+      vi.mocked(api.listAutopilots).mockImplementation(async () => ({
+        autopilots: [
+          {
+            ...autopilot("a1", "Nightly sync", "active"),
+            quiet_hours: null,
+            next_run_at: currentNextRun,
+          },
+        ],
+        total: 1,
+      }));
+      vi.mocked(api.updateWorkspace).mockImplementation(async (_id, data) => {
+        currentNextRun = at08;
+        return {
+          ...initialWs,
+          settings: (data.settings as Record<string, unknown>) ?? {},
+        };
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(workspaceKeys.list(), [initialWs]);
+      client.setQueryData(memberListOptions("ws").queryKey, members);
+      client.setQueryData(projectListOptions("ws").queryKey, { projects: [], total: 0 });
+      client.setQueryData(autopilotDetailOptions("ws", "a1").queryKey, {
+        autopilot: { ...autopilot("a1", "Nightly sync", "active"), next_run_at: at02 },
+        triggers: [],
+      });
+
+      renderWithI18n(
+        <QueryClientProvider client={client}>
+          <Harness initialPath="/ws/autopilots" />
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText("Nightly sync")).toBeVisible();
+      expect(await screen.findByText("Dec 24, 2099 02:00")).toBeVisible();
+      expect(api.listAutopilots).toHaveBeenCalledTimes(1);
+
+      // Enable workspace default quiet hours (23:00–08:00) from the header popover.
+      await user.click(await screen.findByTestId("automation-quiet-hours-trigger"));
+      await user.click(await screen.findByRole("switch", { name: "Default quiet hours" }));
+
+      // Without reloading the page, list refetches and updates from 02:00 to 08:00,
+      // and the cached detail query is invalidated as well.
+      await waitFor(() => expect(api.listAutopilots).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText(/Quiet 23:00–08:00/)).toBeVisible();
+      expect(await screen.findByText("Dec 24, 2099 08:00")).toBeVisible();
+      expect(screen.queryByText("Dec 24, 2099 02:00")).toBeNull();
+      expect(client.getQueryState(autopilotDetailOptions("ws", "a1").queryKey)?.isInvalidated).toBe(true);
+    } finally {
+      mockV1Enabled.current = false;
+    }
   });
 });

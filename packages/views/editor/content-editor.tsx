@@ -277,9 +277,9 @@ interface ContentEditorBaseProps {
   /** True while the caller's attachment inventory is still being fetched. */
   attachmentsLoading?: boolean;
   /**
-   * Flush a pending debounced `onUpdate` when the editor unmounts instead of
-   * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * without first consuming the pending update (comment edit cancel,
+   * Flush a pending debounced `onUpdate` when the editor unmounts or the page
+   * closes instead of dropping it. Default false ON PURPOSE: most composers
+   * clear their draft without first consuming the pending update (comment edit cancel,
    * feedback submit), and a flush there would hand the discarded content
    * right back to `onUpdate`, resurrecting the cleared draft. A host that must
    * order the write against its own cleanup (create-issue) calls
@@ -484,6 +484,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
+    const deferUpdateDuringCompositionRef = useRef(deferUpdateDuringComposition);
     // The document at `onUpdate` time, awaiting its debounce fire. The unmount
     // flush serializes this copy — it runs mid-teardown and can't assume the
     // editor instance is still readable. Holding the document rather than its
@@ -631,6 +632,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     quickActionMenuRef.current = quickActionMenu;
     slashSkillsRef.current = slashSkills ?? [];
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
+    deferUpdateDuringCompositionRef.current = deferUpdateDuringComposition;
 
     const queryClient = useQueryClient();
 
@@ -934,8 +936,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // not flushed — see the `flushPendingOnUnmount` prop doc for why. When the
     // owner opted in, emit the markdown cached at `onUpdate` time so a long
     // debounce can't swallow the last edit when the surrounding modal closes.
+    // Closing the window or reloading never unmounts, so `pagehide` flushes too.
     useEffect(() => {
-      return () => {
+      const flushPending = () => {
         if (!debounceRef.current) return;
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
@@ -949,6 +952,19 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (pending === lastEmittedRef.current) return;
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
+      };
+      const onPageHide = () => {
+        if (!flushPendingOnUnmountRef.current) return;
+        // Unconfirmed IME text stays local, as it does for the timer. The timer
+        // is left armed in case the back/forward cache restores the page.
+        const ed = pendingFlushRef.current?.editor;
+        if (deferUpdateDuringCompositionRef.current && ed && !ed.isDestroyed && ed.view.composing) return;
+        flushPending();
+      };
+      window.addEventListener("pagehide", onPageHide);
+      return () => {
+        window.removeEventListener("pagehide", onPageHide);
+        flushPending();
       };
     }, []);
 

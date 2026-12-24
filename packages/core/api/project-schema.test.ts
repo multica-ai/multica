@@ -24,6 +24,14 @@ describe("project creator response compatibility", () => {
   });
 });
 
+it("keeps the daily check-in time optional for legacy and malformed projects", () => {
+  const daily = { time: "10:00", timezone: "Asia/Shanghai" };
+  expect(ProjectSchema.parse({ ...project, checkin_daily_time: daily }).checkin_daily_time).toEqual(daily);
+  for (const value of [null, undefined, "10:00", { time: "10:00" }, { ...daily, time: "24:00" }]) {
+    expect(ProjectSchema.parse({ ...project, checkin_daily_time: value }).checkin_daily_time).toBeUndefined();
+  }
+});
+
 it("keeps quiet hours optional for legacy and malformed projects", () => {
   const hours = { enabled: true, start: "23:00", end: "08:00", timezone: "Asia/Shanghai" };
   expect(ProjectSchema.parse({ ...project, checkin_quiet_hours: hours }).checkin_quiet_hours).toEqual(hours);
