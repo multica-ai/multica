@@ -51,12 +51,23 @@ multica skill refresh <skill-id>
 
 A skill é baixada novamente da origem e substituída no local:
 
-- **Preservado**: a identidade da skill, incluindo atribuições a agentes, etiquetas, criador e data de criação. Os agentes mantêm a skill sem precisar adicioná-la de novo.
+- **Preservado**: a identidade da skill, incluindo atribuições a agentes, grupo, etiquetas, criador e data de criação. Os agentes mantêm a skill sem precisar adicioná-la de novo.
 - **Substituído**: nome (se a origem a renomeou), descrição, `SKILL.md` e todos os arquivos de apoio. Edições locais na skill são sobrescritas.
 
 O criador da skill e os `owner` e `admin` do espaço de trabalho podem atualizar a partir da origem. Skills criadas manualmente, importadas de arquivo compactado ou copiadas de um runtime não possuem origem hospedada e não podem ser atualizadas assim; reimporte-as em vez disso.
 
 Para atualizar várias skills de uma vez, selecione-as na lista de skills e escolha **Atualizar** na barra de seleção. Cada skill selecionada com origem hospedada é baixada novamente da origem; skills sem origem são ignoradas.
+
+## Organizando skills em grupos [#groups]
+
+Os membros do espaço de trabalho podem organizar skills em grupos personalizados na página **Skills**:
+
+- **Criar um grupo**: abra o menu **Nova skill** e escolha **Novo grupo**, ou digite um novo nome em qualquer seletor de grupo.
+- **Atribuir skills**: cada skill pertence a no máximo um grupo (ou permanece **Sem grupo**). Mova skills pelo menu da linha, pela barra de seleção em lote, pelo painel de propriedades na página da skill ou ao criar/importar uma skill.
+- **Navegar e filtrar**: quando há pelo menos um grupo, a lista exibe faixas recolhíveis seguidas de **Sem grupo**. Alterne entre exibição agrupada e plana em **Exibição**, filtre por um ou mais grupos em **Filtrar**, ou reordene grupos pelo menu do cabeçalho de qualquer grupo.
+- **Exclusão não destrutiva**: excluir um grupo move suas skills de volta para **Sem grupo** sem excluir as skills nem alterar vínculos com agentes.
+
+Qualquer membro não convidado do espaço de trabalho pode gerenciar grupos e organizar as skills que pode visualizar. Os grupos organizam apenas o catálogo — eles não alteram as [permissões de acesso](#access) nem a entrega das skills aos agentes.
 
 ## Conteúdo da skill
 

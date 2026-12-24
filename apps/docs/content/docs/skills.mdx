@@ -51,12 +51,23 @@ multica skill refresh <skill-id>
 
 The skill is re-downloaded from its source and replaced in place:
 
-- **Preserved**: the skill's identity, including agent assignments, labels, creator, and creation date. Agents keep the skill without re-adding it.
+- **Preserved**: the skill's identity, including agent assignments, group, labels, creator, and creation date. Agents keep the skill without re-adding it.
 - **Replaced**: name (if the source renamed it), description, `SKILL.md`, and all supporting files. Local edits to the skill are overwritten.
 
 The skill's creator and workspace `owner`s / `admin`s can update from source. Skills created manually, imported from an archive file, or copied from a runtime have no hosted source and can't be updated this way; re-import them instead.
 
 To update several skills at once, select them in the skills list and pick **Update** in the selection toolbar. Every selected skill with a hosted source is re-downloaded from its source; skills without one are skipped.
+
+## Organizing skills into groups [#groups]
+
+Workspace members can organize skills into custom groups on the **Skills** page:
+
+- **Create a group**: open the **New skill** menu and choose **New group**, or type a new group name inside any group picker.
+- **Assign skills**: each skill belongs to at most one group (or stays **Ungrouped**). Move skills from a row's menu, the multi-select batch toolbar, the skill detail properties panel, or when creating/importing a skill.
+- **Browse and filter**: when at least one group exists, the list displays collapsible group bands followed by **Ungrouped**. Switch between grouped and flat views in **Display**, filter by one or more groups in **Filter**, or reorder groups from any group header's menu.
+- **Non-destructive delete**: deleting a group moves its skills back to **Ungrouped** without deleting the skills or changing agent bindings.
+
+Any non-guest workspace member can manage groups and organize skills they can view. Groups organize the workspace catalog only — they do not change skill [access permissions](#access) or how skills are delivered to agents.
 
 ## Skill contents
 
