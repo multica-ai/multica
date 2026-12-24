@@ -68,12 +68,16 @@ WHERE parent_id= @parent_id AND kind NOT IN ('attached','reopened')
 ORDER BY created_at DESC,id DESC LIMIT 1;
 
 -- name: ListIssuePullRequestLinkers :many
--- People who linked a pull request to this issue.
-SELECT DISTINCT l.linked_by_id::uuid AS user_id FROM (
+-- Who linked a pull request to this issue, including people who have since left
+-- the workspace. by_agent marks a link recorded under an agent: its run had
+-- nobody behind it, or the link predates recording that person.
+SELECT DISTINCT l.linked_by_id::uuid AS linker_id,
+ EXISTS(SELECT 1 FROM agent a WHERE a.id=l.linked_by_id) AS by_agent
+FROM (
  SELECT p.linked_by_id FROM issue_pull_request p WHERE p.issue_id= @issue_id
  UNION ALL
  SELECT v.linked_by_id FROM issue_vcs_pull_request v WHERE v.issue_id= @issue_id
-) l JOIN member m ON m.user_id=l.linked_by_id AND m.workspace_id= @workspace_id;
+) l WHERE l.linked_by_id IS NOT NULL;
 
 -- name: ListUnprocessedClosedChildren :many
 -- Sub-issues whose closing is recorded but not processed yet.

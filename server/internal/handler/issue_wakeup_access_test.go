@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -244,6 +245,96 @@ func TestChildDoneFollowsWhoLinkedAMergedPullRequest(t *testing.T) {
 	}
 }
 
+// A pull request can merge long after it was linked, with no request to name a
+// person. Whoever linked it still counts, and an agent links for the person its
+// run works for.
+func TestChildDoneFollowsWhoLinkedAPullRequestMergedLater(t *testing.T) {
+	const installationID int64 = 30264992
+	secret := "wakeup-access-secret"
+	member := func(user func(restrictedParent) string) func(*testing.T, restrictedParent, string) func(*http.Request) {
+		return func(_ *testing.T, p restrictedParent, _ string) func(*http.Request) {
+			return func(r *http.Request) { r.Header.Set("X-User-ID", user(p)) }
+		}
+	}
+	run := func(user func(restrictedParent) string) func(*testing.T, restrictedParent, string) func(*http.Request) {
+		return func(t *testing.T, p restrictedParent, child string) func(*http.Request) {
+			agent, task := p.workerRun(t, child, user(p))
+			return func(r *http.Request) {
+				r.Header.Set("X-Agent-ID", agent)
+				r.Header.Set("X-Task-ID", task)
+			}
+		}
+	}
+	owner := func(p restrictedParent) string { return p.owner }
+	other := func(p restrictedParent) string { return p.member }
+	for _, tc := range []struct {
+		name  string
+		as    func(*testing.T, restrictedParent, string) func(*http.Request)
+		later func(*testing.T, restrictedParent)
+		woke  bool
+	}{
+		{"the owner", member(owner), nil, true},
+		{"a member who may not run the agent", member(other), nil, false},
+		{"a member who has left since", member(other), func(t *testing.T, p restrictedParent) {
+			p.allow(t)
+			dbfx.Exec(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, p.member)
+		}, false},
+		{"another agent's run started by the owner", run(owner), nil, true},
+		{"another agent's run started by a member who may not", run(other), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+			prAutoCompleteTestIssue(t, "installation", installationID)
+			p := newRestrictedParent(t)
+			child := p.child(t, nil)
+			dbfx.Cleanup(t, `DELETE FROM issue_pull_request WHERE issue_id = $1`, child)
+			firePRWebhook(t, secret, installationID, 73, "Unrelated change", "", "change/73", "opened")
+			req := withURLParam(newRequest("POST", "/api/issues/"+child+"/pull-requests", map[string]any{
+				"url": "https://github.com/acme/widget/pull/73",
+			}), "id", child)
+			tc.as(t, p, child)(req)
+			testutil.Call(t, testHandler.LinkIssuePullRequest, req).Want(http.StatusOK)
+			if tc.later != nil {
+				tc.later(t, p)
+			}
+			firePRWebhook(t, secret, installationID, 73, "Unrelated change", "", "change/73", "merged")
+			if got := issueStatusForTest(t, child); got != "done" {
+				t.Fatalf("sub-issue status = %q, want done", got)
+			}
+			p.check(t, tc.woke)
+		})
+	}
+}
+
+// Deleting the last open sub-issue finishes the rest, one at a time or in a
+// batch, and counts as the change of whoever deleted it.
+func TestChildDoneFollowsWhoDeletedTheLastOpenSubIssue(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		for _, byOwner := range []bool{true, false} {
+			t.Run(fmt.Sprintf("batch=%t/owner=%t", batch, byOwner), func(t *testing.T) {
+				p := newRestrictedParent(t)
+				user := p.member
+				if byOwner {
+					user = p.owner
+				}
+				p.child(t, testutil.Cols{"status": "done"})
+				last := p.child(t, testutil.Cols{"creator_id": user})
+				testHandler.processChildEvents(t.Context(), parseUUID(p.id))
+				if batch {
+					req := newRequestAs(user, "POST", "/api/issues/batch-delete", map[string]any{"issue_ids": []string{last}})
+					testutil.Call(t, testHandler.BatchDeleteIssues, req).Want(http.StatusOK)
+					// The background pass picks up a batch.
+					testHandler.processChildEvents(t.Context(), parseUUID(p.id))
+				} else {
+					req := withURLParam(newRequestAs(user, "DELETE", "/api/issues/"+last, nil), "id", last)
+					testutil.Call(t, testHandler.DeleteIssue, req).Want(http.StatusNoContent)
+				}
+				p.check(t, byOwner)
+			})
+		}
+	}
+}
+
 // The rule's instruction is part of the agent's prompt, so changing it takes
 // the right to run the agent and is on the record. Turning the rule on or off
 // stays open to every member who sees the issue.
@@ -312,5 +403,42 @@ func TestSystemWakeupInstructionFollowsSquadLeaderAccess(t *testing.T) {
 	}
 	if w := putChildDoneRule(t, p.id, map[string]any{"instruction": "Owner text"}, "X-User-ID", p.owner); w.Code != http.StatusOK {
 		t.Fatalf("owner edit = %d %s, want 200", w.Code, w.Body.String())
+	}
+}
+
+// The text waits for an agent that cannot run at the moment, so the same people
+// may change it.
+func TestSystemWakeupInstructionFollowsAccessWhileTheAgentCannotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		squad        bool
+	}{
+		{"no runtime", `UPDATE agent SET runtime_id = NULL WHERE id = $1`, false},
+		{"archived", `UPDATE agent SET archived_at = now() WHERE id = $1`, false},
+		{"squad leader without a runtime", `UPDATE agent SET runtime_id = NULL WHERE id = $1`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newRestrictedParent(t)
+			p.child(t, nil)
+			if tc.squad {
+				setIssueAssigneeDirect(t, p.id, "squad", dbfx.Insert(t, "squad", testutil.Cols{
+					"workspace_id": testWorkspaceID, "name": "Resting squad", "description": "", "leader_id": p.agent, "creator_id": p.owner,
+				}))
+			}
+			put := func(user, instruction string, want int) {
+				t.Helper()
+				if w := putChildDoneRule(t, p.id, map[string]any{"instruction": instruction}, "X-User-ID", user); w.Code != want {
+					t.Fatalf("PUT %q = %d %s, want %d", instruction, w.Code, w.Body.String(), want)
+				}
+			}
+			put(p.owner, "Owner text", http.StatusOK)
+			dbfx.Exec(t, tc.change, p.agent)
+			put(p.member, "Member text", http.StatusForbidden)
+			put(p.member, "", http.StatusForbidden)
+			if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done' AND instruction = 'Owner text'`, p.id); n != 1 {
+				t.Fatal("the refused edits changed the instruction")
+			}
+			put(p.owner, "New owner text", http.StatusOK)
+		})
 	}
 }

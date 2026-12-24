@@ -302,12 +302,14 @@ func (s *IssueWakeupService) ensureRule(ctx context.Context, parent db.Issue) er
 }
 
 // wakeTarget is who a system rule reaches: the parent's agent, its squad's
-// leader, or its member assignee. Agent is set only when it can run.
+// leader, or its member assignee. Agent is set only when it can run; Assigned
+// is the same agent also while it cannot, without a runtime or archived.
 type wakeTarget struct {
-	Type    string // agent | squad | member | none
-	ID      pgtype.UUID
-	Agent   db.Agent
-	SquadID pgtype.UUID
+	Type     string // agent | squad | member | none
+	ID       pgtype.UUID
+	Agent    db.Agent
+	Assigned db.Agent
+	SquadID  pgtype.UUID
 }
 
 func (t wakeTarget) key() string {
@@ -319,7 +321,12 @@ func resolveWakeTarget(ctx context.Context, q *db.Queries, issue db.Issue) (wake
 		return wakeTarget{Type: "none"}, nil
 	}
 	target := wakeTarget{Type: issue.AssigneeType.String, ID: issue.AssigneeID}
-	usable := func(a db.Agent) bool { return a.RuntimeID.Valid && !a.ArchivedAt.Valid }
+	assign := func(a db.Agent) {
+		target.Assigned = a
+		if a.RuntimeID.Valid && !a.ArchivedAt.Valid {
+			target.Agent = a
+		}
+	}
 	switch target.Type {
 	case "member":
 		return target, nil
@@ -328,8 +335,8 @@ func resolveWakeTarget(ctx context.Context, q *db.Queries, issue db.Issue) (wake
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return target, err
 		}
-		if err == nil && usable(agent) {
-			target.Agent = agent
+		if err == nil {
+			assign(agent)
 		}
 		return target, nil
 	case "squad":
@@ -345,8 +352,8 @@ func resolveWakeTarget(ctx context.Context, q *db.Queries, issue db.Issue) (wake
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return target, err
 		}
-		if err == nil && usable(leader) {
-			target.Agent = leader
+		if err == nil {
+			assign(leader)
 		}
 		return target, nil
 	}
@@ -883,7 +890,8 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 		if err != nil {
 			return out, err
 		}
-		if target.Agent.ID.Valid && !agentinvoke.Allowed(ctx, q, target.Agent, "member", util.UUIDToString(member), "", util.UUIDToString(issue.WorkspaceID)) {
+		// Also while the agent cannot run: the text waits for it.
+		if target.Assigned.ID.Valid && !agentinvoke.Allowed(ctx, q, target.Assigned, "member", util.UUIDToString(member), "", util.UUIDToString(issue.WorkspaceID)) {
 			return out, ErrWakeupAgentNotInvocable
 		}
 	}

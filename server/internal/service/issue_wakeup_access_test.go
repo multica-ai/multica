@@ -131,28 +131,40 @@ func TestChildDoneByThePlatformFollowsThePeopleBehindTheSubIssue(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		createdByMember bool
-		linkedByMember  bool
+		linkedBy        string
+		openAgent       bool
 		woke            bool
 	}{
-		{"created by the owner", false, false, true},
-		{"created by a member who may not run the agent", true, false, false},
-		{"pull request linked by a member who may not run the agent", false, true, false},
+		{"created by the owner", false, "", false, true},
+		{"created by a member who may not run the agent", true, "", false, false},
+		{"pull request linked by a member who may not run the agent", false, "member", false, false},
+		{"pull request linked by an agent for nobody", false, "other agent", false, false},
+		{"pull request linked by an agent for nobody, agent open to the workspace", false, "other agent", true, true},
+		{"pull request linked by the agent itself", false, "agent", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, s, issue, _, member := accessFixture(t)
+			f, s, issue, agent, member := accessFixture(t)
+			if tc.openAgent {
+				f.Exec(t, "UPDATE agent SET permission_mode='public_to' WHERE id=$1", agent)
+				f.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": agent, "target_type": "workspace", "target_id": f.WorkspaceID})
+			}
 			creator := f.UserID
 			if tc.createdByMember {
 				creator = member
 			}
 			child := f.Issue(t, "child", testutil.Cols{"parent_issue_id": issue, "status": "in_progress", "creator_id": creator})
-			if tc.linkedByMember {
+			if tc.linkedBy != "" {
+				linker := map[string]string{"member": member, "agent": agent}[tc.linkedBy]
+				if linker == "" {
+					linker = f.Agent(t, "linking agent", "")
+				}
 				pr := f.Insert(t, "github_pull_request", testutil.Cols{
 					"workspace_id": f.WorkspaceID, "installation_id": 1, "repo_owner": "acme", "repo_name": "widget", "pr_number": 7,
 					"title": "Change", "state": "merged", "html_url": "https://github.com/acme/widget/pull/7",
 					"pr_created_at": testutil.Raw("now()"), "pr_updated_at": testutil.Raw("now()"),
 				})
 				f.InsertNoID(t, "issue_pull_request", testutil.Cols{
-					"issue_id": child, "pull_request_id": pr, "linked_by_type": "member", "linked_by_id": member,
+					"issue_id": child, "pull_request_id": pr, "linked_by_type": "member", "linked_by_id": linker,
 				}, "issue_id=$1", child)
 			}
 			f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", child)

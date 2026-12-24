@@ -109,13 +109,21 @@ func (s *IssueWakeupService) causeMayInvoke(ctx context.Context, q *db.Queries, 
 		if err == nil {
 			attr := s.Tasks.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
 			originator = util.UUIDToString(attr.UserID)
-			linkers, err := q.ListIssuePullRequestLinkers(ctx, db.ListIssuePullRequestLinkersParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
+			linkers, err := q.ListIssuePullRequestLinkers(ctx, issue.ID)
 			if err != nil {
 				return false, err
 			}
 			for _, linker := range linkers {
-				if !agentinvoke.Allowed(ctx, q, agent, "member", util.UUIDToString(linker), "", workspaceID) {
-					return false, nil
+				by := wakeCause{ActorType: "member", ActorID: util.UUIDToString(linker.LinkerID)}
+				if linker.ByAgent {
+					if linker.LinkerID == agent.ID {
+						// Whoever started that run could run this agent.
+						continue
+					}
+					by.ActorType = "agent"
+				}
+				if allowed, err := s.causeMayInvoke(ctx, q, agent, by); err != nil || !allowed {
+					return false, err
 				}
 			}
 		}

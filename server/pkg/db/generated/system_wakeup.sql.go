@@ -465,32 +465,36 @@ func (q *Queries) ListChildConditionWakeups(ctx context.Context, issueID pgtype.
 }
 
 const listIssuePullRequestLinkers = `-- name: ListIssuePullRequestLinkers :many
-SELECT DISTINCT l.linked_by_id::uuid AS user_id FROM (
+SELECT DISTINCT l.linked_by_id::uuid AS linker_id,
+ EXISTS(SELECT 1 FROM agent a WHERE a.id=l.linked_by_id) AS by_agent
+FROM (
  SELECT p.linked_by_id FROM issue_pull_request p WHERE p.issue_id= $1
  UNION ALL
  SELECT v.linked_by_id FROM issue_vcs_pull_request v WHERE v.issue_id= $1
-) l JOIN member m ON m.user_id=l.linked_by_id AND m.workspace_id= $2
+) l WHERE l.linked_by_id IS NOT NULL
 `
 
-type ListIssuePullRequestLinkersParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+type ListIssuePullRequestLinkersRow struct {
+	LinkerID pgtype.UUID `json:"linker_id"`
+	ByAgent  bool        `json:"by_agent"`
 }
 
-// People who linked a pull request to this issue.
-func (q *Queries) ListIssuePullRequestLinkers(ctx context.Context, arg ListIssuePullRequestLinkersParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listIssuePullRequestLinkers, arg.IssueID, arg.WorkspaceID)
+// Who linked a pull request to this issue, including people who have since left
+// the workspace. by_agent marks a link recorded under an agent: its run had
+// nobody behind it, or the link predates recording that person.
+func (q *Queries) ListIssuePullRequestLinkers(ctx context.Context, issueID pgtype.UUID) ([]ListIssuePullRequestLinkersRow, error) {
+	rows, err := q.db.Query(ctx, listIssuePullRequestLinkers, issueID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListIssuePullRequestLinkersRow{}
 	for rows.Next() {
-		var user_id pgtype.UUID
-		if err := rows.Scan(&user_id); err != nil {
+		var i ListIssuePullRequestLinkersRow
+		if err := rows.Scan(&i.LinkerID, &i.ByAgent); err != nil {
 			return nil, err
 		}
-		items = append(items, user_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
