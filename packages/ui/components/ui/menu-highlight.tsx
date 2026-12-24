@@ -95,19 +95,8 @@ function MenuHighlight() {
 
     container.setAttribute(HOST_ATTR, "")
 
+    let shown: { item: HTMLElement; rect: HighlightRect } | null = null
     let observedItem: HTMLElement | null = null
-    let lastRect: HighlightRect | null = null
-
-    // Arm CSS transitions one frame AFTER a snapped position commits so the
-    // browser already has `transition-property` active before the next
-    // highlight move, while the snap itself lands cleanly in place.
-    const armGliding = () => {
-      if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
-      armRafRef.current = requestAnimationFrame(() => {
-        armRafRef.current = null
-        setGliding(true)
-      })
-    }
 
     const sync = () => {
       const item = findOwnedHighlighted(container)
@@ -116,41 +105,48 @@ function MenuHighlight() {
         if (item) resizeObserver.observe(item)
         observedItem = item
       }
-      if (!item) {
+      const next = item && measureHighlighted(container, item)
+      if (!item || !next) {
+        shown = null
         setVisible(false)
         container.removeAttribute("data-menu-gliding")
         return
       }
-      const next = measureHighlighted(container, item)
-      if (!next) {
-        setVisible(false)
-        container.removeAttribute("data-menu-gliding")
-        return
-      }
+
+      const sameRow = shown?.item === item
+      const moved = !shown || !hasSameGeometry(shown.rect, next)
+      if (sameRow && !moved && shown?.rect.destructive === next.destructive) return
+      // The row did not change, only its layout did: follow it without a glide.
+      const snap = sameRow && moved
+      shown = { item, rect: next }
+
       container.setAttribute("data-menu-gliding", "")
-      lastRect = next
-      setRect(next)
-      setVisible(true)
-      if (!armedRef.current) {
+      const commit = () => {
+        setRect(next)
+        setVisible(true)
+        if (snap) setGliding(false)
+      }
+      // Commit a snap before paint. A batched update could land together with
+      // the re-armed transition and glide to the new geometry instead.
+      if (snap) flushSync(commit)
+      else commit()
+
+      if (snap || !armedRef.current) {
         armedRef.current = true
-        armGliding()
+        // Arm CSS transitions one frame AFTER a snapped position commits so
+        // the browser already has `transition-property` active before the next
+        // highlight move, while the snap itself lands cleanly in place.
+        if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
+        armRafRef.current = requestAnimationFrame(() => {
+          armRafRef.current = null
+          setGliding(true)
+        })
       }
     }
 
-    // Also runs once whenever a row starts being observed; the unchanged
-    // geometry check keeps that delivery from cutting a glide short.
-    const resizeObserver = new ResizeObserver(() => {
-      if (!observedItem) return
-      const next = measureHighlighted(container, observedItem)
-      if (!next || (lastRect && hasSameGeometry(lastRect, next))) return
-      // Commit before paint. A batched update could land together with the
-      // re-armed transition and glide to the new size instead of snapping.
-      flushSync(() => {
-        setGliding(false)
-        sync()
-      })
-      armGliding()
-    })
+    // Both observers run the same check, so whichever fires first decides
+    // between a snap and a glide, and the other finds nothing left to do.
+    const resizeObserver = new ResizeObserver(sync)
     resizeObserver.observe(container)
 
     sync()

@@ -222,6 +222,19 @@ describe("Gliding menu highlight", () => {
     expect(pill.style.width).toBe("168px");
     expect(pill).not.toHaveAttribute("data-gliding");
 
+    // A longer option arrives and widens the popup: the child list change is
+    // delivered before the resize, and must snap as well.
+    act(() => flushRaf());
+    expect(pill).toHaveAttribute("data-gliding");
+    await act(async () => {
+      hostWidth = 240;
+      host.append(document.createElement("div"));
+    });
+    expect(pill.style.width).toBe("232px");
+    expect(pill).not.toHaveAttribute("data-gliding");
+    act(() => triggerResizeObservers());
+    expect(pill.style.width).toBe("232px");
+
     // Moving to another row glides again, and the observer's initial delivery
     // for that newly observed row must not cut the glide short.
     act(() => flushRaf());
