@@ -36,13 +36,11 @@ export function projectListOptions(wsId: string) {
 
 // Drop everything read from a project that is gone for this viewer, so no
 // surface keeps showing it and a later failed refetch cannot bring it back.
+// The detail itself is left to the caller, which knows whether it is in use.
 function dropProjectReads(client: QueryClient, wsId: string, id: string) {
-  const detailKey = projectKeys.detail(wsId, id);
-  for (const query of client.getQueryCache().findAll({ queryKey: detailKey })) {
-    // The detail read is the one being refused: it keeps running and reports
-    // the refusal, which pins and recent visits clean up on.
-    if (query.queryKey.length === detailKey.length) query.setState({ data: undefined, dataUpdatedAt: 0 });
-    else query.reset();
+  const detail = client.getQueryCache().find({ queryKey: projectKeys.detail(wsId, id), exact: true });
+  for (const query of client.getQueryCache().findAll({ queryKey: projectKeys.detail(wsId, id) })) {
+    if (query !== detail) query.reset();
   }
   client.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
     old?.projects.some((p) => p.id === id)
@@ -50,6 +48,16 @@ function dropProjectReads(client: QueryClient, wsId: string, id: string) {
       : old,
   );
   useRecentContextStore.getState().forgetContext(wsId, { type: "project", id });
+  return detail;
+}
+
+/** The server announced that this viewer lost the project. */
+export function dropRevokedProject(client: QueryClient, wsId: string, id: string) {
+  const detail = dropProjectReads(client, wsId, id);
+  // A page or pin showing the project reads it again on the same event and
+  // closes on the refusal. Emptied here, it would show "not found", then
+  // loading, then "not found" again.
+  if (!detail?.isActive()) detail?.reset();
 }
 
 export function projectDetailOptions(wsId: string, id: string) {
@@ -60,7 +68,9 @@ export function projectDetailOptions(wsId: string, id: string) {
         // Bind every attempt to the key's workspace rather than the ambient one.
         return await api.getProject(id, wsId ? { workspaceId: wsId } : undefined);
       } catch (error) {
-        if (isProjectRefused(error)) dropProjectReads(client, wsId, id);
+        // This read keeps running and reports the refusal, which pins and
+        // recent visits clean up on, so only its data goes.
+        if (isProjectRefused(error)) dropProjectReads(client, wsId, id)?.setState({ data: undefined, dataUpdatedAt: 0 });
         throw error;
       }
     },
