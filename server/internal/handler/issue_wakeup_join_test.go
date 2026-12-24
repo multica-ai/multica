@@ -410,7 +410,7 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "disable")
 		attempt2 := failBeforeStart(t, attempt1)
 
-		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 			t.Fatalf("Disable once rule: %v", err)
 		}
 		runWakeupTick(t)
@@ -516,7 +516,7 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 				// Round 2: pre-start failure again on attempt 2.
 				attempt3 := failBeforeStart(t, attempt2)
 				if disableBeforeThird {
-					if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+					if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 						t.Fatal(err)
 					}
 					runWakeupTick(t)
@@ -585,7 +585,7 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 
 		// Attempt 2 fails BEFORE starting; onceB is disabled before attempt 3 claims.
 		attempt3 := failBeforeStart(t, attempt2)
-		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceB), parseUUID(testUserID)); err != nil {
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceB), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		runWakeupTick(t)
@@ -642,7 +642,7 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 		dbfx.QueryRow(t, `SELECT context FROM agent_task_queue WHERE id = $1`, attempt2).Scan(&attempt2Ctx)
 		attempt3 := failBeforeStart(t, attempt2)
 		dbfx.Exec(t, `UPDATE agent_task_queue SET context = $2 WHERE id = $1`, attempt3, attempt2Ctx)
-		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		resp3 := claimWithJoined(t, attempt3)
@@ -1084,7 +1084,7 @@ func TestWakeupJoinedLegacyEntriesWithoutTaskID(t *testing.T) {
 				}
 
 				// Disable B before attempt 3 claims: attempt 3 must NOT receive B.
-				if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(ruleB), parseUUID(testUserID)); err != nil {
+				if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(ruleB), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 					t.Fatal(err)
 				}
 				runWakeupTick(t)
@@ -1163,7 +1163,7 @@ func TestWakeupSameTaskReclaimRestoresCheckInOfferWhenJoinedRuleDisabled(t *test
 	}
 
 	// Disable onceID before same-task reclaim.
-	if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+	if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID), pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	resp2 := claimWithJoined(t, taskID)

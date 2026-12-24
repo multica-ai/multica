@@ -117,7 +117,7 @@ func TestIssueWakeupActorFilterSurvivesEnableAndExplicitReplacement(t *testing.T
 	owner := parseTestUUID(t, f.UserID)
 	in := WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, FilterActorType: "member", FilterActorID: f.UserID, Instruction: "check"}
 	w := wakeCreate(t, f, s, issue, in)
-	disabled, err := s.Disable(ctx, issue, w.ID, owner)
+	disabled, err := s.Disable(ctx, issue, w.ID, owner, pgtype.UUID{})
 	if err != nil {
 		t.Fatal(err)
 	}
