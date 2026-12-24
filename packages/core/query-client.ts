@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
+import { trackOutdatedChildLists } from "./issues/outdated-child-lists";
 import { isProjectRefused } from "./projects/retry";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
@@ -43,6 +44,7 @@ export function createQueryClient(): QueryClient {
   client.setQueryDefaults(["projects"], {
     retry: (failureCount, error) => !isProjectRefused(error) && defaultQueryRetry(failureCount, error),
   });
+  trackOutdatedChildLists(client);
   return client;
 }
 

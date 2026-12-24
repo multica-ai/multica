@@ -32,6 +32,28 @@ export function inboxListOptions(wsId: string) {
   });
 }
 
+// Mirrors `inbox.ActiveLimit` (server/internal/inbox/trim.go): the most rows
+// the active list returns. A list this long may leave older ones out.
+const ACTIVE_INBOX_LIMIT = 2000;
+
+/**
+ * Whether the cached active list proves that reading this row would change
+ * nothing: the row and every other active row on its issue are already read
+ * (the set `useMarkInboxRead` reads). False whenever the list cannot tell: not
+ * loaded, refetching, invalidated, possibly cut off, or not listing the row,
+ * as with an archived or snoozed one.
+ */
+export function isInboxRowKnownRead(qc: QueryClient, wsId: string, itemId: string): boolean {
+  const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
+  if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return false;
+  if (state.data.length >= ACTIVE_INBOX_LIMIT) return false;
+  const active = state.data.filter((row) => !row.archived);
+  const target = active.find((row) => row.id === itemId);
+  if (!target) return false;
+  const group = target.issue_id ? active.filter((row) => row.issue_id === target.issue_id) : [target];
+  return group.every((row) => row.read);
+}
+
 /**
  * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, but
  * reads and most new notifications leave it alone; see

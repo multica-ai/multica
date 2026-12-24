@@ -13,10 +13,11 @@ import { issueKeys } from "./queries";
 
 /**
  * Blocker and stage relations are computed by the server from other issues:
- * `blocked_by`, `blocked_count` and `blocking` carry the title and status of
+ * `blocked_by`, `blocked_count` and `blocking` carry the status and title of
  * the issues at the other end of each edge, `duplicate_of` those of the
  * original, and a staged sub-issue waits on its siblings in earlier stages. A
- * write to one issue therefore changes how a few other issues read. The written issue itself is patched from its event
+ * write to one issue therefore changes how a few other issues read. The
+ * written issue itself is patched from its event
  * (`ws-updaters.ts`); these helpers refetch only the loaded snapshots whose
  * relations moved, through the coalesced window, so a hidden page waits until
  * it is shown. Invalidating every issue query of the workspace instead made
@@ -28,7 +29,7 @@ interface RelationChange {
   issueIds?: readonly (string | null | undefined)[];
   /** Issues whose `blocking` list changed. Only the detail read carries it. */
   blockingIds?: readonly (string | null | undefined)[];
-  /** Issues whose title or status changed or that are gone: snapshots that name
+  /** Issues whose status or title changed or that are gone: snapshots that name
    *  them under `blocked_by`, `blocking` or `duplicate_of` are out of date. */
   citedIds?: readonly (string | null | undefined)[];
   /** Parents whose staged sub-issues gained, lost or reordered a stage. */
