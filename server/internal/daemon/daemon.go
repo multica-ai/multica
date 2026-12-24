@@ -887,6 +887,12 @@ type Daemon struct {
 	deletingEnvRoots    map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
 	pendingEnvRootMarks atomic.Int64    // tasks dispatched via poller that have not yet registered their env root in activeEnvRoots
 	gcMu                sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
+	goCacheDir          string          // daemon-owned Go build cache handed to tasks as GOCACHE; empty leaves GOCACHE alone
+	// diskSpaceProbe reports free and total bytes of the volume holding a path;
+	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
+	// for lack of disk space, nil while it is not.
+	diskSpaceProbe func(path string) (free, total int64, err error)
+	diskClaimPause atomic.Pointer[string]
 
 	activeStoresMu   sync.Mutex
 	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
@@ -1017,6 +1023,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		deletingStores:              make(map[string]bool),
 		localPathLocks:              NewLocalPathLocker(),
 		trash:                       newTrashManager(cfg.WorkspacesRoot, logger),
+		goCacheDir:                  resolveTaskGoCacheDir(cfg, logger),
 		runtimeGoneInflight:         make(map[string]struct{}),
 		pendingWorkInflight:         make(map[string]struct{}),
 		pendingWorkLastRun:          make(map[string]time.Time),
@@ -2446,6 +2453,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
+	go d.diskPressureLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
@@ -6303,6 +6311,15 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 
 		runtimeIDs := d.allRuntimeIDs()
 		if len(runtimeIDs) == 0 {
+			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+				return
+			}
+			continue
+		}
+
+		// A nearly full disk fails whatever starts next and can cost the tasks
+		// already running their work, so nothing is claimed until space is back.
+		if d.claimsPausedForDisk() != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}
@@ -10707,6 +10724,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	if d.goCacheDir != "" {
+		// custom_env is layered on later, so an agent that sets its own
+		// GOCACHE keeps it.
+		agentEnv["GOCACHE"] = d.goCacheDir
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}

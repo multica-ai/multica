@@ -1099,6 +1099,12 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
 // save sent from a `pagehide` handler has to be `keepalive` to arrive.
 let pageClosing = false;
 if (typeof window !== "undefined") {
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    pageClosing = true;
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
   window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }

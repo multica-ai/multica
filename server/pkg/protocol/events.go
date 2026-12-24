@@ -243,6 +243,12 @@ const (
 	// state, or its daemon stopped reporting it.
 	EventEnvironmentChanged = "environment:changed"
 
+	// An issue's wakeup rules changed without a timeline entry: an edit, a
+	// schedule that moved on, an error noted or cleared. Entries announce
+	// themselves with activity:created. Without an issue_id the workspace
+	// default of the platform's rules changed, which reaches every issue.
+	EventWakeupChanged = "wakeup:changed"
+
 	// VCS integration events (Forgejo / Gitea / GitLab)
 	EventVCSConnectionCreated = "vcs_connection:created"
 	EventVCSConnectionDeleted = "vcs_connection:deleted"

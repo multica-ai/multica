@@ -87,6 +87,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ContentEditor, type ContentEditorRef } from "../../editor/content-editor";
 import { TitleEditor } from "../../editor/title-editor";
 import { ReadonlyContent } from "../../editor/readonly-content";
@@ -1217,6 +1218,8 @@ function RoleEditor({ value, onSave }: { value: string; onSave: (next: string) =
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
 
@@ -1237,6 +1240,7 @@ function RoleEditor({ value, onSave }: { value: string; onSave: (next: string) =
   if (editing) {
     return (
       <Input
+        ref={inputRef}
         autoFocus
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -1291,6 +1295,8 @@ function SquadDescriptionEditor({
   const [pending, setPending] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const discardRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
   const shown = pending ?? value;
   const placeholder = t(($) => $.description_editor.placeholder);
 
@@ -1320,6 +1326,7 @@ function SquadDescriptionEditor({
   if (editing) {
     return (
       <Textarea
+        ref={inputRef}
         autoFocus
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

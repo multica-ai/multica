@@ -11,6 +11,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
+  V1_SIDEBAR_AGENTS_ENABLED,
   agentEntryKey,
   getV1LatestChatByAgent,
   isV1AgentInSidebar,
@@ -198,7 +199,7 @@ export function V1AgentSidebarMenuItem({
       ? Boolean(entry.agent.archived_at)
       : Boolean(entry.squad.archived_at);
 
-  if (!shell?.v1Enabled || archived) return null;
+  if (!V1_SIDEBAR_AGENTS_ENABLED || !shell?.v1Enabled || archived) return null;
 
   return (
     <V1AgentSidebarMenuItemGate
