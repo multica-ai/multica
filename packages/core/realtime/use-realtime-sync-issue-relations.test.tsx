@@ -154,8 +154,7 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
     const fetchWaiting = mount(issueKeys.detail(WS, waiting.id), waiting);
     const fetchBlocker = mount(issueKeys.detail(WS, blocker.id), blockerWithEdge);
     const fetchListWithWaiting = mount(issueKeys.myListSorted(WS, "assigned", { assignee_id: "u1" }), bucketed(waiting));
-    // The duplicate banner shows the original's status.
-    const fetchDuplicateBanner = mount(issueKeys.duplicates(WS, "duplicate"), { duplicate_of: changed, duplicates: [] });
+    const fetchDuplicates = mount(issueKeys.duplicates(WS, "duplicate"), { duplicate_of: changed, duplicates: [] });
     // Everything an open issue page, a pinned issue or a mention chip keeps
     // mounted for an issue that has nothing to do with the change.
     const unrelatedFetches = [
@@ -176,11 +175,55 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
     expect(fetchWaiting).toHaveBeenCalledTimes(1);
     expect(fetchBlocker).toHaveBeenCalledTimes(1);
     expect(fetchListWithWaiting).toHaveBeenCalledTimes(1);
-    expect(fetchDuplicateBanner).toHaveBeenCalledTimes(1);
+    expect(fetchDuplicates).toHaveBeenCalledTimes(1);
     // The changed issue was patched from the event.
     expect(fetchChanged).not.toHaveBeenCalled();
     expect(detail(changed.id)?.status).toBe("done");
     for (const fetch of unrelatedFetches) expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // The duplicate's page reads the original from `duplicate_of`; the original's
+  // sidebar lists the duplicate from the duplicates query.
+  it.each([
+    ["changes status", { status: "done" as const }, { status_changed: true }],
+    ["is renamed", { title: "Renamed" }, { title_changed: true }],
+  ])("refreshes both ends of a duplicate mark when the other issue %s", async (_change, patch, flags) => {
+    const mark = (target: Issue) => ({ id: target.id, identifier: target.identifier, title: target.title, status: target.status });
+    const original = issue("original");
+    const duplicate = issue("duplicate", { status: "cancelled", duplicate_of: mark(original) });
+    const updated = { ...original, ...patch, revision: 2 };
+    const fetchDuplicate = mount(issueKeys.detail(WS, duplicate.id), duplicate, { ...duplicate, duplicate_of: mark(updated) });
+    // The changed issue is itself listed as a duplicate of another one.
+    const root = issue("root");
+    const fetchRootDuplicates = mount(
+      issueKeys.duplicates(WS, root.id),
+      { duplicate_of: null, duplicates: [original] },
+      { duplicate_of: null, duplicates: [updated] },
+    );
+    const unrelated = issue("unrelated", { status: "cancelled", duplicate_of: mark(root) });
+    const fetchUnrelated = mount(issueKeys.detail(WS, unrelated.id), unrelated);
+
+    emit("issue:updated", { issue: updated, ...flags });
+    await advance();
+
+    expect(fetchDuplicate).toHaveBeenCalledTimes(1);
+    expect(detail(duplicate.id)?.duplicate_of).toMatchObject(patch);
+    expect(fetchRootDuplicates).toHaveBeenCalledTimes(1);
+    expect(fetchUnrelated).not.toHaveBeenCalled();
+  });
+
+  it("drops the original from its duplicate once the original is deleted", async () => {
+    const original = issue("original");
+    const duplicate = issue("duplicate", {
+      status: "cancelled",
+      duplicate_of: { id: original.id, identifier: original.identifier, title: original.title, status: original.status },
+    });
+    mount(issueKeys.detail(WS, duplicate.id), duplicate, { ...duplicate, duplicate_of: null });
+
+    emit("issue:deleted", { issue_id: original.id });
+    await advance();
+
+    expect(detail(duplicate.id)?.duplicate_of).toBeNull();
   });
 
   it("shows a blocked issue unblocked once its blocker is done", async () => {

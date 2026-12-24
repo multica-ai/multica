@@ -152,7 +152,7 @@ export function useChatWorkspaceController(opts?: {
   const v1Enabled = Boolean(shell?.v1Enabled);
   const v1SidebarPrefs = useV1SidebarPrefs(wsId, { enabled: v1Enabled });
   const v1SidebarActions = useV1SidebarActions(wsId, { enabled: v1Enabled });
-  const { data: agents = [], isSuccess: agentsLoaded } = useQuery(
+  const { data: agents = [], isSuccess: agentsLoaded, isLoading: agentsLoading } = useQuery(
     agentListOptions(wsId),
   );
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
@@ -511,6 +511,7 @@ export function useChatWorkspaceController(opts?: {
     agents,
     availableAgents,
     agentsSettled,
+    agentsLoading,
     sessions,
     projects,
     activeSessionId,
@@ -595,7 +596,6 @@ export function useChatController(opts?: {
     messages: sessionMessages.messages,
     showSkeleton: sessionMessages.showSkeleton,
     hasMessages: sessionMessages.hasMessages,
-    firstItemIndex: sessionMessages.firstItemIndex,
     hasOlderMessages: sessionMessages.hasOlderMessages,
     isFetchingOlderMessages: sessionMessages.isFetchingOlderMessages,
     fetchOlderMessages: sessionMessages.fetchOlderMessages,

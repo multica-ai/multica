@@ -280,6 +280,10 @@ function FlatListView({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -1026,6 +1030,11 @@ function StatusAccordionItem({
       wasVirtualized: false,
     };
   }
+  // On a restored tab, Base UI measures an already-open panel before
+  // marking it settled. Capping that first measurement to one viewport
+  // clamps the scroll root. Only cap after a real collapse or expand.
+  const [openSinceMount, setOpenSinceMount] = useState(isExpanded);
+  if (openSinceMount && !isExpanded) setOpenSinceMount(false);
   const isVirtualizedPanel = isExpanded
     ? !usePlainRows
     : closingSnapshotRef.current.wasVirtualized;
@@ -1111,6 +1120,10 @@ function StatusAccordionItem({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -1192,7 +1205,7 @@ function StatusAccordionItem({
       </div>
       <AccordionPanel
         animated={canAnimatePanel}
-        maxTransitionHeight={isVirtualizedPanel ? virtualMaxTransitionHeight : undefined}
+        maxTransitionHeight={isVirtualizedPanel && !openSinceMount ? virtualMaxTransitionHeight : undefined}
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
             closingSnapshotRef.current = {

@@ -123,7 +123,7 @@ export function SquadDetailPage() {
     enabled: !!workspace?.id && !!squadId,
   });
 
-  const { data: members = [], refetch: refetchMembers } = useQuery<SquadMember[]>({
+  const { data: members = [], isLoading: membersLoading, refetch: refetchMembers } = useQuery<SquadMember[]>({
     queryKey: [...workspaceKeys.squads(wsId), squadId, "members"],
     queryFn: () => api.listSquadMembers(squadId),
     enabled: !!workspace?.id && !!squadId,
@@ -465,40 +465,44 @@ export function SquadDetailPage() {
           }
         />
 
-        <SquadMembersSection
-          members={members}
-          memberStatusById={memberStatusById}
-          canManage={canManage && !archived}
-          isLeader={isLeader}
-          isArchived={isArchived}
-          getEntityName={getEntityName}
-          onAddMemberClick={() => setShowAddMember(true)}
-          onSetLeader={(id) => setLeaderMut.mutate(id)}
-          onRemoveMember={(m) => removeMemberMut.mutate(m)}
-          onUpdateRole={async (m, role) => { await updateRoleMut.mutateAsync({ member: m, role }); }}
-          setLeaderPending={setLeaderMut.isPending}
-        />
+        {membersLoading ? (
+          <Skeleton className="h-36 w-full rounded-lg" />
+        ) : (<>
+          <SquadMembersSection
+            members={members}
+            memberStatusById={memberStatusById}
+            canManage={canManage && !archived}
+            isLeader={isLeader}
+            isArchived={isArchived}
+            getEntityName={getEntityName}
+            onAddMemberClick={() => setShowAddMember(true)}
+            onSetLeader={(id) => setLeaderMut.mutate(id)}
+            onRemoveMember={(m) => removeMemberMut.mutate(m)}
+            onUpdateRole={async (m, role) => { await updateRoleMut.mutateAsync({ member: m, role }); }}
+            setLeaderPending={setLeaderMut.isPending}
+          />
 
-        <SquadHandoffSection
-          squad={squad}
-          leaderName={getEntityName("agent", squad.leader_id)}
-          canManage={canManage && !archived}
-          pending={updateSquadMut.isPending}
-          onChange={(mode) => updateSquadMut.mutate({ handoff_mode: mode }, { onSuccess: () => toast.success(t(($) => $.handoff.saved)) })}
-        />
+          <SquadHandoffSection
+            squad={squad}
+            leaderName={getEntityName("agent", squad.leader_id)}
+            canManage={canManage && !archived}
+            pending={updateSquadMut.isPending}
+            onChange={(mode) => updateSquadMut.mutate({ handoff_mode: mode }, { onSuccess: () => toast.success(t(($) => $.handoff.saved)) })}
+          />
 
-        <SquadInstructionsSection
-          squad={squad}
-          canManage={canManage && !archived}
-          onSave={async (next) => { await updateSquadMut.mutateAsync({ instructions: next }); toast.success(t(($) => $.toasts.instructions_saved)); }}
-        />
+          <SquadInstructionsSection
+            squad={squad}
+            canManage={canManage && !archived}
+            onSave={async (next) => { await updateSquadMut.mutateAsync({ instructions: next }); toast.success(t(($) => $.toasts.instructions_saved)); }}
+          />
 
-        {canManage && <SquadBriefsSection squadId={squad.id} getEntityName={getEntityName} />}
+          {canManage && <SquadBriefsSection squadId={squad.id} getEntityName={getEntityName} />}
 
-        <SquadRecentWorkSection
-          issues={recentWork?.issues}
-          loading={recentWorkPending}
-        />
+          <SquadRecentWorkSection
+            issues={recentWork?.issues}
+            loading={recentWorkPending}
+          />
+        </>)}
       </div>
 
       {showAddMember && (

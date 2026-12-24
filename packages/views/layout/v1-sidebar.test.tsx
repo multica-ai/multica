@@ -77,6 +77,7 @@ const navState = vi.hoisted(() => ({
     },
   ] as Array<Record<string, unknown>>,
   v1Prefs: null as Partial<V1WorkspaceSidebarPrefs> | null,
+  v1PrefsGate: null as Promise<void> | null,
   projects: [
     {
       id: "p-1",
@@ -159,7 +160,7 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => navState.isGuest,
-  useCurrentMember: () => ({ userId: "u-1", role: navState.role, isLoading: false }),
+  useCurrentMember: () => ({ userId: "u-1", role: navState.isGuest ? "guest" : navState.role, isLoading: false }),
 }));
 
 vi.mock("@multica/core/inbox/queries", () => ({
@@ -236,6 +237,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type],
     queryFn: async () => {
+      if (scope.scope_type === "v1_sidebar") await navState.v1PrefsGate;
       if (scope.scope_type === "v1_sidebar" && navState.v1Prefs) {
         return {
           scope_type: scope.scope_type,
@@ -614,6 +616,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.openModal.mockReset();
     navState.isGuest = false;
     navState.role = "admin";
+    navState.v1PrefsGate = null;
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
     navState.inboxItems = [];
@@ -745,6 +748,68 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     // Zero legacy customize popovers / sliders buttons
     expect(screen.queryByRole("button", { name: "Customize agents" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Customize projects" })).toBeNull();
+  });
+
+  // The expanded sidebar and the rail are both mounted, whichever is showing.
+  describe("with the saved layout arriving last", () => {
+    const layouts = (container: HTMLElement) =>
+      ['[data-slot="v1-sidebar-content"]', '[data-slot="v1-sidebar-rail"]'].map((root) => {
+        const nav = container.querySelector(`${root} nav`)!;
+        return {
+          top: ["inbox", "docs", "autopilots"].filter((path) => nav.querySelector(`a[href="/acme/${path}"]`)),
+          sections: Array.from(nav.querySelectorAll('section[aria-label], [data-slot^="v1-rail-section-"]')).map((el) =>
+            (el.getAttribute("aria-label") ?? el.getAttribute("data-slot")!.replace("v1-rail-section-", "")).toLowerCase(),
+          ),
+        };
+      });
+    const both = <T,>(layout: T) => [layout, layout];
+
+    async function renderWithLatePrefs() {
+      let release!: () => void;
+      let fail!: (error: Error) => void;
+      navState.v1PrefsGate = new Promise<void>((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+      });
+      const view = renderV1Sidebar();
+      // Every section has its rows; only the layout is missing.
+      await waitFor(() =>
+        expect(view.qc.getQueryCache().getAll().filter((query) => query.state.fetchStatus === "fetching")).toHaveLength(1),
+      );
+      await act(async () => {});
+      return { ...view, release, fail };
+    }
+
+    it("shows only Inbox, then the saved order without the hidden entries", async () => {
+      navState.v1Prefs = {
+        showDocs: false,
+        showAutomation: false,
+        sectionOrder: ["issues", "projects", "agents", "pinned"],
+      };
+      const { container, release } = await renderWithLatePrefs();
+      expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: [] }));
+
+      await act(async () => release());
+      await waitFor(() =>
+        expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: ["issues", "projects", "agents"] })),
+      );
+    });
+
+    it("falls back to the default layout when the read fails", async () => {
+      const { container, fail } = await renderWithLatePrefs();
+      await act(async () => fail(new Error("offline")));
+      await waitFor(() =>
+        expect(layouts(container)).toEqual(
+          both({ top: ["inbox", "docs", "autopilots"], sections: ["agents", "projects", "issues"] }),
+        ),
+      );
+    });
+
+    it("does not make a guest wait for a layout it cannot change", async () => {
+      navState.isGuest = true;
+      const { container } = await renderWithLatePrefs();
+      expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: ["projects", "issues"] }));
+    });
   });
 
   it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {

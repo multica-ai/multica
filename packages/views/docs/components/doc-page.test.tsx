@@ -79,7 +79,7 @@ vi.mock("@multica/core/paths", async (original) => ({
   }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: () => "Reviewer" }),
+  useActorName: () => ({ getActorName: () => "Reviewer", isActorLoading: () => false }),
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => navMock,

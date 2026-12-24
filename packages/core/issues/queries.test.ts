@@ -4,6 +4,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { setApiInstance } from "../api";
 import { ApiError, type ApiClient } from "../api/client";
+import { createQueryClient } from "../query-client";
 import type {
   Issue,
   IssueEnvironment,
@@ -219,32 +220,32 @@ describe("childIssuesOptions", () => {
 });
 
 describe("issueDuplicatesOptions", () => {
-  it("keeps refetchOnMount: always so expanding the sidebar refreshes renamed duplicate titles", async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const issueId = "issue-1";
-    const listIssueDuplicates = vi
-      .fn()
-      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] })
-      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] });
+  it("reuses the cached relation on remount and refetches only once invalidated", async () => {
+    const qc = createQueryClient();
+    const listIssueDuplicates = vi.fn().mockResolvedValue({ duplicate_of: null, duplicates: [] });
     setApiInstance({ listIssueDuplicates } as unknown as ApiClient);
+    const open = () => new QueryObserver(qc, issueDuplicatesOptions(WS_ID, "issue-1")).subscribe(() => {});
+    const settled = () =>
+      vi.waitFor(() => expect(qc.isFetching({ queryKey: issueKeys.duplicates(WS_ID, "issue-1") })).toBe(0));
 
-    const primary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
-    const unsubPrimary = primary.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
-      expect(primary.getCurrentResult().isFetching).toBe(false);
-    });
+    const closeFirstVisit = open();
+    await settled();
+    closeFirstVisit();
+    // Switching back to an issue, and the sidebar mounting beside the page.
+    const closePage = open();
+    const closeSidebar = open();
+    await settled();
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    closeSidebar();
+    closePage();
 
-    const secondary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
-    const unsubSecondary = secondary.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listIssueDuplicates).toHaveBeenCalledTimes(2);
-    });
+    // A workspace switch or reconnect invalidates while nothing is mounted.
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    const close = open();
+    await vi.waitFor(() => expect(listIssueDuplicates).toHaveBeenCalledTimes(2));
 
-    unsubSecondary();
-    unsubPrimary();
+    close();
     qc.clear();
   });
 });

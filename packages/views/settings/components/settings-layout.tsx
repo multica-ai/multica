@@ -568,10 +568,10 @@ export function SettingsViewTabs<T extends string>({
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">
               {item.label}
-              {item.count !== undefined ? (
+              {"count" in item ? (
                 <>
                   {" "}
-                  <span className="text-caption font-normal tabular-nums text-muted-foreground">
+                  <span className="min-w-[2ch] text-center text-caption font-normal tabular-nums text-muted-foreground">
                     {item.count}
                   </span>
                 </>

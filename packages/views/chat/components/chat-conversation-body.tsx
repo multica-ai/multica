@@ -177,7 +177,6 @@ export function ChatConversationBody({
     optimisticMessages = EMPTY_MESSAGES,
     showSkeleton = false,
     hasMessages = false,
-    firstItemIndex = 0,
     hasOlderMessages = false,
     isFetchingOlderMessages = false,
     fetchOlderMessages,
@@ -435,7 +434,6 @@ export function ChatConversationBody({
             messages={messages}
             pendingTask={pendingTask}
             availability={availability}
-            firstItemIndex={firstItemIndex}
             hasOlderMessages={hasOlderMessages}
             isFetchingOlderMessages={isFetchingOlderMessages}
             onLoadOlderMessages={() => void fetchOlderMessages?.()}

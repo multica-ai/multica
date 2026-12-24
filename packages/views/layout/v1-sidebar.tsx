@@ -86,7 +86,7 @@ import { issueDetailOptions } from "@multica/core/issues/queries";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { useModalStore } from "@multica/core/modals";
 import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { squadListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -139,6 +139,7 @@ import {
 } from "./panels/sidebar-settings";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
+import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
@@ -845,6 +846,25 @@ function useV1InboxSidebarCounts({
   };
 }
 
+// Which entries show, and in what order, comes from the viewer's role and saved
+// preferences. Inbox is always first and never waits. A guest's layout is
+// fixed. A failed preference read is no longer loading and uses the defaults.
+function isLayoutLoading(roleLoading: boolean, guest: boolean, prefsLoading: boolean) {
+  return roleLoading || (!guest && prefsLoading);
+}
+
+// The sections load in parallel, but each one's height depends on its rows.
+// Reveal the ready prefix in the user's order. Hidden sections and background
+// refetches must never block navigation.
+function readySections(
+  order: readonly V1SidebarSectionKey[],
+  hidden: ReadonlySet<V1SidebarSectionKey>,
+  loading: Partial<Record<V1SidebarSectionKey, boolean>>,
+) {
+  const end = order.findIndex((key) => !hidden.has(key) && loading[key]);
+  return end < 0 ? order : order.slice(0, end);
+}
+
 function V1WorkspaceSidebarContent({
   showCollapseButton,
   footerSlot,
@@ -859,11 +879,13 @@ function V1WorkspaceSidebarContent({
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id);
-  const guest = useIsGuest(wsId || undefined);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const guest = role === "guest";
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const v1Actions = useV1SidebarActions(wsId);
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
@@ -918,20 +940,20 @@ function V1WorkspaceSidebarContent({
     : null;
   const pins = usePanelPins(wsId || undefined, userId ?? undefined, pathname, currentIssueId);
 
-  const { agents, byAgent, stuck } = useTeamAgentStatus(memberWsId);
+  const { agents, byAgent, stuck, loading: agentsLoading } = useTeamAgentStatus(memberWsId);
   const waitingTasks = stuck.reduce(
     (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
     0,
   );
-  const { data: squads = EMPTY_SQUADS } = useQuery({
+  const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const { data: sessions = EMPTY_SESSIONS } = useQuery({
+  const { data: sessions = EMPTY_SESSIONS, isLoading: sessionsLoading } = useQuery({
     ...chatSessionsOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const { data: projects = EMPTY_PROJECTS } = useQuery({
+  const { data: projects = EMPTY_PROJECTS, isLoading: projectsLoading } = useQuery({
     ...projectListOptions(wsId),
     enabled: !!wsId,
   });
@@ -1713,7 +1735,7 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !guest && prefs.showDocs ? (
+          {wsId && !layoutLoading && !guest && prefs.showDocs ? (
             <li>
               <AppLink
                 href={p.docs()}
@@ -1742,7 +1764,7 @@ function V1WorkspaceSidebarContent({
               </AppLink>
             </li>
           ) : null}
-          {wsId && !guest && prefs.showAutomation ? (
+          {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
             <li>
               <AppLink
                 href={p.autopilots()}
@@ -1773,7 +1795,12 @@ function V1WorkspaceSidebarContent({
           ) : null}
         </ul>
 
-        {orderedSections.map(renderSection)}
+        {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
+          pinned: pins.isLoading,
+          agents: agentsLoading || squadsLoading || sessionsLoading,
+          projects: projectsLoading,
+          issues: !guest && sidebarViews.orderLoading,
+        }).map(renderSection)}
       </nav>
 
       {/* Bottom utility anchor: dismissible anomaly pill + single-row user & quick utility dock. */}
@@ -1803,7 +1830,9 @@ function V1WorkspaceSidebarContent({
 
             <div className="flex items-center gap-0.5">
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its two siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
                     <AppLink
                       href={p.runtimes()}
@@ -1833,9 +1862,9 @@ function V1WorkspaceSidebarContent({
                     </AppLink>
                   </TooltipHint>
                   <div className="flex shrink-0 empty:hidden">
-                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
+                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="top">
@@ -1944,10 +1973,12 @@ function V1CollapsedRailContent({
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const guest = useIsGuest(wsId || undefined);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const guest = role === "guest";
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
   const prefs = useV1SidebarPrefs(wsId);
+  const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const builtinNav = useBuiltinViewNavigation();
   const builtinLabel = useBuiltinViewLabel();
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
@@ -1980,16 +2011,16 @@ function V1CollapsedRailContent({
     inboxWorkingCount,
     inboxWorkingTooltip,
   ]);
-  const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
-  const { data: squads = EMPTY_SQUADS } = useQuery({
+  const { agents, byAgent, stuck, loading: agentsLoading } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
+  const { data: squads = EMPTY_SQUADS, isLoading: squadsLoading } = useQuery({
     ...squadListOptions(wsId),
     enabled: !guest && !!wsId,
   });
-  const { data: projects = EMPTY_PROJECTS } = useQuery({
+  const { data: projects = EMPTY_PROJECTS, isLoading: projectsLoading } = useQuery({
     ...projectListOptions(wsId),
     enabled: !!wsId,
   });
-  const { data: sessions = EMPTY_SESSIONS } = useQuery({
+  const { data: sessions = EMPTY_SESSIONS, isLoading: sessionsLoading } = useQuery({
     ...chatSessionsOptions(wsId),
     enabled: !guest && !!wsId,
   });
@@ -2334,7 +2365,7 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !guest && prefs.showDocs ? (
+        {wsId && !layoutLoading && !guest && prefs.showDocs ? (
           <TooltipHint label={t(($) => $.nav.docs)} side="right">
             <AppLink
               href={p.docs()}
@@ -2346,7 +2377,7 @@ function V1CollapsedRailContent({
             </AppLink>
           </TooltipHint>
         ) : null}
-        {wsId && !guest && prefs.showAutomation ? (
+        {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
           <TooltipHint label={t(($) => $.v1.automation)} side="right">
             <AppLink
               href={p.autopilots()}
@@ -2359,7 +2390,11 @@ function V1CollapsedRailContent({
           </TooltipHint>
         ) : null}
 
-        {orderedRailSections.map(renderRailSection)}
+        {!layoutLoading && readySections(orderedRailSections, hiddenSectionSet, {
+          pinned: pins.isLoading,
+          agents: agentsLoading || squadsLoading || sessionsLoading,
+          projects: projectsLoading,
+        }).map(renderRailSection)}
       </nav>
 
       {/* Bottom utility icons */}
@@ -2376,7 +2411,9 @@ function V1CollapsedRailContent({
               {footerSlot}
 
               {!guest && wsId ? (
-                <>
+                // The quota button may be absent. Its two siblings are
+                // positioned from that edge, so reveal the group together.
+                <div className="contents has-[[data-quota-pending]]:invisible">
                   <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
                     <AppLink
                       href={p.runtimes()}
@@ -2404,9 +2441,9 @@ function V1CollapsedRailContent({
                     </AppLink>
                   </TooltipHint>
                   <div>
-                    <RuntimeQuotaStatus wsId={wsId} variant="rail" />
+                    <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden data-quota-pending />} />
                   </div>
-                </>
+                </div>
               ) : null}
 
               <TooltipHint label={t(($) => $.nav.settings)} side="right">
@@ -2510,6 +2547,7 @@ export function V1Sidebar({
   className?: string;
 }) {
   const { open, isCompact, toggleSidebar } = useSidebar();
+  const reduceMotion = useReducedMotion();
   const sidebarRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -2528,8 +2566,8 @@ export function V1Sidebar({
         data-mc="sidebar"
         data-state={open ? "expanded" : "collapsed"}
         className={cn(
-          "relative hidden h-full shrink-0 justify-start overflow-hidden bg-app-shell transition-[width] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none min-[901px]:flex",
-          open ? "w-(--sidebar-width)" : "w-[52px]",
+          "relative hidden h-full shrink-0 bg-app-shell min-[901px]:flex",
+          open ? "w-(--sidebar-width) overflow-hidden" : "z-10 w-[52px]",
           className,
         )}
       >
@@ -2537,8 +2575,9 @@ export function V1Sidebar({
           data-slot="v1-sidebar-content"
           inert={!open}
           className={cn(
-            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-            open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-2 opacity-0",
+            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden",
+            !reduceMotion && NAV_COLUMN_MOTION_CLASS,
+            !open && "pointer-events-none z-10 bg-app-shell -translate-x-full",
           )}
         >
           <V1SidebarBody
@@ -2551,8 +2590,9 @@ export function V1Sidebar({
           data-slot="v1-sidebar-rail"
           inert={open}
           className={cn(
-            "absolute inset-0 flex h-full w-full flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-            !open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
+            "absolute inset-y-0 left-0 flex w-[52px] flex-col overflow-hidden",
+            !reduceMotion && NAV_COLUMN_MOTION_CLASS,
+            open && "pointer-events-none translate-x-2 opacity-0",
           )}
         >
           <V1CollapsedRailContent

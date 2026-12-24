@@ -310,9 +310,10 @@ vi.mock("../../layout/animated-right-sidebar", () => ({
   useRightSidebarShortcut: vi.fn(),
   useAnimatedRightSidebarState: (initialOpen: boolean) => ({
     open: initialOpen,
-    visualOpen: initialOpen,
-    motionEnabled: false,
-    beginToggle: vi.fn(),
+    defaultOpen: initialOpen,
+    toggle: vi.fn(),
+    panelRef: { current: null },
+    contentRef: { current: null },
     handleResize: vi.fn(),
   }),
 }));

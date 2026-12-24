@@ -290,7 +290,7 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 
 ### Codex 使用者層級 Hooks [#codex-hooks]
 
-在 Desktop 的**設定 → 常駐程式 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
+在 Desktop 的**設定 → 常駐程式 → 進階 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
 
 在常駐程式所在機器執行 `multica config set codex_inherit_user_hooks true` 並重新啟動常駐程式後，所有 Codex 工作都會繼承使用者層級 Hooks。共用執行環境中，其他成員發起的工作也可能觸發你的本機命令，請確認後再啟用。預設關閉。將目前設定檔中的值改為 `false` 並重新啟動即可關閉。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 優先於設定檔。
 
