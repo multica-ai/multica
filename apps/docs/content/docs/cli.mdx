@@ -342,6 +342,12 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 The default and maximum page size is 200. If more runs exist, stderr prints a
 cursor; pass it unchanged as `--before '<cursor>'` to read the next page.
 `--output json` keeps the array output and includes usage for that page only.
+Rows never carry a run's final output: `result` is always `null`. For a run on
+an issue you can access, list that issue's runs with
+`multica issue runs <issue-id> --output json`. A run with no issue, such as a
+chat run, has no command that returns its `result`;
+`multica issue run-messages <run-id>` takes the full run UUID and returns the
+run's messages.
 
 The corresponding `GET /api/agents/{id}/tasks` endpoint accepts `limit` and
 `before`, and keeps its JSON array response. The `X-Agent-Tasks-Next-Cursor`

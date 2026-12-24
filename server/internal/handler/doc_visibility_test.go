@@ -484,11 +484,11 @@ func TestPrivateDocTaskIsolation(t *testing.T) {
 	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(alice, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusOK)
 	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(bob, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusNotFound)
 
-	// 3. ListAgentTasks & ListWorkspaceAgentTaskSnapshot: Alice sees doc_id + result; Bob sees restricted task without doc_id/result.
+	// 3. ListAgentTasks & ListWorkspaceAgentTaskSnapshot: Alice sees doc_id; Bob sees restricted task without doc_id/result. Run history returns no result to anyone.
 	var aliceTasks, bobTasks []AgentTaskResponse
 	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(alice, "GET", "/api/agents/"+agentID+"/tasks", nil), "id", agentID)).Want(http.StatusOK).JSON(&aliceTasks)
 	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(bob, "GET", "/api/agents/"+agentID+"/tasks", nil), "id", agentID)).Want(http.StatusOK).JSON(&bobTasks)
-	if len(aliceTasks) != 1 || aliceTasks[0].Restricted || aliceTasks[0].DocID != privDoc.ID || aliceTasks[0].Result == nil {
+	if len(aliceTasks) != 1 || aliceTasks[0].Restricted || aliceTasks[0].DocID != privDoc.ID || aliceTasks[0].Result != nil {
 		t.Fatalf("alice ListAgentTasks = %+v", aliceTasks)
 	}
 	if len(bobTasks) != 1 || !bobTasks[0].Restricted || bobTasks[0].DocID != "" || bobTasks[0].Result != nil || bobTasks[0].Error != nil {

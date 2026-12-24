@@ -338,7 +338,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### エージェントの実行履歴
 
-`multica agent tasks <agent-id> --limit 200` は最新の実行ページを返します。既定および最大のページサイズは 200 です。さらに実行がある場合は stderr にカーソルが出力されるため、そのまま `--before '<cursor>'` に渡して次のページを取得します。`--output json` は配列出力を維持し、そのページ分の使用量のみを含みます。
+`multica agent tasks <agent-id> --limit 200` は最新の実行ページを返します。既定および最大のページサイズは 200 です。さらに実行がある場合は stderr にカーソルが出力されるため、そのまま `--before '<cursor>'` に渡して次のページを取得します。`--output json` は配列出力を維持し、そのページ分の使用量のみを含みます。各行の `result` は常に `null` です。実行履歴は実行の最終出力を返しません。アクセスできるタスクに紐づく実行は、`multica issue runs <issue-id> --output json` でそのタスクの実行を一覧すれば読み取れます。チャットから始まった実行のようにタスクに紐づかない実行には、`result` を返すコマンドがありません。`multica issue run-messages <run-id>` は完全な実行 UUID を受け取り、その実行のメッセージを返します。
 
 対応する `GET /api/agents/{id}/tasks` エンドポイントは `limit` と `before` を受け取り、JSON 配列のレスポンスを維持します。レスポンスヘッダー `X-Agent-Tasks-Next-Cursor` が次のカーソルを返し、ヘッダーが無ければ最終ページです。カーソルはタイムスタンプ精度を含めて `(created_at, id)` 順を保ちます。無効な limit やカーソルは HTTP 400 を返し、200 を超える limit は 200 に切り詰められます。カーソルをたどらないクライアントが受け取るのは最新の 200 件のみです。
 

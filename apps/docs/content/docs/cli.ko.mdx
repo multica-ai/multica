@@ -338,7 +338,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### 에이전트 실행 기록
 
-`multica agent tasks <agent-id> --limit 200`은 최신 실행 페이지를 반환합니다. 기본 및 최대 페이지 크기는 200입니다. 실행 기록이 더 있으면 stderr에 커서가 출력되며, 이를 그대로 `--before '<cursor>'`에 넘겨 다음 페이지를 읽습니다. `--output json`은 배열 출력을 유지하며 해당 페이지의 사용량만 포함합니다.
+`multica agent tasks <agent-id> --limit 200`은 최신 실행 페이지를 반환합니다. 기본 및 최대 페이지 크기는 200입니다. 실행 기록이 더 있으면 stderr에 커서가 출력되며, 이를 그대로 `--before '<cursor>'`에 넘겨 다음 페이지를 읽습니다. `--output json`은 배열 출력을 유지하며 해당 페이지의 사용량만 포함합니다. 각 행의 `result`는 항상 `null`입니다. 실행 이력은 실행의 최종 출력을 반환하지 않습니다. 접근할 수 있는 태스크에 연결된 실행은 `multica issue runs <issue-id> --output json`으로 해당 태스크의 실행을 조회해 읽습니다. 채팅에서 시작된 실행처럼 태스크가 없는 실행은 `result`를 반환하는 명령이 없습니다. `multica issue run-messages <run-id>`는 전체 실행 UUID를 받아 그 실행의 메시지를 반환합니다.
 
 대응하는 `GET /api/agents/{id}/tasks` 엔드포인트는 `limit`과 `before`를 받으며 JSON 배열 응답을 유지합니다. `X-Agent-Tasks-Next-Cursor` 응답 헤더가 다음 커서를 제공하며, 이 헤더가 없으면 마지막 페이지입니다. 커서는 타임스탬프 정밀도를 포함해 `(created_at, id)` 순서를 보존합니다. 잘못된 limit 또는 커서는 HTTP 400을 반환하며 200을 초과하는 limit은 200으로 제한됩니다. 커서를 따라가지 않는 클라이언트는 최신 200건의 실행만 받습니다.
 

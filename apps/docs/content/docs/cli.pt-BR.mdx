@@ -338,7 +338,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### Histórico de execuções de agentes
 
-`multica agent tasks <agent-id> --limit 200` retorna a página mais recente de execuções. O tamanho padrão e máximo da página é 200. Se existirem mais execuções, stderr imprime um cursor; passe-o inalterado em `--before '<cursor>'` para ler a próxima página. `--output json` mantém a saída como array e inclui o uso apenas daquela página.
+`multica agent tasks <agent-id> --limit 200` retorna a página mais recente de execuções. O tamanho padrão e máximo da página é 200. Se existirem mais execuções, stderr imprime um cursor; passe-o inalterado em `--before '<cursor>'` para ler a próxima página. `--output json` mantém a saída como array e inclui o uso apenas daquela página. O campo `result` de cada linha é sempre `null`: o histórico não retorna a saída final de uma execução. Para uma execução ligada a uma tarefa que você pode acessar, liste as execuções dessa tarefa com `multica issue runs <issue-id> --output json`. Uma execução sem tarefa, como as iniciadas em um chat, não tem comando que retorne seu `result`; `multica issue run-messages <run-id>` recebe o UUID completo da execução e retorna suas mensagens.
 
 O endpoint correspondente `GET /api/agents/{id}/tasks` aceita `limit` e `before` e mantém a resposta como array JSON. O cabeçalho de resposta `X-Agent-Tasks-Next-Cursor` fornece o próximo cursor; sua ausência indica a página final. Os cursores preservam a ordem `(created_at, id)`, incluindo precisão de timestamp. Limites ou cursores inválidos retornam HTTP 400; limites acima de 200 são limitados a 200. Clientes que não seguem o cursor recebem apenas as 200 execuções mais recentes.
 
