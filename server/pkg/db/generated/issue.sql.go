@@ -466,6 +466,9 @@ cleared_unread AS (
 cleared_notify_cursor AS (
     DELETE FROM issue_notify_cursor WHERE issue_id IN (SELECT target.id FROM target)
 ),
+cleared_pending_reports AS (
+    DELETE FROM issue_pending_report WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_environments AS (
     DELETE FROM issue_environment WHERE issue_id IN (SELECT target.id FROM target)
 ),

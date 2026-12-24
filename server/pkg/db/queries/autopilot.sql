@@ -60,13 +60,13 @@ FOR UPDATE;
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
-    target_chat_session_id,
+    target_chat_session_id, quiet_hours,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
     $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
-    sqlc.narg('target_chat_session_id'),
+    sqlc.narg('target_chat_session_id'), sqlc.narg('quiet_hours')::jsonb,
     $7, $8
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
@@ -86,6 +86,10 @@ UPDATE autopilot SET
     issue_title_template = sqlc.narg('issue_title_template'),
     project_id = sqlc.narg('project_id'),
     target_chat_session_id = sqlc.narg('target_chat_session_id'),
+    quiet_hours = CASE
+      WHEN @quiet_hours_set::boolean THEN sqlc.narg('quiet_hours')::jsonb
+      ELSE quiet_hours
+    END,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -322,6 +326,28 @@ SET next_run_at = sqlc.narg('next_run_at'),
     last_fired_at = now(),
     updated_at = now()
 WHERE id = $1;
+
+-- name: SetTriggerNextRunOnly :exec
+-- Refreshes the display-only next_run_at after a quiet-hours config change
+-- or mid-tick quiet skip without touching last_fired_at.
+UPDATE autopilot_trigger
+SET next_run_at = sqlc.narg('next_run_at'),
+    updated_at = now()
+WHERE id = $1;
+
+-- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
+-- Lists schedule triggers in a workspace whose autopilot inherits the
+-- workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
+-- updating workspace automation_quiet_hours can refresh their next_run_at.
+SELECT t.id, t.cron_expression, t.timezone
+FROM autopilot_trigger t
+JOIN autopilot a ON a.id = t.autopilot_id
+WHERE a.workspace_id = $1
+  AND a.status != 'archived'
+  AND a.quiet_hours IS NULL
+  AND t.kind = 'schedule'
+  AND t.cron_expression IS NOT NULL
+  AND t.cron_expression <> '';
 
 -- name: GetWebhookTriggerByToken :one
 -- Look up a webhook trigger by its public bearer token. Joined to autopilot
@@ -705,9 +731,10 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
+JOIN workspace w ON w.id = a.workspace_id
 WHERE t.kind = 'schedule'
   AND t.enabled = TRUE
   AND a.status = 'active'
@@ -1143,6 +1170,16 @@ JOIN member AS m
 WHERE s.autopilot_id = $1
   AND s.user_type = 'member'
 ORDER BY s.created_at ASC, s.user_id ASC;
+
+-- name: ListEnabledAutopilotSchedules :many
+-- The schedules behind a page of list rows, so a row can say how often it runs.
+-- Pausing a routine leaves its triggers enabled, so a paused one keeps them.
+-- idx_autopilot_trigger_autopilot supports ANY($1).
+SELECT autopilot_id, cron_expression::text AS cron_expression, COALESCE(timezone, 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule' AND enabled AND cron_expression IS NOT NULL
+ORDER BY autopilot_id, next_run_at ASC NULLS LAST, created_at ASC, id ASC;
 
 -- name: ListAutopilotSubscribersForAutopilots :many
 -- Batch form of ListAutopilotSubscribers for the list endpoint, which must not

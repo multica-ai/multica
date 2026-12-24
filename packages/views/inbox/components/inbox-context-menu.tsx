@@ -41,9 +41,14 @@ import { useInboxItemActions, type InboxRowActions } from "./inbox-item-actions"
 interface ActiveMenu {
   item: InboxItem;
   position: { x: number; y: number };
+  settled?: boolean;
 }
 
-type OpenInboxContextMenu = (item: InboxItem, event: MouseEvent) => void;
+type OpenInboxContextMenu = (
+  item: InboxItem,
+  event: MouseEvent,
+  options?: { settled?: boolean },
+) => void;
 
 interface InboxContextMenuValue {
   open: OpenInboxContextMenu;
@@ -68,13 +73,17 @@ export function InboxContextMenuProvider({
   // without re-rendering every row on open/close.
   const triggerElRef = useRef<HTMLElement | null>(null);
 
-  const openMenu = useCallback<OpenInboxContextMenu>((item, event) => {
+  const openMenu = useCallback<OpenInboxContextMenu>((item, event, options) => {
     event.preventDefault();
     triggerElRef.current?.removeAttribute("data-popup-open");
     const el = event.currentTarget as HTMLElement;
     el.setAttribute("data-popup-open", "");
     triggerElRef.current = el;
-    setActive({ item, position: { x: event.clientX, y: event.clientY } });
+    setActive({
+      item,
+      position: { x: event.clientX, y: event.clientY },
+      settled: options?.settled,
+    });
     setOpen(true);
   }, []);
 
@@ -100,6 +109,7 @@ export function InboxContextMenuProvider({
         <InboxContextMenuSingleton
           item={active.item}
           position={active.position}
+          settled={active.settled}
           view={view}
           actions={actions}
           open={open}
@@ -130,6 +140,7 @@ export function useInboxRowActions(): InboxRowActions | null {
 function InboxContextMenuSingleton({
   item,
   position,
+  settled,
   view,
   actions,
   open,
@@ -140,7 +151,7 @@ function InboxContextMenuSingleton({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const groups = useInboxItemActions(item, view, actions);
+  const groups = useInboxItemActions(item, view, actions, { settled });
 
   // Point-sized virtual anchor at the right-click position, so the menu opens
   // at the cursor rather than at the row's top-left corner.
@@ -151,6 +162,8 @@ function InboxContextMenuSingleton({
     }),
     [position.x, position.y],
   );
+
+  if (groups.length === 0) return null;
 
   return (
     <ContextMenu open={open} onOpenChange={onOpenChange}>

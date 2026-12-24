@@ -430,6 +430,7 @@
     "no_upcoming_runs": "该表达式没有即将到来的运行。",
     "describe": {
       "days_every": "每天",
+      "days_at": "{{days}} {{time}}",
       "days_monthly": "每月 {{day}} 日",
       "days_long": {
         "sun": "周日",
@@ -618,5 +619,87 @@
     "title": "让智能体自主开工",
     "description": "设好时间表或 Webhook，每次触发都会自动建任务交给智能体，也可以直接运行。挑一个模板，改改就能用。",
     "templates": "从模板开始"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "例行",
+      "followups": "跟进"
+    },
+    "carriers": {
+      "agent_chat": "智能体私聊",
+      "project_chat": "项目主聊",
+      "project_chat_named": "{{project}} 项目主聊",
+      "issue": "任务跟进"
+    },
+    "quiet": {
+      "column": "免打扰",
+      "header_badge": "免打扰 {{window}}",
+      "inherited_short": "默认 {{window}}",
+      "always_on": "全天响应",
+      "use_default": "恢复默认",
+      "customize": "覆盖"
+    },
+    "routines": {
+      "new_routine": "新建例行",
+      "active": "启用中",
+      "webhook": "Webhook 事件触发",
+      "api": "API 调用触发",
+      "no_trigger": "未设置触发方式",
+      "on_event": "按事件触发",
+      "last_failed": "上次运行失败",
+      "deferred": "免打扰顺延至 {{time}}",
+      "deferred_override": "单独免打扰，顺延至 {{time}}",
+      "checkin_started": "已开始巡检",
+      "checkin_owner_only": "只有项目主聊的创建者可以管理巡检",
+      "checkin_needs_lead": "请先为项目设置智能体负责人",
+      "read_only": "你没有编辑此例行的权限",
+      "load_error": "无法加载例行",
+      "loading": "正在加载例行...",
+      "no_matches": "没有匹配的例行"
+    },
+    "followups": {
+      "scopes": {
+        "active": "等待唤醒",
+        "paused": "已自动暂停",
+        "disabled": "已关闭",
+        "ended": "已结束",
+        "all": "全部跟进"
+      },
+      "expected": "预计唤醒",
+      "on_condition": "条件满足时",
+      "cancel": "取消跟进",
+      "cancelled": "已取消跟进",
+      "cancel_failed": "无法取消跟进",
+      "undo_failed": "无法恢复这条跟进",
+      "load_error": "无法加载跟进",
+      "load_partial": "部分跟进未能加载。",
+      "loading": "正在加载跟进...",
+      "load_more": "加载更多",
+      "no_matches": "没有匹配的跟进",
+      "empty_title": "没有等待中的跟进",
+      "empty_hint": "在对话里说\"等某事完成后告诉我\"或\"明天上午再看看\"，智能体就会按时回来。",
+      "read_only": "仅创建者或工作区管理员可管理此跟进",
+      "auto_paused_other": "{{count}} 条跟进已自动暂停。最近一条：{{issue}}，{{reason}}"
+    },
+    "rules": {
+      "title": "默认规则",
+      "child_done_on": "子任务结束后自动唤醒父任务负责人已开启",
+      "child_done_off": "子任务结束后自动唤醒父任务负责人已关闭",
+      "adjust": "调整默认规则",
+      "view": "查看默认规则",
+      "loading": "正在加载默认规则..."
+    },
+    "popover": {
+      "title": "跟进与例行",
+      "all_automation": "全部自动化",
+      "next_run": "下次 {{time}}",
+      "followups_empty": "这个对话暂无跟进。",
+      "routines_empty": "该智能体暂无例行。"
+    },
+    "silence": {
+      "quiet_title": "默认免打扰时段",
+      "quiet_description": "落入该时段的定时例行会顺延到时段结束时执行，单条可单独设置。",
+      "save_error": "无法保存工作区自动化规则"
+    }
   }
 }

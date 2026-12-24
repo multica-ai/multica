@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types/attachment";
+import type { ChatQuotedMessage } from "../types/chat";
 import { getCurrentSlug, registerForWorkspaceRehydration } from "../platform/workspace-storage";
 import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import {
@@ -43,6 +44,10 @@ const APPLIED_RESTORES_KEY = "multica:chat:applied-draft-restores";
  * they are refetchable, so dropping one loses nothing.
  */
 const PENDING_SEND_RESTORES_KEY = "multica:chat:pending-send-restores";
+/** The message each draft replies to, saved next to the draft's text. */
+const DRAFT_QUOTES_KEY = "multica:chat:draft-quotes";
+/** A draft quote only labels the composer; the server resolves the original. */
+const DRAFT_QUOTE_PREVIEW_CHARS = 200;
 /**
  * Draft slot for a chat that hasn't been created yet. There is exactly one per
  * workspace: the new-chat composer's identity is "the chat I have not created",
@@ -181,6 +186,31 @@ function readDraftAttachments(storage: StorageAdapter, key: string): Record<stri
   }
 }
 
+function isQuotedMessage(value: unknown): value is ChatQuotedMessage {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { id?: unknown }).id === "string"
+  );
+}
+
+function readDraftQuotes(storage: StorageAdapter, key: string): Record<string, ChatQuotedMessage> {
+  return Object.fromEntries(
+    Object.entries(readDrafts(storage, key) as Record<string, unknown>).filter(
+      (entry): entry is [string, ChatQuotedMessage] => isQuotedMessage(entry[1]),
+    ),
+  );
+}
+
+function writeDraftQuotes(
+  storage: StorageAdapter,
+  key: string,
+  quotes: Record<string, ChatQuotedMessage>,
+) {
+  if (Object.keys(quotes).length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(quotes));
+}
+
 function readAppliedRestores(storage: StorageAdapter, key: string): string[] {
   const raw = storage.getItem(key);
   if (!raw) return [];
@@ -221,6 +251,7 @@ function readPendingSendRestores(
       const queued = value.filter(isPendingSendRestore).map((r) => ({
         ...r,
         attachments: Array.isArray(r.attachments) ? r.attachments.filter(isAttachmentDraft) : [],
+        quotedMessage: isQuotedMessage(r.quotedMessage) ? r.quotedMessage : undefined,
       }));
       if (queued.length > 0) out[sessionId] = queued;
     }
@@ -346,6 +377,7 @@ export interface PendingSendRestore {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   /** The session whose composer this belongs to. Never empty. */
   sessionId: string;
 }
@@ -372,6 +404,8 @@ export interface ChatState {
   /** Attachment rows referenced by each input draft. */
   /** Coordinator-owned uploads per draft slot (placeholders + completed). */
   inputDraftAttachments: Record<string, DraftUpload[]>;
+  /** The message each draft slot replies to. */
+  inputDraftQuotes: Record<string, ChatQuotedMessage>;
   /** Durable draft restores already written into a composer (#5219). */
   appliedDraftRestoreIds: string[];
   /** Server-less restores waiting for their session's composer, per session (#5219). */
@@ -408,6 +442,8 @@ export interface ChatState {
   failInputDraftUpload: (sessionId: string, clientUploadId: string, error?: string) => void;
   /** Drop a placeholder (dismiss a failure / interrupted). */
   removeInputDraftUpload: (sessionId: string, clientUploadId: string) => void;
+  /** Set or replace the message a draft replies to; null removes it. */
+  setInputDraftQuote: (sessionId: string, quote: ChatQuotedMessage | null) => void;
   clearInputDraft: (sessionId: string) => void;
   /** Record that a durable restore reached the composer; survives a reload. */
   markDraftRestoreApplied: (restoreId: string) => void;
@@ -467,6 +503,7 @@ export function createChatStore(options: ChatStoreOptions) {
     chatBarDismissed: initialChatBar.dismissed,
     inputDrafts: initialDraftSlots.inputDrafts,
     inputDraftAttachments: initialDraftSlots.inputDraftAttachments,
+    inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
     appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
     pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     chatWidth: Number(storage.getItem(CHAT_WIDTH_KEY)) || CHAT_DEFAULT_W,
@@ -694,7 +731,23 @@ export function createChatStore(options: ChatStoreOptions) {
       writeDraftAttachments(storage, wsKey(DRAFT_ATTACHMENTS_KEY), next);
       set({ inputDraftAttachments: next });
     },
+    setInputDraftQuote: (sessionId, quote) => {
+      const next = { ...get().inputDraftQuotes };
+      if (quote) {
+        next[sessionId] = {
+          ...quote,
+          content: quote.content?.slice(0, DRAFT_QUOTE_PREVIEW_CHARS),
+        };
+      } else if (sessionId in next) {
+        delete next[sessionId];
+      } else {
+        return;
+      }
+      writeDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY), next);
+      set({ inputDraftQuotes: next });
+    },
     clearInputDraft: (sessionId) => {
+      get().setInputDraftQuote(sessionId, null);
       const currentDrafts = get().inputDrafts;
       const currentAttachments = get().inputDraftAttachments;
       if (!(sessionId in currentDrafts) && !(sessionId in currentAttachments)) {
@@ -747,6 +800,11 @@ export function createChatStore(options: ChatStoreOptions) {
     resetInMemory: () => store.setState({ inputDraftAttachments: {} }),
   });
   registerDraftCleanup({
+    storageKey: DRAFT_QUOTES_KEY,
+    workspaceScoped: true,
+    resetInMemory: () => store.setState({ inputDraftQuotes: {} }),
+  });
+  registerDraftCleanup({
     storageKey: APPLIED_RESTORES_KEY,
     workspaceScoped: true,
     resetInMemory: () => store.setState({ appliedDraftRestoreIds: [] }),
@@ -790,6 +848,7 @@ export function createChatStore(options: ChatStoreOptions) {
       chatBarDismissed: nextChatBar.dismissed,
       inputDrafts: nextDrafts,
       inputDraftAttachments: nextDraftAttachments,
+      inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
       appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
       pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     });

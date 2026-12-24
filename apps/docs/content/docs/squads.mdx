@@ -74,7 +74,7 @@ With **Members hand off directly**, the issue goes back to the leader when:
 - a member's run fails;
 - a member's reply names no next owner, or none of the agents and squads it mentions can be started (for example, a mistyped mention).
 
-These limits are fixed. Each handoff appears on the issue timeline, with its round and, when the issue went back to the leader, the reason.
+These limits are fixed. Each handoff appears on the issue timeline, with its round and, when the issue went back to the leader, the reason. The limits and timeline entries apply only to issues assigned to the squad.
 
 In both modes, a member's first failed run wakes the leader, who can retry it or pick someone else. Automatic recovery stops when the leader hands the work back to the same member and that member fails again after its provider refused an earlier run over quota or access, or fails 3 times for any other reason. A notice on the issue says why. Fix the cause and retry manually, or choose another member.
 
@@ -96,7 +96,7 @@ After the first dispatch, the leader is woken up automatically by **most subsequ
 Dedup applies on top of these rules: if the leader already has a `queued` or `dispatched` run on this issue, a new trigger won't enqueue a duplicate.
 
 <Callout type="info">
-A human member's `@member` / `@all` comment only notifies people. A worker agent's result with the same mentions still returns to the assigned squad leader, or to the guest squad leader in its delegation thread. An explicit `@agent` / `@squad` routes only to the named targets, regardless of who wrote the comment.
+A human member's `@member` / `@all` comment only notifies people. A worker agent's result with the same mentions still returns to the assigned squad leader, or to the guest squad leader in its delegation thread. With **Members hand off directly**, a squad member's result that mentions a person waits for that person in either case and does not wake the leader. An explicit `@agent` / `@squad` routes only to the named targets, regardless of who wrote the comment.
 </Callout>
 
 ## Assigning vs. @-mentioning a squad

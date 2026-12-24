@@ -449,6 +449,14 @@ func TestHasMentionAll(t *testing.T) {
 	}
 }
 
+func TestPlainMentions(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	got := PlainMentions("Ask [@Nova](mention://agent/" + id + ") or [@all](mention://all/all) about [MUL-1](mention://issue/" + id + ").")
+	if want := "Ask @Nova or @all about [MUL-1](mention://issue/" + id + ")."; got != want {
+		t.Errorf("PlainMentions() = %q, want %q", got, want)
+	}
+}
+
 func TestParseMentionOccurrences_ExactByteSpansWithPrecedingLinksAndBrackets(t *testing.T) {
 	const (
 		xID = "11111111-1111-4111-8111-111111111111"

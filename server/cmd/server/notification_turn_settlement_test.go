@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,7 @@ func newTurnSettlementFixture(t *testing.T) turnSettlementFixture {
 	f.SquadMember(t, squadID, "agent", leaderID)
 	f.SquadMember(t, squadID, "agent", workerA)
 	f.SquadMember(t, squadID, "agent", workerB)
+	f.Cleanup(t, `DELETE FROM issue_pending_report WHERE workspace_id = $1`, testWorkspaceID)
 	return turnSettlementFixture{
 		f: f, onlineRuntime: onlineRuntime, offlineRuntime: offlineRuntime,
 		squadID: squadID, leaderID: leaderID, workerA: workerA, workerB: workerB, outsideID: outsideID,
@@ -113,6 +115,31 @@ func countInboxRowsByType(t *testing.T, recipientID, issueID, notifType string) 
 		t.Fatalf("count inbox rows: %v", err)
 	}
 	return n
+}
+
+// pendingReports lists the comments waiting for their request to finish.
+func pendingReports(t *testing.T, issueID string) []string {
+	t.Helper()
+	rows, err := db.New(testPool).ListPendingReports(context.Background(), parseUUID(issueID))
+	if err != nil {
+		t.Fatalf("list pending reports: %v", err)
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = util.UUIDToString(row.CommentID)
+	}
+	return ids
+}
+
+func sweepReports(t *testing.T, bus *events.Bus) {
+	t.Helper()
+	q := db.New(testPool)
+	if err := postOverdueReplies(context.Background(), testPool, q, service.NewTaskService(q, testPool, nil, bus)); err != nil {
+		t.Fatalf("post overdue replies: %v", err)
+	}
+	if _, err := sweepPendingIssueNotifications(context.Background(), testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
 }
 
 func newTurnTestBus(t *testing.T) *events.Bus {
@@ -294,12 +321,9 @@ func TestTurnSettlement_ExplicitMentionAndNullSourceTaskDeliverImmediately(t *te
 	}
 }
 
-// TestTurnSettlement_ActiveWorkGating verifies active-work gating rules
-// (MUL-10815):
-//   - unexpired one-shot wakeup with expires_at blocks settlement & unread;
-//   - wakeup without expires_at or continuous wakeup does NOT block;
-//   - queued task on offline runtime does NOT block;
-//   - child_done blocks only while an open child has an active task.
+// TestTurnSettlement_ActiveWorkGating verifies which runs of a request hold its
+// report (MUL-10815, MUL-12028): one that is running, but not one queued on an
+// offline runtime. Waits never do; see TestRequestReports_WaitsDoNotHoldAReport.
 func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 	bus := newTurnTestBus(t)
 	fx := newTurnSettlementFixture(t)
@@ -308,71 +332,14 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 	userID := createNotificationMember(t, userEmail)
 	t.Cleanup(func() { cleanupTestUser(t, userEmail) })
 
-	t.Run("one-shot wakeup with expires_at holds settlement, then sweeper settles after expiry", func(t *testing.T) {
-		issueID := fx.f.Issue(t, "ci wakeup gate")
+	t.Run("a run queued on an offline runtime does not hold its request's report", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "offline queue")
 		t.Cleanup(func() {
 			cleanupInboxForIssue(t, issueID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
 		})
 		addTestSubscriber(t, issueID, "member", userID, "manual")
-
-		taskID := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
-		})
-		commentID := fx.f.Comment(t, issueID, "waiting on CI", testutil.Cols{
-			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": taskID,
-		})
-		wakeupID := util.UUIDToString(dbid.NewV7())
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": wakeupID, "workspace_id": testWorkspaceID, "issue_id": issueID,
-			"agent_id": fx.leaderID, "created_by": testUserID, "source_task_id": taskID,
-			"instruction": "check CI", "kind": "event", "mode": "once",
-			"expires_at": time.Now().Add(time.Hour), "enabled": true,
-		})
-
-		publishAgentCommentEvent(bus, issueID, commentID, fx.leaderID, "waiting on CI", "comment", &taskID)
-		publishTaskCompletedEvent(bus, issueID, fx.leaderID, taskID)
-
-		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("unexpired one-shot wakeup must hold settlement, got %d", got)
-		}
-		if got := issueUnreadRows(t, issueID); len(got) != 0 {
-			t.Fatalf("unexpired one-shot wakeup must suppress unread dot, got %v", got)
-		}
-
-		// Once the wakeup expires (without firing a task), the sweeper self-heals.
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET expires_at = now() - interval '1 minute' WHERE id = $1`, wakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("sweeper failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
-			t.Fatalf("expected 1 settled row after wakeup expiry, got %d", got)
-		}
-		if got := issueUnreadRows(t, issueID); len(got) != 1 {
-			t.Fatalf("expected unread dot after sweeper settlement, got %v", got)
-		}
-	})
-
-	t.Run("wakeup without expires_at and offline-runtime queued task do not block settlement", func(t *testing.T) {
-		issueID := fx.f.Issue(t, "stale wakeup and offline queue")
-		t.Cleanup(func() {
-			cleanupInboxForIssue(t, issueID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
-		})
-		addTestSubscriber(t, issueID, "member", userID, "manual")
-
-		// Stale wakeup with NO expires_at (must be ignored).
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": issueID,
-			"agent_id": fx.leaderID, "created_by": testUserID,
-			"instruction": "stale", "kind": "event", "mode": "once", "enabled": true,
-		})
-		// Queued task on an OFFLINE runtime (must not block settlement).
-		fx.f.Task(t, fx.workerB, testutil.Cols{
-			"runtime_id": fx.offlineRuntime, "issue_id": issueID, "status": "queued",
-		})
 
 		taskID := fx.f.Task(t, fx.workerA, testutil.Cols{
 			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
@@ -380,11 +347,14 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		commentID := fx.f.Comment(t, issueID, "done!", testutil.Cols{
 			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskID,
 		})
+		fx.f.Task(t, fx.workerB, testutil.Cols{
+			"runtime_id": fx.offlineRuntime, "issue_id": issueID, "status": "queued", "delegated_from_task_id": taskID,
+		})
 		publishAgentCommentEvent(bus, issueID, commentID, fx.workerA, "done!", "comment", &taskID)
 		publishTaskCompletedEvent(bus, issueID, fx.workerA, taskID)
 
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
-			t.Fatalf("stale wakeup / offline queued task must not block settlement, got %d", got)
+			t.Fatalf("a run queued on an offline runtime must not hold the report, got %d", got)
 		}
 	})
 
@@ -434,11 +404,11 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		})
 		addTestSubscriber(t, issueID, "member", userID, "manual")
 
-		running := fx.f.Task(t, fx.workerB, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
-		})
 		taskA := fx.f.Task(t, fx.workerA, testutil.Cols{
 			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
+		})
+		running := fx.f.Task(t, fx.workerB, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running", "delegated_from_task_id": taskA,
 		})
 		commentA := fx.f.Comment(t, issueID, "handing off", testutil.Cols{
 			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskA,
@@ -448,6 +418,7 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 
 		sweep := func(replica fakeReplica) {
 			t.Helper()
+			replica.Pool, replica.unseen = testPool, running
 			reads := dbreader.New(db.New(testPool), replica, nil)
 			if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), reads, bus); err != nil {
 				t.Fatalf("sweep: %v", err)
@@ -457,7 +428,7 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		// The replica has not seen the running task yet; primary has.
 		sweep(fakeReplica{})
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("a lagging replica must not settle a busy issue, got %d", got)
+			t.Fatalf("a lagging replica must not settle a busy request, got %d", got)
 		}
 
 		// The work is done, but the check fails on the replica without a
@@ -465,31 +436,29 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, running)
 		sweep(fakeReplica{err: &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"}})
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("a failed active-work check must not settle, got %d", got)
+			t.Fatalf("a failed progress check must not settle, got %d", got)
 		}
 
 		sweep(fakeReplica{})
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
-			t.Fatalf("idle on replica and primary must settle once, got %d", got)
+			t.Fatalf("a request finished on replica and primary must settle once, got %d", got)
 		}
 	})
 
-	t.Run("sweeper never force-settles past 60m while task or continuation wakeup is active (A1)", func(t *testing.T) {
-		issueID := fx.f.Issue(t, "long healthy run past 60m")
+	t.Run("sweeper never settles a request that still runs, however long it takes (A1)", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "long healthy run")
 		t.Cleanup(func() {
 			cleanupInboxForIssue(t, issueID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id = $1`, issueID)
 		})
 		addTestSubscriber(t, issueID, "member", userID, "manual")
 
-		// Another agent is still actively running on the issue.
-		runningTask := fx.f.Task(t, fx.workerB, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
-		})
 		taskA := fx.f.Task(t, fx.workerA, testutil.Cols{
 			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
+		})
+		runningTask := fx.f.Task(t, fx.workerB, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running", "delegated_from_task_id": taskA,
 		})
 		commentA := fx.f.Comment(t, issueID, "approve pending CI", testutil.Cols{
 			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskA,
@@ -497,228 +466,24 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		publishAgentCommentEvent(bus, issueID, commentA, fx.workerA, "approve pending CI", "comment", &taskA)
 		publishTaskCompletedEvent(bus, issueID, fx.workerA, taskA)
 
-		// Age pending_since past 60m (reproducing MUL-11552 / MUL-11659).
-		_, _ = testPool.Exec(context.Background(), `
-			UPDATE issue_notify_cursor SET pending_since = now() - interval '65 minutes' WHERE issue_id = $1
-		`, issueID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("sweep failed: %v", err)
-		}
+		fx.f.Exec(t, `UPDATE issue_pending_report SET created_at = now() - interval '5 hours' WHERE issue_id = $1`, issueID)
+		sweepReports(t, bus)
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("sweeper must not force-settle while running task is active, got %d", got)
+			t.Fatalf("sweeper must not settle while the request still runs, got %d", got)
 		}
 		if got := issueUnreadRows(t, issueID); len(got) != 0 {
-			t.Fatalf("sweeper must not mark unread while running task is active, got %v", got)
+			t.Fatalf("sweeper must not mark unread while the request still runs, got %v", got)
 		}
 
-		// Transition from running task to an unexpired CI continuation wakeup (reproducing MUL-11633).
-		wakeupID := util.UUIDToString(dbid.NewV7())
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": wakeupID, "workspace_id": testWorkspaceID, "issue_id": issueID,
-			"agent_id": fx.leaderID, "created_by": testUserID, "source_task_id": runningTask,
-			"instruction": "wait CI", "kind": "event", "mode": "once",
-			"expires_at": time.Now().Add(time.Hour), "enabled": true,
-		})
-		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, runningTask)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("sweep with wakeup failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("sweeper must not force-settle past 60m while continuation wakeup is active, got %d", got)
-		}
-
-		// Once the wakeup ends and the issue is truly idle, sweeper settles once.
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET expires_at = now() - interval '1 minute' WHERE id = $1`, wakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("idle sweep failed: %v", err)
-		}
+		// The run ends and its completion event is lost: the sweeper delivers.
+		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, runningTask)
+		sweepReports(t, bus)
+		sweepReports(t, bus)
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
-			t.Fatalf("expected 1 settled row once truly idle, got %d", got)
+			t.Fatalf("expected 1 settled row once the request finished, got %d", got)
 		}
-	})
-
-	t.Run("one-shot at wakeup and bounded agent condition wakeup hold settlement (A3)", func(t *testing.T) {
-		// 1. kind="at" (forbids expires_at) with future next_fire_at holds until due time passes.
-		atIssue := fx.f.Issue(t, "at wakeup gate")
-		t.Cleanup(func() {
-			cleanupInboxForIssue(t, atIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, atIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, atIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id = $1`, atIssue)
-		})
-		addTestSubscriber(t, atIssue, "member", userID, "manual")
-
-		atTask := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": atIssue, "status": "completed",
-		})
-		atComment := fx.f.Comment(t, atIssue, "will check back in 10m", testutil.Cols{
-			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": atTask,
-		})
-		atWakeupID := util.UUIDToString(dbid.NewV7())
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": atWakeupID, "workspace_id": testWorkspaceID, "issue_id": atIssue,
-			"agent_id": fx.leaderID, "created_by": testUserID, "source_task_id": atTask,
-			"instruction": "recheck", "kind": "at", "mode": "once",
-			"next_fire_at": time.Now().Add(10 * time.Minute), "enabled": true,
-		})
-		publishAgentCommentEvent(bus, atIssue, atComment, fx.leaderID, "will check back in 10m", "comment", &atTask)
-		publishTaskCompletedEvent(bus, atIssue, fx.leaderID, atTask)
-		if got := countInboxRowsByType(t, userID, atIssue, "new_comment"); got != 0 {
-			t.Fatalf("future kind=at wakeup must hold settlement, got %d", got)
-		}
-		if got := issueUnreadRows(t, atIssue); len(got) != 0 {
-			t.Fatalf("future kind=at wakeup must hold unread dot, got %v", got)
-		}
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET next_fire_at = now() - interval '1 minute' WHERE id = $1`, atWakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("at sweep failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, atIssue, "new_comment"); got != 1 {
-			t.Fatalf("past kind=at wakeup should settle via sweeper, got %d", got)
-		}
-
-		// 2. Agent-created one-shot platform condition wakeup without expires_at
-		//    stays active past 24h in lockstep with ListDueWakeups until disabled
-		//    or expired, then settles cleanly once disabled (A1/A3).
-		condIssue := fx.f.Issue(t, "agent condition wakeup without expires_at")
-		t.Cleanup(func() {
-			cleanupInboxForIssue(t, condIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, condIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, condIssue)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id = $1`, condIssue)
-		})
-		addTestSubscriber(t, condIssue, "member", userID, "manual")
-
-		condTask := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": condIssue, "status": "completed",
-		})
-		condComment := fx.f.Comment(t, condIssue, "waiting on PR checks", testutil.Cols{
-			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": condTask,
-		})
-		condWakeupID := util.UUIDToString(dbid.NewV7())
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": condWakeupID, "workspace_id": testWorkspaceID, "issue_id": condIssue,
-			"agent_id": fx.leaderID, "created_by": testUserID, "source_task_id": condTask,
-			"instruction": "check PR", "kind": "event", "mode": "once",
-			"condition": `{"type":"pull_request","event":"checks_finished"}`,
-			"next_fire_at": time.Now().Add(20 * time.Second), "enabled": true,
-		})
-		publishAgentCommentEvent(bus, condIssue, condComment, fx.leaderID, "waiting on PR checks", "comment", &condTask)
-		publishTaskCompletedEvent(bus, condIssue, fx.leaderID, condTask)
-		if got := countInboxRowsByType(t, userID, condIssue, "new_comment"); got != 0 {
-			t.Fatalf("fresh agent-created condition wakeup must hold settlement, got %d", got)
-		}
-		_, _ = testPool.Exec(context.Background(), `
-			UPDATE issue_wakeup SET created_at = now() - interval '25 hours', next_fire_at = now() - interval '1 second' WHERE id = $1
-		`, condWakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("aged condition sweep failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, condIssue, "new_comment"); got != 0 {
-			t.Fatalf("enabled condition wakeup without expires_at must stay quiet past 24h, got %d", got)
-		}
-		if got := issueUnreadRows(t, condIssue); len(got) != 0 {
-			t.Fatalf("enabled condition wakeup without expires_at must not mark unread past 24h, got %v", got)
-		}
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET enabled = false WHERE id = $1`, condWakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("disabled condition sweep failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, condIssue, "new_comment"); got != 1 {
-			t.Fatalf("disabled condition wakeup should settle cleanly, got %d", got)
-		}
-	})
-
-	t.Run("child_done holds parent when open child is waiting on a continuation wakeup (A3)", func(t *testing.T) {
-		parentID := fx.f.Issue(t, "parent waiting on child wakeup")
-		childID := fx.f.Issue(t, "child waiting on CI", testutil.Cols{"parent_issue_id": parentID, "status": "in_progress"})
-		t.Cleanup(func() {
-			cleanupInboxForIssue(t, parentID)
-			cleanupInboxForIssue(t, childID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id IN ($1, $2)`, parentID, childID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id IN ($1, $2)`, parentID, childID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id IN ($1, $2)`, parentID, childID)
-		})
-		addTestSubscriber(t, parentID, "member", userID, "manual")
-
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": parentID,
-			"agent_id": fx.leaderID, "created_by": testUserID,
-			"instruction": "child done", "kind": "event", "mode": "continuous",
-			"system_rule": "child_done", "enabled": true,
-		})
-		childWakeupID := util.UUIDToString(dbid.NewV7())
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": childWakeupID, "workspace_id": testWorkspaceID, "issue_id": childID,
-			"agent_id": fx.workerB, "created_by": testUserID,
-			"instruction": "wait child CI", "kind": "event", "mode": "once",
-			"expires_at": time.Now().Add(time.Hour), "enabled": true,
-		})
-
-		parentTask := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": parentID, "status": "completed",
-		})
-		parentComment := fx.f.Comment(t, parentID, "waiting for child", testutil.Cols{
-			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": parentTask,
-		})
-		publishAgentCommentEvent(bus, parentID, parentComment, fx.leaderID, "waiting for child", "comment", &parentTask)
-		publishTaskCompletedEvent(bus, parentID, fx.leaderID, parentTask)
-
-		if got := countInboxRowsByType(t, userID, parentID, "new_comment"); got != 0 {
-			t.Fatalf("open child waiting on continuation wakeup must hold parent settlement, got %d", got)
-		}
-
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET expires_at = now() - interval '1 minute' WHERE id = $1`, childWakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus); err != nil {
-			t.Fatalf("parent sweep after child wakeup expiry failed: %v", err)
-		}
-		if got := countInboxRowsByType(t, userID, parentID, "new_comment"); got != 1 {
-			t.Fatalf("parent should settle once child continuation wakeup ends, got %d", got)
-		}
-	})
-
-	t.Run("child_done system rule holds settlement only while an open child has an active task", func(t *testing.T) {
-		parentID := fx.f.Issue(t, "parent with child_done")
-		childID := fx.f.Issue(t, "open child", testutil.Cols{"parent_issue_id": parentID, "status": "in_progress"})
-		t.Cleanup(func() {
-			cleanupInboxForIssue(t, parentID)
-			cleanupInboxForIssue(t, childID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id IN ($1, $2)`, parentID, childID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id IN ($1, $2)`, parentID, childID)
-		})
-		addTestSubscriber(t, parentID, "member", userID, "manual")
-
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": parentID,
-			"agent_id": fx.leaderID, "created_by": testUserID,
-			"instruction": "child done", "kind": "event", "mode": "continuous",
-			"system_rule": "child_done", "enabled": true,
-		})
-		childTask := fx.f.Task(t, fx.workerB, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": childID, "status": "running",
-		})
-
-		parentTask := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": parentID, "status": "completed",
-		})
-		parentComment := fx.f.Comment(t, parentID, "dispatched child", testutil.Cols{
-			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": parentTask,
-		})
-		publishAgentCommentEvent(bus, parentID, parentComment, fx.leaderID, "dispatched child", "comment", &parentTask)
-		publishTaskCompletedEvent(bus, parentID, fx.leaderID, parentTask)
-
-		if got := countInboxRowsByType(t, userID, parentID, "new_comment"); got != 0 {
-			t.Fatalf("active child task under child_done must hold parent settlement, got %d", got)
-		}
-
-		// Once the child task finishes (even if child stays open in in_review),
-		// parent is no longer autonomously continuing and settles cleanly.
-		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, childTask)
-		_, _ = testPool.Exec(context.Background(), `UPDATE issue SET status = 'in_review' WHERE id = $1`, childID)
-		publishTaskCompletedEvent(bus, parentID, fx.leaderID, parentTask)
-
-		if got := countInboxRowsByType(t, userID, parentID, "new_comment"); got != 1 {
-			t.Fatalf("idle open child must not hold parent settlement, got %d", got)
+		if got := issueUnreadRows(t, issueID); len(got) != 1 {
+			t.Fatalf("expected unread dot after the sweeper settled, got %v", got)
 		}
 	})
 }
@@ -853,9 +618,9 @@ func TestTurnSettlement_FailureBoundaries(t *testing.T) {
 //  1. When a squad leader replies to a worker handoff (C1) with an explicit
 //     @member report (C2), completing the leader task does NOT fall through to
 //     TriggerCommentID (C1) or regress last_settled_comment_id back to C1.
-//  2. When concurrent task T1 wrote an older comment (C1) and T2 settled a
-//     newer explicit @member comment (C2), T1 completing afterward does NOT
-//     re-deliver C1.
+//  2. When concurrent task T1 wrote an older comment (C1) and T2, another
+//     request, posted a newer explicit @member comment (C2) in the same thread
+//     and finished first, T1 completing afterward still delivers C1 (MUL-12028).
 func TestTurnSettlement_CursorDoesNotFallBackOrRegress(t *testing.T) {
 	bus := newTurnTestBus(t)
 	fx := newTurnSettlementFixture(t)
@@ -917,7 +682,7 @@ func TestTurnSettlement_CursorDoesNotFallBackOrRegress(t *testing.T) {
 		}
 	})
 
-	t.Run("older concurrent task completing after newer settled mention does not deliver stale comment", func(t *testing.T) {
+	t.Run("another request's newer mention in the thread does not replace a report", func(t *testing.T) {
 		issueID := fx.f.Issue(t, "concurrent monotonic cursor")
 		t.Cleanup(func() {
 			cleanupInboxForIssue(t, issueID)
@@ -950,72 +715,66 @@ func TestTurnSettlement_CursorDoesNotFallBackOrRegress(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, task2)
 		publishTaskCompletedEvent(bus, issueID, fx.workerB, task2)
 
-		// T1 finishes afterward; C1 predates settled C2 and must not fire.
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+			t.Fatalf("T1 still runs, so C1 must wait, got %d", got)
+		}
+
+		// T1 finishes afterward: C1 is its request's result.
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, task1)
 		publishTaskCompletedEvent(bus, issueID, fx.workerA, task1)
 
 		if got := countInboxRowsByType(t, userID, issueID, "mentioned"); got != 1 {
 			t.Fatalf("expected 1 mentioned row for C2, got %d", got)
 		}
-		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
-			t.Fatalf("stale C1 must not be delivered after newer C2 settled, got %d", got)
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
+			t.Fatalf("C1 answers its own request and must be delivered once, got %d", got)
 		}
 	})
 }
 
-// fakeReplica stands in for a read replica: every query answers with one fixed
-// IssueHasActiveWork result (false by default, like a replica that has not yet
-// seen new work) or with err.
+// fakeReplica stands in for a read replica: it answers from the test database
+// without the unseen run, like a replica that has not caught up with it, or
+// fails every query with err.
 type fakeReplica struct {
-	active bool
+	*pgxpool.Pool
+	unseen string
 	err    error
 }
 
-func (r fakeReplica) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	return pgconn.CommandTag{}, errors.New("fakeReplica: unexpected Exec")
+func (r fakeReplica) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The check only reads, so its transaction rolls this back.
+	if _, err := tx.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, r.unseen); err != nil {
+		return nil, errors.Join(err, tx.Rollback(ctx))
+	}
+	return fakeReplicaTx{Tx: tx, err: r.err}, nil
 }
 
-func (r fakeReplica) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	return nil, errors.New("fakeReplica: unexpected Query")
-}
-
-func (r fakeReplica) QueryRow(context.Context, string, ...any) pgx.Row { return fakeReplicaRow(r) }
-
-func (r fakeReplica) Begin(context.Context) (pgx.Tx, error) { return fakeReplicaTx{r: r}, nil }
-
-// fakeReplicaTx answers the active-work check inside its own transaction the
-// way fakeReplica does. Other pgx.Tx methods are not used and would panic.
 type fakeReplicaTx struct {
 	pgx.Tx
-	r fakeReplica
+	err error
 }
 
+// Exec skips the check's session settings: a replica has no writes to refuse.
 func (tx fakeReplicaTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, nil
 }
 
-func (tx fakeReplicaTx) QueryRow(context.Context, string, ...any) pgx.Row {
-	return fakeReplicaRow(tx.r)
-}
-
-func (tx fakeReplicaTx) Commit(context.Context) error   { return nil }
-func (tx fakeReplicaTx) Rollback(context.Context) error { return nil }
-
-type fakeReplicaRow fakeReplica
-
-func (r fakeReplicaRow) Scan(dest ...any) error {
-	if r.err != nil {
-		return r.err
+func (tx fakeReplicaTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if tx.err != nil {
+		return nil, tx.err
 	}
-	*dest[0].(*bool) = r.active
-	return nil
+	return tx.Tx.Query(ctx, sql, args...)
 }
 
-// IssueHasActiveWork is expensive to plan, and plan_cache_mode = auto can keep
-// choosing a fresh custom plan for it on every call (MUL-11205). The helper
-// must reuse one generic plan per connection from the first call and must not
-// leave the forced mode on the connection.
-func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
+// ListRequestRuns is expensive to plan, and plan_cache_mode = auto can keep
+// choosing a fresh custom plan for it on every call (MUL-11205). Settling must
+// reuse one generic plan per connection from the first call and must not leave
+// the forced mode on the connection.
+func TestListRequestRunsReusesGenericPlan(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
@@ -1030,9 +789,12 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 
 	const calls = 8
 	for i := 0; i < calls; i++ {
-		params := db.IssueHasActiveWorkParams{IssueID: dbid.NewV7()}
-		if active, err := issueHasActiveWork(ctx, conn, params); err != nil || active {
-			t.Fatalf("call %d: active=%v err=%v, want idle for an unknown issue", i, active, err)
+		issueID := dbid.NewV7()
+		if err := service.WithIssueNotifyLock(ctx, conn, db.New(conn), issueID, func(q *db.Queries) error {
+			_, err := service.LoadRequestRuns(ctx, q, issueID, dbid.NewV7(), nil)
+			return err
+		}); err != nil {
+			t.Fatalf("call %d: %v", i, err)
 		}
 	}
 
@@ -1040,7 +802,7 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 	var genericPlans, customPlans int64
 	if err := conn.QueryRow(ctx, `
 		SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements
-		WHERE statement LIKE '-- name: IssueHasActiveWork %'
+		WHERE statement LIKE '-- name: ListRequestRuns %'
 	`).Scan(&statement, &genericPlans, &customPlans); err != nil {
 		t.Fatalf("read plan counters: %v", err)
 	}
@@ -1051,7 +813,7 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 	// and autovacuum processes the heartbeat-churned agent_runtime far more
 	// often than a pooled connection runs this check (MUL-11289).
 	if strings.Contains(statement, "agent_runtime") {
-		t.Fatalf("IssueHasActiveWork must not read agent_runtime; leave the runtime check to AnyAgentRuntimeOnline")
+		t.Fatalf("ListRequestRuns must not read agent_runtime; leave the runtime check to ListOnlineRuntimeIDs")
 	}
 
 	var mode string
@@ -1061,106 +823,57 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 	if mode != "auto" {
 		t.Fatalf("plan_cache_mode leaked past the transaction: %q", mode)
 	}
-	if err := conn.QueryRow(ctx, `SHOW transaction_isolation`).Scan(&mode); err != nil {
-		t.Fatalf("show transaction_isolation: %v", err)
-	}
-	if mode != "read committed" {
-		t.Fatalf("isolation level leaked past the transaction: %q", mode)
-	}
 }
 
-// IssueHasActiveWork leaves the runtime check to AnyAgentRuntimeOnline
-// (MUL-11289). In each place the check looks for work (the issue itself, an
-// open child under child_done, an open blocker under blockers_done), queued
-// work must count only while its runtime is online or when it has no runtime.
-func TestIssueHasActiveWorkRuntimeStatus(t *testing.T) {
+// A run that has not started holds its request's report only while its runtime
+// is online or when it has none (MUL-11289). An automatic retry holds it either
+// way, because it decides whether the attempt before it failed (MUL-11687).
+func TestAnyReportSettledRuntimeStatus(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
 	fx := newTurnSettlementFixture(t)
-	systemWakeup := func(t *testing.T, issueID, rule string) {
-		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
-			"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": issueID,
-			"agent_id": fx.leaderID, "created_by": testUserID,
-			"instruction": rule, "kind": "event", "mode": "continuous",
-			"system_rule": rule, "enabled": true,
-		})
-	}
-	// Each place returns the issue to check and the issue that holds the task.
-	places := []struct {
+	for _, tc := range []struct {
 		name  string
-		setup func(t *testing.T) (checked, holder string)
+		retry bool
+		cols  testutil.Cols
+		held  bool
 	}{
-		{"own task", func(t *testing.T) (string, string) {
-			issueID := fx.f.Issue(t, "active work: own")
-			return issueID, issueID
-		}},
-		{"child_done child", func(t *testing.T) (string, string) {
-			parentID := fx.f.Issue(t, "active work: parent")
-			childID := fx.f.Issue(t, "active work: child", testutil.Cols{"parent_issue_id": parentID, "status": "in_progress"})
-			systemWakeup(t, parentID, "child_done")
-			return parentID, childID
-		}},
-		{"blockers_done blocker", func(t *testing.T) (string, string) {
-			blockedID := fx.f.Issue(t, "active work: blocked")
-			blockerID := fx.f.Issue(t, "active work: blocker", testutil.Cols{"status": "in_progress"})
-			fx.f.InsertNoID(t, "issue_blocker", testutil.Cols{
-				"workspace_id": testWorkspaceID, "issue_id": blockedID, "blocker_issue_id": blockerID,
-				"created_by_type": "member", "created_by_id": testUserID,
-			}, "issue_id = $1 AND blocker_issue_id = $2", blockedID, blockerID)
-			// Adding a blocker creates the blockers_done rule.
-			fx.f.Cleanup(t, `DELETE FROM issue_wakeup WHERE issue_id = $1`, blockedID)
-			return blockedID, blockerID
-		}},
-	}
-	tasks := []struct {
-		name   string
-		cols   testutil.Cols
-		active bool
-	}{
-		{"queued on online runtime", testutil.Cols{"status": "queued", "runtime_id": fx.onlineRuntime}, true},
-		{"queued on offline runtime", testutil.Cols{"status": "queued", "runtime_id": fx.offlineRuntime}, false},
+		{"queued on online runtime", false, testutil.Cols{"status": "queued", "runtime_id": fx.onlineRuntime}, true},
+		{"queued on offline runtime", false, testutil.Cols{"status": "queued", "runtime_id": fx.offlineRuntime}, false},
 		// agent_task_queue_active_requires_runtime admits a runtime-less task
 		// only with completed_at set; older rows may still lack a runtime.
-		{"queued without runtime", testutil.Cols{"status": "queued", "runtime_id": nil, "completed_at": testutil.Raw("now()")}, true},
-		{"running on offline runtime", testutil.Cols{"status": "running", "runtime_id": fx.offlineRuntime}, true},
-	}
-	for _, place := range places {
-		for _, task := range tasks {
-			t.Run(place.name+"/"+task.name, func(t *testing.T) {
-				checked, holder := place.setup(t)
-				cols := testutil.Cols{"issue_id": holder}
-				for k, v := range task.cols {
-					cols[k] = v
-				}
-				fx.f.Task(t, fx.workerA, cols)
-
-				active, err := issueHasActiveWork(t.Context(), testPool, db.IssueHasActiveWorkParams{IssueID: parseUUID(checked)})
-				if err != nil {
-					t.Fatalf("issueHasActiveWork: %v", err)
-				}
-				if active != task.active {
-					t.Fatalf("active = %v, want %v", active, task.active)
-				}
+		{"queued without runtime", false, testutil.Cols{"status": "queued", "runtime_id": nil, "completed_at": testutil.Raw("now()")}, true},
+		{"running on offline runtime", false, testutil.Cols{"status": "running", "runtime_id": fx.offlineRuntime}, true},
+		{"retry deferred on offline runtime", true, testutil.Cols{"status": "deferred", "runtime_id": fx.offlineRuntime}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueID := fx.f.Issue(t, "report held by: "+tc.name)
+			first := fx.f.Task(t, fx.workerA, testutil.Cols{
+				"issue_id": issueID, "runtime_id": fx.onlineRuntime, "status": "completed", "completed_at": testutil.Raw("now()"),
 			})
-		}
+			report := fx.f.Comment(t, issueID, "report", testutil.Cols{
+				"author_type": "agent", "author_id": fx.workerA, "source_task_id": first,
+			})
+			publishAgentCommentEvent(newTurnTestBus(t), issueID, report, fx.workerA, "report", "comment", &first)
+
+			tc.cols["issue_id"] = issueID
+			if tc.retry {
+				tc.cols["retry_of_task_id"] = first
+			} else {
+				tc.cols["delegated_from_task_id"] = first
+			}
+			fx.f.Task(t, fx.workerB, tc.cols)
+
+			settled, err := service.AnyReportSettled(t.Context(), testPool, parseUUID(issueID))
+			if err != nil {
+				t.Fatalf("AnyReportSettled: %v", err)
+			}
+			if settled == tc.held {
+				t.Fatalf("settled = %v, want %v", settled, !tc.held)
+			}
+		})
 	}
-
-	// Once some work is definitely active the runtime list is not needed, and
-	// collecting it would read every child's and blocker's tasks.
-	t.Run("definitely active work skips the runtime list", func(t *testing.T) {
-		parentID, childID := places[1].setup(t)
-		fx.f.Task(t, fx.workerA, testutil.Cols{"issue_id": parentID, "status": "running", "runtime_id": fx.onlineRuntime})
-		fx.f.Task(t, fx.workerB, testutil.Cols{"issue_id": childID, "status": "queued", "runtime_id": fx.onlineRuntime})
-
-		row, err := db.New(testPool).IssueHasActiveWork(t.Context(), db.IssueHasActiveWorkParams{IssueID: parseUUID(parentID)})
-		if err != nil {
-			t.Fatalf("IssueHasActiveWork: %v", err)
-		}
-		if !row.DefinitelyActive || len(row.PendingRuntimeIds) != 0 {
-			t.Fatalf("got definitely_active=%v pending_runtime_ids=%v, want true and empty", row.DefinitelyActive, row.PendingRuntimeIds)
-		}
-	})
 }
 
 func publishTaskCancelledEvent(bus *events.Bus, issueID, agentID, taskID string) {
@@ -1178,7 +891,7 @@ func publishTaskCancelledEvent(bus *events.Bus, issueID, agentID, taskID string)
 //     if the downstream run fails, is cancelled, or has an offline runtime, and
 //     clear any earlier superseded pending comment in the same turn.
 //   - A legacy in-flight cursor row pointing at an @agent comment is rejected
-//     and cleared by trySettleIssueTurn / sweeper (mixed-version safety).
+//     and cleared by the sweeper (mixed-version safety).
 //   - Unrecovered terminal task:failed and task:cancelled clear stale pending
 //     state once no active work remains so the sweeper does not follow up with
 //     a bogus squad_result, while delegated failures with active recovery keep
@@ -1228,7 +941,7 @@ func TestTurnSettlement_AgentHandoffsAndAbortedTurnsNeverSettle(t *testing.T) {
 			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": taskLeader,
 		})
 		fx.f.Task(t, fx.workerB, testutil.Cols{
-			"runtime_id": fx.offlineRuntime, "issue_id": issueID, "status": "queued",
+			"runtime_id": fx.offlineRuntime, "issue_id": issueID, "status": "queued", "trigger_comment_id": cDispatch,
 		})
 		publishAgentCommentEvent(bus, issueID, cDispatch, fx.leaderID, dispatchBody, "comment", &taskLeader)
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, taskLeader)
@@ -1350,7 +1063,7 @@ func TestTurnSettlement_AgentHandoffsAndAbortedTurnsNeverSettle(t *testing.T) {
 			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskW,
 		})
 		taskNext := fx.f.Task(t, fx.leaderID, testutil.Cols{
-			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running", "trigger_comment_id": cHandback,
 		})
 		publishAgentCommentEvent(bus, issueID, cHandback, fx.workerA, "intermediate handback", "comment", &taskW)
 		publishTaskCompletedEvent(bus, issueID, fx.workerA, taskW)
@@ -1389,7 +1102,7 @@ func TestTurnSettlement_AgentHandoffsAndAbortedTurnsNeverSettle(t *testing.T) {
 		publishAgentCommentEvent(failBus, failIssue, cHandback, fx.workerA, "Request Changes, handing back to leader", "comment", &taskW)
 		taskL := fx.f.Task(t, fx.leaderID, testutil.Cols{
 			"runtime_id": fx.onlineRuntime, "issue_id": failIssue, "status": "running",
-			"is_leader_task": true, "squad_id": fx.squadID,
+			"is_leader_task": true, "squad_id": fx.squadID, "trigger_comment_id": cHandback,
 		})
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, taskW)
 		publishTaskCompletedEvent(failBus, failIssue, fx.workerA, taskW)
@@ -1433,7 +1146,7 @@ func TestTurnSettlement_AgentHandoffsAndAbortedTurnsNeverSettle(t *testing.T) {
 		publishAgentCommentEvent(bus, cancelIssue, cHandback2, fx.workerA, "Request Changes, handing back to leader", "comment", &taskW2)
 		taskL2 := fx.f.Task(t, fx.leaderID, testutil.Cols{
 			"runtime_id": fx.onlineRuntime, "issue_id": cancelIssue, "status": "running",
-			"is_leader_task": true, "squad_id": fx.squadID,
+			"is_leader_task": true, "squad_id": fx.squadID, "trigger_comment_id": cHandback2,
 		})
 		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, taskW2)
 		publishTaskCompletedEvent(bus, cancelIssue, fx.workerA, taskW2)
@@ -1801,21 +1514,17 @@ func TestTurnSettlement_PerRecipientHumanMentionIsolation(t *testing.T) {
 		if _, ok := issueUnreadRows(t, issueID)[bystanderID]; ok {
 			t.Fatalf("quiet bystander should not be marked unread for mixed mention + @agent")
 		}
-		var settledID *string
-		if err := testPool.QueryRow(context.Background(), `SELECT last_settled_comment_id::text FROM issue_notify_cursor WHERE issue_id = $1`, issueID).Scan(&settledID); err != nil {
-			t.Fatalf("read cursor: %v", err)
-		}
-		if settledID != nil {
-			t.Fatalf("mixed @agent handoff must clear pending without stamping last_settled_comment_id, got %s", *settledID)
+		if got := pendingReports(t, issueID); len(got) != 0 {
+			t.Fatalf("mixed @agent handoff must replace the waiting report, still have %v", got)
 		}
 	})
 }
 
 // TestTurnSettlement_SweeperResumesPastWaitingBacklog verifies A1 (MUL-11687):
-// when more than issueNotifySweepMaxRows (1,000) older pending cursors are
-// actively waiting on future wakeups, subsequent sweeps resume from the saved
-// keyset cursor so newer idle issues settle without starvation, then wrap
-// around once the tail is reached.
+// when more than issueNotifySweepMaxRows (1,000) issues with older reports are
+// still being worked on, subsequent sweeps resume from the saved keyset cursor
+// so newer finished ones settle without starvation, then wrap around once the
+// tail is reached.
 func TestTurnSettlement_SweeperResumesPastWaitingBacklog(t *testing.T) {
 	bus := newTurnTestBus(t)
 	fx := newTurnSettlementFixture(t)
@@ -1838,25 +1547,22 @@ func TestTurnSettlement_SweeperResumesPastWaitingBacklog(t *testing.T) {
 		FROM generate_series(20001, 21000) n RETURNING id
 	), tasks AS (
 		INSERT INTO agent_task_queue(agent_id, runtime_id, issue_id, status, priority)
-		SELECT $3, $4, id, 'completed', 0 FROM issues RETURNING id, issue_id
+		SELECT $3, $4, id, 'running', 0 FROM issues RETURNING id, issue_id
 	), reports AS (
 		INSERT INTO comment(issue_id, workspace_id, author_type, author_id, source_task_id, content, type)
-		SELECT issue_id, $1, 'agent', $3, id, 'checking later', 'comment' FROM tasks RETURNING id, issue_id
-	), rules AS (
-		INSERT INTO issue_wakeup(id, workspace_id, issue_id, agent_id, created_by, source_task_id, instruction, kind, mode, next_fire_at, enabled)
-		SELECT gen_random_uuid(), $1, issue_id, $3, $2, id, 'check', 'at', 'once', now() + interval '3 days', true FROM tasks
+		SELECT issue_id, $1, 'agent', $3, id, 'checking', 'comment' FROM tasks RETURNING id, issue_id, source_task_id
 	)
-	INSERT INTO issue_notify_cursor(issue_id, workspace_id, pending_since, pending_comment_id)
-	SELECT issue_id, $1, now() - interval '2 hours', id FROM reports`,
+	INSERT INTO issue_pending_report(issue_id, comment_id, workspace_id, request_task_id, created_at)
+	SELECT issue_id, id, $1, source_task_id, now() - interval '2 hours' FROM reports`,
 		testWorkspaceID, userID, fx.workerA, fx.onlineRuntime)
 	t.Cleanup(func() {
-		for _, table := range []string{"issue_notify_cursor", "issue_wakeup", "comment", "agent_task_queue"} {
+		for _, table := range []string{"issue_pending_report", "comment", "agent_task_queue"} {
 			_, _ = testPool.Exec(ctx, "DELETE FROM "+table+" WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1 AND number BETWEEN 20001 AND 21000)", testWorkspaceID)
 		}
 		_, _ = testPool.Exec(ctx, testutil.DeleteIssuesWhere("workspace_id = $1 AND number BETWEEN 20001 AND 21000"), testWorkspaceID)
 	})
 
-	idleIssue := fx.f.Issue(t, "idle behind 1000 waiting rows", testutil.Cols{
+	idleIssue := fx.f.Issue(t, "finished behind 1000 busy rows", testutil.Cols{
 		"assignee_type": "squad", "assignee_id": fx.squadID, "status": "in_progress",
 	})
 	t.Cleanup(func() {
@@ -1881,7 +1587,7 @@ func TestTurnSettlement_SweeperResumesPastWaitingBacklog(t *testing.T) {
 		}
 	}
 	if got := countInboxRowsByType(t, userID, idleIssue, "new_comment"); got != 1 {
-		t.Fatalf("idle issue behind 1000 waiting rows got %d settled rows after 3 sweeps, want 1", got)
+		t.Fatalf("finished issue behind 1000 busy rows got %d settled rows after 3 sweeps, want 1", got)
 	}
 }
 
@@ -1905,10 +1611,9 @@ func (b beforeLockTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQue
 //     clears main's stale progress comment even when the side task later
 //     completes cleanly; conversely, an unrelated side task cancelling never
 //     drops a cleanly completed main wrap-up receipt.
-//   - A leader wakeup continuation without --parent traces back through
-//     issue_wakeup.source_task_id / delegated_from_task_id to the original
-//     trigger comment (in a thread or top-level), whereas an unrelated leader
-//     wakeup without source_task_id does not wipe a top-level wrap-up receipt.
+//   - A leader that schedules a wakeup and stops has finished for now: the
+//     request's report is delivered then, and the wakeup's own run neither
+//     repeats it nor takes it back (MUL-12028).
 //   - A new task starting and posting a progress comment between the sweeper's
 //     idle pre-check and LockIssueNotifyCursor is detected inside the lock and
 //     left pending instead of being settled mid-run.
@@ -2028,10 +1733,10 @@ func TestTurnSettlement_ParallelAbortionWakeupLineageAndLockRecheck(t *testing.T
 				"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
 			})
 			report := "Approved, waiting for CI"
-			want := 0
+			want := 1
 			if mode == "separate_leader_wakeup" {
-				report = "Merged, not deployed."
-				want = 1
+				// The bystander set this wakeup, so its result is theirs too.
+				report, want = "Merged, not deployed.", 2
 			}
 			cols := testutil.Cols{"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskA}
 			if root != "" {
@@ -2065,6 +1770,10 @@ func TestTurnSettlement_ParallelAbortionWakeupLineageAndLockRecheck(t *testing.T
 			})
 			_, _ = testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, taskLeader)
 			publishTaskCompletedEvent(bus, issueID, fx.leaderID, taskLeader)
+
+			if got := countInboxRowsByType(t, bystanderID, issueID, "new_comment"); got != 1 {
+				t.Fatalf("%s: new_comment=%d when the leader stopped, want 1", mode, got)
+			}
 
 			nextTask, err := q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
 				ID: dbid.NewV7(), AgentID: parseUUID(fx.leaderID), RuntimeID: parseUUID(fx.onlineRuntime), IssueID: parseUUID(issueID),
@@ -2118,7 +1827,7 @@ func TestTurnSettlement_ParallelAbortionWakeupLineageAndLockRecheck(t *testing.T
 				return
 			}
 			taskB := fx.f.Task(t, fx.workerB, testutil.Cols{
-				"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+				"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running", "trigger_comment_id": cPrev,
 			})
 			cNew = fx.f.Comment(t, issueID, "Started checking CI", testutil.Cols{
 				"author_type": "agent", "author_id": fx.workerB, "source_task_id": taskB,
@@ -2137,12 +1846,8 @@ func TestTurnSettlement_ParallelAbortionWakeupLineageAndLockRecheck(t *testing.T
 		if cNew == "" {
 			t.Fatalf("sweep did not reach settlement lock")
 		}
-		cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
-		if err != nil {
-			t.Fatalf("get cursor: %v", err)
-		}
-		if got := countInboxRowsByType(t, bystanderID, issueID, "new_comment"); got != 0 || cur.PendingCommentID != parseUUID(cNew) {
-			t.Fatalf("in-flight run leaked: new_comment=%d, pending=%v, want 0 and pending=%s", got, cur.PendingCommentID, cNew)
+		if got, pending := countInboxRowsByType(t, bystanderID, issueID, "new_comment"), pendingReports(t, issueID); got != 0 || !slices.Equal(pending, []string{cNew}) {
+			t.Fatalf("in-flight run leaked: new_comment=%d, pending=%v, want 0 and pending=%s", got, pending, cNew)
 		}
 	})
 }
@@ -2298,13 +2003,9 @@ func TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent(t *testing.T)
 
 			gotReceipts := countInboxRowsByType(t, userID, issueID, "new_comment")
 			gotAlerts := countInboxRowsByType(t, userID, issueID, "task_failed")
-			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
-			if err != nil {
-				t.Fatalf("get cursor: %v", err)
-			}
-			if gotReceipts != wantReceipts || gotAlerts != wantAlerts || (cur.LastSettledCommentID == parseUUID(report)) != (wantReceipts == 1) {
-				t.Fatalf("%s: new_comment=%d (want %d), task_failed=%d (want %d), settled=%t, pending=%t",
-					mode, gotReceipts, wantReceipts, gotAlerts, wantAlerts, cur.LastSettledCommentID == parseUUID(report), cur.PendingCommentID.Valid)
+			if pending := pendingReports(t, issueID); gotReceipts != wantReceipts || gotAlerts != wantAlerts || len(pending) != 0 {
+				t.Fatalf("%s: new_comment=%d (want %d), task_failed=%d (want %d), pending=%v (want none)",
+					mode, gotReceipts, wantReceipts, gotAlerts, wantAlerts, pending)
 			}
 		})
 	}
@@ -2467,19 +2168,18 @@ func TestTurnSettlement_DeferredReconnectRetryHoldsPending(t *testing.T) {
 				}
 			}
 
-			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
-			if err != nil {
-				t.Fatalf("get cursor while deferred: %v", err)
-			}
 			if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
 				t.Fatalf("while deferred: new_comment=%d, want 0", got)
 			}
-			if cur.PendingCommentID != parseUUID(interim) || cur.LastSettledCommentID == parseUUID(interim) {
-				t.Fatalf("while deferred: expected pending=%s unsettled, got pending=%v settled=%v",
-					interim, cur.PendingCommentID, cur.LastSettledCommentID)
+			if pending := pendingReports(t, issueID); !slices.Equal(pending, []string{interim}) {
+				t.Fatalf("while deferred: pending=%v, want %s", pending, interim)
 			}
-			if unread := issueUnreadRows(t, issueID); len(unread) != 0 {
-				t.Fatalf("while deferred: unexpected unread rows %v", unread)
+			wantUnread := 0
+			if mode == "side_complete_while_retry_deferred" {
+				wantUnread = 1 // The side request is done, whatever this one does.
+			}
+			if unread := issueUnreadRows(t, issueID); len(unread) != wantUnread {
+				t.Fatalf("while deferred: unread rows %v, want %d", unread, wantUnread)
 			}
 
 			wantComments, wantFailures := 0, 1
@@ -2537,11 +2237,9 @@ func TestTurnSettlement_DeferredReconnectRetryHoldsPending(t *testing.T) {
 				if err != nil || cur.LastSettledCommentID != parseUUID(wantSettled) {
 					t.Fatalf("%s: expected settled=%s, got err=%v cur=%+v", mode, wantSettled, err, cur)
 				}
-			} else {
-				cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
-				if err != nil || cur.PendingCommentID.Valid {
-					t.Fatalf("%s: expected pending cleared, got err=%v cur=%+v", mode, err, cur)
-				}
+			}
+			if pending := pendingReports(t, issueID); len(pending) != 0 {
+				t.Fatalf("%s: pending=%v, want none", mode, pending)
 			}
 		})
 	}
@@ -2557,7 +2255,7 @@ type retryExpiryOverlapTracer struct {
 type retryExpiryOverlapCtxKey struct{}
 
 func (tr *retryExpiryOverlapTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	if tr.fired || len(d.Args) != 1 || d.Args[0] != tr.issue || !strings.Contains(d.SQL, "ListAbortedTasksForIssue") {
+	if tr.fired || len(d.Args) == 0 || d.Args[0] != tr.issue || !strings.Contains(d.SQL, "ListRequestRuns") {
 		return ctx
 	}
 	tr.fired = true
@@ -2576,7 +2274,7 @@ func (tr *retryExpiryOverlapTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Co
 
 // TestTurnSettlement_OverlappingReconnectRetryExpiry verifies that a reconnect
 // retry transitioning from deferred -> failed (runtime_reconnect_timeout)
-// either just before or just after ListAbortedTasksForIssue cannot slip
+// either just before or just after ListRequestRuns cannot slip
 // between READ COMMITTED snapshots and settle an interim progress comment
 // (MUL-11687).
 func TestTurnSettlement_OverlappingReconnectRetryExpiry(t *testing.T) {
@@ -2701,15 +2399,11 @@ func TestTurnSettlement_OverlappingReconnectRetryExpiry(t *testing.T) {
 			if _, err := sweepPendingIssueNotifications(ctx, testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
 				t.Fatalf("follow-up sweep: %v", err)
 			}
-			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
-			if err != nil {
-				t.Fatalf("get cursor: %v", err)
-			}
 			gotComments := countInboxRowsByType(t, userID, issueID, "new_comment")
 			gotFailures := countInboxRowsByType(t, userID, issueID, "task_failed")
-			if cur.LastSettledCommentID == parseUUID(interim) || cur.PendingCommentID.Valid || gotComments != 0 || gotFailures != 1 {
-				t.Fatalf("%s: settledInterim=%v pending=%v new_comment=%d (want 0) task_failed=%d (want 1)",
-					mode, cur.LastSettledCommentID == parseUUID(interim), cur.PendingCommentID.Valid, gotComments, gotFailures)
+			if pending := pendingReports(t, issueID); len(pending) != 0 || gotComments != 0 || gotFailures != 1 {
+				t.Fatalf("%s: pending=%v (want none) new_comment=%d (want 0) task_failed=%d (want 1)",
+					mode, pending, gotComments, gotFailures)
 			}
 		})
 	}

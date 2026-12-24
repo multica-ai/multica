@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { setApiInstance } from "@multica/core/api";
@@ -10,7 +10,7 @@ import { archivedInboxLookupOptions, inboxKeys, inboxListOptions } from "@multic
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import { onInboxIssueDeleted, onInboxListsInvalidate, patchInboxIssueProjection } from "@multica/core/inbox/ws-updaters";
 import type { ArchivedInboxPage } from "@multica/core/types/inbox";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, InboxUnarchiveResult } from "@multica/core/types";
 import { dismissInboxUndo } from "./inbox-undo-toast";
 import { useArchiveInboxWithUndo, useLeaveInboxRow } from "./use-leave-inbox-row";
 import { InboxPage } from "./inbox-page";
@@ -105,7 +105,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 let qc: QueryClient;
 beforeEach(() => {
   workspaceId = "workspace-1";
-  useInboxSelectionStore.setState({ lastResolvedKeyByWorkspace: {} });
+  useInboxSelectionStore.setState({ lastResolvedKeyByWorkspace: {}, leftRowKeyByWorkspace: {}, restoringRow: null });
   qc = new QueryClient({ defaultOptions: {
     queries: { retry: false, staleTime: Infinity, gcTime: 0 },
     mutations: { retry: false },
@@ -322,6 +322,50 @@ it.each(["click", "url"])("keeps the archived detail mounted through refetch and
   expect(screen.getByTestId("detail")).toBe(detail);
   expect(detailUnmounted).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalledWith("/acme/inbox?view=archived");
+});
+
+describe("restoring the open archived row", () => {
+  async function pressRestore() {
+    useInboxFilterStore.setState({ filtersByWorkspace: {} });
+    searchParams = new URLSearchParams("view=archived&issue=issue-a");
+    let rows = [
+      item({ read: true, archived: true }),
+      item({ id: "inbox-b", issue_id: "issue-b", read: true, archived: true }),
+    ];
+    const answer = deferred<InboxUnarchiveResult>();
+    const unarchiveInbox = vi.fn(() => answer.promise);
+    const listArchivedInboxPage = vi.fn(async (_filters: unknown, options: { groupId?: string }) =>
+      page(rows.filter((row) => !options.groupId || row.issue_id === options.groupId)));
+    setApiInstance({ listArchivedInboxPage, unarchiveInbox, getInboxUnreadSummary: async () => [] } as unknown as ApiClient);
+    renderPage();
+    const detail = await screen.findByTestId("detail");
+    fireEvent.keyDown(document, { key: "e" });
+    await waitFor(() => expect(unarchiveInbox).toHaveBeenCalledWith("inbox-a"));
+    return { detail, answer, listArchivedInboxPage, dropRow: () => { rows = rows.slice(1); } };
+  }
+
+  it("keeps the detail mounted when the server restores nothing", async () => {
+    const { detail, answer, listArchivedInboxPage } = await pressRestore();
+    expect(screen.getByTestId("detail")).toBe(detail);
+    const asked = listArchivedInboxPage.mock.calls.length;
+    await act(async () => answer.resolve({ archived: true, count: 0 }));
+    await waitFor(() => expect(listArchivedInboxPage.mock.calls.length).toBeGreaterThan(asked));
+    expect(screen.getByTestId("detail")).toBe(detail);
+    expect(detailUnmounted).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("opens the next row even when a realtime refresh drops this one before the answer", async () => {
+    const { answer, dropRow } = await pressRestore();
+    dropRow();
+    await act(async () => { await qc.invalidateQueries({ queryKey: inboxKeys.all("workspace-1") }); });
+    await waitFor(() => expect(screen.queryByTestId("detail")).toBeNull());
+    // Long enough for the page to give up on a selection it cannot find.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(replace).not.toHaveBeenCalled();
+    await act(async () => answer.resolve({ archived: false, count: 1 }));
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/acme/inbox?view=archived&issue=issue-b");
+  });
 });
 
 it("keeps an older archived notification open through auto-read when the lookup carries its type filter", async () => {

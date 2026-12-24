@@ -57,6 +57,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    section,
     onSelect,
     emptyLabel,
     emptyAction,
@@ -64,6 +65,7 @@ vi.mock("./inbox-list", () => ({
     virtuosoRef,
   }: {
     items: InboxItem[];
+    section?: { at: number; header: ReactNode };
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
@@ -88,10 +90,13 @@ vi.mock("./inbox-list", () => ({
     }
     return (
       <div data-testid="mock-needs-me-list">
-        {items.map((item) => (
-          <button key={item.id} type="button" onClick={() => onSelect(item)}>
-            {item.title}
-          </button>
+        {items.map((item, index) => (
+          <div key={item.id}>
+            {index === section?.at && section.header}
+            <button type="button" onClick={() => onSelect(item)}>
+              {item.title}
+            </button>
+          </div>
         ))}
       </div>
     );
@@ -477,6 +482,44 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
+  it("lists updates below Needs me under their own heading, and arrow keys run through both", () => {
+    const onSelect = vi.fn();
+    const mention = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Please merge" });
+    const news = makeItem({ id: "up-1", issue_id: "iss-2", title: "Finished answer" });
+    const readNews = makeItem({ id: "up-2", issue_id: "iss-3", title: "Read answer", read: true });
+    const list = (needsMeItems: InboxItem[]) =>
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMeItems}
+          updateItems={[news, readNews]}
+          workingEntries={[]}
+          selectedKey="iss-1"
+          onSelect={onSelect}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      );
+    const { container, rerender } = render(list([mention]));
+
+    const heading = container.querySelector('[data-slot="v1-inbox-updates"]') as HTMLElement;
+    // Only the unread one counts.
+    expect(heading.textContent).toMatch(/^Updates.*1$/);
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(screen.getByText("Please merge"), heading)).toBe(true);
+    expect(follows(heading, screen.getByText("Finished answer"))).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+
+    fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenLastCalledWith(news);
+
+    // Nothing to do: one quiet line says so, above the news.
+    rerender(list([]));
+    expect(
+      follows(screen.getByText("Nothing waiting on you"), container.querySelector('[data-slot="v1-inbox-updates"]')!),
+    ).toBe(true);
+  });
+
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
     const workingEntries: V1InboxWorkingEntry[] = [
       {
@@ -511,7 +554,7 @@ describe("V1InboxSplitList", () => {
     expect(workingPresence.className).toContain("shrink-0");
     expect(workingPresence.className).not.toContain("flex-1");
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
-    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+    expect(screen.getByText("Questions, mentions and failures show up here")).toBeTruthy();
 
     // Explicit running-only filter hides Needs me and lets Working fill the list.
     rerender(
@@ -1257,139 +1300,83 @@ describe("V1InboxSplitList", () => {
     );
     expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
   });
-
-  it("renders waiting continuation rows cleanly in both compact and standard densities including agent-less system waits", async () => {
-    const waitingEntries: V1InboxWorkingEntry[] = [
+  it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
+    const settledItem = makeItem({
+      id: "wk-settled-q",
+      issue_id: "iss-settled",
+      issue_identifier: "MUL-12017",
+      type: "agent_question",
+      title: "Answered question now working",
+      read: false,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
       {
-        kind: "issue",
-        key: "iss-pr-wait",
-        issueId: "iss-pr-wait",
+        kind: "inbox",
+        key: "iss-settled",
+        issueId: "iss-settled",
+        item: settledItem,
         agentId: "agent-1",
-        issueTitle: "Wait for CI checks",
-        issueIdentifier: "DEV-31",
-        issueStatus: "in_review",
-        status: "waiting",
-        createdAt: "2026-12-22T02:00:00Z",
-        scope: "mine",
-        waitingWakeup: {
-          id: "w-pr",
-          issue_id: "iss-pr-wait",
-          waiting_source: "self",
-          agent_id: "agent-1",
-          agent_name: "Xeon",
-          kind: "event",
-          mode: "once",
-          event_types: [],
-          filter_task_id: null,
-          filter_agent_name: null,
-          filter_actor_type: null,
-          filter_actor_id: null,
-          filter_actor_name: null,
-          interval_seconds: null,
-          cron_expression: null,
-          timezone: "UTC",
-          next_fire_at: null,
-          expires_at: null,
-          condition: { type: "pull_request", event: "checks_finished" },
-          created_by_agent: true,
-          created_at: "2026-12-22T02:00:00Z",
-          waiting_until: null,
-          issue_title: "Wait for CI checks",
-          issue_identifier: "DEV-31",
-          issue_status: "in_review",
-        },
-      },
-      {
-        kind: "issue",
-        key: "iss-blockers-wait",
-        issueId: "iss-blockers-wait",
-        agentId: null,
-        issueTitle: "Blocked on upstream task",
-        issueIdentifier: "DEV-32",
-        issueStatus: "in_progress",
-        status: "waiting",
-        createdAt: "2026-12-22T01:00:00Z",
-        scope: "mine",
-        waitingWakeup: {
-          id: "w-blk",
-          issue_id: "iss-blockers-wait",
-          waiting_source: "blockers_done",
-          agent_id: "",
-          agent_name: "",
-          kind: "event",
-          mode: "continuous",
-          event_types: ["issue.status_changed"],
-          filter_task_id: null,
-          filter_agent_name: null,
-          filter_actor_type: null,
-          filter_actor_id: null,
-          filter_actor_name: null,
-          interval_seconds: null,
-          cron_expression: null,
-          timezone: "UTC",
-          next_fire_at: null,
-          expires_at: null,
-          condition: null,
-          created_by_agent: false,
-          created_at: "2026-12-22T01:00:00Z",
-          waiting_until: null,
-          issue_title: "Blocked on upstream task",
-          issue_identifier: "DEV-32",
-          issue_status: "in_progress",
-        },
+        status: "running",
       },
     ];
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    navAdapter.openInNewTab.mockClear();
     render(
       wrap(
-        <V1InboxSplitList
-          wsId="ws-1"
-          needsMeItems={[]}
-          workingEntries={waitingEntries}
-          selectedKey=""
-          onSelect={vi.fn()}
-          onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
-        />,
-        qc,
-      ),
-    );
-    await waitFor(() =>
-      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
-        "success",
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction: vi.fn(),
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey="iss-settled"
+            keptRow={{
+              itemId: "wk-settled-q",
+              label: "Archived · Leaves the Inbox when you move on",
+              settled: true,
+            }}
+            onSelect={vi.fn()}
+            onSelectIssue={vi.fn()}
+            onAction={vi.fn()}
+          />
+        </InboxContextMenuProvider>,
       ),
     );
 
-    // Compact mode renders waiting state and quiet waiting labels without skeletons on agent-less system waits.
-    const compactPrRow = screen.getByTestId("working-row-iss-pr-wait");
-    expect(compactPrRow.getAttribute("data-working-state")).toBe("waiting");
-    expect(compactPrRow.querySelector('[data-slot="v1-working-waiting-label"]')?.textContent).toBe(
-      "Waiting for CI",
-    );
-    const compactBlockerRow = screen.getByTestId("working-row-iss-blockers-wait");
-    expect(compactBlockerRow.getAttribute("data-working-state")).toBe("waiting");
-    expect(compactBlockerRow.querySelector('[data-slot="v1-working-waiting-label"]')?.textContent).toBe(
-      "Waiting for blockers",
+    const row = screen.getByTestId("working-row-iss-settled");
+    expect(row.querySelector('[data-mc="unread-dot"]')).toBeNull();
+    expect(row.textContent).not.toContain("Waiting for your answer");
+
+    // Right-click menu keeps Open in new tab and hides live actions.
+    fireEvent.contextMenu(row);
+    const openMenuItem = await screen.findByText("Open in new tab");
+    expect(screen.queryByText("Mark as read")).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+    fireEvent.click(openMenuItem);
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith(
+      "/acme/issues/MUL-12017",
+      undefined,
+      { activate: true },
     );
 
-    // Switch to standard density -> still renders waiting labels directly from waitingWakeup.
-    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
-    fireEvent.click(await screen.findByRole("switch", { name: /Compact view/ }));
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("working-row-iss-pr-wait").getAttribute("data-working-density"),
-      ).toBe("standard"),
-    );
-    expect(
-      screen
-        .getByTestId("working-row-iss-pr-wait")
-        .querySelector('[data-slot="v1-working-waiting-label"]')?.textContent,
-    ).toBe("Waiting for CI");
-    expect(
-      screen
-        .getByTestId("working-row-iss-blockers-wait")
-        .querySelector('[data-slot="v1-working-waiting-label"]')?.textContent,
-    ).toBe("Waiting for blockers");
+    // Compact touch menu preserves Open in new tab without live mutations.
+    const menuTrigger = row.querySelector('button[aria-label="Notification actions"]');
+    expect(menuTrigger).not.toBeNull();
+    fireEvent.click(menuTrigger!);
+    expect(await screen.findByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

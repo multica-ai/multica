@@ -45,6 +45,14 @@ export {
   type QuestionItemDraft,
 } from "./question-draft-store";
 export {
+  issueTextKey,
+  useUnsavedIssueText,
+  getUnsavedIssueText,
+  setUnsavedIssueText,
+  type IssueTextField,
+  type UnsavedIssueText,
+} from "./unsaved-issue-text-store";
+export {
   usePendingCommentsStore,
   EMPTY_PENDING_COMMENTS,
   selectPendingComments,
