@@ -71,6 +71,7 @@ type SkillResponse struct {
 	// (VisibleTo, the creator and workspace owners/admins).
 	Visibility string   `json:"visibility"`
 	VisibleTo  []string `json:"visible_to"`
+	GroupID    *string  `json:"group_id"`
 }
 
 // SkillSummaryResponse is the list-endpoint shape: everything SkillResponse
@@ -89,6 +90,7 @@ type SkillSummaryResponse struct {
 	UpdatedAt   string   `json:"updated_at"`
 	Visibility  string   `json:"visibility"`
 	VisibleTo   []string `json:"visible_to"`
+	GroupID     *string  `json:"group_id"`
 	// Restricted is set on agent-scoped responses for a skill the viewer may
 	// not open; such a summary carries only its id, name and enabled flag.
 	Restricted bool `json:"restricted,omitempty"`
@@ -213,6 +215,7 @@ func skillToResponse(s db.Skill) SkillResponse {
 		UpdatedAt:   timestampToString(s.UpdatedAt),
 		Visibility:  s.Visibility,
 		VisibleTo:   skillVisibleToStrings(s.CreatedBy, s.VisibleTo),
+		GroupID:     uuidToPtr(s.GroupID),
 	}
 }
 
@@ -262,6 +265,7 @@ func skillSummaryToResponse(
 	createdBy pgtype.UUID,
 	createdAt, updatedAt pgtype.Timestamptz,
 	visibility string, visibleTo []pgtype.UUID,
+	groupID pgtype.UUID,
 ) SkillSummaryResponse {
 	return SkillSummaryResponse{
 		ID:          uuidToString(id),
@@ -274,6 +278,7 @@ func skillSummaryToResponse(
 		UpdatedAt:   timestampToString(updatedAt),
 		Visibility:  visibility,
 		VisibleTo:   skillVisibleToStrings(createdBy, visibleTo),
+		GroupID:     uuidToPtr(groupID),
 	}
 }
 
@@ -319,6 +324,7 @@ type CreateSkillRequest struct {
 	// Visibility and VisibleTo are optional; omitted is the whole workspace.
 	Visibility *string  `json:"visibility,omitempty"`
 	VisibleTo  []string `json:"visible_to,omitempty"`
+	GroupID    *string  `json:"group_id,omitempty"`
 }
 
 type CreateSkillFileRequest struct {
@@ -421,7 +427,7 @@ func (h *Handler) ListSkills(w http.ResponseWriter, r *http.Request) {
 	for i, s := range skills {
 		resp[i] = skillSummaryToResponse(
 			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
-			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo,
+			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo, s.GroupID,
 		)
 		// Own a non-nil slice so JSON is `labels: []` (not `null`/omitted).
 		// append(nil, xs...) keeps a nil header when xs is empty.
@@ -573,7 +579,7 @@ func (h *Handler) writeSkillMetadata(w http.ResponseWriter, r *http.Request, ski
 		SkillSummaryResponse: skillSummaryToResponse(
 			skill.ID, skill.WorkspaceID, skill.Name, skill.Description,
 			skill.Config, skill.CreatedBy, skill.CreatedAt, skill.UpdatedAt,
-			skill.Visibility, skill.VisibleTo,
+			skill.Visibility, skill.VisibleTo, skill.GroupID,
 		),
 		Revision:    skill.Revision,
 		ContentSize: int64(len(skill.Content)),
@@ -620,6 +626,10 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	groupUUID, ok := parseOptionalSkillGroupID(w, req.GroupID)
+	if !ok {
+		return
+	}
 	admission, ok := h.admitNewSkillAccess(w, r, workspaceUUID, access)
 	if !ok {
 		return
@@ -634,8 +644,13 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 		Config:      req.Config,
 		Files:       req.Files,
 		Access:      access,
+		GroupID:     groupUUID,
 	})
 	if err != nil {
+		if errors.Is(err, errSkillGroupNotFound) {
+			writeError(w, http.StatusNotFound, "skill group not found")
+			return
+		}
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "a skill with this name already exists")
 			return
@@ -1006,6 +1021,7 @@ type ImportSkillRequest struct {
 	// overwrite keeps the existing skill's access.
 	Visibility *string  `json:"visibility,omitempty"`
 	VisibleTo  []string `json:"visible_to,omitempty"`
+	GroupID    *string  `json:"group_id,omitempty"`
 }
 
 const (
@@ -2489,7 +2505,7 @@ func skillImportConflictReason() string {
 	return "a skill with this name already exists; use --on-conflict overwrite to replace it or --on-conflict rename to import a copy"
 }
 
-func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, creatorID pgtype.UUID, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess) (SkillWithFilesResponse, error) {
+func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, creatorID pgtype.UUID, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess, groupID pgtype.UUID) (SkillWithFilesResponse, error) {
 	return h.createSkillWithFiles(ctx, skillCreateInput{
 		VersionSource: skillVersionSourceImport,
 		WorkspaceID:   workspaceID,
@@ -2500,13 +2516,14 @@ func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, 
 		Config:        config,
 		Files:         files,
 		Access:        access,
+		GroupID:       groupID,
 	})
 }
 
-func (h *Handler) createRenamedImportedSkill(ctx context.Context, workspaceID, creatorID pgtype.UUID, baseName string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess) (SkillWithFilesResponse, error) {
+func (h *Handler) createRenamedImportedSkill(ctx context.Context, workspaceID, creatorID pgtype.UUID, baseName string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess, groupID pgtype.UUID) (SkillWithFilesResponse, error) {
 	for suffix := 2; suffix < maxImportRenameAttempts+2; suffix++ {
 		candidate := fmt.Sprintf("%s-%d", baseName, suffix)
-		resp, err := h.createImportedSkillWithName(ctx, workspaceID, creatorID, candidate, imported, config, files, access)
+		resp, err := h.createImportedSkillWithName(ctx, workspaceID, creatorID, candidate, imported, config, files, access, groupID)
 		if err == nil {
 			return resp, nil
 		}
@@ -2530,7 +2547,7 @@ func skillImportOverwriteFailure(err error) (int, string) {
 	}
 }
 
-func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Request, strategy string, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID string, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, existing db.Skill, access skillAccess) {
+func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Request, strategy string, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID string, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, existing db.Skill, access skillAccess, groupID pgtype.UUID) {
 	existingInfo := existingSkillIdentity(existing, creatorID)
 	switch strategy {
 	case importOnConflictSkip:
@@ -2578,8 +2595,16 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 		if !ok {
 			return
 		}
-		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access)
+		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access, groupID)
 		if err != nil {
+			if errors.Is(err, errSkillGroupNotFound) {
+				writeJSON(w, http.StatusNotFound, SkillImportResult{
+					Status:        "failed",
+					Reason:        "skill group not found",
+					ExistingSkill: &existingInfo,
+				})
+				return
+			}
 			slog.Warn("create renamed skill failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeJSON(w, http.StatusInternalServerError, SkillImportResult{
 				Status:        "failed",
@@ -2647,6 +2672,10 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	groupUUID, ok := parseOptionalSkillGroupID(w, req.GroupID)
+	if !ok {
+		return
+	}
 
 	source, normalized, err := detectImportSource(req.URL)
 	if err != nil {
@@ -2679,7 +2708,7 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, structuredResult, imported, access)
+	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, structuredResult, imported, access, groupUUID)
 }
 
 // importFetchTimeout bounds the total time spent fetching a skill's files from
@@ -2741,7 +2770,7 @@ func importedSkillFileRequests(imported *importedSkill) []CreateSkillFileRequest
 // the extracted files onto CreateSkillFileRequest, records provenance into
 // config.origin, and creates the skill, routing same-name collisions through
 // the on_conflict strategy.
-func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill, access skillAccess) {
+func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill, access skillAccess, groupID pgtype.UUID) {
 	files := importedSkillFileRequests(imported)
 
 	// Persist provenance into skill.config.origin so list/detail UI can show
@@ -2761,7 +2790,7 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 			})
 			return
 		} else if found {
-			h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access)
+			h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access, groupID)
 			return
 		}
 	}
@@ -2770,12 +2799,23 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 	if !ok {
 		return
 	}
-	resp, err := h.createImportedSkillWithName(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access)
+	resp, err := h.createImportedSkillWithName(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access, groupID)
 	if err != nil {
+		if errors.Is(err, errSkillGroupNotFound) {
+			if structuredResult {
+				writeJSON(w, http.StatusNotFound, SkillImportResult{
+					Status: "failed",
+					Reason: "skill group not found",
+				})
+				return
+			}
+			writeError(w, http.StatusNotFound, "skill group not found")
+			return
+		}
 		if isUniqueViolation(err) {
 			if structuredResult {
 				if existing, found, lerr := h.lookupSkillByName(r.Context(), workspaceUUID, name); lerr == nil && found {
-					h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access)
+					h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access, groupID)
 					return
 				}
 			}
@@ -3103,7 +3143,7 @@ func agentSkillSummaries(rows []db.ListAgentSkillSummariesRow, viewer skillViewe
 		}
 		summary := skillSummaryToResponse(
 			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
-			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo,
+			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo, s.GroupID,
 		)
 		summary.Enabled = &enabled
 		resp = append(resp, summary)

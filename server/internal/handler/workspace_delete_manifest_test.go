@@ -166,6 +166,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"site_counter":                       workspaceDeleteKeep,
 	"skill":                              workspaceDelete,
 	"skill_file":                         workspaceDelete,
+	"skill_group":                        workspaceDelete,
 	"skill_to_label":                     workspaceDelete,
 	"skill_version":                      workspaceDelete,
 	"squad":                              workspaceDelete,

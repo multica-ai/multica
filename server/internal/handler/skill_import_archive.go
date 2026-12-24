@@ -70,6 +70,14 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	var groupIDRaw *string
+	if g := r.FormValue("group_id"); g != "" {
+		groupIDRaw = &g
+	}
+	groupUUID, ok := parseOptionalSkillGroupID(w, groupIDRaw)
+	if !ok {
+		return
+	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -94,7 +102,7 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, true, imported, access)
+	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, true, imported, access, groupUUID)
 }
 
 // parseSkillArchive decompresses an uploaded skill archive (.skill / .zip) into
