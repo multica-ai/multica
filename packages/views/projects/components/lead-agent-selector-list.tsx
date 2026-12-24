@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
+import { deriveAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentMember } from "@multica/core/permissions";
 import { canAssignAgentToIssue } from "@multica/core/permissions/rules";
 import { agentListOptions } from "@multica/core/workspace/queries";
@@ -60,7 +61,10 @@ export function useWorkbenchLeadAgents(wsId: string): WorkbenchLeadAgentOption[]
       .filter((a) => !a.archived_at && canAssignAgentToIssue(a, { userId, role }).allowed)
       .map((agent) => {
         const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
-        const isOnline = runtime?.status === "online";
+        // Also right for a teammate's agent on a runtime this person cannot see.
+        const isOnline =
+          deriveAgentPresenceDetail({ agent, runtime: runtime ?? null, tasks: [], now: Date.now() })
+            .availability === "online";
         const providerLabel = runtime?.provider
           ? runtime.provider.charAt(0).toUpperCase() + runtime.provider.slice(1)
           : null;

@@ -414,6 +414,7 @@
     "lead_picker_choose_title": "Choisir un Lead Agent",
     "lead_picker_placeholder": "Choisir un Lead Agent...",
     "lead_swap_hint": "Changer de Lead Agent (conserve la discussion)",
+    "lead_chooser_title": "Choisissez votre Lead Agent",
     "lead_chooser_hint": "Cela ne concerne que votre propre chat. Vous pouvez en changer à tout moment.",
     "lead_chooser_no_agents": "Vous n’avez pas encore d’agent utilisable ici. Créez-en un ou demandez l’accès à son propriétaire.",
     "lead_chooser_placeholder": "Choisissez un Lead Agent pour commencer",

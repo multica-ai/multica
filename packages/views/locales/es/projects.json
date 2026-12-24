@@ -414,6 +414,7 @@
     "lead_picker_choose_title": "Elegir Lead Agent",
     "lead_picker_placeholder": "Elegir un Lead Agent...",
     "lead_swap_hint": "Cambiar Lead Agent (mantiene la conversación actual)",
+    "lead_chooser_title": "Elige tu Lead Agent",
     "lead_chooser_hint": "Solo afecta a tu propio chat. Puedes cambiarlo cuando quieras.",
     "lead_chooser_no_agents": "Aún no tienes un agente que puedas usar aquí. Crea uno o pide acceso a su propietario.",
     "lead_chooser_placeholder": "Elige un Lead Agent para empezar",

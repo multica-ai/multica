@@ -428,6 +428,7 @@
     "lead_picker_choose_title": "Выбрать Lead Agent",
     "lead_picker_placeholder": "Выберите Lead Agent...",
     "lead_swap_hint": "Сменить Lead Agent (текущий диалог сохранится)",
+    "lead_chooser_title": "Выберите своего Lead Agent",
     "lead_chooser_hint": "Это касается только вашего чата. Сменить можно в любой момент.",
     "lead_chooser_no_agents": "У вас пока нет агента, которого можно здесь использовать. Создайте его или запросите доступ у владельца.",
     "lead_chooser_placeholder": "Выберите Lead Agent, чтобы начать",

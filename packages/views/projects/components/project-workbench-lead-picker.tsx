@@ -153,7 +153,7 @@ export function ProjectLeadChooser({
   return (
     <div data-testid="project-lead-chooser">
       <h2 className="text-label font-medium text-foreground">
-        {t(($) => $.workbench.lead_picker_choose_title)}
+        {t(($) => $.workbench.lead_chooser_title)}
       </h2>
       <p className="mt-0.5 text-caption text-muted-foreground">
         {availability === "none"
