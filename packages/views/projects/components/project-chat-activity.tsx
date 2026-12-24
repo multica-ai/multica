@@ -16,7 +16,7 @@ import {
   systemNotificationSuppressedByFocus,
 } from "@multica/core/platform";
 import type { WSEventPayloadMap } from "@multica/core/types";
-import { AlertCircle } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
 import { useAppForeground } from "../../common/use-app-foreground";
 import { useT } from "../../i18n";
 
@@ -89,12 +89,13 @@ export function ProjectReplyMark({ projectId, exclude, overlay }: {
   const { t } = useT("projects");
   const matching = rows.filter(row => (!projectId || row.project_id === projectId) && !exclude?.includes(row.project_id));
   if (!matching.length) return null;
-  const failed = matching.some(row => row.failed);
+  const failed = matching.some(row => row.unread_failure);
   const label = failed ? t(($) => $.lead_failed) : t(($) => $.lead_reply);
   return (
     <span role="img" aria-label={label} title={label} data-project-reply={failed ? "failed" : "unread"}
-      className={overlay ? "absolute -right-0.5 top-0 flex size-3 items-center justify-center rounded-full bg-sidebar" : "flex shrink-0 items-center justify-center"}>
-      {failed ? <AlertCircle aria-hidden className="size-3.5 text-destructive" /> : <span className="size-1.5 rounded-full bg-brand" />}
+      className={cn("flex items-center justify-center before:absolute before:-inset-1",
+        overlay ? "absolute -right-0.5 top-0 size-3 rounded-full bg-sidebar" : "relative shrink-0")}>
+      <span className={cn("size-1.5 rounded-full", failed ? "bg-destructive/60 dark:bg-destructive/80" : "bg-brand")} />
     </span>
   );
 }

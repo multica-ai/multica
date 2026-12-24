@@ -98,14 +98,19 @@ func TestProjectChatActivity(t *testing.T) {
 				return
 			}
 			row := rows[0]
-			if row.Failed != (kind == "failure") {
-				t.Fatalf("failed=%v", row.Failed)
+			failure := kind == "failure"
+			if row.Failed != failure || row.UnreadFailure != failure {
+				t.Fatalf("failed=%v unread failure=%v", row.Failed, row.UnreadFailure)
 			}
 			f.fx.Exec(t, "insert into chat_message(chat_session_id,role,content) values ($1,'assistant','newer')", f.session)
+			// The newer reply names the banner, but the failure stays on the badge until read.
+			if both, err := q.ListProjectChatActivity(ctx, query); err != nil || len(both) != 1 || both[0].Failed || both[0].UnreadFailure != failure {
+				t.Fatalf("reply after result: %+v %v", both, err)
+			}
 			if n, err := q.MarkProjectChatReadThrough(ctx, db.MarkProjectChatReadThroughParams{WorkspaceID: f.ws, CreatorID: f.owner, SessionID: f.session, MessageID: row.MessageID}); err != nil || n != 1 {
 				t.Fatalf("mark read %d: %v", n, err)
 			}
-			if after, err := q.ListProjectChatActivity(ctx, query); err != nil || len(after) != 1 || after[0].MessageID == row.MessageID {
+			if after, err := q.ListProjectChatActivity(ctx, query); err != nil || len(after) != 1 || after[0].MessageID == row.MessageID || after[0].UnreadFailure {
 				t.Fatalf("newer message lost: %v %v", after, err)
 			}
 		})

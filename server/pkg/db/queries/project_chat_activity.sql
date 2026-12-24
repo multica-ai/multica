@@ -3,13 +3,16 @@
 -- the recipient from project.creator_id or the shared check-in binding.
 SELECT p.id AS project_id, p.title, cs.id AS session_id,
        latest.id AS message_id, (latest.failure_reason IS NOT NULL)::boolean AS failed,
+       COALESCE(latest.any_failure, false)::boolean AS unread_failure,
        (p.archived_at IS NOT NULL)::boolean AS archived
 FROM chat_session cs
 JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
 JOIN agent a ON a.id = cs.agent_id AND a.workspace_id = cs.workspace_id
 JOIN member u ON u.user_id = cs.creator_id AND u.workspace_id = cs.workspace_id
 LEFT JOIN LATERAL (
-    SELECT m.id, m.failure_reason FROM chat_message m
+    -- A banner describes the latest message; a badge covers every unread one.
+    SELECT m.id, m.failure_reason, bool_or(m.failure_reason IS NOT NULL) OVER () AS any_failure
+    FROM chat_message m
     WHERE m.chat_session_id = cs.id AND m.role = 'assistant'
       AND m.created_at > cs.last_read_at AND m.message_kind = 'message'
     ORDER BY m.created_at DESC, m.id DESC LIMIT 1

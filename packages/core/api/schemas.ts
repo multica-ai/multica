@@ -2167,6 +2167,7 @@ export const ProjectChatActivitySchema = z.array(z.object({
   session_id: z.string().min(1),
   message_id: z.string().nullable(),
   failed: z.boolean(),
+  unread_failure: z.boolean(),
   archived: z.boolean(),
 }));
 export type ProjectChatActivity = z.infer<typeof ProjectChatActivitySchema>[number];
