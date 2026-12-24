@@ -49,7 +49,7 @@ import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useIsMobile, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { composerFocusFor } from "./composer-focus";
@@ -1480,6 +1480,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       setMobileSidebarOpen(false);
     }
   }, [isMobile]);
+  // The sidebar's sections, with their queries and single-use plugin launch
+  // tokens, wait until it is first open on this issue and stay mounted after
+  // that. `isMobile` is still false in a phone's first render, where the
+  // desktop default would count as open, so this reads the breakpoint itself.
+  const mobileBreakpoint = useMobileBreakpoint();
+  const sidebarShown = !isPeek && (mobileBreakpoint === false ? desktopSidebarVisualOpen : mobileSidebarOpen);
+  const [sidebarLatch, setSidebarLatch] = useState({ id, opened: sidebarShown });
+  if (sidebarLatch.id !== id || (sidebarShown && !sidebarLatch.opened)) {
+    setSidebarLatch({ id, opened: sidebarShown });
+  }
+  const sidebarMounted = sidebarLatch.opened;
   const imageReply = useImageReply();
   const outerPeek = useIssuePeekActions();
   const outerPeekId = useIssuePeekId();
@@ -4103,7 +4114,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sidebarAddables = useIssueSidebarAddables({
     issueId: id,
     closed: issueClosed,
-    enabled: !!issue && !guest,
+    enabled: !!issue && !guest && sidebarMounted,
     pullRequestsAvailable: githubSettings.prSidebar,
   });
   const endSidebarReveal = useCallback(() => setSidebarReveal(null), []);
@@ -4422,7 +4433,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     metadata: <MetadataSection metadata={issue.metadata ?? {}} />,
   };
 
-  const sidebarContent = landingChromeHeld && (!desktopPage || !sidebarOpen) ? (
+  const sidebarContent = !sidebarMounted ? null : landingChromeHeld && (!desktopPage || !sidebarOpen) ? (
     <IssueSidebarSkeletonRows className="p-2" />
   ) : (
     <IssueSidebarSectionsInOrder
