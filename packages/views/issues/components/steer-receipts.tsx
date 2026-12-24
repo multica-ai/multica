@@ -10,14 +10,14 @@ import { api } from "@multica/core/api";
 import { issueKeys, issueTasksOptions } from "@multica/core/issues/queries";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import type { AgentTask, CommentSupplementReceipt, TimelineEntry } from "@multica/core/types";
-import { useActorName } from "@multica/core/workspace/hooks";
+import { useIssueAgentName } from "./issue-agent-name";
 import { Button } from "@multica/ui/components/ui/button";
 import { useLocale, useT } from "../../i18n";
 
 const TERMINAL = new Set<AgentTask["status"]>(["completed", "failed", "cancelled"]);
 
 function useReceiptAgentName(issueId: string, receipt: CommentSupplementReceipt) {
-  const { getActorName } = useActorName();
+  const agentName = useIssueAgentName(issueId);
   // Servers that predate multi-run receipts omit the agent; the run knows it.
   const { data: task } = useQuery({
     ...issueTasksOptions(issueId),
@@ -25,7 +25,7 @@ function useReceiptAgentName(issueId: string, receipt: CommentSupplementReceipt)
     select: (tasks) => tasks.find((candidate) => candidate.id === receipt.task_id),
   });
   const agentId = receipt.agent_id || task?.agent_id;
-  return { name: agentId ? getActorName("agent", agentId) : "", task };
+  return { name: agentId ? agentName(agentId) : "", task };
 }
 
 const HAN = /\p{Script=Han}/u;
@@ -51,12 +51,12 @@ export function SteerBadge({ issueId, entry }: { issueId: string; entry: Timelin
   const { t } = useT("issues");
   const locale = useLocale();
   const receipts = commentSupplementReceipts(entry);
-  const { getActorName } = useActorName();
+  const agentName = useIssueAgentName(issueId);
   if (receipts.length === 0) return null;
   // Every receipt from a current server names its agent; the legacy single
   // receipt resolves the name from its run instead.
   const names = receipts.every((receipt) => receipt.agent_id)
-    ? formatAgentNames(locale, receipts.map((receipt) => getActorName("agent", receipt.agent_id!)))
+    ? formatAgentNames(locale, receipts.map((receipt) => agentName(receipt.agent_id!)))
     : null;
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground">
