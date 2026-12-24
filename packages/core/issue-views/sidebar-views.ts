@@ -149,6 +149,8 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
 
   return {
     items,
+    /** Whether a write goes through; until then writes are ignored. */
+    ready,
     /** Saved views are still loading; built-ins render regardless. */
     viewsPending: viewsQuery.isPending,
     orderLoading: preferenceQuery.isLoading || viewsQuery.isLoading || pinsQuery.isLoading,
