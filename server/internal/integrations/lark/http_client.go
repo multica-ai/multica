@@ -185,7 +185,7 @@ func uploadClient(base *http.Client) *http.Client {
 
 type httpAPIClient struct {
 	cfg     HTTPClientConfig
-	uploads *http.Client
+	uploads *http.Client // for Feishu and Lark themselves; see uploadClientFor
 
 	mu sync.Mutex
 	// tokens caches tenant_access_token keyed by app_id only — NOT by
@@ -283,6 +283,16 @@ func (c *httpAPIClient) resolveBaseURL(creds InstallationCredentials) string {
 		return c.cfg.BaseURL
 	}
 	return creds.Region.OpenPlatformBaseURL()
+}
+
+// uploadClientFor keeps HTTP/2 available to a custom BaseURL: a reverse proxy
+// there sets its own stream window and may accept nothing but HTTP/2.
+func (c *httpAPIClient) uploadClientFor(baseURL string) *http.Client {
+	switch baseURL {
+	case defaultLarkBaseURL, larkInternationalOpenBaseURL:
+		return c.uploads
+	}
+	return c.cfg.ResourceHTTPClient
 }
 
 // invalidateToken drops the cached token for an app_id. Called when

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,9 +75,9 @@ func TestMediaHTTPMultipartAndDedicatedTransport(t *testing.T) {
 	}
 }
 
-// Feishu gives an HTTP/2 stream a 64 KiB window, which caps an upload at 64 KiB
-// per round trip.
-func TestMediaHTTPUploadStaysOnHTTP1(t *testing.T) {
+// Feishu and Lark give an HTTP/2 stream a 64 KiB window, which caps an upload at
+// 64 KiB per round trip. A custom base URL keeps whatever its server negotiates.
+func TestMediaHTTPUploadProtocol(t *testing.T) {
 	var proto atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/open-apis/auth/v3/tenant_access_token/internal", func(w http.ResponseWriter, _ *http.Request) {
@@ -90,12 +91,46 @@ func TestMediaHTTPUploadStaysOnHTTP1(t *testing.T) {
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	defer srv.Close()
-	c := NewHTTPAPIClient(HTTPClientConfig{BaseURL: srv.URL, HTTPClient: srv.Client(), ResourceHTTPClient: srv.Client()}).(mediaAPIClient)
-	if _, err := c.UploadFile(context.Background(), UploadFileParams{InstallationID: testCreds(), Filename: "a.zip", FileType: "stream", Data: []byte("x")}); err != nil {
-		t.Fatal(err)
+	// Every host dials the local server, whose certificate names example.com.
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.ServerName = "example.com"
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	if got := proto.Load(); got != 1 {
-		t.Fatalf("upload used HTTP/%d", got)
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+
+	for _, tc := range []struct {
+		name, baseURL string
+		region        Region
+		want          int32
+	}{
+		{name: "feishu", region: RegionFeishu, want: 1},
+		{name: "lark", region: RegionLark, want: 1},
+		{name: "override set to feishu", baseURL: "https://open.feishu.cn/", want: 1},
+		{name: "custom reverse proxy", baseURL: "https://feishu-proxy.internal", want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proto.Store(0)
+			c := NewHTTPAPIClient(HTTPClientConfig{BaseURL: tc.baseURL, HTTPClient: client, ResourceHTTPClient: client}).(mediaAPIClient)
+			creds := testCreds()
+			creds.Region = tc.region
+			if _, err := c.UploadFile(context.Background(), UploadFileParams{InstallationID: creds, Filename: "a.zip", FileType: "stream", Data: []byte("x")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := proto.Load(); got != tc.want {
+				t.Fatalf("upload used HTTP/%d, want HTTP/%d", got, tc.want)
+			}
+		})
+	}
+}
+
+// Production passes no client, so the default transport must be restricted too.
+func TestMediaHTTPDefaultUploadClientIsHTTP1Only(t *testing.T) {
+	c := NewHTTPAPIClient(HTTPClientConfig{}).(*httpAPIClient)
+	tr, ok := c.uploadClientFor(defaultLarkBaseURL).Transport.(*http.Transport)
+	if !ok || tr.Protocols == nil || !tr.Protocols.HTTP1() || tr.Protocols.HTTP2() {
+		t.Fatalf("default upload transport is not HTTP/1.1 only: %+v", tr)
 	}
 }
 
