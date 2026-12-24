@@ -917,8 +917,9 @@ description or attachment changes. Moving the issue to any other status removes 
 # context windows tight.
 multica issue comment list <issue-id>
 
-# Scan top-level comments for questions still awaiting an answer (question_open).
-multica issue comment list <issue-id> --roots-only --summary --output json --compact
+# Find question cards still awaiting an answer (question_open: true), including
+# cards posted as replies. --full also covers cards in resolved threads.
+multica issue comment list <issue-id> --full --summary --output json --compact
 
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
