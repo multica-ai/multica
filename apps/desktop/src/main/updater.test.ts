@@ -779,17 +779,20 @@ describe("Windows update installation", () => {
     expect(ctx.quitAndInstall).not.toHaveBeenCalled();
   });
 
-  it.each(["ready", "busy", "timeout", "error"] as const)("handles ordinary quit with a %s daemon", async (kind) => {
+  it.each(["ready", "busy", "defer", "timeout", "error"] as const)("handles ordinary quit with a %s daemon", async (kind) => {
     const gate = makeGate();
     if (kind === "error") gate.prepare.mockRejectedValue(new Error("probe failed"));
     else gate.prepare.mockResolvedValue(kind === "busy" ? { kind, activeTasks: 1 } : { kind });
-    setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
-    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
+    const updater = setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
+    expect(updater.quitUpdate()).toBeUndefined();
     emitUpdater("update-downloaded", { version: "0.7.1" });
-    expect(emitApp("before-quit").preventDefault).toHaveBeenCalled();
+    expect(updater.quitUpdate()).toBe("automatic");
+    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
+    expect(gate.prepare).not.toHaveBeenCalled();
+    updater.quitAfterConfirmation(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(gate.confirmInstallWhileBusy).not.toHaveBeenCalled();
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(kind !== "busy");
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(kind === "ready");
     expect(ctx.appQuit).toHaveBeenCalledTimes(1);
     expect(ctx.quitAndInstall).not.toHaveBeenCalled();
     expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();

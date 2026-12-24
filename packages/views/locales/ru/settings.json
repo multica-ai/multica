@@ -1787,6 +1787,8 @@
       "codex_hooks_unavailable": "Настройка недоступна. Проверьте версию и профиль демона.",
       "auto_start_title": "Автозапуск при открытии приложения",
       "auto_start_description": "Автоматически запускать локальный демон при открытии Multica Desktop",
+      "confirm_quit_idle_title": "Подтверждать выход при простое",
+      "confirm_quit_idle_description": "Всегда спрашивать, если есть активные локальные запуски или окружения.",
       "auto_stop_title": "Автоостановка при выходе",
       "auto_stop_description": "Останавливать демон при закрытии Desktop.",
       "show_tray_task_count_title": "Показывать число активных задач в строке меню",

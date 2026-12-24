@@ -1763,6 +1763,8 @@
       "codex_hooks_unavailable": "Ajuste no disponible. Comprueba la versión y el perfil del daemon.",
       "auto_start_title": "Inicio automático al arrancar",
       "auto_start_description": "Inicia automáticamente el daemon local al abrir Multica Desktop",
+      "confirm_quit_idle_title": "Confirmar al salir sin actividad",
+      "confirm_quit_idle_description": "Preguntar siempre si hay ejecuciones o entornos locales activos.",
       "auto_stop_title": "Detención automática al salir",
       "auto_stop_description": "Detiene el daemon cuando se cierra la app de escritorio.",
       "show_tray_task_count_title": "Mostrar tareas activas en la barra de menús",

@@ -1763,6 +1763,8 @@
       "codex_hooks_unavailable": "Configuração indisponível. Verifique a versão e o perfil do daemon.",
       "auto_start_title": "Iniciar automaticamente ao abrir",
       "auto_start_description": "Iniciar o daemon automaticamente quando o Desktop for aberto.",
+      "confirm_quit_idle_title": "Confirmar saída quando ocioso",
+      "confirm_quit_idle_description": "Sempre perguntar se houver execuções ou ambientes locais ativos.",
       "auto_stop_title": "Parar automaticamente ao sair",
       "auto_stop_description": "Parar o daemon quando o Desktop for fechado.",
       "show_tray_task_count_title": "Mostrar tarefas ativas na barra de menus",

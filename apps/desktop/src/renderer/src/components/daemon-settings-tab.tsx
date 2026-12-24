@@ -119,6 +119,7 @@ export function DaemonSettingsTab() {
   const [prefs, setPrefs] = useState<DaemonPrefs>({
     autoStart: true,
     autoStop: false,
+    confirmQuitWhenIdle: true,
     showTrayTaskCount: false,
   });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
@@ -240,6 +241,18 @@ export function DaemonSettingsTab() {
             checked={prefs.autoStop}
             onCheckedChange={(checked) => updatePref("autoStop", checked)}
             disabled={saving || externallyManaged}
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          label={t(($) => $.desktop.daemon.confirm_quit_idle_title)}
+          description={t(($) => $.desktop.daemon.confirm_quit_idle_description)}
+        >
+          <Switch
+            aria-label={t(($) => $.desktop.daemon.confirm_quit_idle_title)}
+            checked={prefs.confirmQuitWhenIdle !== false}
+            onCheckedChange={(checked) => updatePref("confirmQuitWhenIdle", checked)}
+            disabled={saving}
           />
         </SettingsRow>
 

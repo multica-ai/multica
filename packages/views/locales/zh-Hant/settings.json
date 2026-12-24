@@ -1751,6 +1751,8 @@
       "codex_hooks_unavailable": "設定無法使用，請檢查常駐程式版本和設定檔。",
       "auto_start_title": "啟動應用時自動執行",
       "auto_start_description": "開啟 Multica 桌面端時自動啟動本機守護程序",
+      "confirm_quit_idle_title": "閒置時確認結束",
+      "confirm_quit_idle_description": "有尚未結束的執行或使用中的本機環境時，結束前一律詢問。",
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
       "show_tray_task_count_title": "在選單列顯示進行中任務數",

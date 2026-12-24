@@ -68,6 +68,7 @@ const INSTALL_QUIT_WATCHDOG_MS = 10_000;
 export interface UpdaterDaemonGate {
   prepare: (options: {
     interruptActiveTasks: boolean;
+    automatic?: boolean;
   }) => Promise<DaemonInstallPrep>;
   resumeAfterAbortedInstall: () => void;
   confirmInstallWhileBusy: (activeTasks: number) => Promise<boolean>;
@@ -81,6 +82,8 @@ export interface SetupAutoUpdaterOptions {
 }
 
 export interface AutoUpdaterController {
+  quitUpdate: () => "manual" | "automatic" | undefined;
+  quitAfterConfirmation: (install: boolean) => void;
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
   installUpdate: () => Promise<void>;
   getDownloadState: () => UpdaterDownloadState;
@@ -449,6 +452,7 @@ export function setupAutoUpdater(
     }
   };
 
+  let restarting = false;
   let updateReadyToInstall = false;
   let installFlow: Promise<void> | null = null;
   let quitRequested = false;
@@ -478,14 +482,16 @@ export function setupAutoUpdater(
     installFlow = (async () => {
       let install = true;
       try {
-        const prep = await daemonGate.prepare({ interruptActiveTasks: false });
+        const prep = await daemonGate.prepare({ interruptActiveTasks: false, automatic: !manual });
+        if (!manual && prep.kind !== "ready") install = false;
         if (prep.kind === "busy") {
           install = manual && await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
           if (install) await daemonGate.prepare({ interruptActiveTasks: true });
         }
       } catch (err) {
-        // Preserve the existing installer fallback if preparation fails.
-        console.error("[updater] daemon preparation failed; installing anyway:", err);
+        // Only an explicit install may proceed without verified readiness.
+        install = manual;
+        console.error("[updater] daemon preparation failed:", err);
       }
       if (install) finish(true, manual);
       else {
@@ -499,12 +505,11 @@ export function setupAutoUpdater(
   if (daemonGate) {
     app.on("will-quit", () => { appQuitting = true; });
     app.on("before-quit", (event) => {
-      if (finishing || !updateReadyToInstall || !autoUpdater.autoInstallOnAppQuit) return;
+      // Only an already-running install takes precedence. Ordinary quit
+      // must go through the desktop confirmation before stopping anything.
+      if (finishing || !installFlow) return;
       event.preventDefault();
       quitRequested = true;
-      void installWithDaemonGate(false).catch((err) => {
-        console.error("[updater] quit-time installation failed:", err);
-      });
     });
   }
 
@@ -551,6 +556,7 @@ export function setupAutoUpdater(
   });
 
   autoUpdater.on("error", (err) => {
+    restarting = false;
     console.error("Auto-updater error:", err);
     reportDownloadFailure(err);
   });
@@ -624,6 +630,8 @@ export function setupAutoUpdater(
 
   const installUpdate = async () => {
     if (!daemonGate) {
+      restarting = true;
+      setTimeout(() => { restarting = false; }, INSTALL_QUIT_WATCHDOG_MS);
       autoUpdater.quitAndInstall(false, true);
       return;
     }
@@ -703,6 +711,20 @@ export function setupAutoUpdater(
   scheduleBackgroundChecks();
 
   return {
+    quitUpdate: () => {
+      if (restarting) return "manual";
+      return daemonGate && updateReadyToInstall && autoUpdater.autoInstallOnAppQuit ? "automatic" : undefined;
+    },
+    quitAfterConfirmation: (install) => {
+      if (daemonGate && install) {
+        quitRequested = true;
+        void installWithDaemonGate(false);
+      } else {
+        // Also exclude a Windows download that completed during the prompt.
+        if (daemonGate) autoUpdater.autoInstallOnAppQuit = false;
+        app.quit();
+      }
+    },
     checkForUpdates: runManualUpdateCheck,
     installUpdate,
     getDownloadState: () => downloadState,

@@ -1763,6 +1763,8 @@
       "codex_hooks_unavailable": "Setting unavailable. Check the daemon version and profile.",
       "auto_start_title": "Auto-start on launch",
       "auto_start_description": "Start the daemon automatically when Desktop opens.",
+      "confirm_quit_idle_title": "Confirm quit when idle",
+      "confirm_quit_idle_description": "Always ask when local runs or environments are active.",
       "auto_stop_title": "Auto-stop on quit",
       "auto_stop_description": "Stop the daemon when Desktop closes.",
       "show_tray_task_count_title": "Show active task count in menu bar",

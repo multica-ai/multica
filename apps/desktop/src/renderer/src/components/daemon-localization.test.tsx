@@ -66,6 +66,19 @@ describe("Desktop daemon localization with real zh-Hans resources", () => {
     expect(command.closest("p")).toHaveTextContent(/multica daemon stop。$/);
   });
 
+  it("restores idle confirmation without changing automatic stop", async () => {
+    installDaemonAPI({ state: "stopped" });
+    vi.mocked(window.daemonAPI.getPrefs).mockResolvedValue({
+      autoStart: true, autoStop: false, confirmQuitWhenIdle: false,
+    });
+    renderInSimplifiedChinese(<DaemonSettingsTab />);
+    const toggle = screen.getByRole("switch", { name: "空闲时确认退出" });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    expect(window.daemonAPI.setPrefs).toHaveBeenCalledWith({ confirmQuitWhenIdle: true });
+  });
+
   it("saves the active Codex profile without restarting during a run", async () => {
     installDaemonAPI({ state: "running", profile: "desktop-local", activeTaskCount: 1, codexInheritUserHooks: false });
     renderInSimplifiedChinese(<DaemonSettingsTab />);

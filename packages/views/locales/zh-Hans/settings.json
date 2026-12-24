@@ -1751,6 +1751,8 @@
       "codex_hooks_unavailable": "设置不可用，请检查守护进程版本和配置档案。",
       "auto_start_title": "启动应用时自动运行",
       "auto_start_description": "打开桌面端时自动启动守护进程。",
+      "confirm_quit_idle_title": "空闲时确认退出",
+      "confirm_quit_idle_description": "有未结束的运行或活跃的本地环境时，退出前始终询问。",
       "auto_stop_title": "退出应用时自动停止",
       "auto_stop_description": "关闭桌面端时停止守护进程。",
       "show_tray_task_count_title": "在菜单栏显示活跃任务数",

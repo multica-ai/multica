@@ -1751,6 +1751,8 @@
       "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
       "auto_start_title": "起動時に自動開始",
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
+      "confirm_quit_idle_title": "アイドル時に終了を確認",
+      "confirm_quit_idle_description": "ローカルで実行中の処理や稼働中の環境がある場合は必ず確認します。",
       "auto_stop_title": "終了時に自動停止",
       "auto_stop_description": "デスクトップ版を閉じるとデーモンを停止します。",
       "show_tray_task_count_title": "メニューバーに実行中タスク数を表示",
