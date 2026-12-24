@@ -8,14 +8,17 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Issue, IssueProperty, Project, UpdateIssueRequest } from "@multica/core/types";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import { useModalStore } from "@multica/core/modals";
 import { propertyListOptions } from "@multica/core/properties";
 import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { descriptionPreview } from "./description-preview";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { CalendarClock, CalendarDays } from "@multica/ui/icons";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { CardControl } from "../../common/card-control";
 import { PropertyIcon } from "../../common/property-icon";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -26,32 +29,25 @@ import { propertyIdFromViewKey } from "@multica/core/issues/stores/view-store";
 import { ProgressRing } from "./progress-ring";
 import type { ChildProgress } from "./list-row";
 import { IssueActionsContextMenu } from "../actions";
+import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
+import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
+import { IssueParkedMarker } from "./issue-standby-banner";
+import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
 import {
   PEEK_TARGET_ATTR,
+  isIssueRowLink,
   useIsIssuePeeked,
   useIssuePeekActions,
   useIssuePeekLinkProps,
 } from "../surface/peek-context";
+import { useIsIssueCursor } from "../surface/issue-cursor";
 function formatDate(date: string, locale: string): string {
   return formatDateOnly(date, { month: "short", day: "numeric" }, locale);
-}
-
-/** Stops event from bubbling to Link/drag handlers */
-function PickerWrapper({ children, className }: { children: React.ReactNode; className?: string }) {
-  const stop = (e: React.SyntheticEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-  };
-  return (
-    <div onClick={stop} onMouseDown={stop} onPointerDown={stop} className={className}>
-      {children}
-    </div>
-  );
 }
 
 export const BoardCardContent = memo(function BoardCardContent({
@@ -63,7 +59,8 @@ export const BoardCardContent = memo(function BoardCardContent({
   issue: Issue;
   editable?: boolean;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -93,13 +90,22 @@ export const BoardCardContent = memo(function BoardCardContent({
   const labels = issue.labels ?? [];
 
   const surfaceActions = useIssueSurfaceActionsOptional();
+  const { entryOf } = useIssueStatuses(cardWsId);
+  const openModal = useModalStore((s) => s.open);
+  // Card pickers are single-issue writes like the right-click menu on this same
+  // card, so handing the issue to an agent confirms first (MUL-6463).
   const handleUpdate = useCallback(
     (updates: Partial<UpdateIssueRequest>) => {
+      const intent = runConfirmIntent(issue, updates, { entryOf });
+      if (intent) {
+        openModal("issue-run-confirm", intent);
+        return;
+      }
       surfaceActions?.updateIssue(issue.id, updates, {
         errorMessage: t(($) => $.card.update_failed),
       });
     },
-    [issue.id, surfaceActions, t],
+    [issue, entryOf, openModal, surfaceActions, t],
   );
   const canEdit = editable && !!surfaceActions;
 
@@ -111,15 +117,24 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showStartDate = storeProperties.startDate && issue.start_date;
   const showDueDate = storeProperties.dueDate && issue.due_date;
   const showProject =
-    storeProperties.project && cardGrouping !== "project" && project;
-  const showChildProgress = storeProperties.childProgress && childProgress;
+    storeProperties.project && cardGrouping !== "project" && project !== undefined;
+  const progress = storeProperties.childProgress && childProgress ? (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <ProgressRing done={childProgress.done} total={childProgress.total} size={14} />
+      <span className="text-micro text-muted-foreground tabular-nums font-medium">
+        {childProgress.done}/{childProgress.total}
+      </span>
+    </span>
+  ) : null;
   const showLabels = storeProperties.labels && labels.length > 0;
+  const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
+  const showPullRequests = storeProperties.pullRequests && pullRequests.length > 0;
   // Keeps the chip row from rendering an empty flex container when the status
   // chip is the only thing in it and it decides to render nothing.
   const showCustomStatus = useIsCustomStatus(issue.status);
 
   const showAssigneeName = showAssigneeSection && hasAssignee && !showStartDate && !showDueDate;
-  const showUpdatedHint = showAssigneeName && !showChildProgress;
+  const showUpdatedHint = showAssigneeName && !progress;
   const { getActorName } = useActorName();
   const assigneeName =
     showAssigneeName && issue.assignee_type && issue.assignee_id
@@ -129,7 +144,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const priorityLabel = t(($) => $.priority[issue.priority]);
   const priorityIconNode = showPriority ? (
     canEdit ? (
-      <PickerWrapper className="flex">
+      <CardControl className="relative z-10 flex">
         <PriorityPicker
           priority={issue.priority}
           onUpdate={handleUpdate}
@@ -144,7 +159,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             </button>
           }
         />
-      </PickerWrapper>
+      </CardControl>
     ) : (
       <span
         aria-label={priorityLabel}
@@ -158,8 +173,8 @@ export const BoardCardContent = memo(function BoardCardContent({
   // The parent row gives this container the leftover space; min-w-0 and
   // max-w-full make the nested picker trigger respect that limit.
   const assigneeContainerClass = assigneeName
-    ? "flex min-w-0 max-w-full items-center"
-    : "inline-flex items-center";
+    ? "relative z-10 flex min-w-0 max-w-full items-center"
+    : "relative z-10 inline-flex items-center";
 
   const assigneeInner = hasAssignee ? (
     <span className="flex min-w-0 max-w-full items-center gap-1.5">
@@ -181,32 +196,44 @@ export const BoardCardContent = memo(function BoardCardContent({
 
   const assigneeNode = showAssigneeSection ? (
     canEdit ? (
-      <PickerWrapper className={assigneeContainerClass}>
+      <CardControl className={assigneeContainerClass}>
         <AssigneePicker
           assigneeType={issue.assignee_type}
           assigneeId={issue.assignee_id}
           onUpdate={handleUpdate}
           trigger={assigneeInner}
         />
-      </PickerWrapper>
+      </CardControl>
     ) : (
       <span className={assigneeContainerClass}>{assigneeInner}</span>
     )
   ) : null;
 
-  const showMetaRow = showAssigneeSection || showStartDate || showDueDate || showChildProgress;
-  const showRightMeta = !!showStartDate || !!showDueDate || !!showChildProgress || showUpdatedHint;
+  // Progress is fetched separately. When it is the only metadata, use
+  // the existing identifier row so its arrival cannot push down the column.
+  const showMetaRow = showAssigneeSection || showStartDate || showDueDate;
+  const showRightMeta = !!showStartDate || !!showDueDate || !!progress || showUpdatedHint;
 
   return (
-    <div className="rounded-lg border-[0.5px] border-surface-border bg-surface py-3 px-2.5 shadow-[var(--surface-shadow)] transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-surface-hover group-data-[popup-open]/card:border-foreground/15 group-data-[popup-open]/card:bg-surface-hover group-data-[peeked]/card:ring-2 group-data-[peeked]/card:ring-brand/50">
+    <div
+      data-mc="board-card"
+      data-status={issue.status}
+      data-priority={issue.priority}
+      data-assignee-type={issue.assignee_type ?? "none"}
+      className="rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,var(--space-sm,0.75rem))] shadow-board-card transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-board-card-hover group-data-[popup-open]/card:border-foreground/15 group-data-[popup-open]/card:bg-board-card-hover group-data-[peeked]/card:ring-2 group-data-[peeked]/card:ring-brand/50 group-data-[cursor]/card:border-foreground/15 group-data-[cursor]/card:bg-board-card-hover group-data-[cursor]/card:ring-1 group-data-[cursor]/card:ring-ring/60">
       {/* Row 1: priority + identifier (left), agent activity + assignee (right) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           {priorityIconNode}
-          <p className="text-caption text-muted-foreground truncate">{issue.identifier}</p>
-          <IssueDuplicateOfMarker issue={issue} insideLink />
+          <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
+          <IssueBlockedMarker className="relative z-10" issue={issue} />
+          <IssueParkedMarker className="relative z-10" issue={issue} />
+          <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
-        <IssueAgentActivityIndicator issueId={issue.id} />
+        <div className="flex shrink-0 items-center gap-2 empty:hidden">
+          {!showMetaRow && progress}
+          <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
+        </div>
       </div>
 
       {/* Row 2: Title */}
@@ -224,16 +251,17 @@ export const BoardCardContent = memo(function BoardCardContent({
         );
       })()}
 
-      {/* Chip row: status + project + labels + custom property values.
+      {/* Chip row: status + project + labels + PRs + custom property values.
           The status chip renders only for a CUSTOM status — the column header
           already names the category. (MUL-6243) */}
-      {(showCustomStatus || showProject || showLabels || cardCustomProperties.length > 0) && (
+      {(showCustomStatus || showProject || showLabels || showPullRequests || cardCustomProperties.length > 0) && (
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <CustomStatusChip status={issue.status} />
-          {showProject && (
+          {showProject && !project && <span aria-hidden className="h-[1lh] w-20 rounded-full bg-muted py-0.5 box-content text-micro" />}
+          {showProject && project && (
             <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground max-w-[160px]">
               <ProjectIcon project={project} size="sm" />
-              <span className="truncate">{project!.title}</span>
+              <span className="truncate">{project.title}</span>
             </span>
           )}
           {showLabels && labels.slice(0, 2).map((label) => (
@@ -243,6 +271,9 @@ export const BoardCardContent = memo(function BoardCardContent({
             <span className="text-micro text-muted-foreground">
               +{labels.length - 2}
             </span>
+          )}
+          {showPullRequests && (
+            <IssuePullRequestChips pullRequests={pullRequests} max={2} className="relative z-10" />
           )}
           {cardCustomProperties.map((property) => (
             <span
@@ -268,7 +299,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {showStartDate && (
                 canEdit ? (
-                  <PickerWrapper className="flex shrink-0">
+                  <CardControl className="relative z-10 flex shrink-0">
                     <StartDatePicker
                       startDate={issue.start_date}
                       onUpdate={handleUpdate}
@@ -280,7 +311,7 @@ export const BoardCardContent = memo(function BoardCardContent({
                         </span>
                       }
                     />
-                  </PickerWrapper>
+                  </CardControl>
                 ) : (
                   <span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
                     <CalendarClock className="size-3" />
@@ -290,7 +321,7 @@ export const BoardCardContent = memo(function BoardCardContent({
               )}
               {showDueDate && (
                 canEdit ? (
-                  <PickerWrapper className="flex shrink-0">
+                  <CardControl className="relative z-10 flex shrink-0">
                     <DueDatePicker
                       dueDate={issue.due_date}
                       onUpdate={handleUpdate}
@@ -308,7 +339,7 @@ export const BoardCardContent = memo(function BoardCardContent({
                         </span>
                       }
                     />
-                  </PickerWrapper>
+                  </CardControl>
                 ) : (
                   <span
                     className={`flex shrink-0 items-center gap-1 text-caption ${
@@ -322,14 +353,7 @@ export const BoardCardContent = memo(function BoardCardContent({
                   </span>
                 )
               )}
-              {showChildProgress && (
-                <div className="inline-flex shrink-0 items-center gap-1">
-                  <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                    {childProgress!.done}/{childProgress!.total}
-                  </span>
-                </div>
-              )}
+              {progress}
               {showUpdatedHint && (
                 <span className="shrink-0 text-caption text-muted-foreground">
                   {t(($) => $.card.updated_ago, { time: timeAgo(issue.updated_at) })}
@@ -357,13 +381,15 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
 }: {
   issue: Issue;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
   disableSorting?: boolean;
 }) {
   const p = useWorkspacePaths();
   const peek = useIssuePeekActions();
   const peeked = useIsIssuePeeked(issue.id);
-  const peekLinkProps = useIssuePeekLinkProps(issue.id);
+  const cursor = useIsIssueCursor(issue.id);
+  const peekLinkProps = useIssuePeekLinkProps(issue);
   const {
     attributes,
     listeners,
@@ -391,9 +417,10 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
         data-board-card=""
         {...{ [PEEK_TARGET_ATTR]: issue.id }}
         data-peeked={peeked ? "" : undefined}
+        data-cursor={cursor ? "" : undefined}
         {...attributes}
         {...listeners}
-        className={`group/card ${isDragging ? "opacity-30" : ""}`}
+        className={`group/card relative isolate transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${isDragging ? "opacity-30" : ""}`}
         onKeyDown={
           peek
             ? (e) => {
@@ -401,26 +428,27 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
                 // never a picker button inside it). The board registers no
                 // keyboard drag sensor, so Space is free here.
                 if (e.key !== " " || e.repeat) return;
-                if (e.target !== e.currentTarget && (e.target as HTMLElement).tagName !== "A") return;
+                if (e.target !== e.currentTarget && !isIssueRowLink(e.target)) return;
                 e.preventDefault();
                 peek.toggle(issue.id);
               }
             : undefined
         }
       >
+        {/* Stretch the issue link behind independent controls, as in list rows. */}
         <AppLink
-          href={p.issueDetail(issue.id)}
+          href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
-          className={`group block transition-colors ${isDragging ? "pointer-events-none" : ""}`}
+          aria-label={`${issue.identifier} ${issue.title}`}
+          className={`absolute inset-0 rounded-board-card ${isDragging ? "pointer-events-none" : ""}`}
           {...peekLinkProps}
-        >
-          <BoardCardContent
-            issue={issue}
-            editable
-            childProgress={childProgress}
-            project={project}
-          />
-        </AppLink>
+        />
+        <BoardCardContent
+          issue={issue}
+          editable
+          childProgress={childProgress}
+          project={project}
+        />
       </div>
     </IssueActionsContextMenu>
   );

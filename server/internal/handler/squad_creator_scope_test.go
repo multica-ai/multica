@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // squadScopeReq builds a request as the given user (empty = workspace owner)
@@ -49,7 +51,7 @@ func createSquadAs(t *testing.T, userID, name, leaderID string) SquadResponse {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, resp.ID)
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, resp.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, resp.ID)
 	})
 	return resp
 }
@@ -214,7 +216,7 @@ func TestCreateSquad_CreatorPrivateLeaderForbidden(t *testing.T) {
 			var resp SquadResponse
 			if json.NewDecoder(w.Body).Decode(&resp) == nil {
 				testPool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, resp.ID)
-				testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, resp.ID)
+				testPool.Exec(context.Background(), testutil.DeleteSquadByID, resp.ID)
 			}
 		}
 		t.Fatalf("CreateSquad with private leader: expected 403, got %d: %s", w.Code, w.Body.String())

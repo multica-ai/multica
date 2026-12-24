@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -602,7 +603,7 @@ func TestProjectResourceCountBreadcrumb(t *testing.T) {
 		t.Fatalf("create project issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// UpdateProject must preserve the breadcrumb. A title-only PUT used to
@@ -1400,6 +1401,10 @@ func TestLatestDaemonCLIVersion(t *testing.T) {
 		}
 		return rt
 	}
+	withStatus := func(rt db.AgentRuntime, status string) db.AgentRuntime {
+		rt.Status = status
+		return rt
+	}
 	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -1449,6 +1454,18 @@ func TestLatestDaemonCLIVersion(t *testing.T) {
 			runtimes: []db.AgentRuntime{row("d1", "", base)},
 			daemonID: "d1",
 			want:     "",
+		},
+		{
+			// last_seen_at is not a heartbeat clock for online rows
+			// (MUL-10946): an online row is served by the running binary and
+			// wins over an offline sibling that went away later.
+			name: "online row wins over an offline row seen later",
+			runtimes: []db.AgentRuntime{
+				withStatus(row("d1", "0.4.20", base.Add(2*time.Hour)), "offline"),
+				withStatus(row("d1", "0.4.30", base), "online"),
+			},
+			daemonID: "d1",
+			want:     "0.4.30",
 		},
 	}
 	for _, tc := range tests {

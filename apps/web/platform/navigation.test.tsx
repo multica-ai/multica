@@ -157,3 +157,81 @@ describe("WebNavigationProvider hash", () => {
     expect(adapter().hash).toBe("#comment-c2");
   });
 });
+
+/**
+ * MUL-12122 — a page's route payload does not depend on its query, so moving
+ * between queries of the page on screen must not ask the server for one.
+ */
+describe("WebNavigationProvider query-only navigation", () => {
+  beforeEach(() => {
+    router.replace.mockReset();
+    router.prefetch.mockReset();
+    window.history.replaceState(null, "", "/acme/inbox?issue=a");
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("replaces the query in place, without the router or a history entry", () => {
+    const entries = window.history.length;
+
+    renderAdapter()().replace("/acme/inbox?view=archived&issue=b");
+
+    expect(window.location.search).toBe("?view=archived&issue=b");
+    expect(window.history.length).toBe(entries);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("pushes a history entry for the new query, without the router", () => {
+    const entries = window.history.length;
+
+    renderAdapter()().push("/acme/inbox?issue=b");
+
+    expect(window.location.search).toBe("?issue=b");
+    expect(window.history.length).toBe(entries + 1);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("clears the query in place", () => {
+    renderAdapter()().replace("/acme/inbox");
+
+    expect(window.location.pathname + window.location.search).toBe("/acme/inbox");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with another query", "/acme/inbox?issue=b"],
+    ["at the URL already shown", "/acme/inbox?issue=a"],
+    ["with a fragment", "/acme/inbox?issue=a#comment-c1"],
+  ])("does not prefetch the page on screen %s", (_, path) => {
+    renderAdapter()().prefetch?.(path);
+
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another page", "/acme/issues?issue=b"],
+    ["a fragment to scroll to", "/acme/inbox?issue=b#comment-c1"],
+    ["the URL already shown", "/acme/inbox?issue=a"],
+  ])("leaves %s to the router", (_, path) => {
+    const adapter = renderAdapter()();
+
+    adapter.push(path);
+    adapter.replace(path);
+
+    expect(router.push).toHaveBeenCalledWith(path);
+    expect(router.replace).toHaveBeenCalledWith(path);
+    expect(window.location.search).toBe("?issue=a");
+  });
+});
+
+describe("WebNavigationProvider prefetch", () => {
+  it("prefetches a route's full payload, not just its loading shell (MUL-9538)", () => {
+    const adapter = renderAdapter();
+
+    adapter().prefetch?.("/acme/issues/MUL-1");
+
+    expect(router.prefetch).toHaveBeenCalledWith("/acme/issues/MUL-1", { kind: "full" });
+  });
+});

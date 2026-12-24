@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Workspace } from "../types";
-import { agentListOptions, workspaceBySlugOptions } from "./queries";
+import {
+  agentListOptions,
+  workspaceBySlugOptions,
+} from "./queries";
 
 function makeWorkspace(slug: string): Workspace {
   return {
@@ -33,7 +36,7 @@ describe("workspaceBySlugOptions", () => {
 });
 
 describe("agentListOptions", () => {
-  it("polls only while projected runtime availability can age offline", () => {
+  it("polls only while an active agent's projected runtime is unstable", () => {
     const options = agentListOptions("ws-1");
     const interval = options.refetchInterval;
     expect(typeof interval).toBe("function");
@@ -44,9 +47,15 @@ describe("agentListOptions", () => {
 
     expect(
       queryState([{ runtime_availability: "online" } as Agent]),
-    ).toBe(30_000);
+    ).toBe(false);
     expect(
       queryState([{ runtime_availability: "unstable" } as Agent]),
+    ).toBe(30_000);
+    expect(
+      queryState([
+        { runtime_availability: "online" } as Agent,
+        { runtime_availability: "unstable" } as Agent,
+      ]),
     ).toBe(30_000);
     expect(
       queryState([{ runtime_availability: "offline" } as Agent]),
@@ -58,7 +67,7 @@ describe("agentListOptions", () => {
       queryState([
         {
           archived_at: "2026-09-04T00:00:00Z",
-          runtime_availability: "online",
+          runtime_availability: "unstable",
         } as Agent,
       ]),
     ).toBe(false);

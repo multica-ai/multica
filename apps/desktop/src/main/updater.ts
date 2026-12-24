@@ -1,7 +1,9 @@
 import { autoUpdater, type UpdateDownloadedEvent } from "electron-updater";
-import { app, type BrowserWindow, type MessageBoxOptions, ipcMain } from "electron";
+import { app, BrowserWindow, type MessageBoxOptions, ipcMain } from "electron";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
+  UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
 import {
@@ -11,6 +13,8 @@ import {
   updaterPreferencesPath,
 } from "./updater-preferences";
 import type { DaemonInstallPrep } from "./update-install-gate";
+import { classifyUpdaterError } from "./updater-errors";
+import { type DialogLocale, resolveDialogLocale } from "./dialog-locale";
 
 // Silent background updates: electron-updater downloads on its own as soon
 // as `update-available` fires; we only surface UI when the package is fully
@@ -26,6 +30,7 @@ autoUpdater.autoInstallOnAppQuit = true;
 // `latest-arm64.yml` instead of the x64 metadata.
 if (process.platform === "win32" && process.arch === "arm64") {
   autoUpdater.channel = "latest-arm64";
+  autoUpdater.allowDowngrade = false;
 }
 
 interface ChannelConfigurableUpdater {
@@ -71,23 +76,119 @@ export interface UpdaterDaemonGate {
 export interface SetupAutoUpdaterOptions {
   daemonGate?: UpdaterDaemonGate;
   platform?: NodeJS.Platform;
+  onDownloadStateChange?: (state: UpdaterDownloadState) => void;
+  getPreferredPromptWindow?: () => BrowserWindow | null;
 }
+
+export interface AutoUpdaterController {
+  quitUpdate: () => "manual" | "automatic" | undefined;
+  quitAfterConfirmation: (install: boolean) => void;
+  checkForUpdates: () => Promise<ManualUpdateCheckResult>;
+  installUpdate: () => Promise<void>;
+  getDownloadState: () => UpdaterDownloadState;
+}
+
+const BUSY_INSTALL_COPY: Record<
+  DialogLocale,
+  {
+    title: string;
+    installNow: string;
+    cancel: string;
+    message: (count: number) => string;
+    detail: string;
+  }
+> = {
+  en: {
+    title: "Install update",
+    installNow: "Install now",
+    cancel: "Cancel",
+    message: (count) =>
+      `${count} ${count === 1 ? "run is" : "runs are"} active on this device.`,
+    detail: "Installing now stops the daemon and interrupts active runs.",
+  },
+  "zh-Hans": {
+    title: "安装更新",
+    installNow: "立即安装",
+    cancel: "取消",
+    message: (count) => `此设备上有 ${count} 次运行尚未结束。`,
+    detail: "立即安装会停止守护进程并中断这些运行。",
+  },
+  "zh-Hant": {
+    title: "安裝更新",
+    installNow: "立即安裝",
+    cancel: "取消",
+    message: (count) => `此裝置上有 ${count} 次執行尚未結束。`,
+    detail: "立即安裝會停止守護進程並中斷這些執行。",
+  },
+  ja: {
+    title: "アップデートをインストール",
+    installNow: "今すぐインストール",
+    cancel: "キャンセル",
+    message: (count) => `このデバイスで ${count} 件の実行が進行中です。`,
+    detail: "今すぐインストールするとデーモンが停止し、実行中の処理が中断されます。",
+  },
+  ko: {
+    title: "업데이트 설치",
+    installNow: "지금 설치",
+    cancel: "취소",
+    message: (count) => `이 기기에서 ${count}개의 실행이 진행 중입니다.`,
+    detail: "지금 설치하면 데몬이 중지되고 진행 중인 실행이 중단됩니다.",
+  },
+  fr: {
+    title: "Installer la mise à jour",
+    installNow: "Installer maintenant",
+    cancel: "Annuler",
+    message: (count) =>
+      count === 1
+        ? "1 exécution est en cours sur cet appareil."
+        : `${count} exécutions sont en cours sur cet appareil.`,
+    detail: "L'installation immédiate arrête le démon et interrompt les exécutions en cours.",
+  },
+  es: {
+    title: "Instalar actualización",
+    installNow: "Instalar ahora",
+    cancel: "Cancelar",
+    message: (count) =>
+      count === 1
+        ? "Hay 1 ejecución activa en este dispositivo."
+        : `Hay ${count} ejecuciones activas en este dispositivo.`,
+    detail: "Instalar ahora detiene el daemon e interrumpe las ejecuciones activas.",
+  },
+  ru: {
+    title: "Установить обновление",
+    installNow: "Установить сейчас",
+    cancel: "Отмена",
+    message: (count) => `На этом устройстве активно запусков: ${count}.`,
+    detail: "Установка сейчас остановит демон и прервёт активные запуски.",
+  },
+  "pt-BR": {
+    title: "Instalar atualização",
+    installNow: "Instalar agora",
+    cancel: "Cancelar",
+    message: (count) =>
+      count === 1
+        ? "Há 1 execução ativa neste dispositivo."
+        : `Há ${count} execuções ativas neste dispositivo.`,
+    detail: "Instalar agora para o daemon e interrompe as execuções ativas.",
+  },
+};
 
 export function createElectronBusyInstallPrompt(
   showMessageBox: (
     options: MessageBoxOptions,
   ) => Promise<{ response: number }>,
+  getPreferredLanguage: () => string = () => "en",
 ): (activeTasks: number) => Promise<boolean> {
   return async (activeTasks) => {
-    const tasks = activeTasks === 1 ? "1 agent task is" : `${activeTasks} agent tasks are`;
+    const copy = BUSY_INSTALL_COPY[resolveDialogLocale(getPreferredLanguage())];
     const { response } = await showMessageBox({
       type: "question",
-      buttons: ["Install now", "Cancel"],
+      buttons: [copy.installNow, copy.cancel],
       defaultId: 1,
       cancelId: 1,
-      title: "Install update",
-      message: `${tasks} running on this computer.`,
-      detail: "Installing now stops the local runtime and interrupts these tasks.",
+      title: copy.title,
+      message: copy.message(activeTasks),
+      detail: copy.detail,
     });
     return response === 0;
   };
@@ -96,7 +197,9 @@ export function createElectronBusyInstallPrompt(
 type RendererChannel =
   | "updater:update-available"
   | "updater:download-progress"
-  | "updater:update-downloaded";
+  | "updater:download-state"
+  | "updater:update-downloaded"
+  | "updater:prompt-state";
 
 function isDestroyedObjectError(err: unknown): boolean {
   return err instanceof Error && err.message.includes("Object has been destroyed");
@@ -119,43 +222,43 @@ function sendToLiveRenderer(
   }
 }
 
-// Single-flight guard around checkForUpdates(). With autoDownload=true the
-// startup, periodic, and manual triggers can all kick off downloads, and
-// overlapping calls have caused duplicate download warnings in the past
-// (see electronjs.org/docs/latest/api/auto-updater). Coalesce concurrent
-// callers onto the same in-flight promise.
-let inFlightCheck: Promise<unknown> | null = null;
-function checkForUpdatesOnce(): Promise<unknown> {
-  if (inFlightCheck) return inFlightCheck;
-  const p = autoUpdater
-    .checkForUpdates()
-    .then((result) => {
-      // checkForUpdates resolves as soon as metadata is fetched; the actual
-      // download (when autoDownload=true) is exposed on result.downloadPromise.
-      // Without a handler a download failure becomes an unhandled rejection
-      // in the main process — Node may terminate it on future versions.
-      void (result as { downloadPromise?: Promise<unknown> } | null)?.downloadPromise?.catch(
-        (err) => {
-          console.error("Failed to download update:", err);
-        },
-      );
-      return result;
-    })
-    .finally(() => {
-      if (inFlightCheck === p) inFlightCheck = null;
-    });
-  inFlightCheck = p;
-  return p;
-}
-
 export function setupAutoUpdater(
   getMainWindows: () => readonly BrowserWindow[],
   options: SetupAutoUpdaterOptions = {},
-): void {
+): AutoUpdaterController {
   // Every main window mounts the update banner, so each one hears progress.
   const broadcast = (channel: RendererChannel, payload: unknown) => {
     for (const win of getMainWindows()) sendToLiveRenderer(win, channel, payload);
   };
+  let downloadState: UpdaterDownloadState = { status: "idle" };
+  const setDownloadState = (state: UpdaterDownloadState) => {
+    downloadState = state;
+    options.onDownloadStateChange?.(state);
+    broadcast("updater:download-state", state);
+  };
+  const reportDownloadFailure = (err: unknown) => {
+    if (downloadState.status === "downloading") {
+      setDownloadState({ status: "error", reason: classifyUpdaterError(err) });
+    }
+  };
+  // Startup, periodic, and manual checks share one in-flight metadata request.
+  let inFlightCheck: ReturnType<typeof autoUpdater.checkForUpdates> | null = null;
+  function checkForUpdatesOnce(): ReturnType<typeof autoUpdater.checkForUpdates> {
+    if (inFlightCheck) return inFlightCheck;
+    const pending = autoUpdater.checkForUpdates().then((result) => {
+      // Metadata resolves before the automatic download. Handle rejection even
+      // when a provider does not emit an error event for that failure.
+      void result?.downloadPromise?.catch((err) => {
+        console.error("Failed to download update:", err);
+        reportDownloadFailure(err);
+      });
+      return result;
+    }).finally(() => {
+      if (inFlightCheck === pending) inFlightCheck = null;
+    });
+    inFlightCheck = pending;
+    return pending;
+  }
   const platform = options.platform ?? process.platform;
   // Only Windows locks a running executable against replacement; macOS and
   // Linux keep their existing update path untouched.
@@ -163,15 +266,144 @@ export function setupAutoUpdater(
   const preferencesFilePath = updaterPreferencesPath(app.getPath("userData"));
   let automaticUpdatesEnabled =
     DEFAULT_UPDATER_PREFERENCES.automaticUpdates;
+  let dismissedVersion: string | undefined;
+  let preferencesWriteChain: Promise<void> = Promise.resolve();
   let startupCheckElapsed = false;
   let startupTimer: ReturnType<typeof setTimeout> | null = null;
   let periodicTimer: ReturnType<typeof setInterval> | null = null;
   const preferencesReady = loadUpdaterPreferences(preferencesFilePath).then(
     (preferences) => {
       automaticUpdatesEnabled = preferences.automaticUpdates;
+      dismissedVersion = preferences.dismissedVersion;
       return preferences;
     },
   );
+
+  const currentPreferences = (
+    overrides?: Partial<UpdaterPreferences>,
+  ): UpdaterPreferences => {
+    const automaticUpdates =
+      overrides?.automaticUpdates ?? automaticUpdatesEnabled;
+    const dismissed =
+      overrides && "dismissedVersion" in overrides
+        ? overrides.dismissedVersion
+        : dismissedVersion;
+    return dismissed !== undefined
+      ? { automaticUpdates, dismissedVersion: dismissed }
+      : { automaticUpdates };
+  };
+
+  const persistPreferences = (
+    overrides?: Partial<UpdaterPreferences>,
+  ): Promise<UpdaterPreferences> => {
+    const run = preferencesWriteChain.then(async () => {
+      const snapshot = currentPreferences(overrides);
+      await saveUpdaterPreferences(preferencesFilePath, snapshot);
+      if (overrides?.automaticUpdates !== undefined) {
+        automaticUpdatesEnabled = overrides.automaticUpdates;
+      }
+      return snapshot;
+    });
+    // Swallow rejection on the internal serialization tail so callers observe
+    // disk failures via `run` without leaking an unhandledRejection in Node/Electron.
+    preferencesWriteChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+
+  let promptWindow: BrowserWindow | null = null;
+  let promptShownVersion: string | null = null;
+  const watchedPromptWindows = new WeakSet<BrowserWindow>();
+
+  const isMinimized = (win: BrowserWindow): boolean =>
+    typeof win.isMinimized === "function" && win.isMinimized();
+
+  const watchPromptWindow = (win: BrowserWindow): void => {
+    if (watchedPromptWindows.has(win) || typeof win.once !== "function") return;
+    watchedPromptWindows.add(win);
+    win.once("closed", () => {
+      if (promptWindow !== win) return;
+      promptWindow = null;
+      promptShownVersion = null;
+      if (
+        downloadState.status === "downloaded" &&
+        dismissedVersion !== downloadState.version
+      ) {
+        broadcastPromptState();
+      }
+    });
+  };
+
+  const resolvePromptWindow = (fallback?: BrowserWindow | null): BrowserWindow | null => {
+    const live = getMainWindows().filter((win) => !win.isDestroyed());
+    // Once a window has actually shown this version, keep ownership pinned to
+    // it while it remains alive (even if minimized) so new/reloaded windows do
+    // not show a duplicate Stage 1 prompt for the same version.
+    if (
+      promptWindow &&
+      live.includes(promptWindow) &&
+      downloadState.status === "downloaded" &&
+      promptShownVersion === downloadState.version
+    ) {
+      return promptWindow;
+    }
+    const visible = live.filter((win) => !isMinimized(win));
+    const candidates = visible.length > 0 ? visible : live;
+    if (promptWindow && candidates.includes(promptWindow)) return promptWindow;
+    const preferred =
+      options.getPreferredPromptWindow?.() ??
+      candidates.find((win) => typeof win.isFocused === "function" && win.isFocused()) ??
+      null;
+    const chosen =
+      preferred && candidates.includes(preferred)
+        ? preferred
+        : fallback && candidates.includes(fallback)
+          ? fallback
+          : (candidates[0] ?? null);
+    promptWindow = chosen;
+    if (chosen) watchPromptWindow(chosen);
+    return chosen;
+  };
+
+  const promptStateForWindow = (win: BrowserWindow | null): UpdatePromptState => {
+    if (downloadState.status !== "downloaded") {
+      return { version: null, shouldAutoOpen: false, dismissed: false };
+    }
+    const { version } = downloadState;
+    if (dismissedVersion === version) {
+      return { version, shouldAutoOpen: false, dismissed: true };
+    }
+    const target = resolvePromptWindow(win);
+    const shouldAutoOpen = target !== null && (win === null || win === target);
+    return { version, shouldAutoOpen, dismissed: false };
+  };
+
+  const broadcastPromptState = (): void => {
+    for (const win of getMainWindows()) {
+      sendToLiveRenderer(win, "updater:prompt-state", promptStateForWindow(win));
+    }
+  };
+
+  // While a downloaded release has not actually been shown yet, let the
+  // proactive prompt follow whichever main window the user focuses so switching
+  // or minimizing the initial window never strands the update unseen. Once the
+  // renderer reports that it actually displayed the card (`mark-prompt-shown`),
+  // lock to that window so the same version only prompts once.
+  if (typeof app.on === "function") {
+    app.on("browser-window-focus", (_event, win: BrowserWindow) => {
+      if (!win || win.isDestroyed() || isMinimized(win)) return;
+      if (downloadState.status !== "downloaded") return;
+      const { version } = downloadState;
+      if (dismissedVersion === version || promptShownVersion === version) return;
+      const live = getMainWindows().filter((w) => !w.isDestroyed());
+      if (!live.includes(win) || promptWindow === win) return;
+      promptWindow = win;
+      watchPromptWindow(win);
+      broadcastPromptState();
+    });
+  }
 
   const runAutomaticCheck = (errorMessage: string): void => {
     void preferencesReady
@@ -219,13 +451,14 @@ export function setupAutoUpdater(
     }
   };
 
+  let restarting = false;
   let updateReadyToInstall = false;
   let installFlow: Promise<void> | null = null;
   let quitRequested = false;
   let finishing = false;
   let appQuitting = false;
 
-  const finish = (install: boolean, manual: boolean): void => {
+  const finish = (install: boolean): void => {
     finishing = true;
     const previousAutoInstall = autoUpdater.autoInstallOnAppQuit;
     if (!install) autoUpdater.autoInstallOnAppQuit = false;
@@ -236,13 +469,13 @@ export function setupAutoUpdater(
       autoUpdater.autoInstallOnAppQuit = previousAutoInstall;
       daemonGate?.resumeAfterAbortedInstall();
     }, INSTALL_QUIT_WATCHDOG_MS);
-    if (install && manual) autoUpdater.quitAndInstall(false, true);
+    if (install) autoUpdater.quitAndInstall(false, true);
     else app.quit();
   };
 
   // All entry points join this promise. Once stopping starts, nobody cancels
   // or replaces its PID wait, and no other flow can resume the daemon.
-  const installWithDaemonGate = (manual: boolean): Promise<void> => {
+  const installWithDaemonGate = (): Promise<void> => {
     if (installFlow) return installFlow;
     if (finishing || !daemonGate) return Promise.resolve();
     installFlow = (async () => {
@@ -250,17 +483,17 @@ export function setupAutoUpdater(
       try {
         const prep = await daemonGate.prepare({ interruptActiveTasks: false });
         if (prep.kind === "busy") {
-          install = manual && await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
+          install = await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
           if (install) await daemonGate.prepare({ interruptActiveTasks: true });
         }
       } catch (err) {
         // Preserve the existing installer fallback if preparation fails.
         console.error("[updater] daemon preparation failed; installing anyway:", err);
       }
-      if (install) finish(true, manual);
+      if (install) finish(true);
       else {
         daemonGate.resumeAfterAbortedInstall();
-        if (quitRequested) finish(false, false);
+        if (quitRequested) finish(false);
       }
     })().finally(() => { installFlow = null; });
     return installFlow;
@@ -269,16 +502,16 @@ export function setupAutoUpdater(
   if (daemonGate) {
     app.on("will-quit", () => { appQuitting = true; });
     app.on("before-quit", (event) => {
-      if (finishing || !updateReadyToInstall || !autoUpdater.autoInstallOnAppQuit) return;
+      // Only an already-running install takes precedence. Ordinary quit
+      // must go through the desktop confirmation before stopping anything.
+      if (finishing || !installFlow) return;
       event.preventDefault();
       quitRequested = true;
-      void installWithDaemonGate(false).catch((err) => {
-        console.error("[updater] quit-time installation failed:", err);
-      });
     });
   }
 
   autoUpdater.on("update-available", (info) => {
+    setDownloadState({ status: "downloading", version: info.version });
     // Forwarded for renderer-side state tracking only; the notification UI
     // does not render an "available" affordance with autoDownload=true.
     broadcast("updater:update-available", {
@@ -295,15 +528,96 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
+    // Duplicate download events for a version that is already shown in a live
+    // window must preserve ownership instead of re-prompting in another window.
+    const sameShownInLiveWindow =
+      promptShownVersion === info.version &&
+      promptWindow !== null &&
+      !promptWindow.isDestroyed();
+    if (!sameShownInLiveWindow) {
+      promptWindow = null;
+      if (promptShownVersion !== info.version) {
+        promptShownVersion = null;
+      }
+    }
+    setDownloadState({ status: "downloaded", version: info.version });
     broadcast("updater:update-downloaded", {
       version: info.version,
       releaseNotes: info.releaseNotes,
     });
+    void preferencesReady.then(() => {
+      if (downloadState.status === "downloaded" && downloadState.version === info.version) {
+        broadcastPromptState();
+      }
+    });
   });
 
   autoUpdater.on("error", (err) => {
+    restarting = false;
     console.error("Auto-updater error:", err);
+    reportDownloadFailure(err);
   });
+
+  ipcMain.handle("updater:get-download-state", (): UpdaterDownloadState => downloadState);
+
+  ipcMain.handle(
+    "updater:get-prompt-state",
+    async (event): Promise<UpdatePromptState> => {
+      await preferencesReady;
+      const senderWin =
+        event?.sender && typeof BrowserWindow.fromWebContents === "function"
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null;
+      return promptStateForWindow(senderWin);
+    },
+  );
+
+  ipcMain.handle(
+    "updater:mark-prompt-shown",
+    async (event, version: unknown): Promise<void> => {
+      if (typeof version !== "string" || version.trim().length === 0) {
+        throw new TypeError("version must be a non-empty string");
+      }
+      const normalized = version.trim();
+      await preferencesReady;
+      if (
+        downloadState.status !== "downloaded" ||
+        downloadState.version !== normalized ||
+        dismissedVersion === normalized
+      ) {
+        return;
+      }
+      promptShownVersion = normalized;
+      const senderWin =
+        event?.sender && typeof BrowserWindow.fromWebContents === "function"
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null;
+      if (senderWin && !senderWin.isDestroyed()) {
+        const live = getMainWindows().filter((w) => !w.isDestroyed());
+        if (live.includes(senderWin)) {
+          promptWindow = senderWin;
+          watchPromptWindow(senderWin);
+        }
+      }
+    },
+  );
+
+  ipcMain.handle(
+    "updater:dismiss-prompt",
+    async (_event, version: unknown): Promise<void> => {
+      if (typeof version !== "string" || version.trim().length === 0) {
+        throw new TypeError("version must be a non-empty string");
+      }
+      const normalized = version.trim();
+      await preferencesReady;
+      if (dismissedVersion === normalized && promptWindow === null) return;
+      dismissedVersion = normalized;
+      promptWindow = null;
+      promptShownVersion = null;
+      broadcastPromptState();
+      await persistPreferences();
+    },
+  );
 
   // Retained for IPC back-compat with older renderer bundles. With
   // autoDownload=true the renderer no longer triggers this path.
@@ -311,19 +625,23 @@ export function setupAutoUpdater(
     return autoUpdater.downloadUpdate();
   });
 
-  ipcMain.handle("updater:install", async () => {
+  const installUpdate = async () => {
     if (!daemonGate) {
+      restarting = true;
+      setTimeout(() => { restarting = false; }, INSTALL_QUIT_WATCHDOG_MS);
       autoUpdater.quitAndInstall(false, true);
       return;
     }
-    await installWithDaemonGate(true);
-  });
+    await installWithDaemonGate();
+  };
+
+  ipcMain.handle("updater:install", installUpdate);
 
   ipcMain.handle(
     "updater:get-preferences",
     async (): Promise<UpdaterPreferences> => {
       await preferencesReady;
-      return { automaticUpdates: automaticUpdatesEnabled };
+      return currentPreferences();
     },
   );
 
@@ -336,9 +654,7 @@ export function setupAutoUpdater(
 
       await preferencesReady;
       const wasEnabled = automaticUpdatesEnabled;
-      const preferences = { automaticUpdates: enabled };
-      await saveUpdaterPreferences(preferencesFilePath, preferences);
-      automaticUpdatesEnabled = enabled;
+      const preferences = await persistPreferences({ automaticUpdates: enabled });
 
       if (!enabled) {
         cancelBackgroundChecks();
@@ -355,7 +671,7 @@ export function setupAutoUpdater(
     },
   );
 
-  ipcMain.handle("updater:check", async (): Promise<ManualUpdateCheckResult> => {
+  const runManualUpdateCheck = async (): Promise<ManualUpdateCheckResult> => {
     try {
       const result = (await checkForUpdatesOnce()) as
         | { updateInfo: { version: string }; isUpdateAvailable?: boolean }
@@ -372,17 +688,38 @@ export function setupAutoUpdater(
         currentVersion,
         latestVersion: result?.updateInfo.version ?? currentVersion,
         available: result?.isUpdateAvailable ?? false,
+        downloadState,
       };
     } catch (err) {
+      console.error("Manual update check failed:", err);
       return {
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: "Unable to check for updates. Please try again later.",
+        reason: classifyUpdaterError(err),
       };
     }
-  });
+  };
+
+  ipcMain.handle("updater:check", runManualUpdateCheck);
 
   // Initial check shortly after startup so we don't block boot, plus a
   // background poll for long-running sessions. Both are torn down when the
   // user disables automatic updates and re-armed when they turn them back on.
   scheduleBackgroundChecks();
+
+  return {
+    quitUpdate: () => {
+      if (restarting) return "manual";
+      return daemonGate && updateReadyToInstall && autoUpdater.autoInstallOnAppQuit ? "automatic" : undefined;
+    },
+    quitAfterConfirmation: (install) => {
+      // The quit flow already stopped the daemon for an approved install. Also
+      // exclude a Windows download that completed during the prompt.
+      if (daemonGate && !install) autoUpdater.autoInstallOnAppQuit = false;
+      app.quit();
+    },
+    checkForUpdates: runManualUpdateCheck,
+    installUpdate,
+    getDownloadState: () => downloadState,
+  };
 }

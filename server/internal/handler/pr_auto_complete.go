@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -269,7 +271,8 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		return
 	}
 
-	tx, err := h.TxStarter.Begin(ctx)
+	// A request that led here carries its actor; a webhook has none.
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		slog.Warn("pr auto-complete: begin failed", "err", err)
 		return
@@ -307,7 +310,7 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
 	resp := issueToResponse(updated, prefix)
-	h.fillStatusCategory(ctx, updated.WorkspaceID, &resp)
+	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
 	h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "system", "", map[string]any{
 		"issue":          resp,
 		"status_changed": true,
@@ -422,10 +425,25 @@ func normalizePullRequestURL(raw string) (string, bool) {
 
 // linkedPR is a PR resolved from either provider table.
 type linkedPR struct {
-	ID       pgtype.UUID
-	Provider string // "github" or the VCS provider name
-	Number   int32
-	github   bool
+	ID        pgtype.UUID
+	Provider  string // "github" or the VCS provider name
+	Number    int32
+	RepoOwner string
+	RepoName  string
+	URL       string
+	github    bool
+}
+
+func (pr linkedPR) activityDetails() map[string]any {
+	details := map[string]any{
+		"pr_number":  strconv.Itoa(int(pr.Number)),
+		"repo_owner": pr.RepoOwner,
+		"repo_name":  pr.RepoName,
+	}
+	if pr.URL != "" {
+		details["url"] = pr.URL
+	}
+	return details
 }
 
 func (h *Handler) findPullRequestForLink(ctx context.Context, workspaceID pgtype.UUID, req LinkIssuePullRequestRequest) (linkedPR, bool, error) {
@@ -441,12 +459,12 @@ func (h *Handler) findPullRequestForLink(ctx context.Context, workspaceID pgtype
 		return linkedPR{}, false, nil
 	}
 	if pr, err := h.Queries.FindGitHubPullRequestByURL(ctx, db.FindGitHubPullRequestByURLParams{WorkspaceID: workspaceID, HtmlUrl: normalized}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, github: true}, true, nil
+		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl, github: true}, true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
 	if pr, err := h.Queries.FindVCSPullRequestByURL(ctx, db.FindVCSPullRequestByURLParams{WorkspaceID: workspaceID, HtmlUrl: normalized}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: pr.Provider, Number: pr.PrNumber}, true, nil
+		return linkedPR{ID: pr.ID, Provider: pr.Provider, Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl}, true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
@@ -455,12 +473,12 @@ func (h *Handler) findPullRequestForLink(ctx context.Context, workspaceID pgtype
 
 func (h *Handler) findPullRequestByID(ctx context.Context, workspaceID, id pgtype.UUID) (linkedPR, bool, error) {
 	if pr, err := h.Queries.GetGitHubPullRequestInWorkspace(ctx, db.GetGitHubPullRequestInWorkspaceParams{ID: id, WorkspaceID: workspaceID}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, github: true}, true, nil
+		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl, github: true}, true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
 	if pr, err := h.Queries.GetVCSPullRequestInWorkspace(ctx, db.GetVCSPullRequestInWorkspaceParams{ID: id, WorkspaceID: workspaceID}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: pr.Provider, Number: pr.PrNumber}, true, nil
+		return linkedPR{ID: pr.ID, Provider: pr.Provider, Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl}, true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
@@ -495,15 +513,26 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to link pull request")
 		return
 	}
+	workspaceID := uuidToString(issue.WorkspaceID)
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	// An agent links for the person its run works for. The merge may arrive
+	// much later, when that run can no longer be looked up from the link.
+	linkerID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if linkerID == "" {
+		linkerID = actorID
+	}
+	linkedBy := pgtype.UUID{}
+	if parsed, err := util.ParseUUID(linkerID); err == nil {
+		linkedBy = parsed
+	}
+	if !found && strings.TrimSpace(req.URL) != "" {
+		if hydrated, ok := h.hydrateExternalGitHubPRForLink(r.Context(), issue.WorkspaceID, linkedBy, req.URL); ok {
+			pr, found = hydrated, true
+		}
+	}
 	if !found {
 		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
 		return
-	}
-	workspaceID := uuidToString(issue.WorkspaceID)
-	_, actorID := h.resolveActor(r, userID, workspaceID)
-	linkedBy := pgtype.UUID{}
-	if parsed, err := util.ParseUUID(actorID); err == nil {
-		linkedBy = parsed
 	}
 	var rows int64
 	if pr.github {
@@ -524,7 +553,8 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rows > 0 {
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_linked", pr.activityDetails())
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)
@@ -593,8 +623,9 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if rows > 0 {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_unlinked", pr.activityDetails())
 		// Removing the last unmerged PR can leave only merged ones behind.
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)

@@ -1,0 +1,140 @@
+---
+title: Multica MCP
+description: Connect external AI coding tools and MCP clients to your Multica workspace with OAuth 2.1, curated tools, read-only resources, and audit logs.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica exposes a public **Streamable HTTP MCP server** so external AI coding tools and harnesses — including OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, and custom MCP clients — can read and act on issues, docs, projects, agents, and squads in your workspace.
+
+## Endpoint URL
+
+Open **Settings → Developer access → External clients (MCP)** in your workspace to copy your workspace-locked endpoint URL:
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` locks the connection to a single workspace (recommended).
+- `/mcp` lets you pick a workspace during browser authorization.
+- On self-hosted deployments, replace `https://api.multica.ai` with your public Multica URL (`MULTICA_PUBLIC_URL` or your single-domain web origin).
+
+## Connect with OAuth 2.1 (recommended)
+
+Multica implements standard MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (supporting HTTPS, loopback `http://127.0.0.1` / `localhost`, and RFC 8252 custom native schemes), PKCE `S256`, and refresh token rotation with reuse detection. On first connection, your client opens Multica in the browser so you can choose workspace and read-only or read/write access with no static key to copy.
+
+For custom clients, use the same `redirect_uri` at registration, authorization, and token exchange, including the spelling of internationalized domains. Multica checks the selected callback again at authorization.
+
+If a callback is rejected, update your MCP client and reconnect. For a custom client, use another valid callback already registered for that client or register a new client. Omit URL fragments, including a trailing `#`.
+
+### Generic MCP JSON (OpenCode, Windsurf, Cline, Cursor, custom harnesses)
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+Run `/mcp` inside Claude Code to open the browser authorization page.
+
+### Codex
+
+Add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor and Claude.ai
+
+- **Cursor**: click **Add to Cursor** in **Settings → Developer access → External clients (MCP)** or paste the generic JSON snippet into `mcp.json`.
+- **Claude.ai**: open **Settings → Connectors → Add custom connector** and paste your endpoint URL.
+
+### Local CLI (stdio)
+
+If you already signed in with `multica login`, any stdio-based MCP client can connect without configuring a separate OAuth client or static key:
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+Use a slug to lock the connection to one workspace. A UUID only sets the default workspace. A tool can select another workspace with its `workspace` argument if the token allows it. A workspace-scoped token stays bound to its workspace.
+
+## Static token fallback (headless or scripts)
+
+For CI jobs, scripts, or clients without browser OAuth support, expand **Headless or script environment? Use a static token** under **Settings → Developer access → External clients (MCP)**. Multica mints a workspace-scoped `mul_` token limited to `mcp:read` (read-only) or `mcp:read` + `mcp:write` (read & write). The token cannot access general REST APIs or other workspaces.
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+Static MCP tokens are shown only once. Never commit them to repositories or share them in logs. Revoke leaked tokens immediately under **Settings → Developer access → External clients (MCP)**.
+</Callout>
+
+## Curated tools and MCP Resources
+
+### Tools (14 curated actions)
+
+Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
+
+For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset` back as `offset` until it disappears. This offset counts documents. Each page repeats the folders. Adding or removing documents between calls can skip or repeat entries.
+
+Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+`create_issue` and `update_issue` accept `start_date` and `due_date` in `YYYY-MM-DD` format. In `update_issue`, pass `null` or `""` to clear a date, or omit it to leave it unchanged. When you send `description_edits` with other fields, the edits are applied first. If the second write fails, read the issue again before retrying.
+
+All tool calls enforce your workspace membership, private project/doc access rules, and machine-credential guards. Read-only grants hide write tools from `tools/list` and deny them before touching backend handlers.
+
+Tool results contain up to 60,000 bytes of JSON in `content[0].text`. If a result is larger, the server shortens long text and lists, sets `truncated` to `true`, lists the affected top-level fields in `truncated_fields`, and suggests how to read more in `continuation`, for example by opening the issue in Multica. Some tools fit their own results instead: `list_docs`, `get_doc`, and `get_issue` return `next_offset` or `next_cursor` to read the rest, and `list_members` sets only `truncated`. If no useful data from a read fits, the tool sets `isError` to `true` and returns the code `result_too_large`. A successful write is never reported as an error: if even a short preview does not fit, the result keeps only the IDs and revisions of the written objects. Do not repeat a write because its result was shortened.
+
+### Reading long documents and discussions
+
+`resources/read` truncates Markdown over 60,000 bytes. To read the rest, use the corresponding tool with the same document or issue ID on each call.
+
+- To read a **document**, call `get_doc` with `doc_id`. Pass each `next_offset` back as `offset` until the response omits it.
+- To browse a **discussion**, call `get_issue` with `issue` for thread summaries. To expand one thread, set `thread_id` to its root comment ID. Pass `next_cursor` as `cursor` for older threads or replies, keeping `thread_id` unchanged. Use `pinned_next_cursor` as `cursor` in a separate call for older pins.
+- To resume a **description or comment**, call `get_issue` with `content_of` set to `"description"` or a comment ID and pass `description_next_offset` or `content_next_offset`, respectively, as `offset`. For a field listed in `omitted_issue_fields`, use its name as `content_of`, start at offset 0, and include the first part’s `digest` in each subsequent call. Follow `next_offset` until it disappears.
+
+Text offsets for `get_doc` and `get_issue` count bytes. If the revision changes or the digest no longer matches, discard the parts and start again at offset 0.
+
+### Read-only MCP Resources
+
+Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (up to 10 issues, 5 docs, and 5 projects), and `resources/read`:
+
+- `multica://w/{slug}/issues/{identifier}` — issue metadata, description, pinned comments, and recent discussion summaries
+- `multica://w/{slug}/docs/{id}` — document metadata and Markdown content
+- `multica://w/{slug}/projects/{id}` — project overview, linked docs, and active issues
+
+## Connected clients and audit log
+
+- **Connected clients**: **Settings → Developer access → External clients (MCP)** lists both OAuth 2.1 grants and MCP static tokens in one place. Clicking **Disconnect** immediately revokes the grant and all associated access and refresh tokens.
+- **Audit log**: **Settings → Developer access → Logs** records external MCP tool calls and resource reads for the last 30 days. Every member can inspect their own invocations and filter by **All**, **Writes**, or **Failed** (covering both `denied` and `error` outcomes) and by client; workspace **Owners** and **Admins** can also switch between **Mine** and **Workspace** scopes. Click any row to view diagnostic metadata and short summaries (such as titles or comment excerpts); full request payloads, response bodies, and credentials are never stored. Comments posted through `add_comment` also display a `via MCP` (or `via MCP · <client>`) badge in the issue timeline, linking the comment's non-guest author directly to the matching log entry.
+
+## Next steps
+
+- [Authentication and tokens](/auth-tokens) — learn how sessions, PATs, and machine credentials work.
+- [Using the CLI](/cli) — local login and `multica mcp` stdio usage.
+- [Security model](/security-model) — workspace boundaries and credential isolation.

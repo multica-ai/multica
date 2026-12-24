@@ -7,20 +7,22 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/attachmentpreview"
@@ -47,7 +49,7 @@ func createHandlerTestChatSession(t *testing.T, agentID string) string {
 		t.Fatalf("failed to create handler test chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 	return sessionID
 }
@@ -95,7 +97,11 @@ func (m *mockStorage) DeleteObject(ctx context.Context, key string) error {
 	m.Delete(ctx, key)
 	return nil
 }
-func (m *mockStorage) DeleteKeys(_ context.Context, _ []string) {}
+func (m *mockStorage) DeleteKeys(ctx context.Context, keys []string) {
+	for _, key := range keys {
+		m.Delete(ctx, key)
+	}
+}
 func (m *mockStorage) ObjectURL(key string) string {
 	return "https://cdn.example.com/" + key
 }
@@ -326,6 +332,80 @@ func TestUploadFileResolvesWorkspaceViaSlugHeader(t *testing.T) {
 		"slug-upload.txt",
 	); err != nil {
 		t.Fatalf("cleanup attachment: %v", err)
+	}
+}
+
+// TestUploadFile_FilenamesRoundTripThroughSignedDownload uploads files with
+// ordinary and unusual names and checks the stored key, the kept display name
+// and the signed redirect that serves each one.
+func TestUploadFile_FilenamesRoundTripThroughSignedDownload(t *testing.T) {
+	if testPool == nil {
+		t.Skip("test database not available")
+	}
+	origStorage, origCfg, origSigner := testHandler.Storage, testHandler.cfg, testHandler.CFSigner
+	store := &mockStorage{}
+	testHandler.Storage = store
+	testHandler.cfg.AttachmentDownloadMode = "cloudfront"
+	testHandler.CFSigner = testCloudFrontSigner(t)
+	t.Cleanup(func() {
+		testHandler.Storage, testHandler.cfg, testHandler.CFSigner = origStorage, origCfg, origSigner
+	})
+
+	for _, tc := range []struct{ filename, ext string }{
+		{"report.pdf", ".pdf"},
+		{"\u7167\u7247 1.PNG", ".PNG"},
+		{"README", ""},
+		{"notes.\u6587\u672c", ""},
+		{`notes.a"b*c?d%e`, ""},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			part, err := writer.CreateFormFile("file", tc.filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			part.Write([]byte("content"))
+			writer.Close()
+			req := httptest.NewRequest("POST", "/api/upload-file", &body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			req.Header.Set("X-User-ID", testUserID)
+			req.Header.Set("X-Workspace-ID", testWorkspaceID)
+			w := httptest.NewRecorder()
+			testHandler.UploadFile(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("upload: status = %d, body=%s", w.Code, w.Body.String())
+			}
+			var resp AttachmentResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, resp.ID) })
+
+			key := "workspaces/" + testWorkspaceID + "/" + resp.ID + tc.ext
+			if _, ok := store.files[key]; !ok {
+				t.Fatalf("no object stored under %q", key)
+			}
+			if resp.Filename != tc.filename {
+				t.Fatalf("filename = %q, want %q", resp.Filename, tc.filename)
+			}
+
+			dlReq, dl := newDownloadRequest(t, resp.ID, testWorkspaceID)
+			testHandler.DownloadAttachment(dl, dlReq)
+			if dl.Code != http.StatusFound {
+				t.Fatalf("download: status = %d, body=%s", dl.Code, dl.Body.String())
+			}
+			loc, err := url.Parse(dl.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("parse Location: %v", err)
+			}
+			if loc.Path != "/"+key {
+				t.Fatalf("download path = %q, want %q", loc.Path, "/"+key)
+			}
+			if got, want := loc.Query().Get("response-content-disposition"), storage.AttachmentContentDisposition(tc.filename); got != want {
+				t.Fatalf("response-content-disposition = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -1006,7 +1086,7 @@ func TestDownloadAttachment_BareNavigationServesMemberWithoutWorkspaceHeaders(t 
 // IDOR boundary: a stray attachment ID belonging to a workspace the
 // requester is NOT a member of must return 404, not 200 (would leak
 // bytes) and not 403 (would confirm the ID exists). Mirrors
-// ServeLocalUpload's deny shape.
+// the non-existent attachment response.
 func TestDownloadAttachment_BareNavigationDeniesNonMemberWith404(t *testing.T) {
 	if testPool == nil {
 		t.Skip("test database not available")
@@ -1037,7 +1117,7 @@ func TestDownloadAttachment_BareNavigationDeniesNonMemberWith404(t *testing.T) {
 	`).Scan(&foreignWorkspaceID); err != nil {
 		t.Fatalf("seed foreign workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteWorkspaceByID, foreignWorkspaceID) })
 
 	key := "downloads/bare-nav-foreign.txt"
 	store.put(key, []byte("foreign-body"))
@@ -1621,6 +1701,80 @@ func TestGetAttachmentContent_AcceptsByExtensionWhenContentTypeIsGeneric(t *test
 	}
 }
 
+// Windows PowerShell 5.1 (`git diff > x.diff`) and Excel ("Unicode Text") save
+// UTF-16 with a byte order mark. The response is declared as UTF-8.
+func TestGetAttachmentContent_DecodesUTF16(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	defer func() { testHandler.Storage = origStorage }()
+
+	want := "diff --git a/报告.txt b/报告.txt\r\n+done 🎉\r\n"
+	units := utf16.Encode([]rune(want))
+	le, be := []byte{0xff, 0xfe}, []byte{0xfe, 0xff}
+	for _, u := range units {
+		le = binary.LittleEndian.AppendUint16(le, u)
+		be = binary.BigEndian.AppendUint16(be, u)
+	}
+	gbk := []byte{0xb1, 0xa8, 0xb8, 0xe6}
+
+	for _, tc := range []struct {
+		name       string
+		body, want []byte
+	}{
+		{"little-endian", le, []byte(want)},
+		{"big-endian", be, []byte(want)},
+		{"utf-8", []byte(want), []byte(want)},
+		{"utf-8 with a byte order mark stays as it is", append([]byte{0xef, 0xbb, 0xbf}, want...), append([]byte{0xef, 0xbb, 0xbf}, want...)},
+		{"truncated utf-16 ends with a replacement character", append(append([]byte{}, le...), 0x41), []byte(want + "\ufffd")},
+		{"other encodings stay as they are", gbk, gbk},
+		{"empty", []byte{}, []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := seedPreviewAttachment(t, store, "utf16-"+strings.ReplaceAll(tc.name, " ", "-"), "changes.diff", "text/plain", tc.body)
+			req, w := newPreviewRequest(t, id, testWorkspaceID)
+			testHandler.GetAttachmentContent(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+			}
+			if got := w.Body.Bytes(); !bytes.Equal(got, tc.want) {
+				t.Errorf("body = %q, want %q", got, tc.want)
+			}
+			if got, want := w.Header().Get("Content-Length"), strconv.Itoa(len(tc.want)); got != want {
+				t.Errorf("Content-Length = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The preview limit applies to the stored file. UTF-16 text that is mostly
+// Chinese grows by about half when converted to UTF-8.
+func TestGetAttachmentContent_UTF16LimitAppliesToStoredFile(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+	h.cfg.MaxPreviewSizeBytes = 1024
+
+	want := strings.Repeat("中", 511)
+	body := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(want)) {
+		body = binary.LittleEndian.AppendUint16(body, u)
+	}
+	if len(body) != 1024 {
+		t.Fatalf("stored size = %d, want 1024", len(body))
+	}
+
+	id := seedPreviewAttachment(t, store, "utf16-limit", "build.log", "text/plain", body)
+	req, w := newPreviewRequest(t, id, testWorkspaceID)
+	h.GetAttachmentContent(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Body.String(); got != want {
+		t.Errorf("body has %d bytes, want %d bytes of decoded text", len(got), len(want))
+	}
+}
+
 func TestGetAttachmentContent_Unsupported_PDF(t *testing.T) {
 	store := &mockStorage{}
 	origStorage := testHandler.Storage
@@ -1732,6 +1886,116 @@ func TestGetAttachmentContent_NotFound(t *testing.T) {
 	}
 }
 
+func newBinaryPreviewRequest(t *testing.T, attachmentID, workspaceID string) (*http.Request, *httptest.ResponseRecorder) {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/attachments/"+attachmentID+"/preview-binary", nil)
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", workspaceID)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", attachmentID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	return req, httptest.NewRecorder()
+}
+
+func TestGetAttachmentBinaryPreview_AllowedAndSecurityHeaders(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+
+	body := []byte("PK\x03\x04fake-zip-bytes")
+	id := seedPreviewAttachment(t, store, "bin/bundle.zip", "bundle.zip", "application/zip", body)
+	req, w := newBinaryPreviewRequest(t, id, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.Equal(w.Body.Bytes(), body) {
+		t.Fatal("binary preview body mismatch")
+	}
+	requireAttachmentDownloadHeaders(t, w.Header(), "bundle.zip")
+	if got := w.Header().Get("X-Original-Content-Type"); got != "application/zip" {
+		t.Fatalf("X-Original-Content-Type = %q, want application/zip", got)
+	}
+}
+
+func TestGetAttachmentBinaryPreview_RejectsDisallowedAndOversized(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+	h.cfg.MaxPreviewSizeBytes = 1024
+
+	disallowedID := seedPreviewAttachment(t, store, "bin/app.exe", "app.exe", "application/octet-stream", []byte("MZ"))
+	req, w := newBinaryPreviewRequest(t, disallowedID, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w, req)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("disallowed status = %d, want 415", w.Code)
+	}
+
+	oversizedID := seedPreviewAttachment(t, store, "bin/big.xlsx", "big.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.Repeat([]byte("x"), 1025))
+	req2, w2 := newBinaryPreviewRequest(t, oversizedID, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w2, req2)
+	if w2.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized status = %d, want 413", w2.Code)
+	}
+
+	// Foreign workspace isolation
+	req3, w3 := newBinaryPreviewRequest(t, oversizedID, "00000000-0000-0000-0000-000000000099")
+	h.GetAttachmentBinaryPreview(w3, req3)
+	if w3.Code != http.StatusNotFound {
+		t.Fatalf("foreign workspace status = %d, want 404", w3.Code)
+	}
+}
+
+// A 404 tells clients the file is gone for good: Quick Create recovery drops a
+// 404 attachment from the restored request but retries anything else. A failed
+// attachment read must therefore surface as a 5xx, while a missing row or one
+// from another workspace stays a 404 that does not reveal the attachment.
+func TestLoadAttachmentForRequest_OnlyMissingRowIsNotFound(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	defer func() { testHandler.Storage = origStorage }()
+
+	id := seedPreviewAttachment(t, store, "lookup-status-key.md", "lookup.md", "text/markdown", []byte("# lookup\n"))
+	failing := *testHandler
+	failing.Queries = db.New(failQueryDBTX{
+		DBTX:   testPool,
+		failOn: "-- name: GetAttachment :one",
+		err:    errors.New("injected attachment read failure"),
+	})
+
+	endpoints := []struct {
+		name  string
+		serve func(*Handler, http.ResponseWriter, *http.Request)
+	}{
+		{"metadata", (*Handler).GetAttachmentByID},
+		{"text preview", (*Handler).GetAttachmentContent},
+		{"binary preview", (*Handler).GetAttachmentBinaryPreview},
+	}
+	cases := []struct {
+		name         string
+		handler      *Handler
+		attachmentID string
+		workspaceID  string
+		want         int
+	}{
+		{"read failure", &failing, id, testWorkspaceID, http.StatusInternalServerError},
+		{"missing attachment", testHandler, "00000000-0000-0000-0000-000000000abd", testWorkspaceID, http.StatusNotFound},
+		{"other workspace", testHandler, id, "00000000-0000-0000-0000-000000000abe", http.StatusNotFound},
+	}
+	for _, ep := range endpoints {
+		for _, tc := range cases {
+			t.Run(ep.name+"/"+tc.name, func(t *testing.T) {
+				req, w := newPreviewRequest(t, tc.attachmentID, tc.workspaceID)
+				ep.serve(tc.handler, w, req)
+				if w.Code != tc.want {
+					t.Fatalf("status = %d, want %d; body=%s", w.Code, tc.want, w.Body.String())
+				}
+			})
+		}
+	}
+}
+
 // Regress representative text-preview inputs in addition to the exhaustive
 // source-driven checks in attachment_text_preview_test.go.
 func TestIsTextPreviewable(t *testing.T) {
@@ -1786,7 +2050,7 @@ func TestIsTextPreviewable(t *testing.T) {
 // Matrix:
 //
 //   - public CDN durable URL ............... reuse a.Url verbatim
-//   - LocalStorage with PublicURL set ....... reuse a.Url (already absolute)
+//   - LocalStorage with PublicURL set ....... absolute API endpoint
 //   - CloudFront-signed mode ................ never reuse a.Url (raw S3),
 //                                              prefer absolute API endpoint
 //   - LocalStorage relative + PublicURL set . prefix to absolute API endpoint
@@ -2004,65 +2268,5 @@ func TestIsDurablePublicURL(t *testing.T) {
 				t.Errorf("isDurablePublicURL(%q) = %v, want %v", tc.url, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestServeLocalUpload_RelaxesFrameAncestorsForPreview covers the self-hosted
-// local-disk case where document previews (PDF/HTML) are fetched straight from
-// the public /uploads/* static route. That route inherits the global
-// "frame-ancestors 'none'" CSP from the middleware, which blocks iframe
-// previews; ServeLocalUpload must overwrite it with the same relaxed preview
-// policy the /api/attachments download endpoint uses. See MUL-3821 / #4477.
-func TestServeLocalUpload_RelaxesFrameAncestorsForPreview(t *testing.T) {
-	dir := t.TempDir()
-	key := "workspaces/ws-1/preview.pdf"
-	full := filepath.Join(dir, filepath.FromSlash(key))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	const body = "%PDF-1.7 local-disk preview"
-	if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-
-	t.Setenv("LOCAL_UPLOAD_DIR", dir)
-	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
-	local := storage.NewLocalStorageFromEnv()
-	if local == nil {
-		t.Fatal("NewLocalStorageFromEnv returned nil")
-	}
-
-	h := &Handler{
-		Storage: local,
-		cfg:     Config{AttachmentFrameAncestors: []string{"https://app.example.test"}},
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/uploads/"+key, nil)
-	w := httptest.NewRecorder()
-	// Simulate the global CSP middleware having already stamped the strict
-	// policy on the response before the static route runs.
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
-
-	h.ServeLocalUpload(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%q", w.Code, w.Body.String())
-	}
-	if got := w.Body.String(); got != body {
-		t.Fatalf("body = %q, want %q", got, body)
-	}
-	requireAttachmentPreviewCSP(t, w.Header(), "https://app.example.test")
-}
-
-// TestServeLocalUpload_NonLocalStorage404 guards the defensive branch: the
-// /uploads/* route is only registered under local storage, but the handler
-// must not serve anything when the backing store is not local disk.
-func TestServeLocalUpload_NonLocalStorage404(t *testing.T) {
-	h := &Handler{Storage: &mockStorage{}}
-	req := httptest.NewRequest(http.MethodGet, "/uploads/workspaces/ws-1/x.png", nil)
-	w := httptest.NewRecorder()
-	h.ServeLocalUpload(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", w.Code)
 	}
 }

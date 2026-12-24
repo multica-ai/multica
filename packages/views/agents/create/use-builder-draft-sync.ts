@@ -16,6 +16,7 @@ import {
   type StoredAgentDraft,
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 
 /** How long editing pauses before the configuration is written back. */
 const AUTOSAVE_DELAY_MS = 800;
@@ -110,6 +111,8 @@ export function useBuilderDraftSync(options: {
     if (!sessionId || !restored) return;
     const next = toStoredAgentDraft(draft, appliedMessageId, dismissedMessageId);
     if (savedRef.current && storedAgentDraftsEqual(savedRef.current, next)) {
+      // Undo also cancels the snapshot the unmount handler would flush.
+      pendingRef.current = null;
       return;
     }
     pendingRef.current = next;
@@ -118,14 +121,14 @@ export function useBuilderDraftSync(options: {
   }, [appliedMessageId, dismissedMessageId, draft, restored, save, sessionId]);
 
   // Unmount is the deadline: a tab switch, a route change or a session switch
-  // all tear this down, and the debounce timer dies with it.
-  useEffect(
-    () => () => {
-      const pending = pendingRef.current;
-      if (pending) saveRef.current(pending);
-    },
-    [],
-  );
+  // all tear this down, and the debounce timer dies with it. Closing or
+  // reloading the page never unmounts, so it is a deadline of its own.
+  const flush = useCallback(() => {
+    const pending = pendingRef.current;
+    if (pending) saveRef.current(pending);
+  }, []);
+  useEffect(() => flush, [flush]);
+  useSaveOnLeave(flush);
 
   return {
     restored,

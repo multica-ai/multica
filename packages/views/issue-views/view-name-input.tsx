@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@multica/ui/lib/utils";
+import { useSaveOnLeave } from "../common/use-save-on-leave";
 import { useT } from "../i18n";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * In-place name editor. Enter or blur commits, Escape cancels; an empty name
@@ -24,6 +26,7 @@ export function ViewNameInput({
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
+  useSaveOnLeave(() => ref.current?.blur());
 
   useEffect(() => {
     ref.current?.focus();
@@ -47,6 +50,7 @@ export function ViewNameInput({
       onBlur={() => finish(true)}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (isImeComposing(event)) return;
         if (event.key === "Enter") finish(true, true);
         else if (event.key === "Escape") finish(false);
       }}

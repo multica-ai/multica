@@ -12,8 +12,11 @@ import {
   SearchIndexEngine,
   toSearchIssueResult,
   toSearchProjectResult,
+  withIssuePrefix,
   type IssueSearchParams,
   type ProjectSearchParams,
+  type SearchIssuesLiteResponse,
+  type SearchProjectsLiteResponse,
 } from "./engine";
 import { SEARCH_INDEX_SCHEMA_VERSION, emptyIndexMeta, type IndexMeta, type IndexStore } from "./store";
 
@@ -45,6 +48,8 @@ export class IndexFetchError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** The machine-readable `code` of the error body, when the server sent one. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "IndexFetchError";
@@ -53,6 +58,14 @@ export class IndexFetchError extends Error {
 
 /** The copy outgrew the memory budget; it is dropped and server search takes over. */
 class OverBudgetError extends Error {}
+
+/** Codes on the 404s with which the server declines a workspace (see search_index.go). */
+const TOO_LARGE_CODE = "search_index_too_large";
+const TIMED_OUT_CODE = "search_index_timed_out";
+
+function declineCode(err: unknown): string | undefined {
+  return err instanceof IndexFetchError && err.status === 404 ? err.code : undefined;
+}
 
 export type IndexState =
   | "idle"
@@ -67,11 +80,24 @@ export interface WorkspaceIndexOptions {
   maxTextBytes: number;
   /** A workspace over budget is measured again after this long. */
   tooLargeRecheckMs: number;
+  /**
+   * A workspace the server could not size in time is measured again after
+   * this long, doubling with each timeout in a row up to `tooLargeRecheckMs`.
+   */
+  timedOutRecheckMs: number;
   /** After losing access (or the kill switch), wait this long before trying again. */
   unavailableRetryMs: number;
   /** Catch up at least this often while attached. */
   pollIntervalMs: number;
-  /** Local results stop being served when the last good catch-up is this old and later ones failed. */
+  /** Takes the place of `pollIntervalMs` while `isRealtimeLive`, counted from the last good catch-up. */
+  livePollIntervalMs: number;
+  /** Whether realtime events currently report changes, leaving polling as a safety net. */
+  isRealtimeLive: () => boolean;
+  /**
+   * Local results stop being served once catch-ups have failed for this long.
+   * Counted from the first failure: the last good one can be a whole
+   * `livePollIntervalMs` old without anything being wrong.
+   */
   staleAfterMs: number;
   /** Coalesces bursts of change notifications. */
   syncDebounceMs: number;
@@ -91,9 +117,12 @@ export interface WorkspaceIndexOptions {
 
 export const defaultWorkspaceIndexOptions = (): WorkspaceIndexOptions => ({
   maxTextBytes: DEFAULT_MAX_TEXT_BYTES,
-  tooLargeRecheckMs: 24 * 60 * 60 * 1000,
+  tooLargeRecheckMs: 7 * 24 * 60 * 60 * 1000,
+  timedOutRecheckMs: 24 * 60 * 60 * 1000,
   unavailableRetryMs: 60 * 60 * 1000,
   pollIntervalMs: 5 * 60 * 1000,
+  livePollIntervalMs: 30 * 60 * 1000,
+  isRealtimeLive: () => false,
   staleAfterMs: 10 * 60 * 1000,
   syncDebounceMs: 2_000,
   retryBaseMs: 5_000,
@@ -111,7 +140,20 @@ export class WorkspaceIndex {
   private loadedCursor: string | null = null;
   private lastSyncOkAt: number | null = null;
   private lastErrorAt: number | null = null;
+  /** When the first failure since the last good catch-up happened. */
+  private failingSince: number | null = null;
+  /**
+   * Until when a declined workspace is not measured again. The stored meta
+   * says the same; this copy holds the wait when storing it failed.
+   */
+  private declinedUntil: number | null = null;
   private failures = 0;
+  /**
+   * Set when a 410 dropped the copy, cleared by the next catch-up that
+   * succeeds. Another 410 before then means the server expires even a fresh
+   * copy, and downloading the workspace again at once would repeat endlessly.
+   */
+  private rebuiltAfterExpiry = false;
   private running: Promise<void> | null = null;
   private rerun = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -134,8 +176,17 @@ export class WorkspaceIndex {
   start(): Promise<void> {
     if (this.state !== "idle") return Promise.resolve();
     this.setState("loading");
-    this.pollTimer = setInterval(() => this.requestSync(), this.options.pollIntervalMs);
+    this.pollTimer = setInterval(() => this.poll(), this.options.pollIntervalMs);
     return this.sync();
+  }
+
+  private poll(): void {
+    const { isRealtimeLive, livePollIntervalMs, now, pollIntervalMs } = this.options;
+    if (isRealtimeLive() && this.lastSyncOkAt !== null) {
+      // Skip while the next tick still comes in time.
+      if (now() + pollIntervalMs - this.lastSyncOkAt <= livePollIntervalMs) return;
+    }
+    this.requestSync();
   }
 
   /** Asks for a catch-up soon; bursts collapse into one run. */
@@ -145,6 +196,16 @@ export class WorkspaceIndex {
       this.timer = null;
       void this.sync();
     }, this.options.syncDebounceMs);
+  }
+
+  /** Catches up without the debounce, but not ahead of a retry that is backing off. */
+  syncNow(): void {
+    if (this.timer) {
+      if (this.failures > 0) return;
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    void this.sync();
   }
 
   /** Runs one sync now, or once more after the one in flight. */
@@ -170,8 +231,7 @@ export class WorkspaceIndex {
   /** True when a search can be answered locally with current data. */
   isServing(): boolean {
     if (this.state !== "ready" || this.lastSyncOkAt === null) return false;
-    if (this.lastErrorAt === null || this.lastErrorAt <= this.lastSyncOkAt) return true;
-    return this.options.now() - this.lastSyncOkAt < this.options.staleAfterMs;
+    return this.failingSince === null || this.options.now() - this.failingSince < this.options.staleAfterMs;
   }
 
   async searchIssues(params: IssueSearchParams): Promise<SearchIssuesResponse | null> {
@@ -188,7 +248,7 @@ export class WorkspaceIndex {
       // Deleted between the scan and the read; the next search drops it too.
       if (!issue) continue;
       const comment = hit.snippetCommentId ? (comments.get(hit.snippetCommentId) ?? null) : null;
-      results.push(toSearchIssueResult(issue, hit, params.q, comment));
+      results.push(toSearchIssueResult(withIssuePrefix(issue, params.issue_prefix), hit, params.q, comment));
     }
     return { issues: results };
   }
@@ -203,6 +263,25 @@ export class WorkspaceIndex {
       if (project) results.push(toSearchProjectResult(project, hit, params.q));
     }
     return { projects: results };
+  }
+
+  /** RAM-only title/identifier search with zero IndexedDB reads (MUL-11685). */
+  searchIssuesLite(params: IssueSearchParams): SearchIssuesLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { issues: this.engine.searchIssuesLite(params) };
+  }
+
+  /** RAM-only project title search with zero IndexedDB reads (MUL-11685). */
+  searchProjectsLite(params: ProjectSearchParams): SearchProjectsLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { projects: this.engine.searchProjectsLite(params) };
+  }
+
+  /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
+  async getIssue(id: string, issuePrefix?: string): Promise<SearchIndexIssue | null> {
+    if (!this.isServing()) return null;
+    const issue = (await this.store.getIssues([id])).get(id);
+    return issue ? withIssuePrefix(issue, issuePrefix) : null;
   }
 
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */
@@ -239,6 +318,17 @@ export class WorkspaceIndex {
           this.setState("too_large");
           return;
         }
+        if (
+          meta.timedOutAt !== undefined &&
+          this.options.now() - meta.timedOutAt < this.timedOutRecheckDelay(meta.timeoutStreak ?? 1)
+        ) {
+          this.setState("too_large");
+          return;
+        }
+        if (this.declinedUntil !== null && this.options.now() < this.declinedUntil) {
+          this.setState("too_large");
+          return;
+        }
         meta = await this.bootstrap(meta);
         if (!meta.cursor) return;
       } else if (this.loadedCursor !== meta.cursor) {
@@ -249,10 +339,14 @@ export class WorkspaceIndex {
       this.setState("ready");
       await this.catchUp(meta);
       this.lastSyncOkAt = this.options.now();
+      this.failingSince = null;
       this.failures = 0;
+      this.rebuiltAfterExpiry = false;
       this.options.onChange?.();
     } catch (err) {
-      if (err instanceof OverBudgetError) await this.declineTooLarge();
+      const code = declineCode(err);
+      if (err instanceof OverBudgetError || code === TOO_LARGE_CODE) await this.declineTooLarge();
+      else if (code === TIMED_OUT_CODE) await this.declineTimedOut();
       else await this.handleFailure(err);
       this.options.onChange?.();
     }
@@ -337,9 +431,31 @@ export class WorkspaceIndex {
 
   /** Drops the copy and serves nothing until the workspace is measured again. */
   private async declineTooLarge(): Promise<void> {
+    this.declinedUntil = this.options.now() + this.options.tooLargeRecheckMs;
     await this.store.reset({ ...emptyIndexMeta(), tooLargeAt: this.options.now() }).catch(() => undefined);
     this.forgetLoaded();
     this.setState("too_large");
+  }
+
+  /**
+   * Like declineTooLarge, but a slow primary can cause a timeout too, so the
+   * first wait is shorter and grows only while the timeouts continue. A
+   * manifest that answers starts a new copy and clears the streak.
+   */
+  private async declineTimedOut(): Promise<void> {
+    const previous = await this.store.readMeta().catch(() => null);
+    const timeoutStreak = (previous?.timeoutStreak ?? 0) + 1;
+    this.declinedUntil = this.options.now() + this.timedOutRecheckDelay(timeoutStreak);
+    await this.store
+      .reset({ ...emptyIndexMeta(), timedOutAt: this.options.now(), timeoutStreak })
+      .catch(() => undefined);
+    this.forgetLoaded();
+    this.setState("too_large");
+  }
+
+  private timedOutRecheckDelay(timeoutStreak: number): number {
+    const streak = Math.max(timeoutStreak, 1);
+    return Math.min(this.options.timedOutRecheckMs * 2 ** (streak - 1), this.options.tooLargeRecheckMs);
   }
 
   private forgetLoaded(): void {
@@ -350,18 +466,22 @@ export class WorkspaceIndex {
   private async handleFailure(err: unknown): Promise<void> {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
+    this.failingSince ??= this.lastErrorAt;
     const status = err instanceof IndexFetchError ? err.status : undefined;
-    if (status === 410) {
-      // Retention pruning passed our snapshot: rebuild from a fresh manifest.
+    if (status === 410 && !this.rebuiltAfterExpiry) {
+      // The server expired our cursor (retention pruning passed it, access
+      // changed, or the database was restored): rebuild from a fresh manifest.
+      this.rebuiltAfterExpiry = true;
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("loading");
       this.scheduleRetry(0);
       return;
     }
-    if (status === 403 || status === 404) {
+    if (status === 403 || status === 404 || status === 410) {
       // Membership was lost, the workspace is gone, or the server turned the
-      // index off. Keep nothing on disk; try again much later.
+      // index off; or it expired the copy just rebuilt too. Keep nothing on
+      // disk; try again much later.
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("unavailable");

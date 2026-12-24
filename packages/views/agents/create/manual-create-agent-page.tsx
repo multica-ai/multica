@@ -6,13 +6,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import {
   agentBuilderSessionKeys,
+  restrictedSkillsLeftOut,
   toStoredAgentDraft,
 } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useModalStore } from "@multica/core/modals";
+import { usePaidFeatureAccess } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
 import type { RuntimeDevice } from "@multica/core/types";
-import { agentListOptions } from "@multica/core/workspace/queries";
+import { agentDetailOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useBackOrReplace, useNavigation } from "../../navigation";
@@ -22,7 +25,11 @@ import { splitRuntimeName } from "../../runtimes/components/runtime-machines";
 import { AgentConfigurationPanel } from "./agent-configuration-panel";
 import { CreateAgentFooter } from "./create-agent-footer";
 import { AgentCreateChip, AgentCreateShell } from "./create-shell";
-import { createPathWithParams } from "./squad-param";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  createPathWithParams,
+  sanitizeReturnPath,
+} from "./squad-param";
 import { useCreateAgentForm } from "./use-create-agent-form";
 import { useCreateAgentSubmit } from "./use-create-agent-submit";
 import { useDuplicateDraftSeed } from "./use-duplicate-draft-seed";
@@ -49,6 +56,8 @@ export function ManualCreateAgentPage() {
   const backOrReplace = useBackOrReplace();
   const duplicateId = navigation.searchParams.get("duplicate");
   const squadId = navigation.searchParams.get("squad");
+  const fromParam = navigation.searchParams.get("from");
+  const returnToParam = sanitizeReturnPath(navigation.searchParams.get("return_to"));
   const runtimeParam = duplicateId ? null : navigation.searchParams.get("runtime");
   // On desktop the location is the tab's URL, and it moves to the done page
   // while this route is still mounted. Its missing `?runtime=` is not a
@@ -58,17 +67,28 @@ export function ManualCreateAgentPage() {
 
   useEffect(() => {
     if (needsRuntime) {
-      navigation.replace(createPathWithParams(paths.newAgent(), { squad: squadId }));
+      navigation.replace(
+        createPathWithParams(paths.newAgent(), {
+          squad: squadId,
+          from: fromParam,
+          returnTo: returnToParam,
+        }),
+      );
     }
-  }, [needsRuntime, navigation, paths, squadId]);
+  }, [needsRuntime, navigation, paths, squadId, fromParam, returnToParam]);
 
   const form = useCreateAgentForm({
     runtimeSeed: { ready: !needsRuntime, runtimeId: runtimeParam ?? "" },
   });
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const duplicateAgent = duplicateId
-    ? agents.find((agent) => agent.id === duplicateId) ?? null
-    : null;
+  // A copy starts from the agent itself: its row in the agent list has no
+  // instructions. Disabled when this is not a duplicate.
+  const duplicateQuery = useQuery(agentDetailOptions(wsId, duplicateId ?? ""));
+  const duplicateAgent = duplicateQuery.data ?? null;
+
+  // A new agent has no member list yet, so a locked plan is "unavailable".
+  const invocationMembers = usePaidFeatureAccess(wsId, "agent_invocation_members", {
+    hasExistingConfig: false,
+  });
 
   // True when a duplicate had to fall back to another runtime, which drops the
   // source's model / thinking / speed. The notice explains the empty fields.
@@ -79,7 +99,9 @@ export function ManualCreateAgentPage() {
   const [duplicateSeeded, setDuplicateSeeded] = useState(false);
 
   useDuplicateDraftSeed({
-    source: duplicateAgent,
+    // Seeding happens once. A copy kept from an earlier visit may predate an
+    // edit made since, so wait for its refetch rather than seed from it.
+    source: duplicateQuery.isFetching ? null : duplicateAgent,
     // `buildDuplicateDraft` decides whether the copy can stay on the source
     // runtime by looking it up in this list. An error is a decidable answer
     // (the runtime cannot be confirmed, so the fallback is right); a pending
@@ -89,6 +111,7 @@ export function ManualCreateAgentPage() {
     currentUserId: form.currentUserId,
     fallbackRuntimeId: form.usableRuntimes[0]?.id ?? "",
     nameSuffix: t(($) => $.create_dialog.duplicate_copy_suffix),
+    canAddInvocationMembers: invocationMembers.isPending ? null : invocationMembers.canAdd,
     onSeed: (duplicated, runtimeReset) => {
       // Only the forced fallback gets the notice; a later manual runtime switch
       // is the user's own doing and needs no explanation.
@@ -125,16 +148,26 @@ export function ManualCreateAgentPage() {
       createPathWithParams(paths.newAgent(), {
         squad: squadId,
         runtime: form.draft.runtimeId || runtimeParam,
+        from: fromParam,
+        returnTo: returnToParam,
       }),
     );
 
   // A duplicate arrives from the agents list, so going back returns there.
   // Behind step 2 is step 1, so leaving the flow has to go forward to where it
   // was opened from instead.
-  const leave = () =>
-    duplicateId
-      ? backOrReplace(paths.agents())
-      : navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents());
+  const leave = () => {
+    if (fromParam === CREATE_PROJECT_RETURN_ORIGIN) {
+      navigation.replace(returnToParam ?? paths.projects());
+      useModalStore.getState().open("create-project");
+      return;
+    }
+    if (duplicateId) {
+      backOrReplace(paths.agents());
+      return;
+    }
+    navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents());
+  };
 
   // Hands the current draft to a builder conversation on the same runtime.
   const [startingAi, setStartingAi] = useState(false);
@@ -163,6 +196,8 @@ export function ManualCreateAgentPage() {
         createPathWithParams(paths.newAgentAiSession(session.session_id), {
           squad: squadId,
           runtime: runtime.id,
+          from: fromParam,
+          returnTo: returnToParam,
         }),
       );
     } catch (err) {
@@ -209,6 +244,13 @@ export function ManualCreateAgentPage() {
               {t(($) => $.creation_studio.duplicate_env_notice)}
             </div>
           )}
+          {duplicateAgent && restrictedSkillsLeftOut(duplicateAgent) > 0 && (
+            <div className="mb-5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-body">
+              {t(($) => $.creation_studio.duplicate_restricted_skills_notice, {
+                count: restrictedSkillsLeftOut(duplicateAgent),
+              })}
+            </div>
+          )}
           {duplicateRuntimeReset && (
             <div className="mb-5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-body">
               {t(($) => $.creation_studio.duplicate_runtime_reset_notice)}
@@ -227,7 +269,7 @@ export function ManualCreateAgentPage() {
                     onClick={() => void askAi()}
                   >
                     {startingAi ? (
-                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                     ) : (
                       <Sparkles aria-hidden="true" className="size-3.5" />
                     )}
@@ -300,7 +342,7 @@ function RuntimeSummaryCard({
       <p className="mb-1.5 text-label font-medium">
         {t(($) => $.creation_studio.runtime_label)}
       </p>
-      <div className="flex min-h-10 items-center gap-2.5 rounded-lg border bg-muted/30 px-3 py-2">
+      <div className="flex min-h-10 items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2">
         {runtime ? (
           <>
             <ProviderLogo provider={runtime.provider} className="size-4 shrink-0" />

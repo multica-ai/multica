@@ -67,7 +67,7 @@ func seedOriginLab(t *testing.T, pool *pgxpool.Pool) originLab {
 
 	// Fixtures rather than hand-written INSERTs and a hand-maintained DELETE
 	// chain: they delete in reverse creation order, so a shape added later
-	// cannot leave the teardown one row behind (AGENTS.md:118).
+	// cannot leave the teardown one row behind.
 	f := dbfx.New(pool, "", "")
 	f.WorkspaceID = f.Workspace(t, "origin "+tag, "origin-"+tag)
 	f.UserID = f.User(t, "Origin "+tag, "origin-"+tag+"@example.com")
@@ -137,7 +137,7 @@ func seedOriginLab(t *testing.T, pool *pgxpool.Pool) originLab {
 	f.Exec(t, `UPDATE agent_task_queue SET runtime_id = $1 WHERE id = $2`, runtimeID, lab.legacyInRoom)
 
 	q := db.New(pool)
-	f.Cleanup(t, `DELETE FROM agent_task_queue WHERE id = $1`, lab.legacyRetry)
+	f.Cleanup(t, dbfx.DeleteTaskByID, lab.legacyRetry)
 	if _, err := q.CreateRetryTask(ctx, db.CreateRetryTaskParams{
 		ID:        mustPgUUID(t, lab.legacyInRoom),
 		NewTaskID: mustPgUUID(t, lab.legacyRetry),
@@ -186,7 +186,7 @@ func TestGetTaskChannelOrigin_RealSQL(t *testing.T) {
 		// precondition checks that the fixture really built the shape this
 		// case is about, before the query is asked. It lives here rather than
 		// in seedOriginLab because it is an assertion about the product's own
-		// writes (AGENTS.md: product assertions stay in the test).
+		// writes (product assertions stay in the test).
 		precondition func(t *testing.T)
 	}{
 		{

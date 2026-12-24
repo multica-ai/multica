@@ -37,7 +37,7 @@ FROM changed
 WHERE p.workspace_id = changed.workspace_id
   AND p.period_start = changed.period_start
   AND p.period_end = changed.period_end
-RETURNING p.workspace_id, p.period_start, p.period_end, p.used_count, p.reserved_count, p.blocked_counts, p.created_at, p.updated_at, p.rejection_notified_at
+RETURNING p.workspace_id, p.period_start, p.period_end, p.used_count, p.reserved_count, p.blocked_counts, p.created_at, p.updated_at, p.rejection_notified_at, p.rejection_notified_limit
 `
 
 // used_count is monotonic within a period: consuming a reserved slot is the
@@ -55,6 +55,7 @@ func (q *Queries) ConsumeAutopilotQuotaReservation(ctx context.Context, reservat
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
@@ -109,7 +110,7 @@ INSERT INTO autopilot_quota_period (workspace_id, period_start, period_end)
 VALUES ($1, $2, $3)
 ON CONFLICT (workspace_id, period_start, period_end) DO UPDATE
 SET updated_at = autopilot_quota_period.updated_at
-RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at
+RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at, rejection_notified_limit
 `
 
 type EnsureAutopilotQuotaPeriodParams struct {
@@ -133,12 +134,13 @@ func (q *Queries) EnsureAutopilotQuotaPeriod(ctx context.Context, arg EnsureAuto
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
 
 const getAutopilotQuotaPeriod = `-- name: GetAutopilotQuotaPeriod :one
-SELECT workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at FROM autopilot_quota_period
+SELECT workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at, rejection_notified_limit FROM autopilot_quota_period
 WHERE workspace_id = $1 AND period_start = $2 AND period_end = $3
 `
 
@@ -161,6 +163,7 @@ func (q *Queries) GetAutopilotQuotaPeriod(ctx context.Context, arg GetAutopilotQ
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
@@ -217,7 +220,7 @@ SET blocked_counts = jsonb_set(
 WHERE workspace_id = $2
   AND period_start = $3
   AND period_end = $4
-RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at
+RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at, rejection_notified_limit
 `
 
 type IncrementAutopilotQuotaBlockedParams struct {
@@ -245,6 +248,7 @@ func (q *Queries) IncrementAutopilotQuotaBlocked(ctx context.Context, arg Increm
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
@@ -254,7 +258,7 @@ UPDATE autopilot_quota_period
 SET reserved_count = reserved_count + 1,
     updated_at = now()
 WHERE workspace_id = $1 AND period_start = $2 AND period_end = $3
-RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at
+RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at, rejection_notified_limit
 `
 
 type IncrementAutopilotQuotaReservedParams struct {
@@ -276,6 +280,7 @@ func (q *Queries) IncrementAutopilotQuotaReserved(ctx context.Context, arg Incre
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
@@ -283,12 +288,59 @@ func (q *Queries) IncrementAutopilotQuotaReserved(ctx context.Context, arg Incre
 const listRecoverableAutopilotQuotaReservations = `-- name: ListRecoverableAutopilotQuotaReservations :many
 SELECT r.id, r.workspace_id, r.period_start, r.period_end, r.policy_revision, r.subscription_version, r.source, r.idempotency_key, r.state, r.created_at, r.finalized_at
 FROM autopilot_quota_reservation r
-LEFT JOIN autopilot_run ar ON ar.quota_reservation_id = r.id
+LEFT JOIN LATERAL (
+    SELECT run.id, run.status, run.source, run.issue_id, run.task_id
+    FROM autopilot_run run
+    WHERE run.quota_reservation_id = r.id
+    LIMIT 1
+) ar ON true
 WHERE r.state = 'reserved'
   AND (
       (
           r.created_at < $1
           AND (ar.id IS NULL OR ar.status IN ('completed', 'failed', 'skipped'))
+      )
+      OR (
+          -- Task-backed runs (run_only / chat_turn) whose linked task already
+          -- reached a terminal state past the grace window while the run row
+          -- stayed non-terminal (e.g. a missed sync or pre-fix bulk cancel).
+          -- create_issue runs (issue_id IS NOT NULL) are excluded because
+          -- their quota is consumed at issue creation, not task completion.
+          -- Unlaunched schedule/webhook runs (no task yet) stay untouched.
+          ar.id IS NOT NULL
+          AND ar.issue_id IS NULL
+          AND ar.status NOT IN ('completed', 'failed', 'skipped')
+          AND (
+              (
+                  ar.task_id IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM agent_task_queue task
+                      WHERE task.id = ar.task_id
+                        AND task.status IN ('completed', 'failed', 'cancelled')
+                        AND COALESCE(task.completed_at, r.created_at) < $1
+                  )
+              )
+              OR (
+                  ar.task_id IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM agent_task_queue task
+                      WHERE task.autopilot_run_id = ar.id
+                        AND task.status IN ('completed', 'failed', 'cancelled')
+                        AND COALESCE(task.completed_at, r.created_at) < $1
+                  )
+              )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM agent_task_queue other
+              WHERE other.autopilot_run_id = ar.id
+                AND (
+                    other.status NOT IN ('completed', 'failed', 'cancelled')
+                    OR COALESCE(other.completed_at, r.created_at) >= $1
+                )
+          )
       )
       OR (
           -- Manual/API requests have no durable retry owner. Reclaim only an
@@ -302,11 +354,12 @@ WHERE r.state = 'reserved'
               OR (ar.status = 'issue_created' AND ar.issue_id IS NULL)
               OR (ar.status = 'running' AND ar.task_id IS NULL)
           )
-          AND NOT EXISTS (
-              SELECT 1
+          AND (
+              SELECT task.id
               FROM agent_task_queue task
               WHERE task.autopilot_run_id = ar.id
-          )
+              LIMIT 1
+          ) IS NULL
       )
   )
 ORDER BY r.created_at
@@ -319,6 +372,11 @@ type ListRecoverableAutopilotQuotaReservationsParams struct {
 	RowLimit              int32              `json:"row_limit"`
 }
 
+// Runs every minute, so its cost must follow the reserved rows, not the run and
+// task history. The two LIMIT 1 subqueries look up one row per reservation by
+// index. Without the LIMIT the planner may hash instead, reading all of
+// autopilot_run (the join) or agent_task_queue (as NOT EXISTS). At most one run
+// has a given quota_reservation_id, so the LIMIT drops nothing.
 func (q *Queries) ListRecoverableAutopilotQuotaReservations(ctx context.Context, arg ListRecoverableAutopilotQuotaReservationsParams) ([]AutopilotQuotaReservation, error) {
 	rows, err := q.db.Query(ctx, listRecoverableAutopilotQuotaReservations, arg.TerminalCreatedBefore, arg.PartialCreatedBefore, arg.RowLimit)
 	if err != nil {
@@ -353,22 +411,31 @@ func (q *Queries) ListRecoverableAutopilotQuotaReservations(ctx context.Context,
 
 const markAutopilotQuotaRejectionNotified = `-- name: MarkAutopilotQuotaRejectionNotified :one
 UPDATE autopilot_quota_period
-SET rejection_notified_at = COALESCE(rejection_notified_at, now()),
+SET rejection_notified_at = now(),
+	rejection_notified_limit = $1::bigint,
 	updated_at = now()
-WHERE workspace_id = $1
-	AND period_start = $2
-	AND period_end = $3
-RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at
+WHERE workspace_id = $2
+	AND period_start = $3
+	AND period_end = $4
+RETURNING workspace_id, period_start, period_end, used_count, reserved_count, blocked_counts, created_at, updated_at, rejection_notified_at, rejection_notified_limit
 `
 
 type MarkAutopilotQuotaRejectionNotifiedParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	PeriodStart pgtype.Timestamptz `json:"period_start"`
-	PeriodEnd   pgtype.Timestamptz `json:"period_end"`
+	NotifiedLimit pgtype.Int8        `json:"notified_limit"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	PeriodStart   pgtype.Timestamptz `json:"period_start"`
+	PeriodEnd     pgtype.Timestamptz `json:"period_end"`
 }
 
+// rejection_notified_limit records the limit the notice was sent at, so a
+// per-limit notification policy can notify again after the limit changes.
 func (q *Queries) MarkAutopilotQuotaRejectionNotified(ctx context.Context, arg MarkAutopilotQuotaRejectionNotifiedParams) (AutopilotQuotaPeriod, error) {
-	row := q.db.QueryRow(ctx, markAutopilotQuotaRejectionNotified, arg.WorkspaceID, arg.PeriodStart, arg.PeriodEnd)
+	row := q.db.QueryRow(ctx, markAutopilotQuotaRejectionNotified,
+		arg.NotifiedLimit,
+		arg.WorkspaceID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+	)
 	var i AutopilotQuotaPeriod
 	err := row.Scan(
 		&i.WorkspaceID,
@@ -380,6 +447,7 @@ func (q *Queries) MarkAutopilotQuotaRejectionNotified(ctx context.Context, arg M
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }
@@ -409,7 +477,7 @@ FROM changed
 WHERE p.workspace_id = changed.workspace_id
   AND p.period_start = changed.period_start
   AND p.period_end = changed.period_end
-RETURNING p.workspace_id, p.period_start, p.period_end, p.used_count, p.reserved_count, p.blocked_counts, p.created_at, p.updated_at, p.rejection_notified_at
+RETURNING p.workspace_id, p.period_start, p.period_end, p.used_count, p.reserved_count, p.blocked_counts, p.created_at, p.updated_at, p.rejection_notified_at, p.rejection_notified_limit
 `
 
 // Release is intentionally limited to still-reserved work. A consumed
@@ -427,6 +495,7 @@ func (q *Queries) ReleaseAutopilotQuotaReservation(ctx context.Context, reservat
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RejectionNotifiedAt,
+		&i.RejectionNotifiedLimit,
 	)
 	return i, err
 }

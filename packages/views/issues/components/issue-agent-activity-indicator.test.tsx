@@ -26,8 +26,8 @@ vi.mock("@multica/core/agents", () => ({
 }));
 
 vi.mock("../../agents/components/agent-avatar-stack", () => ({
-  AgentAvatarStack: ({ agentIds }: { agentIds: string[] }) => (
-    <div data-testid="agent-avatar-stack">{agentIds.length}</div>
+  AgentAvatarStack: ({ agentIds, className }: { agentIds: string[]; className?: string }) => (
+    <div data-testid="agent-avatar-stack" className={className}>{agentIds.length}</div>
   ),
 }));
 
@@ -35,18 +35,41 @@ vi.mock("../../agents/components/agent-activity-hover-content", () => ({
   AgentActivityHoverContent: () => <div data-testid="activity-hover" />,
 }));
 
-vi.mock("../../i18n", () => ({
-  useT: () => ({
-    t: (
-      selector: (strings: typeof en) => string,
-      params: Record<string, unknown> = {},
-    ) =>
-      selector(en).replace(/{{(\w+)}}/g, (_, key: string) =>
-        String(params[key] ?? ""),
-      ),
-  }),
-  useLocale: () => "en",
-}));
+vi.mock("../../i18n", () => {
+  const pluralProxy = (obj: Record<string, unknown>): unknown =>
+    new Proxy(obj, {
+      get(target, prop: string) {
+        if (prop in target) {
+          const val = target[prop];
+          return val && typeof val === "object"
+            ? pluralProxy(val as Record<string, unknown>)
+            : val;
+        }
+        if (`${prop}_other` in target || `${prop}_one` in target) {
+          return (count: number) =>
+            (count === 1 ? target[`${prop}_one`] : target[`${prop}_other`]) ??
+            target[`${prop}_other`];
+        }
+        return undefined;
+      },
+    });
+  const proxiedEn = pluralProxy(en as unknown as Record<string, unknown>) as typeof en;
+  return {
+    useT: () => ({
+      t: (
+        selector: (strings: typeof en) => string | ((count: number) => string),
+        params: Record<string, unknown> = {},
+      ) => {
+        const raw = selector(proxiedEn);
+        const template = typeof raw === "function" ? raw(Number(params.count ?? 0)) : raw;
+        return template.replace(/{{(\w+)}}/g, (_, key: string) =>
+          String(params[key] ?? ""),
+        );
+      },
+    }),
+    useLocale: () => "en",
+  };
+});
 
 // The hover card only portals its content once open, so absence of the body
 // cannot distinguish "closed" from "not wired up". Mock the primitive instead
@@ -231,4 +254,38 @@ it("shows deferred wakeup retries as queued", () => {
   mockState.snapshot = [makeTask({ status: "deferred", wakeup_id: "wake-1" })];
   render(<IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />);
   expect(screen.getByText("Queued")).toBeInTheDocument();
+});
+it("lets a waiting label truncate so it cannot push its neighbours out (MUL-12021)", () => {
+  mockState.snapshot = [];
+  mockState.summaries = [eventSummary];
+  const { container } = render(
+    <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
+  );
+  const badge = container.firstElementChild;
+  expect(badge).toHaveClass("min-w-0", "shrink-[9999]");
+  expect(badge).not.toHaveClass("shrink-0");
+  expect(badge?.querySelector("svg")).toHaveClass("shrink-0");
+  expect(screen.getByText("+1")).toHaveClass("shrink-0");
+  // The full text comes from a tooltip that opens only when it is cut off, not
+  // from a native title that would repeat text already in view.
+  expect(screen.getByText("Waiting for a run to end")).not.toHaveAttribute("title");
+});
+it.each([
+  ["Working", "running"],
+  ["Queued", "queued"],
+] as const)("truncates only the text of a %s badge (MUL-12021)", (label, status) => {
+  mockState.snapshot = [makeTask({ status })];
+  mockState.summaries = [eventSummary];
+  const { container } = render(
+    <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
+  );
+  expect(container.firstElementChild).toHaveClass("min-w-0");
+  expect(container.firstElementChild).not.toHaveClass("shrink-0");
+  // Yields after the waiting sentence and the row's text, not with them.
+  expect(container.firstElementChild).not.toHaveClass("shrink-[9999]");
+  expect(screen.getByTestId("agent-avatar-stack")).toHaveClass("shrink-0");
+  expect(screen.getByText("+2")).toHaveClass("shrink-0");
+  expect(
+    screen.getByText(label, { ignore: '[aria-hidden="true"] *' }),
+  ).toHaveClass("truncate");
 });

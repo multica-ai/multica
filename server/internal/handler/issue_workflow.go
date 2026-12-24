@@ -18,6 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -39,20 +40,20 @@ func isWorkspaceAdmin(member db.Member) bool {
 
 // canEditIssueWorkflow reports whether member may edit or delete workflow:
 // workspace owners and admins, and the member who owns it.
-func canEditIssueWorkflow(member db.Member, workflow db.IssueWorkflow) bool {
+func (h *Handler) canEditIssueWorkflow(r *http.Request, member db.Member, workflow db.IssueWorkflow) bool {
 	if isWorkspaceAdmin(member) {
 		return true
 	}
-	return workflow.OwnerID.Valid && workflow.OwnerID == member.UserID
+	return workflow.OwnerID == member.UserID && h.requestIsUser(r, workflow.OwnerID)
 }
 
 // canManageProjectWorkflow reports whether member may change a project's own
 // workflow settings: owners and admins, and the member who leads the project.
-func canManageProjectWorkflow(member db.Member, project db.Project) bool {
+func (h *Handler) canManageProjectWorkflow(r *http.Request, member db.Member, project db.Project) bool {
 	if isWorkspaceAdmin(member) {
 		return true
 	}
-	return project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == member.UserID
+	return project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == member.UserID && h.requestIsUser(r, project.LeadID)
 }
 
 type IssueWorkflowHandlerPayload struct {
@@ -68,6 +69,11 @@ type IssueWorkflowStepPayload struct {
 	Instructions  string                      `json:"instructions"`
 	NextStatusKey string                      `json:"next_status_key,omitempty"`
 	BackStatusKey string                      `json:"back_status_key,omitempty"`
+	// RouteByInstructions leaves where the issue goes next to the handler's
+	// reading of the instructions, with no next or send-back status. A write
+	// that omits it keeps what the step had: a client that predates the field
+	// sends whole steps without it (MUL-11131).
+	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
 }
 
 type IssueWorkflowResponse struct {
@@ -108,22 +114,54 @@ type workflowMappingPlan struct {
 
 func stepToPayload(s issueworkflow.Step) IssueWorkflowStepPayload {
 	return IssueWorkflowStepPayload{
-		StatusKey:     s.StatusKey,
-		Handler:       IssueWorkflowHandlerPayload{Type: s.Handler.Type, ID: s.Handler.ID},
-		Instructions:  s.Instructions,
-		NextStatusKey: s.NextStatusKey,
-		BackStatusKey: s.BackStatusKey,
+		StatusKey:           s.StatusKey,
+		Handler:             IssueWorkflowHandlerPayload{Type: s.Handler.Type, ID: s.Handler.ID},
+		Instructions:        s.Instructions,
+		NextStatusKey:       s.NextStatusKey,
+		BackStatusKey:       s.BackStatusKey,
+		RouteByInstructions: routeFlag(s.RouteByInstructions),
 	}
 }
 
-func payloadToStep(statusKey string, in IssueWorkflowStepPayload) issueworkflow.Step {
-	return issueworkflow.Step{
+func routeFlag(v bool) *bool {
+	if !v {
+		return nil
+	}
+	return &v
+}
+
+// payloadToStep turns a written step into a workflow step. prev is the
+// workflow's steps before the write, for a step that omits
+// route_by_instructions.
+func payloadToStep(statusKey string, in IssueWorkflowStepPayload, prev []issueworkflow.Step) issueworkflow.Step {
+	s := issueworkflow.Step{
 		StatusKey:     statusKey,
 		Handler:       issueworkflow.Handler{Type: in.Handler.Type, ID: in.Handler.ID},
 		Instructions:  in.Instructions,
 		NextStatusKey: in.NextStatusKey,
 		BackStatusKey: in.BackStatusKey,
 	}
+	s.RouteByInstructions = routesByInstructions(s, in.RouteByInstructions, prev)
+	return s
+}
+
+// routesByInstructions is a written step's route_by_instructions: the value
+// sent, or when omitted, the step's stored value. A client that predates the
+// field resends a routed step with no next or back status, so it stays
+// routed; naming one asks for set routes.
+func routesByInstructions(s issueworkflow.Step, sent *bool, prev []issueworkflow.Step) bool {
+	if sent != nil {
+		return *sent
+	}
+	if strings.TrimSpace(s.NextStatusKey) != "" || strings.TrimSpace(s.BackStatusKey) != "" {
+		return false
+	}
+	for _, p := range prev {
+		if p.StatusKey == strings.TrimSpace(s.StatusKey) {
+			return p.RouteByInstructions
+		}
+	}
+	return false
 }
 
 func issueWorkflowToResponse(row db.IssueWorkflow, def issueworkflow.Definition, projectIDs []string) IssueWorkflowResponse {
@@ -151,8 +189,10 @@ func issueWorkflowToResponse(row db.IssueWorkflow, def issueworkflow.Definition,
 // projectIDsByWorkflow groups the workspace's projects by the workflow row
 // they use, so a list response can say where each workflow applies. Projects
 // without a workflow, or pointing at a deleted one, count for Default.
-func (h *Handler) projectIDsByWorkflow(ctx context.Context, wsUUID pgtype.UUID, rows []db.IssueWorkflow) (map[string][]string, error) {
-	projects, err := h.Queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsUUID})
+// Projects the caller may not see (visible returns false) are left out.
+func (h *Handler) projectIDsByWorkflow(ctx context.Context, wsUUID pgtype.UUID, rows []db.IssueWorkflow, visible func(db.Project) bool) (map[string][]string, error) {
+	// Archived projects still run on their workflow, so they count as users.
+	projects, err := h.Queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsUUID, IncludeArchived: true})
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +207,9 @@ func (h *Handler) projectIDsByWorkflow(ctx context.Context, wsUUID pgtype.UUID, 
 	}
 	out := map[string][]string{}
 	for _, p := range projects {
+		if !visible(p) {
+			continue
+		}
 		key := uuidToString(p.WorkflowID)
 		if !p.WorkflowID.Valid || !known[key] {
 			key = defaultID
@@ -184,7 +227,7 @@ func (h *Handler) workflowStatusCatalog(ctx context.Context, q *db.Queries, wsUU
 	if err := issuestatus.Ensure(ctx, q, wsUUID); err != nil {
 		return nil, err
 	}
-	rows, err := q.ListIssueStatusEntries(ctx, db.ListIssueStatusEntriesParams{WorkspaceID: wsUUID, IncludeArchived: true})
+	rows, err := q.ListIssueStatusEntries(ctx, db.ListIssueStatusEntriesParams{WorkspaceID: wsUUID})
 	if err != nil {
 		return nil, err
 	}
@@ -194,10 +237,11 @@ func (h *Handler) workflowStatusCatalog(ctx context.Context, q *db.Queries, wsUU
 		// in_progress onto in_review because both are "started".
 		category, _ := issuestatus.ParseCategory(row.Category)
 		out[row.Key] = issueworkflow.CatalogEntry{
-			Key:      row.Key,
-			Name:     row.Name,
-			Category: category,
-			Archived: row.ArchivedAt.Valid,
+			Key:        row.Key,
+			Name:       row.Name,
+			Category:   category,
+			Archived:   row.ArchivedAt.Valid,
+			ParksAgent: issuestatus.ParksAgent(row),
 		}
 	}
 	return out, nil
@@ -224,7 +268,11 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list workflows")
 		return
 	}
-	byWorkflow, err := h.projectIDsByWorkflow(r.Context(), wsUUID, rows)
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	byWorkflow, err := h.projectIDsByWorkflow(r.Context(), wsUUID, rows, func(p db.Project) bool { return hidden.CanSeeProject(p.ID) })
 	if err != nil {
 		slog.Warn("ListIssueWorkflows projects failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list workflows")
@@ -264,10 +312,16 @@ func (h *Handler) GetIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeIssueWorkflow(w http.ResponseWriter, r *http.Request, status int, row db.IssueWorkflow) {
-	writeJSON(w, status, h.issueWorkflowResponse(r.Context(), row))
+	// Writes reach here after committing, so a failed access lookup lists no
+	// private project rather than failing the response.
+	visible := func(p db.Project) bool { return p.Visibility != projectaccess.VisibilityPrivate }
+	if hidden, err := h.hiddenProjects(r, uuidToString(row.WorkspaceID)); err == nil {
+		visible = func(p db.Project) bool { return hidden.CanSeeProject(p.ID) }
+	}
+	writeJSON(w, status, h.issueWorkflowResponse(r.Context(), row, visible))
 }
 
-func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflow) IssueWorkflowResponse {
+func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflow, visible func(db.Project) bool) IssueWorkflowResponse {
 	def, err := issueworkflow.Decode(row)
 	if err != nil {
 		def = issueworkflow.Definition{}
@@ -276,7 +330,7 @@ func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflo
 	if err != nil {
 		rows = []db.IssueWorkflow{row}
 	}
-	byWorkflow, err := h.projectIDsByWorkflow(ctx, row.WorkspaceID, rows)
+	byWorkflow, err := h.projectIDsByWorkflow(ctx, row.WorkspaceID, rows, visible)
 	if err != nil {
 		byWorkflow = map[string][]string{}
 	}
@@ -289,6 +343,10 @@ type NewWorkflowStatus struct {
 	Name     string `json:"name"`
 	Category string `json:"category"`
 	Color    string `json:"color"`
+	// Icon is presentation-only geometry (see validIssueStatusIcon). Empty
+	// keeps the category default, which is what every status created before
+	// this field existed carries.
+	Icon string `json:"icon,omitempty"`
 }
 
 // IssueWorkflowStepInput names a step by an existing status key or by a
@@ -301,6 +359,8 @@ type IssueWorkflowStepInput struct {
 	Instructions  string                       `json:"instructions,omitempty"`
 	NextStatusKey string                       `json:"next_status_key,omitempty"`
 	BackStatusKey string                       `json:"back_status_key,omitempty"`
+	// RouteByInstructions omitted keeps the step's stored value.
+	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
 }
 
 type IssueWorkflowWriteRequest struct {
@@ -338,7 +398,7 @@ var errStatusCreateForbidden = errors.New("only workspace admins can create stat
 // the new statuses they name. allowCreate is false for callers who may not
 // add statuses; a step naming one that does not exist yet then fails with
 // errStatusCreateForbidden.
-func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, inputs []IssueWorkflowStepInput, allowCreate bool) ([]issueworkflow.Step, []db.IssueStatus, string, error) {
+func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, inputs []IssueWorkflowStepInput, allowCreate bool, prev []issueworkflow.Step) ([]issueworkflow.Step, []db.IssueStatus, string, error) {
 	steps := make([]issueworkflow.Step, 0, len(inputs))
 	var created []db.IssueStatus
 	for _, in := range inputs {
@@ -361,6 +421,7 @@ func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID,
 			}
 			step.StatusKey = entry.Key
 		}
+		step.RouteByInstructions = routesByInstructions(step, in.RouteByInstructions, prev)
 		steps = append(steps, step)
 	}
 	return steps, created, "", nil
@@ -374,6 +435,9 @@ func createWorkflowStatus(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UU
 	category, ok := issuestatus.ParseCategory(in.Category)
 	if !ok {
 		category = "started"
+	}
+	if !validIssueStatusIcon(in.Icon) {
+		return db.IssueStatus{}, false, "invalid status icon", nil
 	}
 	color := newStatusDefaultColor[category]
 	if strings.TrimSpace(in.Color) != "" {
@@ -402,6 +466,7 @@ func createWorkflowStatus(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UU
 		Name:        name,
 		Category:    category,
 		Color:       color,
+		Icon:        in.Icon,
 	})
 	if err != nil && isUniqueViolation(err) {
 		return db.IssueStatus{}, false, fmt.Sprintf("a status named %q already exists", name), nil
@@ -496,7 +561,7 @@ func (h *Handler) CreateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	steps, createdStatuses, msg, err := resolveStepInputs(ctx, qtx, wsUUID, inputs, isWorkspaceAdmin(member))
+	steps, createdStatuses, msg, err := resolveStepInputs(ctx, qtx, wsUUID, inputs, isWorkspaceAdmin(member), nil)
 	if msg != "" {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", msg)
 		return
@@ -649,9 +714,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 
-	tx, err := h.TxStarter.Begin(ctx)
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
@@ -670,7 +735,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, current) {
+	if !h.canEditIssueWorkflow(r, member, current) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -699,7 +764,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	var createdStatuses []db.IssueStatus
 	if req.Steps != nil {
 		var msg string
-		steps, createdStatuses, msg, err = resolveStepInputs(ctx, qtx, wsUUID, *req.Steps, isWorkspaceAdmin(member))
+		steps, createdStatuses, msg, err = resolveStepInputs(ctx, qtx, wsUUID, *req.Steps, isWorkspaceAdmin(member), currentSteps)
 		if msg != "" {
 			writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", msg)
 			return
@@ -720,7 +785,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load issue statuses")
 		return
 	}
-	if err := issueworkflow.Validate(name, description, steps, current.IsDefault, catalog); err != nil {
+	if err := issueworkflow.ValidateUpdate(name, description, steps, currentSteps, current.IsDefault, catalog); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
 		return
 	}
@@ -831,7 +896,7 @@ func (h *Handler) DeleteIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, row) {
+	if !h.canEditIssueWorkflow(r, member, row) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -877,11 +942,13 @@ func (h *Handler) publishIssueWorkflowChanged(workspaceID string, actor db.Membe
 
 // publishProjectWorkflowUpdate announces a project whose workflow settings
 // changed and returns the project as the API shapes it.
-func (h *Handler) publishProjectWorkflowUpdate(ctx context.Context, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+func (h *Handler) publishProjectWorkflowUpdate(r *http.Request, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+	ctx := r.Context()
 	resp := projectToResponse(project)
-	resp.IssueCount, resp.DoneCount = h.loadProjectIssueStats(ctx, project.WorkspaceID, project.ID)
+	h.fillProjectChat(r, &resp, project)
+	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
-	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": resp})
+	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": h.broadcastProject(ctx, resp, project)})
 	return resp
 }
 
@@ -906,7 +973,10 @@ func (h *Handler) loadProjectForWorkflowWrite(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "project not found")
 		return db.Project{}, db.Member{}, "", false
 	}
-	if !canManageProjectWorkflow(member, project) {
+	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
+		return db.Project{}, db.Member{}, "", false
+	}
+	if !h.canManageProjectWorkflow(r, member, project) {
 		writeError(w, http.StatusForbidden, "only workspace admins and the project lead can change this project's workflow")
 		return db.Project{}, db.Member{}, "", false
 	}
@@ -944,8 +1014,8 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = id
 	}
-	ctx := r.Context()
-	tx, err := h.TxStarter.Begin(ctx)
+	ctx := h.withWakeupActor(r).Context()
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
@@ -1044,7 +1114,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishIssueSnapshots(ctx, changed, "member", uuidToString(member.UserID))
 	h.broadcastCancelledWakeups(ctx, wsUUID, cancelledWakeups)
-	resp := h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	resp := h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":        resp,
 		"updated_issues": len(changed),
@@ -1085,7 +1155,6 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	step := issueworkflow.NormalizeHandoff(payloadToStep(chi.URLParam(r, "status"), req.IssueWorkflowStepPayload))
 	var copyFor pgtype.UUID
 	if req.CopyForProjectID != "" {
 		copyFor, ok = parseUUIDOrBadRequest(w, req.CopyForProjectID, "copy_for_project_id")
@@ -1110,7 +1179,7 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "workflow not found")
 		return
 	}
-	if !canEditIssueWorkflow(member, current) {
+	if !h.canEditIssueWorkflow(r, member, current) {
 		writeError(w, http.StatusForbidden, "only the workflow owner and workspace admins can change this workflow")
 		return
 	}
@@ -1119,7 +1188,13 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to read workflow")
 		return
 	}
-	if err := issueworkflow.ValidateHandoff(step, def); err != nil {
+	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load issue statuses")
+		return
+	}
+	step := issueworkflow.NormalizeHandoff(payloadToStep(chi.URLParam(r, "status"), req.IssueWorkflowStepPayload, def.Steps))
+	if err := issueworkflow.ValidateHandoffWithCatalog(step, def, catalog); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_handoff", err.Error())
 		return
 	}
@@ -1181,7 +1256,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 	}
 	// The copy switches the project's workflow, which only admins and the
 	// project's lead may do.
-	if !canManageProjectWorkflow(member, project) {
+	if !h.canManageProjectWorkflow(r, member, project) {
 		writeError(w, http.StatusForbidden, "only workspace admins and the project lead can change this project's workflow")
 		return
 	}
@@ -1217,7 +1292,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "created")
-	h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	h.writeIssueWorkflow(w, r, http.StatusCreated, row)
 }
 
@@ -1249,6 +1324,10 @@ func projectCopyName(workflow, project string, taken map[string]bool) string {
 type PreviewIssueWorkflowBriefRequest struct {
 	IssueWorkflowStepPayload
 	ProjectID string `json:"project_id,omitempty"`
+	// Steps, when set, is the editor's unsaved workflow: its existing
+	// statuses with their handoffs, so the preview's map matches the draft —
+	// a column the draft removed is gone from it (MUL-11131).
+	Steps []IssueWorkflowStepPayload `json:"steps,omitempty"`
 }
 
 // PreviewIssueWorkflowBrief renders the brief a column's handler would
@@ -1285,12 +1364,29 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 	projectName := ""
 	if req.ProjectID != "" {
 		if id, err := parseUUIDString(req.ProjectID); err == nil {
-			if p, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: wsUUID}); err == nil {
+			hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+			if !ok {
+				return
+			}
+			// A project the caller may not see is previewed like an unknown one.
+			if p, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: wsUUID}); err == nil && hidden.CanSeeProject(p.ID) {
 				projectName = p.Title
 			}
 		}
 	}
-	step := issueworkflow.NormalizeHandoff(payloadToStep(req.StatusKey, req.IssueWorkflowStepPayload))
+	if len(req.Steps) > 0 {
+		draft := make([]issueworkflow.Step, 0, len(req.Steps))
+		for _, s := range req.Steps {
+			draft = append(draft, issueworkflow.NormalizeHandoff(payloadToStep(s.StatusKey, s, def.Steps)))
+		}
+		// The brief names every step's handler; check them as for the step.
+		if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, draft, def.Steps); status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+		def.Steps = issueworkflow.Arrange(draft)
+	}
+	step := issueworkflow.NormalizeHandoff(payloadToStep(req.StatusKey, req.IssueWorkflowStepPayload, def.Steps))
 	if !def.Has(step.StatusKey) {
 		writeError(w, http.StatusBadRequest, "status_key is not a column of this workflow")
 		return
@@ -1314,6 +1410,15 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 		IssueIdentifier: h.getIssuePrefix(ctx, wsUUID) + "-123",
 		StatusName: func(key string) string {
 			return resolver.Name(ctx, h.Queries, key)
+		},
+		EffectiveStatus: func(key string) string {
+			return resolver.Effective(ctx, h.Queries, key)
+		},
+		StatusCategory: func(key string) string {
+			return resolver.Category(ctx, h.Queries, key)
+		},
+		StatusDescription: func(key string) string {
+			return resolver.Description(ctx, h.Queries, key)
 		},
 		HandlerName: func(s issueworkflow.Step) string {
 			switch s.Handler.Type {
@@ -1389,6 +1494,9 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 		}
 		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if !h.requireProjectVisible(w, r, uuidToString(issue.WorkspaceID), projectID, http.StatusNotFound, "project not found") {
 			return
 		}
 		params.ProjectID = projectID

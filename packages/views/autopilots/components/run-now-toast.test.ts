@@ -9,6 +9,7 @@ describe("runNowToastKind", () => {
   it("shows success only for explicit start statuses", () => {
     expect(runNowToastKind("issue_created")).toBe("success");
     expect(runNowToastKind("running")).toBe("success");
+    expect(runNowToastKind("completed")).toBe("success");
   });
 
   it("warns on a skipped (admission-blocked) run", () => {
@@ -35,9 +36,6 @@ describe("runNowBlockedKey", () => {
     expect(runNowBlockedKey("attribution_blocked")).toBe("run_blocked_attribution");
     expect(runNowBlockedKey("already_active")).toBe("run_blocked_already_active");
     expect(runNowBlockedKey("quota_exceeded")).toBe("run_blocked_quota_exceeded");
-    expect(runNowBlockedKey("issue_limit_reached")).toBe(
-      "run_blocked_issue_limit_reached",
-    );
   });
 
   it("maps runtime_access_denied to its dedicated key (PUCK-89)", () => {

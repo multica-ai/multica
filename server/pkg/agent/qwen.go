@@ -196,8 +196,7 @@ func (b *qwenBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		if scanErr != nil {
 			_ = stdout.Close()
 		}
-		exitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		exitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(started)
 
 		// Wait has already closed the stdin pipe, so a prompt write still

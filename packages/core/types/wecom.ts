@@ -2,8 +2,7 @@
  * A WeCom smart-bot ("智能机器人" / aibot) installation bound to a single
  * Multica agent. Wire shape mirrors `WecomInstallationResponse` in
  * `server/internal/handler/wecom_web.go`. Any new field the backend adds MUST
- * default to optional so older desktop builds keep parsing the response — see
- * CLAUDE.md → API Compatibility.
+ * default to optional so older desktop builds keep parsing the response.
  */
 export interface WecomInstallation {
   id: string;
@@ -11,6 +10,8 @@ export interface WecomInstallation {
   agent_id: string;
   /** The smart-bot identifier assigned by the WeCom admin console. */
   bot_id: string;
+  /** Chat display name; absent on older backends. */
+  bot_name?: string;
   installer_user_id: string;
   status: "active" | "revoked" | string;
 }

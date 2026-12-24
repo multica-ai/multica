@@ -3,6 +3,7 @@ package execenv
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -50,7 +51,10 @@ type CodexHomeOptions struct {
 	// means unknown; on macOS, unknown is treated as "probably broken" so the
 	// daemon falls back to danger-full-access for network access. See
 	// codex_sandbox.go for details.
-	CodexVersion string
+	CodexVersion     string
+	InheritUserHooks bool
+	// HooksFallback records a task-local opt-out for the daemon notice.
+	HooksFallback *string
 	// GOOS overrides the target platform when deciding the sandbox policy.
 	// Empty means use runtime.GOOS. Primarily exists so tests can exercise
 	// both macOS and Linux paths deterministically.
@@ -90,6 +94,14 @@ type CodexHomeOptions struct {
 	// override that never lands in config.toml. See resolveWindowsSandboxState
 	// and MUL-4957.
 	CodexCustomArgs []string
+	// SkipUserMCP strips personal MCP servers (and user-level instructions /
+	// plugin exposure) from the copied per-task CODEX_HOME. Set for quick-create
+	// tasks so user-global Codex tools never leak into issue creation while
+	// normal execution runs keep inheriting them (MUL-11485).
+	SkipUserMCP bool
+	// McpAuthHome is the agent's Codex home for MCP logins (CodexMcpAuthHome).
+	// Empty keeps the logins task-local.
+	McpAuthHome string
 }
 
 // prepareCodexHome is a thin wrapper around prepareCodexHomeWithOpts kept for
@@ -236,6 +248,12 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 	for _, name := range codexCopiedFiles {
 		src := filepath.Join(sharedHome, name)
 		dst := filepath.Join(codexHome, name)
+		if opts.SkipUserMCP && name == "instructions.md" {
+			if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+				logger.Warn("execenv: codex-home remove skipped instructions.md failed", "error", err)
+			}
+			continue
+		}
 		if err := syncCopiedFile(src, dst); err != nil {
 			logger.Warn("execenv: codex-home sync failed", "file", name, "error", err)
 			if name == "config.toml" {
@@ -252,8 +270,14 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 	if err := sanitizeCopiedCodexConfig(filepath.Join(codexHome, "config.toml")); err != nil {
 		logger.Warn("execenv: codex-home sanitize config failed", "error", err)
 	}
+	if opts.SkipUserMCP {
+		if err := stripCopiedCodexUserMcp(filepath.Join(codexHome, "config.toml")); err != nil {
+			return fmt.Errorf("strip codex user mcp_servers: %w", err)
+		}
+	}
 
-	if err := syncCodexReferencedFiles(codexHome, sharedHome); err != nil {
+	requiresHooks, err := syncCodexReferencedFiles(codexHome, sharedHome, opts.InheritUserHooks)
+	if err != nil {
 		return fmt.Errorf("sync codex config file references: %w", err)
 	}
 
@@ -269,8 +293,20 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 		}
 	}
 
-	if err := exposeSharedCodexPluginCache(codexHome, sharedHome); err != nil {
-		logger.Warn("execenv: codex-home plugin cache exposure failed", "error", err)
+	if !opts.SkipUserMCP {
+		if err := exposeSharedCodexPluginCache(codexHome, sharedHome); err != nil {
+			logger.Warn("execenv: codex-home plugin cache exposure failed", "error", err)
+		}
+		// Expose the desktop app's bundled plugin marketplaces (openai-bundled:
+		// browser, chrome, ...) inside the task home. The CLI resolves bundled
+		// marketplace sources against the ACTIVE CODEX_HOME and silently drops
+		// ones outside it, so without this the task loses the marketplace whose
+		// browser plugin owns the Stop/Interrupt hooks that tell node_repl
+		// "turn_ended" — no notification, no tab cleanup, no session release.
+		// See codex_bundled_marketplaces.go.
+		if err := exposeSharedCodexBundledMarketplaces(codexHome, sharedHome); err != nil {
+			logger.Warn("execenv: codex-home bundled marketplaces exposure failed", "error", err)
+		}
 	}
 
 	// Write a daemon-managed sandbox block into config.toml. On macOS we may
@@ -315,6 +351,35 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 		logger.Warn("execenv: codex-home ensure memory config failed", "error", err)
 	}
 
+	// Quick-create tasks run without MCP servers.
+	if !opts.SkipUserMCP {
+		prepareCodexMcpAuth(codexHome, sharedHome, opts.McpAuthHome, logger)
+	}
+
+	// Apply trust to the final task config after all managed edits.
+	if opts.HooksFallback != nil {
+		*opts.HooksFallback = ""
+	}
+	if err := syncCodexUserHooks(codexHome, sharedHome, opts.InheritUserHooks, configSyncErr); err != nil {
+		// Fallback cannot safely remove a task-owned definition.
+		if !opts.InheritUserHooks || configSyncErr != nil || errors.Is(err, errUnmanagedHooks) {
+			return fmt.Errorf("sync Codex user hooks: %w", err)
+		}
+		// Trust remapping is the last atomic write. On failure config.toml
+		// still contains the ordinary task config. Only continue after removing
+		// managed definitions and verifying the default config can stand alone.
+		if cleanupErr := syncCodexUserHooks(codexHome, sharedHome, false, nil); cleanupErr != nil {
+			return fmt.Errorf("cannot restore default Codex hook state after %v: %w", err, cleanupErr)
+		}
+		// Never replay reference writes over the managed sandbox configuration.
+		if requiresHooks {
+			return fmt.Errorf("cannot fall back: a config reference requires hooks.json: %w", err)
+		}
+		logger.Warn(codexHookFallbackNotice(err), "error", err)
+		if opts.HooksFallback != nil {
+			*opts.HooksFallback = codexHookFallbackNotice(err)
+		}
+	}
 	return nil
 }
 
@@ -403,17 +468,27 @@ func codexSessionStoreNamespace(profile string) string {
 func codexSessionStoreKey(profile string, task TaskContextForEnv) string {
 	storeID := sanitizePathSegment(task.IssueID)
 	if storeID == "" {
-		chatID := sanitizePathSegment(task.ChatSessionID)
-		if chatID == "" {
+		if chatID := sanitizePathSegment(task.ChatSessionID); chatID != "" {
+			storeID = "chat_" + chatID
+		} else if docID := sanitizePathSegment(task.DocID); docID != "" {
+			storeID = "doc_" + docID
+		} else {
 			return ""
 		}
-		storeID = "chat_" + chatID
 	}
 	agent := sanitizePathSegment(task.AgentID)
 	if agent == "" {
 		agent = "_"
 	}
 	return filepath.Join(codexSessionStoreNamespace(profile), agent, storeID)
+}
+
+// ConversationKey identifies the conversation a task belongs to: its agent plus
+// its issue, chat session or doc, within one daemon profile. Returns "" for a
+// task no later task will resume. It is the key that names Codex session
+// stores, so both agree on what one conversation is.
+func ConversationKey(profile string, task TaskContextForEnv) string {
+	return codexSessionStoreKey(profile, task)
 }
 
 // sanitizePathSegment reduces s to the characters a UUID uses (hex plus
@@ -653,7 +728,7 @@ func linkCodexSessionsToStore(dst, storeDir, sharedSessions, resumeID string, lo
 				"session_id", resumeID, "error", err)
 		}
 	}
-	if err := ensureCodexSessionsLink(dst, storeDir); err != nil {
+	if err := ensureCodexDirLink(dst, storeDir); err != nil {
 		return err
 	}
 	// Stamp the store as just-used. Mounting it (MkdirAll, rollout lookup, link)
@@ -715,28 +790,42 @@ func resetCodexSessionState(codexHome string, logger *slog.Logger) {
 	}
 }
 
-// ensureCodexSessionsLink points codex-home/sessions (dst) at the per-issue
-// session store (src) via a directory link, creating the store if needed.
-// Idempotent: a link already pointing at src is left as-is; anything else at dst
-// (a real dir, a stale link, a legacy shared-sessions symlink) is replaced. The
-// link crosses volumes without privilege (symlink on Unix, junction on Windows),
-// so the store can live on the shared Codex volume while the task home lives
-// under WorkspacesRoot (see linkCodexSessionsToStore).
-func ensureCodexSessionsLink(dst, src string) error {
+// ensureCodexDirLink points a directory of a task's Codex home (dst) at a shared
+// one (src) via a directory link, creating src if needed. Idempotent: a link
+// already pointing at src is left as-is; anything else at dst (a real dir, a
+// stale link, a legacy shared-sessions symlink) is replaced. The link crosses
+// volumes without privilege (symlink on Unix, junction on Windows), so src can
+// live on the shared Codex volume while the task home lives under
+// WorkspacesRoot (see linkCodexSessionsToStore and prepareCodexMcpAuth).
+func ensureCodexDirLink(dst, src string) error {
 	if err := os.MkdirAll(src, 0o755); err != nil {
-		return fmt.Errorf("create codex session store %s: %w", src, err)
+		return fmt.Errorf("create shared codex dir %s: %w", src, err)
 	}
-	if fi, err := os.Lstat(dst); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			if target, rlErr := os.Readlink(dst); rlErr == nil && sameCodexPath(target, src) {
-				return nil
-			}
-		}
+	if sameCodexDir(dst, src) {
+		return nil
+	}
+	if _, err := os.Lstat(dst); err == nil {
 		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("remove stale sessions path %s: %w", dst, err)
+			return fmt.Errorf("remove stale codex path %s: %w", dst, err)
 		}
 	}
-	return createDirLink(src, dst)
+	// Another daemon can have created the same link in the meantime.
+	if err := createDirLink(src, dst); err != nil && !sameCodexDir(dst, src) {
+		return err
+	}
+	return nil
+}
+
+// sameCodexDir reports whether both paths lead to the same directory. It follows
+// links rather than reading them, because a Windows junction is a link without
+// the ModeSymlink bit.
+func sameCodexDir(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
 }
 
 // codexRolloutGlobs returns the glob patterns that match a session's rollout
@@ -847,14 +936,14 @@ func linkCodexRollout(src, dst string) error {
 // mention would turn any user config into a channel for pulling arbitrary host
 // files into a task sandbox, and copying the whole shared home would drag
 // auth.json and the machine's session history along with it.
-func syncCodexReferencedFiles(codexHome, sharedHome string) error {
+func syncCodexReferencedFiles(codexHome, sharedHome string, inheritUserHooks bool) (requiresHooks bool, err error) {
 	configPath := filepath.Join(codexHome, "config.toml")
 	data, err := os.ReadFile(configPath)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", configPath, err)
+		return false, fmt.Errorf("read %s: %w", configPath, err)
 	}
 
 	var cfg struct {
@@ -866,7 +955,7 @@ func syncCodexReferencedFiles(codexHome, sharedHome string) error {
 		ExperimentalInstructionsFile string `toml:"experimental_instructions_file"`
 	}
 	if err := toml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("parse %s: %w", configPath, err)
+		return false, fmt.Errorf("parse %s: %w", configPath, err)
 	}
 
 	for _, ref := range []struct{ key, path string }{
@@ -874,11 +963,24 @@ func syncCodexReferencedFiles(codexHome, sharedHome string) error {
 		{"model_instructions_file", cfg.ModelInstructionsFile},
 		{"experimental_instructions_file", cfg.ExperimentalInstructionsFile},
 	} {
+		// A regular reference must not install an auto-discovered hook file
+		// or overwrite the ownership marker. Enabled hooks supply their own copy.
+		name := filepath.Clean(strings.TrimSpace(ref.path))
+		if name == "hooks.json" && inheritUserHooks {
+			if _, err := os.Stat(filepath.Join(sharedHome, name)); err != nil {
+				return false, fmt.Errorf("%s references hooks.json: %w", ref.key, err)
+			}
+			requiresHooks = true
+			continue
+		}
+		if strings.EqualFold(name, "hooks.json") || strings.EqualFold(name, codexHooksMarker) {
+			return false, fmt.Errorf("%s cannot use reserved path %q; choose a different filename", ref.key, name)
+		}
 		if err := syncCodexReferencedFile(codexHome, sharedHome, ref.key, ref.path); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return requiresHooks, nil
 }
 
 // syncCodexReferencedFile copies one config-referenced file from the shared

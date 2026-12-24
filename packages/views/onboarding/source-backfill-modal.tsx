@@ -13,6 +13,7 @@ import {
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import {
   agentCompletedIssueCountOptions,
   needsSourceBackfill,
@@ -22,6 +23,7 @@ import {
   type Source,
 } from "@multica/core/onboarding";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { useDevPromptStore, useSessionPromptStore } from "@multica/core/session-prompt";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -65,6 +67,7 @@ const EMPTY_BACKFILL: Pick<
 export function SourceBackfillModal() {
   const user = useAuthStore((s) => s.user);
   const userId = user?.id ?? null;
+  const sessionPrompted = useSessionPromptStore((s) => s.prompted);
   const [dismissCount, bumpDismissCount] =
     useSourceBackfillDismissCount(userId);
 
@@ -73,13 +76,14 @@ export function SourceBackfillModal() {
   // owes an answer and we know which workspace to count in.
   const userEligible = needsSourceBackfill(user, dismissCount);
   const wsId = useCurrentWorkspace()?.id ?? null;
-  const { data: agentDoneCount } = useQuery({
+  const { data: agentDoneCount, status: agentDoneStatus } = useQuery({
     ...agentCompletedIssueCountOptions(wsId ?? ""),
     enabled: userEligible && wsId !== null,
   });
   const shouldPrompt =
     userEligible &&
     (agentDoneCount ?? 0) >= SOURCE_BACKFILL_MIN_AGENT_DONE_ISSUES;
+  const deciding = userEligible && wsId !== null && agentDoneStatus === "pending";
 
   // Decide once per (user, gate delta) whether the prompt should
   // open. After it opens we stop reconsulting the predicate so a
@@ -95,35 +99,71 @@ export function SourceBackfillModal() {
   // cleared, leaving the dialog forever closed.
   const [open, setOpen] = useState(false);
   const openedForUserRef = useRef<string | null>(null);
+  // Tracks the commit between calling `setOpen(true)` synchronously (under
+  // reduced motion) and the next render where `open` becomes true, so the
+  // `surveyPending` effect below still sees the survey as pending in that
+  // same commit even though `openedForUserRef` was already stamped.
+  const openingRef = useRef(false);
   useEffect(() => {
     if (!user) {
       openedForUserRef.current = null;
+      openingRef.current = false;
       setOpen(false);
       return;
     }
     if (openedForUserRef.current === user.id) return;
     if (!shouldPrompt) return;
+    if (sessionPrompted || useSessionPromptStore.getState().prompted) return;
     // Soft entrance: let the user see the workspace for a beat before
     // the modal floats in, so it doesn't feel like a hard block. Common
     // delight pattern — ~700ms is short enough that nobody starts an
     // interaction first but long enough that the workspace renders.
-    // Honour `prefers-reduced-motion: reduce`: those users have opted
-    // out of incidental animations, so open immediately.
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-    if (reducedMotion) {
+    // People who reduce motion have opted out of incidental animations,
+    // so open immediately.
+    if (prefersReducedMotion()) {
       openedForUserRef.current = user.id;
+      openingRef.current = true;
       setOpen(true);
       return;
     }
     const uid = user.id;
     const timer = window.setTimeout(() => {
+      if (useSessionPromptStore.getState().prompted) return;
       openedForUserRef.current = uid;
       setOpen(true);
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [user, shouldPrompt]);
+  }, [user, shouldPrompt, sessionPrompted]);
+
+  useEffect(() => {
+    if (open) {
+      openingRef.current = false;
+      useSessionPromptStore.getState().markPrompted();
+    }
+  }, [open]);
+
+  // Other prompts wait while the survey is open or about to be.
+  useEffect(() => {
+    const aboutToOpen =
+      shouldPrompt &&
+      !sessionPrompted &&
+      (openedForUserRef.current !== userId || openingRef.current);
+    useSessionPromptStore
+      .getState()
+      .setSurveyPending(open || (!sessionPrompted && deciding) || aboutToOpen);
+  }, [open, deciding, shouldPrompt, sessionPrompted, userId]);
+  useEffect(() => () => useSessionPromptStore.getState().setSurveyPending(false), []);
+
+  useEffect(() => {
+    if (!userId) return;
+    const answer = () => {
+      if (!useDevPromptStore.getState().take("survey")) return;
+      openedForUserRef.current = userId;
+      setOpen(true);
+    };
+    answer();
+    return useDevPromptStore.subscribe(answer);
+  }, [userId]);
 
   return (
     <Dialog

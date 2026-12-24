@@ -150,7 +150,7 @@ export function QoderSection({
       </div>
       {children}
       {footer && (
-        <div className="border-t px-4 py-2.5 text-caption text-muted-foreground">
+        <div className="border-t px-4 py-3 text-caption text-muted-foreground">
           {footer}
         </div>
       )}
@@ -227,7 +227,7 @@ export function QoderConnectionCard({
               onClick={test}
             >
               {check.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.check)}
             </Button>
@@ -432,6 +432,7 @@ function EditConnectionDialog({
               value={token}
               required={needsToken}
               placeholder={
+                // eslint-disable-next-line no-restricted-syntax -- technical Qoder PAT prefix
                 needsToken ? "pt-…" : t(($) => $.qoder.keep_secret)
               }
               disabled={busy}
@@ -494,7 +495,7 @@ function EditConnectionDialog({
               >
                 <RefreshCw
                   aria-hidden="true"
-                  className={cn(environments.isPending && "animate-spin")}
+                  className={cn(environments.isPending && "animate-spin motion-reduce:animate-none")}
                 />
               </IconButton>
             </div>
@@ -527,7 +528,7 @@ function EditConnectionDialog({
               {t(($) => $.qoder.cancel)}
             </Button>
             <Button type="submit" disabled={!canSubmit} aria-busy={busy}>
-              {busy && <Loader2 aria-hidden="true" className="animate-spin" />}
+              {busy && <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {busy
                 ? t(($) => $.qoder.checking)
                 : t(($) => $.qoder.page.test_and_save)}
@@ -779,7 +780,7 @@ function RepositoryDialog({
               aria-busy={save.isPending}
             >
               {save.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.page.save)}
             </Button>
@@ -879,13 +880,13 @@ export function QoderLimitsCard({
       }
     >
       <dl className="divide-y text-body">
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-3 px-4 py-3">
           <dt className="flex-1 text-muted-foreground">
             {t(($) => $.qoder.concurrency)}
           </dt>
           <dd className="tabular-nums">{data.maxConcurrency}</dd>
         </div>
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-3 px-4 py-3">
           <dt className="flex-1 text-muted-foreground">
             {t(($) => $.qoder.page.run_timeout)}
           </dt>
@@ -1016,7 +1017,7 @@ function LimitsDialog({
               aria-busy={save.isPending}
             >
               {save.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.page.save)}
             </Button>

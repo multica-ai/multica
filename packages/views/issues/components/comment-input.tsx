@@ -2,35 +2,70 @@
 
 import { useRef, useState, useEffect, useMemo } from "react";
 import { cn } from "@multica/ui/lib/utils";
+import { Info } from "@multica/ui/icons";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
+import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
-import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
-import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
+import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useCommentDraftFlush } from "../hooks/use-comment-draft-flush";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
+import { annotationsWithPending, type AnnotationComposerSlot } from "./annotation-composer";
 import { ReplyAnnotations } from "./reply-annotations";
 import { useT } from "../../i18n";
+import {
+  useComposerVoice,
+  VoiceErrorRow,
+  VoiceHud,
+  VoiceSetupDialog,
+} from "../../voice";
 import { CommentTriggerChips } from "./comment-trigger-chips";
-import { useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
+import {
+  ComposerToolbar,
+  ComposerTools,
+  QUIET_SEND_CLASS,
+  useComposerFocus,
+} from "./composer-frame";
+import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
-import { SteerAttachmentNotice } from "./steer-attachment-notice";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
+import { registerComposerFocus } from "./composer-focus";
 
 interface CommentInputProps {
   issueId: string;
-  /** Resolves true on success, false on failure. The composer keeps the text
-   *  (editor locked + button spinning) until this settles, then clears only on
-   *  success — a failed send must not silently discard the user's draft. */
-  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  /** Resolves the created comment id (or true) on success, false on failure.
+   *  When `optimistic` is false (default), the composer holds the draft until
+   *  this settles. When `optimistic` is true, the host timeline immediately
+   *  takes ownership via a pending bubble (with failure Retry / Edit recovery),
+   *  so the composer clears as soon as pre-send gates pass and dispatch starts. */
+  onSubmit: (
+    content: string,
+    attachmentIds?: string[],
+    suppressAgentIds?: string[],
+    steerTaskIds?: string[],
+    attachments?: Attachment[],
+  ) => Promise<string | boolean>;
   /** Called after the server accepts the comment and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
+  /**
+   * Enable 0ms optimistic handoff to the issue timeline's pending comment
+   * bubble. Upload gate (`useUploadGate`) and `stopRunsBeforeSend` still run
+   * before clearing the composer.
+   */
+  optimistic?: boolean;
+  /** Called immediately when an optimistic send hands off to the timeline. */
+  onOptimisticSend?: () => void;
   onEditAnnotation?: (id: string) => boolean;
+  annotationComposer?: AnnotationComposerSlot;
 }
 
 // A top-level comment belongs to no thread, so it takes a running turn by
@@ -39,19 +74,27 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
   return !task.trigger_comment_id;
 }
 
-function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: CommentInputProps) {
+function CommentInput({
+  issueId,
+  onSubmit,
+  onAccepted,
+  optimistic = false,
+  onOptimisticSend,
+  onEditAnnotation,
+  annotationComposer,
+}: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
   const sendShortcut = useShortcut("send");
   const editorRef = useRef<ContentEditorRef>(null);
+  // A guest (MUL-9420) comments and mentions people, nothing that runs agents.
+  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const placeholder = guest ? t(($) => $.comment.guest_placeholder) : t(($) => $.comment.leave_comment_placeholder);
   // Sending mid-upload would strip the pending image's blob URL out of the
   // markdown and bind no attachment id — the comment posts without the file.
   const uploadGate = useUploadGate(editorRef);
   // Subscribe to the persisted draft so text written into it from outside
   // this composer shows up even while it is mounted.
-  // Quick actions in the `/` menu: picking one inserts the cached
-  // body so the user can edit before sending, instead of firing immediately.
-  const quickActionMenu = useQuickActionMenu();
   const draftKey = `new:${issueId}` as const;
   const [initialDraft] = useState(() =>
     useCommentDraftStore.getState().getDraft(draftKey),
@@ -60,9 +103,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
   const [content, setContent] = useState(initialDraft ?? "");
   const [isEmpty, setIsEmpty] = useState(() => !initialDraft?.trim());
   const annotations = useCommentDraftStore((s) => s.getAnnotations(draftKey));
-  const composedContent = useMemo(() => composeAnnotatedReply(content, annotations), [content, annotations]);
+  const previewAnnotations = useMemo(() => annotationsWithPending(annotations, annotationComposer?.pending), [annotations, annotationComposer?.pending]);
+  const composedContent = useMemo(() => composeAnnotatedReply(content, previewAnnotations), [content, previewAnnotations]);
   const canSend = annotations.length ? hasReplyIntent(content, annotations) : !isEmpty;
-  const triggerPreview = useCommentTriggerPreview({ issueId, content: canSend ? composedContent : "" });
+  const previewContent = canSend || annotationComposer?.pending.note.trim() ? composedContent : "";
+  const triggerPreview = useCommentTriggerPreview({ issueId, content: previewContent });
   // Uploads for this composer session (MUL-5181). Owned by the module-level
   // coordinator and persisted in the draft store, so closing/scrolling the
   // composer away no longer drops an in-flight upload — its result lands in the
@@ -71,17 +116,12 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
   // status chips (uploading / failed / interrupted).
   // `gate` widens the editor gate with coordinator-owned placeholders, so a
   // composer reopened over a still-in-flight upload cannot send past it.
-  const { attachments: pendingAttachments, handleUpload, gate } =
+  const { attachments: pendingAttachments, handleUpload, gate, storageRefusal, dismissStorageRefusal } =
     useCommentUploads(draftKey, { issueId }, uploadGate, editorRef);
-  const hasAttachments = useMemo(
-    () => pendingAttachments.some((a) => contentReferencesAttachment(content, a)) || gate.uploading,
-    [pendingAttachments, content, gate.uploading],
-  );
-  const { recipients, attachmentsBlockSteer, routing, setAction, reset: resetRecipients } = useRecipientActions({
+  const { recipients, routing, setAction, reset: resetRecipients } = useRecipientActions({
     issueId,
     agents: triggerPreview.agents,
     allowSteer: true,
-    hasAttachments,
     steerByDefault: steerTopLevelByDefault,
     resetKey: issueId,
   });
@@ -97,6 +137,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
       useCommentDraftStore.getState().getUploads(draftKey).length > 0,
     editorRef,
   });
+  const activateRef = useRef(lazy.activate);
+  activateRef.current = lazy.activate;
+  useEffect(() => registerComposerFocus(issueId, () => activateRef.current()), [issueId]);
+  // Inactive shells must not mount query observers or duplicate cold reads.
+  const quickActionMenu = useQuickActionMenu(issueId, { enabled: lazy.active, triggerPreview, previewContent });
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });
@@ -120,20 +165,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
     setContent(next);
     setIsEmpty(!next.trim());
     if (next.trim()) lazy.activate();
+    if (!editorRef.current?.hasActiveUploads?.()) {
+      editorRef.current?.adoptContent?.(next);
+    }
   }, [content, lazy, persistedDraft]);
-  useEffect(() => {
-    const flush = () => {
-      const md = editorRef.current?.getMarkdown();
-      if (md && md.trim().length > 0) setDraft(draftKey, md);
-    };
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", flush);
-    };
-  }, [draftKey, setDraft]);
+  useCommentDraftFlush(draftKey, editorRef);
 
   // Await-then-render send (MUL-5181): the shared hook reads the markdown,
   // guards empty/in-flight, re-checks the upload gate, locks + spins via
@@ -173,7 +209,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
       const { suppressAgentIds, steerTaskIds } = routing;
       // A preview still catching up with an edited @mention can name a
       // recipient this comment no longer addresses: never stop a run on it.
-      const restartTaskIds = triggerPreview.isCurrent ? routing.restartTaskIds : [];
+      const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
+      const restartTaskIds = previewMatches ? routing.restartTaskIds : [];
       if (!(await stopRunsBeforeSend(restartTaskIds))) return false;
       // Flush the editor's pending debounce before snapshotting — a late flush
       // of pre-submit typing must not read as an edit made during the request.
@@ -184,15 +221,56 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
       // inline image really unbinds it. Uploads that finished after a close
       // are written back into the body by the settle handler, so surviving
       // files are referenced too — never silently attached.
-      const activeIds = pendingAttachments
-        .filter((a) => contentReferencesAttachment(content, a))
-        .map((a) => a.id);
-      return onSubmit(
-        content,
-        activeIds.length > 0 ? activeIds : undefined,
-        suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
-        steerTaskIds.length > 0 ? steerTaskIds : undefined,
-      ).then((commentId) => {
+      const activeAttachments = pendingAttachments.filter((a) =>
+        contentReferencesAttachment(content, a),
+      );
+      const activeIds = activeAttachments.map((a) => a.id);
+      const pendingBefore = optimistic
+        ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
+        : undefined;
+      const request =
+        optimistic && activeAttachments.length > 0
+          ? onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              activeAttachments,
+            )
+          : onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+            );
+      if (optimistic) {
+        const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
+        const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;
+        if (!enqueuedPending) {
+          // Pre-send guards (e.g. missing authenticated user) return an
+          // already-resolved `false` without enqueueing a pending bubble.
+          // Preserve the user's draft rather than clearing the composer.
+          const STILL_PENDING = Symbol("still-pending");
+          try {
+            const immediate = await Promise.race([request, Promise.resolve(STILL_PENDING)]);
+            if (immediate === false) return false;
+          } catch {
+            return false;
+          }
+        }
+        // Optimistic handoff: `useCreateComment.onMutate` has already inserted
+        // the pending bubble into the timeline store (and owns retry/edit
+        // recovery on failure), so clear the composer immediately without
+        // blocking on the network round-trip.
+        acceptedCommentIdRef.current = null;
+        void request.then((commentId) => {
+          if (typeof commentId === "string" && mountedRef.current) {
+            onAccepted?.(commentId);
+          }
+        });
+        return true;
+      }
+      return request.then((commentId) => {
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
       });
@@ -215,19 +293,44 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
       setIsEmpty(true);
       resetRecipients();
       editorScrubbedRef.current = true;
-      if (acceptedCommentIdRef.current) onAccepted?.(acceptedCommentIdRef.current);
+      if (optimistic) {
+        onOptimisticSend?.();
+      } else if (acceptedCommentIdRef.current) {
+        onAccepted?.(acceptedCommentIdRef.current);
+      }
     },
   });
 
-  return (
+  const voice = useComposerVoice({
+    insert: (text) => editorRef.current?.insertText(text) ?? false,
+    // Sending while a run would be restarted stays an explicit click on the
+    // destructive button.
+    submit: routing.restartTaskIds.length === 0 ? () => void submit() : undefined,
+    activate: () => lazy.activate(),
+    scope: issueId,
+  });
+  const { focused, focusProps } = useComposerFocus();
+  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+
+  return (<>
+    {annotationComposer?.render({
+      submit, submitting, uploading: gate.uploading, restart: routing.restartTaskIds.length > 0,
+      draftContent: content, annotations,
+      recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
+        hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
+    })}
     <div
+      data-mc="comment-composer"
       {...dropZoneProps}
-      className="relative flex flex-col rounded-lg bg-card pb-8 ring-1 ring-border"
+      {...focusProps}
+      className={cn(
+        "relative flex flex-col rounded-xl bg-card ring-1 transition-shadow",
+        focused ? "ring-foreground/25" : "ring-border",
+      )}
+      ref={voice.rootRef}
+      onFocusCapture={voice.onFocusCapture}
     >
-      {attachmentsBlockSteer && <div className="px-3 pt-2">
-        <SteerAttachmentNotice />
-      </div>}
-      {annotations.length > 0 && <div className="px-3 pt-2">
+      {annotations.length > 0 && <div className="px-3 pt-3">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />
       </div>}
@@ -238,7 +341,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
       {lazy.active && (
       <div
         className={cn(
-          "flex-1 min-h-0 overflow-y-auto px-3 py-2",
+          "flex-1 min-h-0 overflow-y-auto px-3 py-3",
           // Pinned to the viewport bottom the composer grows upward; cap it
           // so a long draft can't swallow the whole timeline (the editor
           // area scrolls internally instead).
@@ -252,7 +355,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
           ref={editorRef}
           value={persistedDraft ?? content}
           onReady={lazy.onReady}
-          placeholder={t(($) => $.comment.leave_comment_placeholder)}
+          placeholder={placeholder}
           onUpdate={(md) => {
             setContent(md);
             setIsEmpty(!md.trim());
@@ -268,8 +371,9 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
           debounceMs={100}
           currentIssueId={issueId}
           attachments={pendingAttachments}
-          enableSlashCommands
+          enableSlashCommands={!guest}
           slashCommandMode="command"
+          skillPickerMode="execute"
           quickActionMenu={quickActionMenu}
         />
       </div>
@@ -282,8 +386,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
           data-testid="comment-composer-shell"
           role="button"
           tabIndex={0}
-          aria-label={t(($) => $.comment.leave_comment_placeholder)}
-          className="flex-1 min-h-0 cursor-text px-3 py-2"
+          aria-label={placeholder}
+          className="flex-1 min-h-0 cursor-text px-3 py-3"
           onClick={() => lazy.activate()}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -296,36 +400,51 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
               exact type metrics (line-height 1.625 from prose.css), so the
               shell→editor swap doesn't shift layout. */}
           <div className="rich-text-editor text-body">
-            <p className="text-muted-foreground">{t(($) => $.comment.leave_comment_placeholder)}</p>
+            <p className="text-muted-foreground">{placeholder}</p>
           </div>
         </div>
       )}
-      <div className="absolute bottom-1 left-2 right-28 min-w-0">
-        <CommentTriggerChips
+      <VoiceHud voice={voice} />
+      <VoiceSetupDialog voice={voice} />
+      <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
+      {storageRefusal && (
+        <StorageLimitNotice
+          refusal={storageRefusal}
+          onDismiss={dismissStorageRefusal}
+          onRetry={(file) => lazy.uploadOrQueue([file])}
+          className="mx-2 mb-1"
+        />
+      )}
+      <ComposerToolbar
+        className="px-2 pb-2"
+        voice={voice}
+        hasRecipients={guest || showsTriggerChips}
+        recipients={guest ? (
+          <p className="flex items-center gap-1.5 px-1.5 text-caption text-muted-foreground">
+            <Info className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t(($) => $.comment.guest_hint)}</span>
+          </p>
+        ) : <CommentTriggerChips
           recipients={recipients}
           blocked={triggerPreview.blocked}
           hasAllMembersMention={triggerPreview.hasAllMembersMention}
           draftContent={composedContent}
           onActionChange={setAction}
-        />
-      </div>
-      <div className="absolute bottom-1 right-1.5 flex items-center gap-1">
-        <FileUploadButton
-          size="sm"
-          multiple
-          onSelect={(file) => lazy.uploadOrQueue([file])}
-        />
-        {routing.restartTaskIds.length > 0 ? (
+        />}
+        tools={guest ? null : <ComposerTools voice={voice} onAttach={(file) => lazy.uploadOrQueue([file])} />}
+        send={routing.restartTaskIds.length > 0 ? (
           <Button
             size="sm"
             variant="destructive"
-            className="rounded-full"
+            // eslint-disable-next-line no-restricted-syntax -- composer send button, the one round button
+            className="rounded-full px-3"
             onClick={submit}
             disabled={!canSend || submitting || gate.uploading}
           >
             {t(($) => $.comment.restart_send)}
           </Button>
         ) : <SubmitButton
+          className={QUIET_SEND_CLASS}
           onClick={submit}
           disabled={!canSend}
           loading={submitting}
@@ -347,10 +466,10 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation }: Comme
             ? tEditor(($) => $.upload.in_progress)
             : t(($) => $.comment.send_tooltip)}
         />}
-      </div>
+      />
       {isDragOver && <FileDropOverlay />}
     </div>
-  );
+  </>);
 }
 
 export { CommentInput };

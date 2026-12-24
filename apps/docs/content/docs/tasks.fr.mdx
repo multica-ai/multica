@@ -23,7 +23,7 @@ Une même tâche peut être confiée successivement à différents agents, ou re
 
 ## Sources de déclenchement
 
-Chacun des éléments suivants déclenche une exécution :
+Les actions et événements suivants peuvent lancer une exécution.
 
 - Assigner une tâche à un agent ou à un squad.
 - Mentionner un agent dans un commentaire.
@@ -31,7 +31,9 @@ Chacun des éléments suivants déclenche une exécution :
 - Une automatisation qui se déclenche selon une planification ou à partir d'un événement externe.
 - Un [réveil de tâche](/issue-wakeups) dont l'événement, l'heure ou la condition arrive.
 
-Selon le point d'entrée, l'agent reçoit un contexte différent, mais l'exécution fonctionne de la même façon : Multica crée une exécution, un runtime la prend en charge, et le runtime invoque l'outil de codage IA configuré pour l'agent.
+Si l'agent travaille déjà, un [commentaire](/mentioning-agents) ou un [message](/chat) peut rejoindre l'exécution en cours. Dans la discussion, **Guider** ajoute vos instructions à cette exécution. **File** réserve le message pour une nouvelle exécution après la réponse en cours.
+
+Chaque nouvelle exécution reçoit le contexte de son déclencheur. Un runtime la prend en charge et lance l'outil de codage IA configuré pour l'agent.
 
 ## Cycle de vie d'une exécution
 
@@ -42,7 +44,7 @@ Une exécution passe généralement par ces états :
 | `deferred` | Programmée pour plus tard ; entre dans la file d'attente à l'heure prévue |
 | `queued` | En attente de prise en charge par un runtime |
 | `dispatched` | Un runtime l'a prise en charge et démarre l'outil de codage IA |
-| `waiting_local_directory` | Le répertoire local cible est occupé par une autre exécution ; attente de la libération du verrou du répertoire |
+| `waiting_local_directory` | En attente du répertoire local cible ou d'un slot d'exécution du daemon avant le démarrage |
 | `running` | L'outil de codage IA est en cours d'exécution |
 | `completed` | L'exécution s'est terminée normalement |
 | `failed` | L'exécution a rencontré une erreur ou a été interrompue |
@@ -68,9 +70,11 @@ Dans le journal d'exécution, vous pouvez :
 
 - Cliquer sur **Voir la transcription** sur une ligne pour voir les messages de l'agent, les appels d'outils et la sortie d'erreur. Pour une exécution encore en cours, la transcription continue de s'afficher en direct tant que la boîte de dialogue reste ouverte, et un bouton **Plus récents d'abord** inverse l'ordre des événements.
 - Arrêter les exécutions en file d'attente, en démarrage, en attente d'un répertoire local ou au travail.
+- Cliquer sur **Changer d'agent** sur une exécution de tâche en état `queued` (également disponible sur la ligne d'exécution dans le fil de commentaires et dans la pastille en direct de l'en-tête) pour la confier à un autre agent éligible sans l'annuler ni publier une nouvelle `@mention`. Les agents sont classés en **Disponible maintenant**, **Occupé (restera en file)** et **Hors ligne**. Pour une exécution déclenchée par commentaire, le commentaire et l'assigné de la tâche ne changent pas ; pour une exécution issue d'une assignation directe, l'assigné de la tâche est aussi mis à jour. Si l'exécution a déjà démarré, le changement est refusé sans l'interrompre.
 - Relancer une exécution en échec ou annulée.
+- Cocher **Inclure les sous-tâches**, proposé quand la tâche a des sous-tâches, pour ajouter les exécutions de toutes ses sous-tâches, à tous les niveaux, à la liste, au nombre d'exécutions et au coût. Ce choix est mémorisé sur cet appareil pour toutes les tâches ; le modifier dans la boîte de dialogue **Exécutions** ne concerne que celle-ci.
 
-La démo ci-dessous parcourt un cycle complet : une exécution entre en file, démarre et échoue ; vous la relancez et la nouvelle exécution se termine. Une fois la nouvelle exécution lancée, vous pouvez aussi essayer de l'arrêter en cours de route.
+Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.
 
 <RunLifecycleDemo />
 
@@ -80,7 +84,9 @@ La démo ci-dessous parcourt un cycle complet : une exécution entre en file, d�
 Changer l'assigné ou le statut d'une tâche n'arrête pas une exécution déjà démarrée. Pour en interrompre une, arrêtez-la dans le journal d'exécution. Supprimer une tâche annule ses exécutions actives.
 </Callout>
 
-Le journal d'exécution totalise aussi le **Dépensé**, les **Tokens** et le **Travail d'agent** de la tâche, avec une barre de coût par exécution. Cliquer sur le total, sur une barre ou sur **Ouvrir la chronologie** ouvre la boîte de dialogue **Exécutions**, qui montre le coût par exécution ou en cumul, le répartit par agent et par modèle, et compte les exécutions en échec et annulées. Les coûts sont des estimations ; leur calcul et la consommation de tout l'espace de travail sont décrits dans [Statistiques](/analytics#coût-dune-tâche).
+L'en-tête du journal d'exécution indique ce que la tâche a déjà dépensé. **Ouvrir la chronologie** ouvre la boîte de dialogue **Exécutions**, qui totalise le **Dépensé**, les **Tokens** et le **Travail d'agent**, montre le coût par exécution ou en cumul, le répartit par agent et par modèle, et compte les exécutions en échec et annulées. Les coûts sont des estimations ; leur calcul et la consommation de tout l'espace de travail sont décrits dans [Statistiques](/analytics#coût-dune-tâche).
+
+Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètres → Accès → Journaux d'exécution** de l'agent), seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail voient les entrées et sorties d'outils dans la transcription et dans l'activité en ligne sous les commentaires (**Voir l'activité**) (signalé dans la barre d'outils de la transcription par **Détails des outils visibles par le propriétaire et les administrateurs uniquement**). Tous les autres — autres membres et agents utilisant un jeton de tâche ou un identifiant machine — continuent de voir le raisonnement, les réponses, les outils lancés et leur durée, tandis que le serveur retire les entrées et sorties d'outils pour afficher **Masqué** dans la transcription comme dans l'activité en ligne (et omet le résumé **Produit** dérivé des entrées d'outils). Voir [Permissions et accès](/agents#permissions-et-accès).
 
 ## Échecs et relances automatiques
 
@@ -105,11 +111,12 @@ Les motifs d'échec affichés dans le journal d'exécution et dans les [Statisti
 | `queued_expired` | Le runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion, et l'exécution était aussi en file d'attente depuis aussi longtemps | Vérifiez que le runtime est en ligne, puis relancez |
 | `runtime_recovery` | Le daemon a récupéré une exécution interrompue après son redémarrage | Relancez directement |
 | `environment_prepare_failed` | Le daemon n'a pas pu préparer l'environnement d'exécution — son répertoire de travail, ou la configuration locale du runtime qui y est écrite | Lisez l'erreur brute pour savoir quelle étape a échoué, puis vérifiez cette machine : espace disque, permissions, répertoire encore utilisé, ou configuration locale de l'outil de codage IA |
+| `local_directory_missing` | Le dossier local lié au projet n'existe plus sur l'ordinateur qui exécute l'agent — il a été supprimé ou déplacé après avoir été lié | Restaurez le dossier au même chemin, puis réessayez. Pour utiliser un nouvel emplacement, retirez l'ancien dossier dans **Ressources** (menu **⋯** de sa ligne → **Retirer**) et liez le nouveau depuis l'application de bureau sur cet ordinateur — les navigateurs ne peuvent pas sélectionner de dossiers ; voir [Ressources du projet](/project-resources) |
 | `cancelled` | Arrêtée manuellement, ou annulée avec un archivage ou une suppression | Rien à faire |
 | `timeout` | Dépassement de la limite de durée d'exécution configurée pour le daemon | Réduisez le périmètre de la tâche, ou ajustez `agent_timeout` du daemon |
 | `iteration_limit` | Plafond d'itérations d'une exécution atteint | Réduisez le périmètre de la tâche |
 | `agent_blocked` | L'agent a signalé qu'il ne peut pas continuer | Fournissez ce que son commentaire demande |
-| `api_invalid_request` | L'API de la plateforme a rejeté une requête invalide | Relancez ; signalez le problème s'il se reproduit |
+| `api_invalid_request` | L'API du modèle a refusé cette conversation : la requête a été jugée invalide (par exemple une image illisible), ou le modèle a refusé de répondre | La prochaine exécution démarre automatiquement une nouvelle session. Si la même demande est refusée à chaque fois, reformulez-la ou changez de modèle |
 | `codex_semantic_inactivity` | Codex n'a produit aucune sortie utile pendant trop longtemps et a été jugé bloqué | Relancez, ou ajustez le délai d'inactivité de Codex |
 
 </Tab>
@@ -120,10 +127,11 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | Motif | Signification | Que faire |
 | --- | --- | --- |
 | `provider_auth_or_access` | Échec d'authentification ou accès refusé par le fournisseur du modèle (401/403) | Reconnectez-vous dans cet outil de codage IA, ou vérifiez la clé API |
-| `provider_quota_limit` | Quota ou solde épuisé (402) | Rechargez le compte ou changez de compte |
-| `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante (429/529) | Réessayez plus tard |
+| `provider_quota_limit` | Quota ou solde épuisé | Rechargez le compte ou changez de compte |
+| `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante | Réessayez plus tard |
 | `provider_server_error` | Erreur serveur du fournisseur du modèle (5xx) | Réessayez plus tard |
 | `provider_network` | Échec réseau lors de la connexion au fournisseur du modèle | Relance automatique ; vérifiez le réseau de la machine d'exécution si le problème persiste |
+| `provider_content_filter` | Le filtre de contenu du fournisseur du modèle a bloqué la requête ou la réponse | Pas de relance automatique ; reformulez la requête ou vérifiez les paramètres de filtrage du fournisseur |
 | `model_not_found_or_unavailable` | Le modèle n'existe pas ou est actuellement indisponible | Choisissez un modèle disponible dans les paramètres de l'agent |
 | `context_overflow` | Le contexte a dépassé la fenêtre du modèle | Réduisez le périmètre de la tâche ou le volume d'entrée |
 | `missing_config` | Une configuration requise, comme une clé API, est manquante | Renseignez les variables d'environnement de l'agent ou la configuration de l'outil |
@@ -150,9 +158,31 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour démarrer une nouvelle session dans un nouveau répertoire de travail.
+Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour relancer avec une nouvelle session. Les fichiers visibles dépendent des ressources du projet ; voir [Relancer avec une nouvelle session](#fresh-rerun).
 
-L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session et un nouveau répertoire de travail.
+L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session, selon les [mêmes règles de visibilité des fichiers](#fresh-rerun).
+
+### Relancer avec une nouvelle session [#fresh-rerun]
+
+`rerun-task --fresh` transmet à nouveau la demande d'origine à l'agent d'origine, sans la conversation précédente. Utilisez cette option pour relancer cette demande, pas pour passer à l'étape suivante : relancer une exécution qui devait publier demande à l'agent de publier à nouveau. Pour l'étape suivante, écrivez une nouvelle instruction dans la tâche. L'exécution de suivi ainsi déclenchée ne poursuit la session précédente que si elle a lieu sur le même runtime et que la session est encore utilisable.
+
+Les fichiers visibles lors d'une relance avec `--fresh` dépendent de l'origine du code :
+
+| Origine du code | Ce que voit la relance avec `--fresh` |
+|---|---|
+| Dépôt géré | Un nouveau répertoire de travail, sans les fichiers non commités de l'ancien. `multica repo checkout` part du `ref` indiqué, sinon de la branche par défaut du dépôt distant |
+| Répertoire local, `in_place` | Le même dossier, y compris les modifications non commitées |
+| Répertoire local, `worktree` | La branche de l'agent pour cette tâche, si Multica peut confirmer qu'elle lui appartient et si elle n'est pas encore fusionnée dans votre `HEAD`. Sinon, en général, votre `HEAD` actuel. Les exécutions d'attribution et tous les fils de commentaires de la tâche partagent cette branche. Vos modifications locales non commitées sont incluses |
+
+Pour les répertoires locaux, voir [Comment les exécutions partagent le répertoire](/project-resources#comment-les-exécutions-partagent-le-répertoire).
+
+Avant de relancer, enregistrez la progression là où la nouvelle session pourra la trouver :
+
+- **Progression et prochaines étapes d'une tâche** : la description de la tâche ou un commentaire.
+- **Conventions communes à plusieurs tâches** : un [document d'espace de travail](/workspace-docs) dont le lien figure dans la tâche.
+- **Plans qui évoluent avec le code** : des fichiers du dépôt. Dans un dépôt géré, un commit présent uniquement sur la branche de l'exécution précédente ne figure pas par défaut dans un nouveau checkout. Fusionnez-le dans la branche de départ des checkouts, ou poussez la branche et indiquez dans la tâche le dépôt, la branche et le chemin du fichier. Demandez à l'agent d'exécuter `multica repo checkout <url> --ref <branch>` avant de lire le fichier.
+
+Dans les instructions de l'agent, demandez-lui de lire d'abord les documents indiqués par la tâche et de les tenir à jour. Laissez dans la tâche les chemins qui ne concernent qu'elle, car les instructions de l'agent s'appliquent à tout son travail. Les instructions guident l'agent, mais ne garantissent pas qu'il lise ou mette à jour un fichier à chaque fois : vérifiez que la progression est enregistrée avant de relancer.
 
 ## Fin d'exécution et fin de tâche
 
@@ -166,9 +196,13 @@ Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.
 | --- | --- | --- |
 | `deferred` | Programmée pour plus tard | Passe à `queued` à l'heure prévue, puis les règles ci-dessous s'appliquent |
 | `queued` | En attente de prise en charge par un runtime | Attend tant que son runtime continue d'envoyer des signaux de vie, et dans tous les cas au moins un délai de grâce de reconnexion après la mise en file d'attente ; n'échoue que lorsque les deux fenêtres sont écoulées, et n'est pas relancée automatiquement |
-| `dispatched` | Prise en charge ; l'outil démarre | Considérée comme en échec après plus de **5 minutes** dans cet état |
-| `waiting_local_directory` | En attente de la libération du verrou du répertoire local | Pas de délai propre ; reprend le processus de démarrage une fois le répertoire libéré |
+| `dispatched` | Prise en charge ; remise au runtime, qui démarre l'outil | Un dispatch que le runtime n'a pas reçu est renvoyé ; les renvois cessent **10 minutes** après le premier dispatch. L'exécution échoue après plus de **5 minutes** sans démarrer depuis le dernier dispatch, si aucun daemon n'est encore en train de la préparer ; si les renvois avaient déjà cessé, elle est enregistrée comme non remise. Pour la relance automatique, les deux comptent comme un délai d'exécution dépassé selon la plateforme |
+| `waiting_local_directory` | En attente du répertoire local et de la capacité d'exécution | Pas de délai propre ; reprend le démarrage lorsque le répertoire et un slot d'exécution du daemon sont disponibles |
 | `running` | L'outil de codage IA est en cours d'exécution | Pas de durée maximale fixe ; la vivacité suit le signal de vie du runtime — un toutes les 15 secondes ; un runtime qui perd son signal de vie est marqué hors ligne au plus tard en 3 minutes environ. Ses exécutions n'échouent qu'une fois le signal de vie absent au-delà du délai de grâce de reconnexion (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 heures par défaut) ; un redémarrage du daemon les récupère directement |
+
+En cas de coupure confirmée du flux Trae CLI avec l’erreur `llm response empty stream`, le daemon doit aussi vérifier qu’aucun appel d’outil n’a démarré pendant ce tour avant de relancer automatiquement l’exécution. Si un appel a démarré ou si l’historique est indisponible, consultez le journal d’exécution avant de relancer manuellement.
+
+Une erreur Antigravity `NOT_FOUND (code 404)` n’est traitée comme une coupure réseau de l’outil que si un appel d’outil s’est déjà terminé pendant le même tour ; un 404 survenu avant indique généralement un nom de modèle erroné ou un accès manquant, et n’est pas relancé automatiquement.
 
 La relance automatique ne couvre que les défaillances transitoires ci-dessous, et ne s'applique qu'aux exécutions rattachées à une tâche ou à une discussion (hors mode **Exécution seule** des automatisations) :
 

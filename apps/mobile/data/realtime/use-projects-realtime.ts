@@ -8,12 +8,12 @@
  *                       the full Project; no refetch.
  *   - project:updated → patch list + detail (full replace on detail).
  *   - project:deleted → strip from list and drop detail + resources caches.
+ *   - project:access_revoked → the same: this member lost the project.
  *   - reconnect       → invalidate project list (we may have missed
  *                       create/delete events while disconnected).
  *
- * Per the patch-over-invalidate rule in apps/mobile/CLAUDE.md "Realtime →
- * Patch over invalidate (cellular-data rule)", every event with a full
- * payload patches the cache directly.
+ * Every event with a full payload patches the cache directly to avoid redundant
+ * cellular refetches.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { projectKeys } from "@/data/queries/projects";
@@ -33,19 +33,23 @@ export function useProjectsRealtime() {
     (ws, wsId) => {
       const invalidateList = () =>
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      const dropProject = ({ project_id }: { project_id: string }) => {
+        removeFromProjectsList(qc, wsId, project_id);
+        clearProjectDetail(qc, wsId, project_id);
+      };
 
       return [
         ws.on("project:created", (payload) => {
           upsertIntoProjectsList(qc, wsId, payload.project);
         }),
         ws.on("project:updated", (payload) => {
+          // Changes to a member's own check-in arrive with an id only.
+          if (!payload.project) return;
           patchProjectsList(qc, wsId, payload.project);
           patchProjectDetail(qc, wsId, payload.project);
         }),
-        ws.on("project:deleted", (payload) => {
-          removeFromProjectsList(qc, wsId, payload.project_id);
-          clearProjectDetail(qc, wsId, payload.project_id);
-        }),
+        ws.on("project:deleted", dropProject),
+        ws.on("project:access_revoked", dropProject),
         ws.onReconnect(invalidateList),
       ];
     },

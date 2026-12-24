@@ -2,16 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Squad } from "@multica/core/types";
-import type { SquadsScope } from "@multica/core/squads/stores";
+import {
+  useSquadImportHandoffStore,
+  type SquadsScope,
+} from "@multica/core/squads/stores";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { SquadsPage } from "./squads-page";
 
 const mocks = vi.hoisted(() => ({
+  v1Enabled: false,
   squads: [] as Squad[],
   openModal: vi.fn(),
   viewState: {
-    scope: "all" as SquadsScope,
+    scope: "all" as SquadsScope | null,
     sortField: "name",
     sortDirection: "asc",
     hiddenColumns: [] as string[],
@@ -58,6 +62,11 @@ vi.mock("@multica/core/squads/stores", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/squads/stores")>()),
   useSquadsViewStore: (select: (s: typeof mocks.viewState) => unknown) => select(mocks.viewState),
 }));
+vi.mock("../../layout/app-shell-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../layout/app-shell-context")>()),
+  useAppShell: () => (mocks.v1Enabled ? { v1Enabled: true } : null),
+}));
+vi.mock("../../layout/v1-section-tabs", () => ({ V1AgentsDirectoryTabs: () => null }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 
 function squad(id: string, name: string, creatorId: string): Squad {
@@ -96,11 +105,13 @@ function renderPage() {
 
 beforeEach(() => {
   mocks.squads = [squad("s1", "Strike Team", "me"), squad("s2", "Design Crew", "someone")];
+  mocks.v1Enabled = false;
   mocks.viewState.scope = "all";
   mocks.viewState.filters = { leaders: [], creators: [] };
   mocks.viewState.setScope.mockReset();
   mocks.viewState.clearFilters.mockReset();
   mocks.openModal.mockReset();
+  useSquadImportHandoffStore.getState().setPending(null);
 });
 
 describe("SquadsPage header", () => {
@@ -126,6 +137,16 @@ describe("SquadsPage header", () => {
     expect(screen.queryByText("Design Crew")).not.toBeInTheDocument();
   });
 
+  it.each([
+    [true, "All squads"],
+    [false, "My squads"],
+  ])("opens on the layout's default until a scope is picked (1.0: %s)", (v1Enabled, title) => {
+    mocks.viewState.scope = null;
+    mocks.v1Enabled = v1Enabled;
+    renderPage();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+  });
+
   it("has no search, and offers Reset only while a filter narrows the list", () => {
     renderPage();
 
@@ -143,16 +164,54 @@ describe("SquadsPage header", () => {
     expect(mocks.viewState.clearFilters).toHaveBeenCalled();
   });
 
-  it("keeps display settings and create as icon controls on the right", async () => {
+  it("keeps display settings and create menu as icon controls on the right", async () => {
     const user = userEvent.setup();
     renderPage();
 
     expect(screen.getByRole("button", { name: "Display settings" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "New squad" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Create blank squad/ }));
     expect(mocks.openModal).toHaveBeenCalledWith("create-squad");
+
+    mocks.openModal.mockReset();
+    await user.click(screen.getByRole("button", { name: "New squad" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Import squad/ }));
+    expect(mocks.openModal).toHaveBeenCalledWith("import-squad");
   });
 
-  it("introduces squads and offers to create the first one when there are none", async () => {
+  it("opens export squad from the row menu", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const menus = screen.getAllByRole("button", { name: "Squad actions" });
+    await user.click(menus[0]!);
+    await user.click(await screen.findByRole("menuitem", { name: "Export squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("export-squad", {
+      squadId: "s2",
+      squadName: "Design Crew",
+    });
+  });
+
+  it("consumes a pending cross-workspace squad import handoff on mount", () => {
+    const file = new File(["zip"], "jsquad.squad", { type: "application/zip" });
+    useSquadImportHandoffStore.getState().setPending({
+      targetSlug: "acme",
+      file,
+      squadName: "JSquad",
+      sourceWorkspaceName: "Origin WS",
+    });
+
+    renderPage();
+
+    expect(mocks.openModal).toHaveBeenCalledWith("import-squad", {
+      initialFile: file,
+      squadName: "JSquad",
+      sourceWorkspaceName: "Origin WS",
+    });
+    expect(useSquadImportHandoffStore.getState().pending).toBeNull();
+  });
+
+  it("introduces squads and offers to create or import the first one when there are none", async () => {
     const user = userEvent.setup();
     mocks.squads = [];
     renderPage();
@@ -166,5 +225,8 @@ describe("SquadsPage header", () => {
     );
     await user.click(within(intro).getByRole("button", { name: "New squad" }));
     expect(mocks.openModal).toHaveBeenCalledWith("create-squad");
+
+    await user.click(within(intro).getByRole("button", { name: "Import squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("import-squad");
   });
 });

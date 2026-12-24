@@ -155,6 +155,40 @@ func TestPluginTaskMessagesReturnsTranscriptInSeqOrder(t *testing.T) {
 	}
 }
 
+// A plugin is not one of the people an agent's tool details are restricted to.
+func TestPluginTaskMessagesWithholdRestrictedToolDetails(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	withCallbackTokens(t)
+	installationID := installTaskReaderPlugin(t)
+
+	taskID, _ := restrictedTranscript(t, "plugin-transcript-restricted")
+	recorder := httptest.NewRecorder()
+	testHandler.ListPluginTaskMessages(recorder, pluginTaskMessagesRequest(taskCallbackToken(t, installationID, ""), taskID, ""))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var body struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Messages) != 3 {
+		t.Fatalf("messages = %d, want 3", len(body.Messages))
+	}
+	tool := body.Messages[1]
+	if tool["tool"] != "fs_read" || tool["details_hidden"] != true || tool["input"] != nil || tool["output"] != nil {
+		t.Errorf("tool call = %v, want its name without input or output", tool)
+	}
+	if body.Messages[0]["content"] != "planning the run" || body.Messages[2]["content"] != "done" {
+		t.Errorf("reasoning or prose was withheld: %v", body.Messages)
+	}
+}
+
 func TestPluginTaskMessagesIncludeThinkingFalseDropsThinking(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -292,6 +326,35 @@ func TestPluginTaskMessagesPrivateChatAuthorization(t *testing.T) {
 			testutil.Call(t, testHandler.ListPluginTaskMessages, req).Want(tc.want)
 		})
 	}
+}
+
+// The owner of a private project's conversation reads its runs only while they
+// are in the project.
+func TestPluginTaskMessagesProjectChatFollowsProjectAccess(t *testing.T) {
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	installationID := installTaskReaderPlugin(t)
+	runtimeID := dbfx.Runtime(t, "project transcript")
+	agentID := dbfx.Agent(t, "project transcript", runtimeID)
+	projectID := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": testWorkspaceID, "title": "Private project", "visibility": "private",
+		"creator_type": "member", "creator_id": testUserID,
+	})
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id, added_by) VALUES ($1, $2, $3, $3)`,
+		projectID, testWorkspaceID, testUserID)
+	chatID := dbfx.ChatSession(t, agentID, testutil.Cols{"project_id": projectID, "is_project_main": true})
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chatID})
+	read := func(want int) {
+		t.Helper()
+		req := pluginTaskMessagesRequest("", taskID, "")
+		req.Header.Del("Authorization")
+		req.Header.Set("X-User-ID", testUserID)
+		req.Header.Set(pluginInstallationHeader, installationID)
+		testutil.Call(t, testHandler.ListPluginTaskMessages, req).Want(want)
+	}
+	read(http.StatusOK)
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, projectID, testUserID)
+	read(http.StatusNotFound)
 }
 
 func TestPluginTaskMessagesIssueScopeRejectsTasksWithoutIssue(t *testing.T) {

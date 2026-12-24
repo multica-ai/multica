@@ -2,7 +2,10 @@ import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import type { DaemonConfigStatus, DaemonSetupTarget } from "../runtimes/commands";
 
+export type AppConfigLoadStatus = "idle" | "loading" | "ready" | "error";
+
 interface ConfigState {
+  configStatus: AppConfigLoadStatus;
   cdnDomain: string;
   attachmentPublicUrl: string;
   // True when cdnDomain serves private content via time-bounded signed URLs
@@ -11,6 +14,9 @@ interface ConfigState {
   cdnSigned: boolean;
   allowSignup: boolean;
   googleClientId: string;
+  // Explicit self-host opt-in for RFC 1918 IPv4 CLI callback hosts. Defaults
+  // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
+  allowPrivateCliCallback: boolean;
   daemonServerUrl: string;
   daemonAppUrl: string;
   daemonConfigStatus: DaemonConfigStatus;
@@ -40,18 +46,36 @@ interface ConfigState {
   // Older handlers accepted the unknown field and returned success while
   // dropping it, so absent must fail closed.
   agentConversationStartersSupported: boolean;
+  webhookPayloadConditionsSupported: boolean;
   // Whether POST /api/issues atomically persists custom-property values.
   // Older servers silently drop the field, so absent must fail closed.
   issueCreatePropertiesSupported: boolean;
+  // Whether POST /api/issues and comment sub-issue creation accept an empty
+  // title with auto_title=true when description is non-empty. Absent fails
+  // closed so rolling-deploy web builds never send empty titles to old servers.
+  issueAutoTitleSupported: boolean;
+  // Whether the deployment's assist LLM is enabled so the unified create modal
+  // can accurately describe AI title summarization vs first-sentence fallback.
+  issueAutoTitleLlmEnabled: boolean;
   // Whether deleting a comment keeps its replies (#8296). Older servers
   // deleted the replies too, so absent must fail closed: the client then
   // promises nothing about replies and uses the legacy delete route.
   commentDeleteKeepRepliesSupported: boolean;
+  // Whether the server serves the community theme store. Absent on older
+  // servers and off when the operator turned it off: no Browse entry, no
+  // store requests.
+  themeStoreEnabled: boolean;
+  // Whether the server signs in with a passkey alone. Absent on older servers
+  // and off unless the operator turned two-step verification on: the sign-in
+  // page then offers no passkey button.
+  passkeySignInAvailable: boolean;
+  setConfigStatus: (status: AppConfigLoadStatus) => void;
   setCdnConfig: (config: { cdnDomain: string; cdnSigned?: boolean }) => void;
   setAttachmentPublicUrl: (url?: string) => void;
   setAuthConfig: (config: {
     allowSignup: boolean;
     googleClientId?: string;
+    allowPrivateCliCallback?: boolean;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
@@ -62,19 +86,26 @@ interface ConfigState {
   }) => void;
   setDaemonConfigStatus: (status: DaemonConfigStatus) => void;
   setFeatureFlags: (flags?: Record<string, boolean>) => void;
+  setFeatureFlag: (key: string, enabled: boolean) => void;
   setServerVersion: (version?: string) => void;
   setLocalWorktreeSupported: (supported?: boolean) => void;
   setAgentConversationStartersSupported: (supported?: boolean) => void;
+  setWebhookPayloadConditionsSupported: (supported?: boolean) => void;
   setIssueCreatePropertiesSupported: (supported?: boolean) => void;
+  setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
+  setThemeStoreEnabled: (enabled?: boolean) => void;
+  setPasskeySignInAvailable: (available?: boolean) => void;
 }
 
 export const configStore = createStore<ConfigState>((set) => ({
+  configStatus: "idle",
   cdnDomain: "",
   attachmentPublicUrl: "",
   cdnSigned: false,
   allowSignup: true,
   googleClientId: "",
+  allowPrivateCliCallback: false,
   daemonServerUrl: "",
   daemonAppUrl: "",
   daemonConfigStatus: "loading",
@@ -85,16 +116,30 @@ export const configStore = createStore<ConfigState>((set) => ({
   serverVersion: "",
   localWorktreeSupported: false,
   agentConversationStartersSupported: false,
+  webhookPayloadConditionsSupported: false,
   issueCreatePropertiesSupported: false,
+  issueAutoTitleSupported: false,
+  issueAutoTitleLlmEnabled: false,
   commentDeleteKeepRepliesSupported: false,
+  themeStoreEnabled: false,
+  passkeySignInAvailable: false,
+  setConfigStatus: (configStatus) => set({ configStatus }),
   setCdnConfig: ({ cdnDomain, cdnSigned = false }) => set({ cdnDomain, cdnSigned }),
   setAttachmentPublicUrl: (url = "") => set({ attachmentPublicUrl: url }),
   setAuthConfig: ({
     allowSignup,
     googleClientId = "",
+    allowPrivateCliCallback = false,
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
-  }) => set({ allowSignup, googleClientId, workspaceCreationDisabled, vcsIntegrationAvailable }),
+  }) =>
+    set({
+      allowSignup,
+      googleClientId,
+      allowPrivateCliCallback,
+      workspaceCreationDisabled,
+      vcsIntegrationAvailable,
+    }),
   setDaemonConfig: ({
     daemonServerUrl = "",
     daemonAppUrl = "",
@@ -107,15 +152,31 @@ export const configStore = createStore<ConfigState>((set) => ({
   }),
   setDaemonConfigStatus: (daemonConfigStatus) => set({ daemonConfigStatus }),
   setFeatureFlags: (flags = {}) => set({ featureFlags: { ...flags } }),
+  setFeatureFlag: (key, enabled) =>
+    set((state) =>
+      state.featureFlags[key] === enabled
+        ? state
+        : { featureFlags: { ...state.featureFlags, [key]: enabled } },
+    ),
   setServerVersion: (version = "") => set({ serverVersion: version }),
   setLocalWorktreeSupported: (supported = false) =>
     set({ localWorktreeSupported: supported === true }),
   setAgentConversationStartersSupported: (supported = false) =>
     set({ agentConversationStartersSupported: supported === true }),
+  setWebhookPayloadConditionsSupported: (supported = false) =>
+    set({ webhookPayloadConditionsSupported: supported === true }),
   setIssueCreatePropertiesSupported: (supported = false) =>
     set({ issueCreatePropertiesSupported: supported === true }),
+  setIssueAutoTitleConfig: ({ supported = false, llmEnabled = false }) =>
+    set({
+      issueAutoTitleSupported: supported === true,
+      issueAutoTitleLlmEnabled: llmEnabled === true,
+    }),
   setCommentDeleteKeepRepliesSupported: (supported = false) =>
     set({ commentDeleteKeepRepliesSupported: supported === true }),
+  setThemeStoreEnabled: (enabled = false) => set({ themeStoreEnabled: enabled === true }),
+  setPasskeySignInAvailable: (available = false) =>
+    set({ passkeySignInAvailable: available === true }),
 }));
 
 export function useConfigStore(): ConfigState;

@@ -4,39 +4,80 @@ import { useCommentDraftStore } from "@multica/core/issues/stores";
 import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { useCommentAnnotations } from "./use-comment-annotations";
-import { Profiler } from "react";
+import { Profiler, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
+const previewCommentTriggers = vi.hoisted(() => vi.fn(async () => ({ agents: [], blocked: [] })));
+vi.mock("@multica/core/api", async (original) => {
+  const actual = await original<typeof import("@multica/core/api")>();
+  return { ...actual, api: { ...actual.api, previewCommentTriggers, listTasksByIssue: vi.fn(async () => []) } };
+});
+vi.mock("../../editor/content-editor", async () => {
+  const { forwardRef, useRef, useImperativeHandle } = await import("react");
+  return { ContentEditor: forwardRef(function Editor({ defaultValue, ariaLabel, onUpdate, onSubmit, onEnter }: {
+    defaultValue?: string; ariaLabel?: string; onUpdate?: (value: string) => void; onSubmit?: () => void; onEnter?: () => void;
+  }, ref) {
+    const input = useRef<HTMLTextAreaElement>(null);
+    useImperativeHandle(ref, () => ({
+      getMarkdown: () => input.current?.value ?? "",
+      focus: () => input.current?.focus(), hasActiveUploads: () => false,
+    }));
+    return <textarea ref={input} aria-label={ariaLabel} defaultValue={defaultValue}
+      onChange={(event) => onUpdate?.(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          event.preventDefault(); onEnter?.();
+        }
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          event.preventDefault(); onSubmit?.();
+        }
+      }} />;
+  }) };
+});
+
+
 const entry: TimelineEntry = { type: "comment", id: "root", actor_type: "agent", actor_id: "emacs", content: "Selected text", created_at: "2026-09-10T00:00:00Z" };
 const key = "reply:issue:root" as const;
 
-function Fixture({ actorType = "agent", sourceKey = "initial" }: { actorType?: string; sourceKey?: string }) {
+function Fixture({ actorType = "agent", sourceKey = "initial", child = false, deleted = false }: {
+  actorType?: string; sourceKey?: string; child?: boolean; deleted?: boolean;
+}) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const annotation = useCommentAnnotations({
-    draftKey: key, sources: [{ id: entry.id, name: actorType }], enabled: true,
+    issueId: "issue", draftKey: key,
+    sources: [{ id: entry.id, name: actorType }, ...(child && !deleted ? [{ id: "child", name: "Child author" }] : [])], enabled: true,
   });
-  return <div ref={annotation.cardRef} {...annotation.captureProps}>
+  return <QueryClientProvider client={client}><div ref={annotation.cardRef} {...annotation.captureProps}>
     {annotation.popup}
+    {annotation.composer?.render()}
     <div key={sourceKey} data-comment-content="root" tabIndex={0}>Selected text</div>
-  </div>;
+    {child && !deleted && <div data-comment-content="child" tabIndex={0}>Other text</div>}
+  </div></QueryClientProvider>;
 }
 
-function DescriptionFixture({ issueId = "issue", loaded = true }: { issueId?: string; loaded?: boolean }) {
+function DescriptionFixture({ issueId = "issue", loaded = true }: {
+  issueId?: string; loaded?: boolean;
+}) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const sourceId = `description:${issueId}`;
   const annotations = useCommentAnnotations({
+    issueId,
     draftKey: `new:${issueId}`, sources: [{ id: sourceId, name: "Description" }], enabled: loaded, editable: true,
   });
   if (!loaded) return null;
-  return <div ref={annotations.cardRef} {...annotations.captureProps}>
+  return <QueryClientProvider client={client}><div ref={annotations.cardRef} {...annotations.captureProps}>
     {annotations.popup}
+    {annotations.composer?.render()}
     <div data-comment-content={sourceId}><div contentEditable suppressContentEditableWarning>Selected text</div></div>
     <button onMouseDown={(event) => event.preventDefault()} onClick={annotations.addSelection}>Add to comment</button>
-  </div>;
+  </div></QueryClientProvider>;
 }
 
-function selectText(container: HTMLElement, input: "mouse" | "keyboard" = "mouse") {
-  const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+function selectText(container: HTMLElement, input: "mouse" | "keyboard" = "mouse", selector = "[data-comment-content]") {
+  const source = container.querySelector<HTMLElement>(selector)!;
   if (input === "mouse") {
     fireEvent.pointerDown(source, { pointerType: "mouse", button: 0 });
     fireEvent.mouseDown(source, { button: 0 });
@@ -61,6 +102,7 @@ function selectText(container: HTMLElement, input: "mouse" | "keyboard" = "mouse
 }
 
 beforeEach(() => {
+  previewCommentTriggers.mockClear();
   useCommentDraftStore.setState({ drafts: {} });
   // jsdom has no layout; give Floating UI a viewport for its real hide middleware.
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1024 });
@@ -71,6 +113,27 @@ beforeEach(() => {
 });
 
 describe("selection to reply", () => {
+  it("keeps owned portal controls open and lets their first Escape close only the nested control", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    selectText(container);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    const note = await screen.findByRole("textbox", { name: "Comment" });
+    const portal = document.createElement("button");
+    portal.setAttribute("data-editor-overlay-owner", key);
+    document.body.append(portal);
+    try {
+      fireEvent.pointerDown(portal); portal.focus();
+      fireEvent.keyDown(portal, { key: "Escape" });
+      expect(note).toBeInTheDocument();
+      note.focus();
+      // Tiptap's blur shortcut handles Escape before it bubbles to the host.
+      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      escape.preventDefault();
+      fireEvent(note, escape);
+      expect(note).not.toBeInTheDocument();
+    } finally { portal.remove(); }
+  });
+
   it.each([false, true])("does not rerender the host when unannotated source text changes (description: %s)", async (description) => {
     const onRender = vi.fn();
     const { container } = renderWithI18n(<Profiler id="host" onRender={onRender}>
@@ -241,7 +304,7 @@ describe("selection to reply", () => {
     expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(1);
   });
 
-  it.each([false, true])("uses Enter to confirm and Shift + Enter for newlines (description: %s)", async (description) => {
+  it.each([false, true])("saves on plain Enter and keeps Shift+Enter for newlines (description: %s)", async (description) => {
     const draftKey = description ? "new:issue" as const : key;
     const { container } = renderWithI18n(description ? <DescriptionFixture /> : <Fixture />);
     selectText(container);
@@ -281,6 +344,42 @@ describe("selection to reply", () => {
     expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
   });
 
+  it.each(["on the padding", "outside the card"])("quotes through the last character when the drag ends %s", async (release) => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source);
+    window.getSelection()!.setBaseAndExtent(text, 9, text, text.textContent!.length);
+    fireEvent.pointerUp(release === "on the padding" ? source.parentElement! : document.body);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "A note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toMatchObject([{ sourceCommentId: "root", quote: "text" }]);
+  });
+
+  it("ignores unrelated releases and stops listening after a cancelled selection", () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source, { pointerId: 1 });
+    window.getSelection()!.setBaseAndExtent(text, 0, text, text.textContent!.length);
+    fireEvent.pointerUp(document.body, { pointerId: 2 });
+    fireEvent.pointerCancel(document.body, { pointerId: 1 });
+    fireEvent.pointerUp(document.body, { pointerId: 1 });
+    expect(document.querySelector("[data-reply-annotation-overlay]")).toBeNull();
+  });
+
+  it("still captures a backwards drag from the padding into the text", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source.parentElement!);
+    window.getSelection()!.setBaseAndExtent(text, text.textContent!.length, text, 0);
+    fireEvent.pointerUp(source);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeVisible();
+  });
+
   it("keeps the action open through the mouseup and click that finish a drag", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);
@@ -315,5 +414,106 @@ describe("selection to reply", () => {
     const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     action.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("preserves an in-progress annotation note across unmount and remount without stealing focus", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    const first = renderWithI18n(<Fixture child />);
+    selectText(first.container, "mouse", '[data-comment-content="child"]');
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    const input = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(input, { target: { value: "In-progress draft note" } });
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toHaveLength(0);
+
+    // Simulate Virtuoso unmounting the thread card on scroll-out.
+    first.unmount();
+    expect(useCommentDraftStore.getState().getPendingAnnotation(key)?.annotation.note).toBe("In-progress draft note");
+
+    // Remounting the card restores the open popup with the typed draft intact.
+    renderWithI18n(<Fixture child />);
+    const restored = await screen.findByRole("textbox", { name: "Comment" });
+    expect(restored).toHaveValue("In-progress draft note");
+    expect(restored).not.toHaveFocus();
+
+    // Explicit dismiss clears the persisted pending draft so it does not reopen.
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(useCommentDraftStore.getState().drafts[key]).toBeUndefined();
+  });
+
+  it("preserves unsaved edits to an existing annotation across unmount and remount", async () => {
+    useCommentDraftStore.getState().addAnnotation(key, {
+      id: "saved-1", sourceCommentId: "root", sourceActorName: "agent",
+      quote: "Selected text", start: 0, prefix: "", suffix: "", note: "Original note",
+    });
+    const first = renderWithI18n(<Fixture />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit annotation 1" }));
+    const edit = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(edit, { target: { value: "Half-finished revision" } });
+    expect(useCommentDraftStore.getState().getAnnotations(key)[0]?.note).toBe("Original note");
+
+    first.unmount();
+    renderWithI18n(<Fixture />);
+    const restored = await screen.findByRole("textbox", { name: "Comment" });
+    expect(restored).toHaveValue("Half-finished revision");
+    fireEvent.click(screen.getByRole("button", { name: "Save annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)[0]?.note).toBe("Half-finished revision");
+    expect(useCommentDraftStore.getState().getPendingAnnotation(key)).toBeUndefined();
+  });
+
+  it("exposes isQuoting and ignores unrelated new sibling messages while quoting", async () => {
+    const quotingStates: boolean[] = [];
+    const onRender = vi.fn();
+
+    function SiblingFixture({ extraSibling = false }: { extraSibling?: boolean }) {
+      const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+      const annotation = useCommentAnnotations({
+        issueId: "issue",
+        draftKey: key,
+        sources: [
+          { id: entry.id, name: "agent" },
+          ...(extraSibling ? [{ id: "new-answer", name: "agent" }] : []),
+        ],
+        enabled: true,
+      });
+      quotingStates.push(annotation.isQuoting);
+      return <QueryClientProvider client={client}>
+        <div ref={annotation.cardRef} {...annotation.captureProps}>
+          {annotation.popup}
+          {annotation.composer?.render()}
+          <div data-comment-content="root" tabIndex={0}>Selected text</div>
+          {extraSibling && <div data-comment-content="new-answer" tabIndex={0}>Brand new agent answer</div>}
+        </div>
+      </QueryClientProvider>;
+    }
+
+    const view = renderWithI18n(<Profiler id="sibling-host" onRender={onRender}><SiblingFixture /></Profiler>);
+    expect(quotingStates.at(-1)).toBe(false);
+
+    selectText(view.container);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
+    expect(quotingStates.at(-1)).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to reply" }));
+    const note = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(note, { target: { value: "Typing my quote note" } });
+    expect(quotingStates.at(-1)).toBe(true);
+
+    // An unrelated new agent answer arrives with its own [data-comment-content].
+    const rendersBeforeMutation = onRender.mock.calls.length;
+    view.rerender(<Profiler id="sibling-host" onRender={onRender}><SiblingFixture extraSibling /></Profiler>);
+    const rendersAfterSibling = onRender.mock.calls.length;
+    // Flush MutationObserver microtasks: unrelated sibling must NOT trigger
+    // extra selection/anchor re-renders.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onRender.mock.calls.length).toBe(rendersAfterSibling);
+    expect(rendersAfterSibling).toBe(rendersBeforeMutation + 1);
+    expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Typing my quote note");
+
+    fireEvent.keyDown(note, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(quotingStates.at(-1)).toBe(false);
   });
 });

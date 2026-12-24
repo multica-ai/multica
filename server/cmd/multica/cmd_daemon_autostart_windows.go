@@ -20,9 +20,12 @@ func platformAutostartSupported() bool { return true }
 // ownership is the value name itself (see windowsRunValueName).
 func platformAutostartRefreshAllowed(string) bool { return true }
 
-// platformDaemonUnderOwnSystemdUnit is always false outside Linux: there is
-// no systemd to hand a binary-update restart over to.
-func platformDaemonUnderOwnSystemdUnit(string) bool { return false }
+// platformDaemonUnderOwnSupervisor is always false on Windows: a Run-key
+// entry does not supervise the daemon, so there is nothing to hand a
+// binary-update restart over to.
+func platformDaemonUnderOwnSupervisor(string) bool { return false }
+
+func platformPreventSupervisorRestart(string) {}
 
 // platformWriteAutostart sets the profile's Run value. The HKCU hive needs
 // no elevation, and the value is rewritten only when the command line

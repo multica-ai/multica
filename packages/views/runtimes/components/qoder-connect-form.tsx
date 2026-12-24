@@ -72,7 +72,7 @@ export function RegionToggle({
           className={cn(
             "truncate rounded-md px-2 py-1.5 text-caption text-muted-foreground transition-colors",
             "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            value === region && "bg-background font-medium text-foreground shadow-sm",
+            value === region && "bg-background font-medium text-foreground shadow-surface",
           )}
         >
           {region === "global"
@@ -259,7 +259,7 @@ export function QoderConnectForm({
             role="status"
             className="flex h-9 items-center gap-2 rounded-lg border bg-muted/30 px-3 text-caption text-muted-foreground"
           >
-            <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+            <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
             {t(($) => $.qoder.connect.verifying)}
           </div>
         ) : environments.isSuccess && environments.data.length > 1 ? (
@@ -321,7 +321,7 @@ export function QoderConnectForm({
             {t(($) => $.qoder.repositories_hint)}
           </p>
           {repos.map((row, index) => (
-            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-2.5">
+            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-3">
               <Input
                 type="url"
                 value={row.url}
@@ -435,7 +435,7 @@ export function QoderConnectForm({
       <div className="mt-auto space-y-2">
         <Button type="submit" className="w-full" disabled={!canSubmit}>
           {save.isPending ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           ) : (
             <Plug aria-hidden="true" className="size-4" />
           )}
@@ -467,7 +467,7 @@ function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 p-3 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
         <span className="flex-1 text-label font-medium">{title}</span>

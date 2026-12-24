@@ -3,15 +3,20 @@ import { describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   cancelInboxLists,
+  inboxEventChangesSnoozed,
   onInboxInvalidate,
   onInboxIssueDeleted,
+  onInboxIssuesDeleted,
   onInboxNew,
   onInboxIssueStatusChanged,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSummaryInvalidate,
   patchInboxIssueProjection,
 } from "./ws-updaters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { inboxKeys } from "./queries";
-import type { InboxItem } from "../types";
+import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 
 const wsId = "ws-1";
 
@@ -122,6 +127,40 @@ describe("onInboxInvalidate", () => {
     await onInboxInvalidate(qc, wsId);
 
     expect(summaryQuery?.state.isInvalidated).toBe(false);
+  });
+});
+
+describe("inboxEventChangesSnoozed", () => {
+  const snoozedEntry: SnoozedInboxIssue = {
+    issue_id: "issue-snoozed",
+    item_id: "n-snoozed",
+    snoozed_until: "2099-01-01T00:00:00Z",
+    snoozed_at: "2026-09-11T00:00:00Z",
+    updates: 0,
+  };
+  const withSnoozed = (entries: SnoozedInboxIssue[] | undefined) => {
+    const qc = new QueryClient();
+    if (entries) qc.setQueryData(inboxKeys.snoozed(wsId), entries);
+    return qc;
+  };
+
+  it.each([
+    ["inbox:read", { item_id: "n1" }, [snoozedEntry], false],
+    ["inbox:batch-read", { count: 0 }, [snoozedEntry], false],
+    ["inbox:archived", { issue_id: "issue-other" }, [snoozedEntry], false],
+    ["inbox:archived", { issue_id: "issue-snoozed" }, [snoozedEntry], true],
+    ["inbox:batch-archived", { issue_id: "issue-other" }, [snoozedEntry], false],
+    // No issue named: any entry may be the one.
+    ["inbox:deleted", { item_id: "n1" }, [snoozedEntry], true],
+    ["inbox:batch-archived", { count: 4 }, [snoozedEntry], true],
+    ["inbox:deleted", { item_id: "n1" }, [], false],
+    // Not loaded yet: may hold anything.
+    ["inbox:archived", { issue_id: "issue-other" }, undefined, true],
+    ["inbox:snoozed", { issue_id: "issue-other" }, [], true],
+    ["inbox:unsnoozed", { issue_id: "issue-other" }, [], true],
+  ] as const)("%s %j with list %j → %s", (type, payload, entries, expected) => {
+    const qc = withSnoozed(entries ? [...entries] : undefined);
+    expect(inboxEventChangesSnoozed(qc, wsId, type, payload)).toBe(expected);
   });
 });
 
@@ -391,5 +430,234 @@ describe("inbox list refresh during the first load", () => {
       unsubscribe();
       qc.clear();
     }
+  });
+});
+
+// The delete mutations call onInboxIssuesDeleted directly — their WS echo is a
+// backstop, not the plan — so it owes the same discipline as the update
+// writes: cancel before pruning, and re-read a list whose request the cancel
+// interrupted (MUL-7286).
+describe("onInboxIssuesDeleted", () => {
+  it("removes all inbox items referencing any deleted issue, from both lists", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), [
+      makeItem("i1", "issue-a"),
+      makeItem("i2", "issue-a"),
+      makeItem("i3", "issue-b"),
+      makeItem("i4", null),
+    ]);
+    qc.setQueryData<InboxItem[]>(inboxKeys.archived(wsId), [
+      makeItem("a1", "issue-a", { archived: true }),
+      makeItem("a2", "issue-b", { archived: true }),
+    ]);
+
+    await onInboxIssuesDeleted(qc, wsId, ["issue-a", "issue-b"]);
+
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.map((i) => i.id),
+    ).toEqual(["i4"]);
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.archived(wsId))?.map((i) => i.id),
+    ).toEqual([]);
+  });
+
+  it("is a no-op without ids", async () => {
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+
+    await onInboxIssuesDeleted(qc, wsId, []);
+
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the unread summary, which the dropped rows can change", async () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), [
+      makeItem("i1", "issue-a", { read: false }),
+    ]);
+
+    await onInboxIssuesDeleted(qc, wsId, ["issue-a"]);
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: inboxKeys.unreadSummary() });
+  });
+
+  it("re-reads a list whose request the prune interrupted", async () => {
+    // A pre-delete response landing after the prune would resurrect the
+    // deleted rows; the cancel drops it, and the interrupted list is owed a
+    // re-read whose response no longer contains them.
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    let releaseFirst!: (rows: InboxItem[]) => void;
+    const firstResponse = new Promise<InboxItem[]>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const server: InboxItem[] = [makeItem("n2", "issue-c", { read: false })];
+    const queryFn = vi
+      .fn<() => Promise<InboxItem[]>>()
+      .mockImplementationOnce(() => firstResponse)
+      .mockImplementation(async () => server);
+    const observer = new QueryObserver(qc, { queryKey: inboxKeys.list(wsId), queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+
+    try {
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(qc.getQueryState(inboxKeys.list(wsId))?.fetchStatus).toBe("fetching");
+
+      await onInboxIssuesDeleted(qc, wsId, ["issue-a"]);
+      releaseFirst([makeItem("n1", "issue-a", { read: false })]);
+
+      await vi.waitFor(() =>
+        expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.map((i) => i.id)).toEqual(["n2"]),
+      );
+      expect(queryFn.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      releaseFirst([]);
+      unsubscribe();
+      qc.clear();
+    }
+  });
+
+  it("adds no list request when none was interrupted", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const queryFn = vi.fn(async () => [makeItem("i1", "issue-a")]);
+    const options = { queryKey: inboxKeys.list(wsId), queryFn };
+    await qc.fetchQuery(options);
+    const observer = new QueryObserver(qc, options);
+    const unsubscribe = observer.subscribe(() => {});
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+
+    try {
+      await onInboxIssuesDeleted(qc, wsId, ["issue-a"]);
+
+      expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.map((i) => i.id)).toEqual([]);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: inboxKeys.all(wsId) });
+    } finally {
+      unsubscribe();
+      qc.clear();
+    }
+  });
+});
+
+describe("onInboxQuestionClosed", () => {
+  it("keeps my dismissal read when its broadcast arrives before the inbox loads", async () => {
+    const qc = new QueryClient();
+    const key = inboxKeys.list(wsId);
+    const card = makeItem("card", "issue-a", {
+      type: "agent_question", read: false, details: { comment_id: "question" },
+    });
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissedByMe");
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissed");
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [card] });
+    expect(qc.getQueryData(key)).toEqual([{ ...card, type: "question_follow_up", read: true }]);
+    qc.clear();
+  });
+
+  it("keeps a fresh unread count for another issue when its list snapshot arrives later", async () => {
+    const qc = new QueryClient();
+    const question = makeItem("card", "issue-a", {
+      type: "agent_question", details: { comment_id: "question" },
+    });
+    qc.setQueryData(inboxKeys.list(wsId), [question]);
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question");
+    // The first post-write list already confirms the question is gone.
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: async () => [] });
+    // A different issue gets an unread notification. Summary refreshes first.
+    const summary = [{ workspace_id: wsId, count: 1 }];
+    await qc.fetchQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: async () => summary });
+    await qc.fetchQuery({
+      queryKey: inboxKeys.list(wsId),
+      queryFn: async () => [makeItem("mention", "issue-b")],
+    });
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual(summary);
+    qc.clear();
+  });
+
+  it("archives only the matching agent_question row and updates the unread summary delta", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("q2", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: true,
+        created_at: "2024-12-31T00:00:00Z",
+        details: { comment_id: "c-q2" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-other" },
+      }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: wsId, count: 2 },
+    ]);
+
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(true);
+
+    const after = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))!;
+    expect(after.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(after.find((i) => i.id === "q2")?.archived).toBe(false);
+    expect(after.find((i) => i.id === "other")?.archived).toBe(false);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+    // Re-running on an already archived question is a no-op.
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(false);
+    expect(isInboxReadFresh(qc, wsId)).toBe(true);
+    expect(isAnyInboxReadFresh(qc)).toBe(true);
+    qc.clear();
+  });
+
+  it("keeps a closed question retired across subsequent stale list refetches", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const staleList = [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "new_comment",
+        read: false,
+      }),
+    ];
+    const staleSummary: InboxWorkspaceUnread[] = [{ workspace_id: wsId, count: 2 }];
+    const fetchStaleList = vi.fn(async () => staleList);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), staleList);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), staleSummary);
+
+    onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1");
+
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    // Reopening lifts the guard so a subsequent refetch brings the reminder back active.
+    onInboxQuestionReopened(qc, wsId, "issue-a", "c-q1");
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+    expect(fetchStaleList).toHaveBeenCalledTimes(3);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(false);
+    qc.clear();
   });
 });

@@ -23,18 +23,40 @@ const (
 	// gate pinned Task/Run execution: disabling discovery and management must not
 	// mutate an immutable execution manifest that is already in flight.
 	PluginsV1 = "plugins_v1"
-	// TriageV1 gates the Triage inbox (MUL-7189): creating issues into Triage,
-	// triage runs, and the Triage page. It is a GLOBAL switch — per-workspace
-	// targeting has no production wiring — which is enough because a
-	// workspace with no triager configured and no Triage issues sees nothing
-	// either way. Turning it off stops new intake and triage runs but leaves
-	// existing Triage issues workable.
-	TriageV1 = "triage_v1"
 	// LocalSearchIndex gates the sync endpoints behind Web/Desktop local search
 	// (MUL-7754). On by default. Turning it off (FF_LOCAL_SEARCH_INDEX=off)
 	// makes those endpoints answer 404, so clients stop syncing and search
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
+	// IssueDescriptionLive lets people and agents edit an issue's description
+	// together in real time (MUL-9778), on the collaboration service Docs use.
+	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
+	// service is configured. It is a GLOBAL switch. Turning it off sends
+	// editors back to saving through the API; sessions already open still
+	// save what was typed.
+	IssueDescriptionLive = "issue_description_live"
+	// DashboardHistory365d offers the 365-day range on the workspace dashboard
+	// (MUL-9490). On by default; FF_DASHBOARD_HISTORY_365D=off hides the range
+	// again if the year-long dashboard queries turn out too slow for a
+	// deployment. It only hides the range in the client; the plan's history
+	// limit is enforced on the server either way. Clients treat a missing key
+	// as off, so a newer client never offers 365 days to a server that would
+	// read days=371 as the default 30.
+	DashboardHistory365d = "dashboard_history_365d"
+	// MulticaV1 gates Multica 1.0 workspace-scoped rollout capabilities (starting
+	// with the dual-pane Project workbench and shared by subsequent 1.0 slices)
+	// so internal dogfood workspaces can enable them on main without affecting
+	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
+	MulticaV1 = "multica_v1"
+	// TwoFactorAuth turns on two-step verification for sign-in (MUL-11964):
+	// people can add a passkey or an authenticator app to their account, and
+	// an account that has one needs a second factor after its email code or
+	// Google sign-in, or signs in with its passkey alone. Off by default;
+	// FF_TWO_FACTOR_AUTH=true turns it on. It is a GLOBAL switch and also the
+	// way back: turning it off stops asking for a second factor, stops
+	// signing in by passkey and hides the settings, and keeps what people set
+	// up, so turning it on again restores it.
+	TwoFactorAuth = "two_factor_auth"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -53,6 +75,11 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
+	// docsCompat is no longer a release flag: Docs launched for everyone.
+	// Keep publishing the key as enabled so installed desktop clients, which
+	// gate the Docs space on this config decision and default to false, show
+	// it too.
+	docsCompat = "docs_v1"
 )
 
 var frontendPublicFlags = []string{
@@ -73,22 +100,46 @@ func PluginsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, PluginsV1, false)
 }
 
-func TriageV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, TriageV1, false)
-}
-
 func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, LocalSearchIndex, true)
 }
 
+func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IssueDescriptionLive, false)
+}
+
+func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
+func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, MulticaV1, false)
+}
+
+func TwoFactorAuthEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, TwoFactorAuth, false)
+}
+
+// EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
+// workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
+// so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
+// exposing internal rollout rules on the unauthenticated /api/config endpoint.
+func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
+	return map[string]bool{
+		MulticaV1: MulticaV1Enabled(ctx, flags),
+	}
+}
+
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	out := make(map[string]bool, len(frontendPublicFlags)+4)
+	out := make(map[string]bool, len(frontendPublicFlags)+6)
 	for _, key := range frontendPublicFlags {
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
+	out[DashboardHistory365d] = DashboardHistory365dEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
 	out[projectWorkflowsCompat] = true
+	out[docsCompat] = true
 	return out
 }

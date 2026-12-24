@@ -2,12 +2,15 @@
 
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useAppearanceStore } from "@multica/core/appearance";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import enCommon from "../locales/en/common.json";
 import enChat from "../locales/en/chat.json";
+import { AppShellProvider } from "../layout/app-shell-context";
 import {
   NavigationProvider,
   type NavigationAdapter,
@@ -15,34 +18,112 @@ import {
 
 const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
 
+const lastMessageListProps = vi.hoisted(() => ({
+  current: null as null | { revealKey?: string | null; enterTransition?: string | null },
+}));
+const mockArchiveOutcome = vi.hoisted(() => ({
+  current: { moved: false } as
+    | { moved: false }
+    | { moved: true; targetSessionId: string; direction: "next" | "prev" }
+    | { moved: true; targetSessionId: null; direction: null },
+}));
+const mockHasMessages = vi.hoisted(() => ({ current: false }));
+const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
+  vi.fn(() => {
+    const outcome = mockArchiveOutcome.current;
+    if (outcome.moved) mockSetActiveSession(outcome.targetSessionId);
+    return outcome;
+  }),
+);
+const mockArchiveSession = vi.hoisted(() => vi.fn());
+const mockSelectSession = vi.hoisted(() => vi.fn());
+
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
 // the conversation internals are stubbed and the controller is replaced with
 // a ref-driven fake the tests can steer. The thread-list stub stays
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
 vi.mock("./components/chat-message-list", () => ({
-  ChatMessageList: () => <div>chat-message-list</div>,
+  ChatMessageList: ({
+    revealKey,
+    enterTransition,
+  }: {
+    revealKey?: string | null;
+    enterTransition?: string | null;
+  }) => {
+    lastMessageListProps.current = { revealKey, enterTransition };
+    return (
+      <div
+        data-testid="chat-message-list"
+        data-reveal-key={revealKey ?? ""}
+        data-enter-transition={enterTransition ?? ""}
+      >
+        chat-message-list
+      </div>
+    );
+  },
   ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
 }));
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
+const mockChatContextItems = vi.hoisted(() => vi.fn(() => []));
+vi.mock("./components/use-chat-context-items", () => ({
+  useChatContextItems: mockChatContextItems,
+}));
 vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
+    activeSessionId,
     onSelectSession,
+    onArchive,
   }: {
+    activeSessionId: string | null;
     onSelectSession: (s: { id: string; agent_id: string }) => void;
+    onArchive: (s: { id: string; agent_id: string }) => void;
   }) => (
-    <button
-      type="button"
-      onClick={() => onSelectSession({ id: "session-9", agent_id: "agent-9" })}
-    >
-      select-thread
-    </button>
+    <div>
+      <button
+        type="button"
+        onClick={() => onSelectSession({ id: "session-9", agent_id: "agent-9" })}
+      >
+        select-thread
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onArchive({ id: activeSessionId ?? "session-1", agent_id: "agent-1" })
+        }
+      >
+        archive-active-thread
+      </button>
+    </div>
   ),
 }));
+const mockCurrentSession = vi.hoisted(() => ({
+  current: null as { id: string; agent_id: string } | null,
+}));
+
 vi.mock("./components/chat-session-header", () => ({
-  ChatSessionHeader: () => <div>chat-session-header</div>,
+  ChatSessionHeader: ({
+    session,
+    onArchive,
+  }: {
+    session: { id: string; agent_id: string };
+    onArchive?: (s: { id: string; agent_id: string }) => void;
+  }) => (
+    <div>
+      <span>chat-session-header</span>
+      {onArchive && (
+        <button type="button" onClick={() => onArchive(session)}>
+          archive-from-header
+        </button>
+      )}
+    </div>
+  ),
+}));
+vi.mock("./components/chat-wakeups", () => ({
+  ChatWakeupStrip: () => null,
+  useChatWakeups: () => [],
 }));
 vi.mock("./components/chat-empty-state", () => ({
   EmptyState: () => <div>chat-empty-state</div>,
@@ -55,6 +136,12 @@ vi.mock("./components/offline-banner", () => ({
 }));
 vi.mock("./components/no-agent-banner", () => ({
   NoAgentBanner: () => null,
+}));
+vi.mock("../common/app-requests", () => ({
+  ChatAppRequests: () => null,
+}));
+vi.mock("../common/app-requests", () => ({
+  ChatAppRequests: () => null,
 }));
 vi.mock("./components/archived-agent-banner", () => ({
   ArchivedAgentBanner: () => null,
@@ -72,7 +159,15 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => layout.width < 768,
   useIsCompact: () => layout.width < 768,
 }));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+vi.mock("../common/actor-avatar", () => ({
+  ActorAvatar: () => <span data-testid="actor-avatar" />,
+}));
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "chat",
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
   useRequiredWorkspaceSlug: () => "acme",
   useWorkspacePaths: () => ({ chat: () => "/acme/chat" }),
 }));
@@ -122,48 +217,144 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("./components/use-chat-controller", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
-    useChatController: () => ({
-      wsId: "ws-1",
-      user: { id: "user-1" },
-      agents: availableAgentsRef.current,
-      availableAgents: availableAgentsRef.current,
-      agentsSettled: agentsSettledRef.current,
-      sessions: [],
-      activeSessionId: useSyncExternalStore(
+    useChatController: () => {
+      const activeSessionId = useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
-      ).activeSessionId,
-      selectedAgentId: null,
-      currentSession: null,
-      isSessionArchived: false,
-      isAgentArchived: false,
-      isAgentRuntimeBound: true,
-      activeAgent: availableAgentsRef.current[0] ?? null,
-      noAgent: false,
-      availability: "online",
-      messages: [],
-      pendingTask: null,
-      pendingTaskId: null,
-      showSkeleton: false,
-      hasMessages: false,
-      firstItemIndex: 0,
-      hasOlderMessages: false,
-      isFetchingOlderMessages: false,
-      fetchOlderMessages: vi.fn(),
-      restoreDraftRequest: null,
-      handleRestoreDraftConsumed: vi.fn(),
-      focusInputRequest: 0,
-      handleSend: vi.fn(),
-      handleStop: vi.fn(),
-      handleUploadFile: vi.fn(),
-      handleNewChat: vi.fn(),
-      handleStartNewChat: mockStartNewChat,
-      handleSelectSession: vi.fn(),
-      advanceSelectionAfterArchive: vi.fn(),
-      archiveSession: vi.fn(),
-      setActiveSession: mockSetActiveSession,
-      setSelectedAgentId: vi.fn(),
-    }),
+      ).activeSessionId;
+      const activeAgent = availableAgentsRef.current[0] ?? null;
+      const handleSend = vi.fn();
+      const handleStop = vi.fn();
+      const handleRestoreDraftApplied = vi.fn();
+      const handleConversationStarterApplied = vi.fn();
+      const sendConversationStarter = vi.fn();
+      const handleDraftInsertApplied = vi.fn();
+      const insertIntoDraft = vi.fn();
+      const fetchOlderMessages = vi.fn();
+      const conversation = {
+        wsId: "ws-1",
+        user: { id: "user-1" },
+        sessionId: activeSessionId,
+        agent: activeAgent,
+        isActive: true,
+        isReadOnly: false,
+        noAgent: false,
+        isAgentArchived: false,
+        isAgentAccessRevoked: false,
+        isAgentRuntimeBound: true,
+        isAgentRuntimeRequired: false,
+        availability: "online" as const,
+        statusBannerKind: null,
+        slashSkills: [],
+        canSend: true,
+        inputDisabled: false,
+        inputNoAgent: false,
+        uploadEnabled: true,
+        messages: [],
+        visibleMessages: [],
+        pendingTask: null,
+        pendingTaskLoading: false,
+        pendingTaskId: null,
+        isRunning: false,
+        canStopInFlightSend: false,
+        allowSubmitWhileRunning: false,
+        canSteerWhileRunning: undefined,
+        hasOrderedFollowUps: false,
+        showSkeleton: false,
+        hasMessages: mockHasMessages.current,
+        hasOlderMessages: false,
+        isFetchingOlderMessages: false,
+        fetchOlderMessages,
+        wakeups: [],
+        inputRef: { current: null },
+        queuedTasks: [],
+        displayQueuedTasks: [],
+        isRestoringQueuedEdit: false,
+        restoreDraftRequest: null,
+        restoreDeferredMessage: undefined,
+        handleRestoreDraftApplied,
+        draftKeyOverride: undefined,
+        editorKeyOverride: undefined,
+        focusInputRequest: 0,
+        requestInputFocus: vi.fn(),
+        conversationStarterRequest: null,
+        handleConversationStarterApplied,
+        sendConversationStarter,
+        draftInsertRequest: null,
+        handleDraftInsertApplied,
+        insertIntoDraft,
+        handleSend,
+        handleStop,
+        cancelChatTask: vi.fn(),
+        handleSendQueuedTaskNow: vi.fn(),
+        handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
+        handleRemoveQueuedTask: vi.fn(),
+        handleClearQueuedTasks: vi.fn(),
+      };
+      return {
+        conversation,
+        wsId: "ws-1",
+        user: { id: "user-1" },
+        agents: availableAgentsRef.current,
+        availableAgents: availableAgentsRef.current,
+        agentsSettled: agentsSettledRef.current,
+        sessions: [],
+        projects: [],
+        activeSessionId,
+        selectedAgentId: null,
+        activeProjectId: null,
+        projectContextUnsupported: false,
+        isProjectUpdating: false,
+        currentSession: mockCurrentSession.current,
+        isSessionArchived: false,
+        isAgentArchived: false,
+        isAgentAccessRevoked: false,
+        isAgentRuntimeBound: true,
+        activeAgent,
+        slashSkills: [],
+        noAgent: false,
+        availability: "online",
+        messages: [],
+        pendingTask: null,
+        pendingTaskLoading: false,
+        pendingTaskId: null,
+        showSkeleton: false,
+        hasMessages: mockHasMessages.current,
+        hasOlderMessages: false,
+        isFetchingOlderMessages: false,
+        fetchOlderMessages,
+        wakeups: [],
+        restoreDraftRequest: null,
+        handleRestoreDraftApplied,
+        focusInputRequest: 0,
+        conversationStarterRequest: null,
+        handleConversationStarterApplied,
+        sendConversationStarter,
+        draftInsertRequest: null,
+        handleDraftInsertApplied,
+        insertIntoDraft,
+        handleSend,
+        handleStop,
+        handleSendQueuedTaskNow: vi.fn(),
+        handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
+        handleRemoveQueuedTask: vi.fn(),
+        handleClearQueuedTasks: vi.fn(),
+        uploadEnabled: true,
+        handleNewChat: vi.fn(),
+        handleStartNewChat: mockStartNewChat,
+        handleSelectAgent: vi.fn(),
+        handleSelectSession: mockSelectSession,
+        handleProjectChange: vi.fn(),
+        advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
+        archiveSession: mockArchiveSession,
+        setActiveSession: mockSetActiveSession,
+        setSelectedAgentId: vi.fn(),
+      };
+    },
   };
 });
 
@@ -175,7 +366,6 @@ const agent: Agent = {
   runtime_id: "runtime-1",
   name: "Lambda",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -249,6 +439,10 @@ beforeEach(() => {
   agentsSettledRef.current = true;
   platformWorkspace.slug = "acme";
   layout.width = DESKTOP;
+  lastMessageListProps.current = null;
+  mockArchiveOutcome.current = { moved: false };
+  mockHasMessages.current = false;
+  mockCurrentSession.current = null;
 });
 
 describe("ChatPage URL synchronization", () => {
@@ -257,12 +451,14 @@ describe("ChatPage URL synchronization", () => {
     (pathname) => {
       const { replace, rerender } = renderPage("session=session-1");
       expect(storeRef.current.activeSessionId).toBe("session-1");
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", true);
       mockSetActiveSession.mockClear();
 
       // App Router can retain the outgoing page after the shared navigation
       // adapter has already published the destination URL.
       rerender({ pathname, search: "" });
 
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", false);
       expect(replace).not.toHaveBeenCalled();
       expect(mockSetActiveSession).not.toHaveBeenCalled();
     },
@@ -443,6 +639,18 @@ describe("ChatPage ?agent= deep link", () => {
 describe("ChatPage responsive layout", () => {
   const SELECT_PROMPT = "Pick a conversation, or start a new one with +";
 
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])(
+    "gives the new-chat welcome area the remaining space above the composer at %spx",
+    (width) => {
+      layout.width = width;
+      renderPage("agent=agent-1");
+
+      const welcome = screen.getByText("chat-empty-state").parentElement;
+      expect(welcome).toHaveClass("flex-1", "min-h-0");
+      expect(welcome).not.toContainElement(screen.getByText("chat-input"));
+    },
+  );
+
   it("folds to a single column on a foldable's inner screen held upright", () => {
     // Below the compact breakpoint, with nothing open, the page spends the
     // whole width on the thread list instead of an empty conversation pane.
@@ -483,5 +691,256 @@ describe("ChatPage responsive layout", () => {
       screen.getByRole("button", { name: "select-thread" }),
     ).toBeInTheDocument();
     expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage archive and session transitions", () => {
+  it("opens an initial deep-linked session with revealKey and no directional transition", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-1");
+    expect(list).toHaveAttribute("data-enter-transition", "");
+  });
+
+  it("applies the 'next' transition when archiving advances to the following thread", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: "session-2",
+      direction: "next",
+    };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    expect(mockAdvanceSelectionAfterArchive).toHaveBeenCalledTimes(1);
+    expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-2");
+    expect(list).toHaveAttribute("data-enter-transition", "next");
+  });
+
+  it("applies the 'prev' transition when archiving the last thread falls back upward", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-3" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: "session-2",
+      direction: "prev",
+    };
+    renderPage("session=session-3");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-2");
+    expect(list).toHaveAttribute("data-enter-transition", "prev");
+  });
+
+  it("fades in the neutral select prompt when archiving the only thread on desktop", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-only" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: null,
+      direction: null,
+    };
+    renderPage("session=session-only");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    const prompt = screen.getByText("Pick a conversation, or start a new one with +");
+    expect(prompt.parentElement?.className).toContain("animate-chat-enter-fade");
+  });
+
+  describe("under reduced motion", () => {
+    function archiveOnlyThread() {
+      mockHasMessages.current = true;
+      storeRef.current = { activeSessionId: "session-only" };
+      mockArchiveOutcome.current = { moved: true, targetSessionId: null, direction: null };
+      renderPage("session=session-only");
+      fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+      return screen.getByText("Pick a conversation, or start a new one with +").parentElement!;
+    }
+    afterEach(() => {
+      useAppearanceStore.getState().reset();
+      vi.unstubAllGlobals();
+    });
+
+    it("shows the select prompt at once with the Appearance Reduce motion switch", () => {
+      useAppearanceStore.getState().set({ reduceMotion: true });
+      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+    });
+
+    it("shows the select prompt at once with the system reduced-motion setting", () => {
+      vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })));
+      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+    });
+  });
+
+  it("applies a gentle fade when selecting another thread directly", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    mockSelectSession.mockImplementationOnce((s: { id: string }) => {
+      mockSetActiveSession(s.id);
+    });
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-9");
+    expect(list).toHaveAttribute("data-enter-transition", "fade");
+  });
+
+  it("returns to the thread list without advancing when archiving in compact layout", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockHasMessages.current = true;
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1" };
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-from-header" }));
+
+    expect(mockSetActiveSession).toHaveBeenCalledWith(null);
+    expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
+    expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+
+  it("opens straight into the ready composer on ?new=1 and strips the query param", () => {
+    const { replace } = renderPage("new=1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage across multica_v1", () => {
+  function renderInShell(v1Enabled: boolean, search = "") {
+    const replace = vi.fn();
+    const navigation: NavigationAdapter = {
+      push: vi.fn(),
+      replace,
+      back: vi.fn(),
+      pathname: "/acme/chat",
+      searchParams: new URLSearchParams(search),
+      hash: "",
+      getShareableUrl: (path) => path,
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <NavigationProvider value={navigation}>
+            <SidebarProvider>
+              <AppShellProvider v1Enabled={v1Enabled}>
+                <ChatPage />
+              </AppShellProvider>
+            </SidebarProvider>
+          </NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    return { ...view, replace };
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("returns a bare Chat link to the last open chat under multica_v1", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBe("session-1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=session-1");
+  });
+
+  it("waits for a choice when a bare link has no chat to return to", () => {
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("chat-input")).toBeNull();
+  });
+
+  it.each(["agent=agent-1", "new=1"])("starts fresh on ?%s despite a last open chat", (search) => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true, search);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalledWith("/acme/chat?session=session-1");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+
+  it("keeps the bare link's empty selection in the classic layout", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    renderInShell(false);
+    expect(storeRef.current.activeSessionId).toBeNull();
+  });
+
+  it("shows the thread list by default", () => {
+    const { container } = renderInShell(true, "session=session-1");
+    const column = container.querySelector("[data-slot='list-column']");
+    expect(column).toHaveAttribute("data-state", "expanded");
+  });
+
+  it("keeps reading and writing list_column_width when multica_v1 is disabled", () => {
+    localStorage.clear();
+    localStorage.setItem("list_column_width", "424");
+
+    const { container } = renderInShell(false);
+    const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
+    const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
+    const handle = container.querySelector<HTMLElement>("[data-slot='space-panel-resize']")!;
+
+    expect(column).toHaveClass("w-[min(var(--list-column-width),40vw)]");
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("424px");
+
+    vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ width: 424 } as DOMRect);
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, pointerId: 11, clientX: 424 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 11, clientX: 450 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 11, clientX: 450 }));
+    });
+
+    expect(localStorage.getItem("list_column_width")).toBe("450");
+    expect(localStorage.getItem("chat_list_width")).toBeNull();
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("450px");
+  });
+
+  it("reads and writes chat_list_width independently when multica_v1 is enabled", () => {
+    localStorage.clear();
+    localStorage.setItem("list_column_width", "424");
+
+    const { container } = renderInShell(true);
+
+    const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
+    const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
+    const handle = container.querySelector<HTMLElement>("[data-slot='space-panel-resize']")!;
+
+    expect(column).toHaveClass("w-[min(var(--chat-list-width),40vw)]");
+    expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("320px");
+
+    vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ width: 320 } as DOMRect);
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, pointerId: 12, clientX: 320 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 12, clientX: 390 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 12, clientX: 390 }));
+    });
+
+    expect(localStorage.getItem("chat_list_width")).toBe("390");
+    expect(localStorage.getItem("list_column_width")).toBe("424");
+    expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("390px");
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("424px");
   });
 });

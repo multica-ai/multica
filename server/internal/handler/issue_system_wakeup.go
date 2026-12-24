@@ -56,9 +56,10 @@ type systemWakeupResponse struct {
 	WorkspaceDefault bool `json:"workspace_default"`
 }
 
-// childDoneSystemWakeup describes what the parent is waiting for. It returns
-// nil when there is nothing left to wait for: no sub-issues, every sub-issue
-// closed, or the parent itself closed.
+// childDoneSystemWakeup describes what the parent is waiting for, counting
+// only the sub-issues the request may see (MUL-8472). It returns nil when
+// there is nothing left to wait for: no sub-issues, every sub-issue closed,
+// or the parent itself closed.
 func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*systemWakeupResponse, error) {
 	ctx := r.Context()
 	categories := map[string]string{}
@@ -80,6 +81,11 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 	if err != nil || len(children) == 0 {
 		return nil, err
 	}
+	hidden, err := h.hiddenProjects(r, uuidToString(parent.WorkspaceID))
+	if err != nil {
+		return nil, err
+	}
+	children = filterVisibleIssues(hidden, children)
 	open := make([]db.Issue, 0, len(children))
 	var stage pgtype.Int4
 	for _, c := range children {
@@ -153,7 +159,7 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 			out.Target = &systemWakeupTarget{Type: "squad", ID: uuidToString(squad.ID), Name: squad.Name}
 		}
 	}
-	if out.Blocked == "" && issuestatus.Effective(ctx, h.Queries, parent.WorkspaceID, parent.Status) == "backlog" {
+	if out.Blocked == "" && issuestatus.IsParked(r.Context(), h.Queries, parent.WorkspaceID, parent.Status) {
 		out.Blocked = "backlog"
 	}
 	if out.Blocked == "" && out.Target == nil {
@@ -189,9 +195,9 @@ func (h *Handler) ListIssueSystemWakeups(w http.ResponseWriter, r *http.Request)
 }
 
 // systemWakeupHuman requires a person: agents cannot change platform rules.
-// Any workspace member who can see the issue may change it on that issue:
-// the rule wakes the issue's own assignee, whose invocation was already
-// authorized when the issue was assigned.
+// Any workspace member who can see the issue may turn a rule on or off there.
+// Its instruction reaches the assigned agent, so UpdateChildDoneRule also asks
+// whether the member may run that agent before it changes.
 func (h *Handler) systemWakeupHuman(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	if actorType != "member" {
@@ -225,12 +231,13 @@ func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request
 		writeError(w, 400, "invalid system wakeup body")
 		return
 	}
-	if _, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID)); !ok {
+	member, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID))
+	if !ok {
 		return
 	}
-	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, in); err != nil {
-		if errors.Is(err, service.ErrWakeupInput) {
-			writeError(w, 400, err.Error())
+	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, member.UserID, in); err != nil {
+		if errors.Is(err, service.ErrWakeupInput) || errors.Is(err, service.ErrWakeupAgentNotInvocable) {
+			wakeupError(w, err)
 			return
 		}
 		slog.Warn("update system wakeup failed", "error", err, "issue_id", uuidToString(issue.ID))

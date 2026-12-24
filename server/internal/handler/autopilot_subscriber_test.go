@@ -21,20 +21,27 @@ func installAutopilotSubscriberInsertFailure(t *testing.T) {
 	functionName := fmt.Sprintf("autopilot_subscriber_fail_fn_%d", suffix)
 	triggerName := fmt.Sprintf("autopilot_subscriber_fail_%d", suffix)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON autopilot_subscriber`, triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON autopilot_subscriber`, triggerName)); err != nil {
+			t.Errorf("drop failure trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, functionName))
 	})
 
+	// Only this package's workspace fails: other packages write
+	// autopilot_subscriber in the same database while the trigger exists.
 	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
 CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-	RAISE EXCEPTION 'forced autopilot subscriber insert failure';
+	IF EXISTS (SELECT 1 FROM autopilot WHERE id = NEW.autopilot_id AND workspace_id = '%s'::uuid) THEN
+		RAISE EXCEPTION 'forced autopilot subscriber insert failure';
+	END IF;
+	RETURN NEW;
 END;
 $$;
-`, functionName)); err != nil {
+`, functionName, testWorkspaceID)); err != nil {
 		t.Fatalf("install failure function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 BEFORE INSERT ON autopilot_subscriber
 FOR EACH ROW EXECUTE FUNCTION %s();
@@ -52,7 +59,7 @@ func TestCreateAutopilotPersistsMemberSubscribers(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -284,7 +291,7 @@ func TestAutopilotSubscriberSave_LosesToConcurrentRevoke(t *testing.T) {
 			}
 			if got.autopilotID != "" {
 				t.Cleanup(func() {
-					testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, got.autopilotID)
+					testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, got.autopilotID)
 				})
 			}
 
@@ -350,7 +357,7 @@ func TestUpdateAutopilotFullReplaceSubscribers(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -412,7 +419,7 @@ func TestUpdateAutopilotRollsBackWhenSubscriberInsertFails(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -480,7 +487,7 @@ func TestUpdateAutopilotPreservesSubscribersWhenOmitted(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -558,7 +565,7 @@ func TestAutopilotDepartedSubscriberReadRepair(t *testing.T) {
 		Want(http.StatusCreated).
 		JSON(&created)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, created.ID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, created.ID)
 	})
 
 	// Model a row produced before member-removal learned to prune autopilot
@@ -603,10 +610,10 @@ func TestAutopilotDispatchFansOutSubscribersToIssue(t *testing.T) {
 	var autopilotID, issueID string
 	defer func() {
 		if issueID != "" {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -676,10 +683,10 @@ func TestAutopilotDispatchNotifiesSubscribersOnCreate(t *testing.T) {
 	defer func() {
 		if issueID != "" {
 			testPool.Exec(ctx, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -761,10 +768,10 @@ func TestAutopilotDispatchSkipsInboxWhenNoSubscribers(t *testing.T) {
 	defer func() {
 		if issueID != "" {
 			testPool.Exec(ctx, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -826,11 +833,11 @@ func TestDeleteAutopilotArchivesAndPreservesHistory(t *testing.T) {
 	var taskID string
 	defer func() {
 		if taskID != "" {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		}
 		if autopilotID != "" {
 			testPool.Exec(ctx, `DELETE FROM autopilot_subscriber WHERE autopilot_id = $1`, autopilotID)
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 

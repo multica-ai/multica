@@ -3,12 +3,12 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, CalendarX, FolderMinus, Lock, Network, UserMinus, Zap } from "@multica/ui/icons";
+import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, UserMinus, X, Zap } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
-import { dispatchReasonCode } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, formatDateOnly, nextWeekDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { parseNaturalDateOnly } from "@multica/core/time/natural";
 import {
   sharedWorkflowStatusKeys,
   stepHandsOff,
@@ -17,18 +17,23 @@ import {
 } from "@multica/core/issue-workflows";
 import { issueLabelsOptions, labelListOptions } from "@multica/core/labels/queries";
 import { useAttachLabelToIssue, useDetachLabel } from "@multica/core/labels/mutations";
+import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
+import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { quickActionListOptions, useRunQuickAction } from "@multica/core/quick-actions";
+import { selectableProjects } from "@multica/core/projects";
+import { quickActionListOptions } from "@multica/core/quick-actions";
 import type { Issue, IssuePriority, Label } from "@multica/core/types";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { PriorityIcon } from "../../issues/components/priority-icon";
-import { outcomeMessage } from "../../issues/components/quick-actions-section";
+import { useQuickActionRunner } from "../../issues/hooks/use-quick-action-runner";
 import { useIssueStatusOptions } from "../../issues/utils/status-options";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { useT } from "../../i18n";
+import { openSnoozeDialog, useSnoozeChoices } from "../../inbox/components/use-snooze-choices";
+import { useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
+import { useLocale, useT } from "../../i18n";
 import { HighlightText } from "../highlight-text";
-import { useIssueTargetWriter, targetIssues } from "../issue-target";
+import { noteInboxBarActionFromPalette, useIssueTargetWriter, targetIssues } from "../issue-target";
 import { scoreRow, scoreText } from "../matching";
 import { usePalette } from "../palette-context";
 import { PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowCheck, RowHint } from "../rows";
@@ -36,6 +41,7 @@ import { AgentPresenceText, ActorRow, IssueResultRow } from "../result-rows";
 import { useActorDirectory } from "../use-actor-directory";
 import { useServerSearch } from "../use-server-search";
 import type { IssueTarget } from "../types";
+import { paletteColor } from "@multica/core/appearance";
 
 /** The value every target issue shares, or undefined when they differ. */
 function common<T>(issues: Issue[], pick: (issue: Issue) => T): T | undefined {
@@ -109,6 +115,7 @@ export function IssueStatusPage({ target, query }: { target: IssueTarget; query:
       });
       return;
     }
+    if (single) noteInboxBarActionFromPalette(single.id, { type: "status", status });
     writer.apply({ status });
   };
 
@@ -116,6 +123,8 @@ export function IssueStatusPage({ target, query }: { target: IssueTarget; query:
     <PaletteGroup heading={t(($) => $.pages.status)}>
       {visible.map((option) => (
         <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
           key={option.key}
           value={`status:${option.key}`}
           onSelect={() => select(option.key)}
@@ -154,6 +163,8 @@ export function IssuePriorityPage({ target, query }: { target: IssueTarget; quer
     <PaletteGroup heading={t(($) => $.pages.priority)}>
       {options.map(({ priority, label }) => (
         <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
           key={priority}
           value={`priority:${priority}`}
           onSelect={() => {
@@ -184,23 +195,32 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
   const isCurrent = (type: string, id: string) => currentType === type && currentId === id;
   const q = query.trim().toLowerCase();
 
-  // Agents ordered: assignable before not, online before offline. Search
-  // keeps that order inside each match tier.
+  // Only actors that can take the issue are listed; agents ordered online
+  // before offline. Search keeps that order inside each match tier.
   const availabilityRank: Record<string, number> = { online: 0, unstable: 1, offline: 2 };
-  const sortedAgents = [...agents].sort((a, b) => {
-    if (a.assignable !== b.assignable) return a.assignable ? -1 : 1;
+  const sortedAgents = agents.filter((entry) => entry.assignable).sort((a, b) => {
     const ra = a.availability ? (availabilityRank[a.availability] ?? 3) : 3;
     const rb = b.availability ? (availabilityRank[b.availability] ?? 3) : 3;
     return ra - rb;
   });
   const visibleAgents = filterByLabel(sortedAgents, q, (e) => e.agent.name);
-  const visibleSquads = filterByLabel(squads, q, (e) => e.squad.name);
+  const visibleSquads = filterByLabel(
+    squads.filter((entry) => entry.assignable),
+    q,
+    (e) => e.squad.name,
+  );
   const visibleMembers = filterByLabel(members, q, (m) => m.name, (m) => [m.email.toLowerCase()]);
   const unassignedLabel = tIssues(($) => $.pickers.assignee.trigger_unassigned);
   const showUnassigned = !q || scoreText(unassignedLabel, q) > 0;
 
   const select = (type: "member" | "agent" | "squad" | null, id: string | null) => {
     palette.close();
+    if (target.kind === "single") {
+      noteInboxBarActionFromPalette(target.issue.id, {
+        type: "assignee",
+        assignee: type && id ? { type, id } : null,
+      });
+    }
     writer.assign(type, id);
   };
 
@@ -209,6 +229,9 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
       {showUnassigned && (
         <PaletteGroup heading={t(($) => $.pages.assignee)}>
           <CommandPrimitive.Item
+            data-mc="palette-item"
+            data-type="option"
+            data-no-auto-select={q ? "true" : undefined}
             value="assignee:none"
             onSelect={() => select(null, null)}
             className={ROW_CLASS}
@@ -230,17 +253,8 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
               name={entry.agent.name}
               query={query}
               showStatusDot
-              disabled={!entry.assignable}
               onSelect={() => select("agent", entry.agent.id)}
-              detail={
-                entry.assignable ? (
-                  <AgentPresenceText availability={entry.availability} runtimeLabel={entry.runtimeLabel} />
-                ) : (
-                  <span className="text-caption text-muted-foreground">
-                    {entry.deniedReason ?? tIssues(($) => $.pickers.assignee.agent_runtime_required)}
-                  </span>
-                )
-              }
+              detail={<AgentPresenceText availability={entry.availability} runtimeLabel={entry.runtimeLabel} />}
               trailing={
                 isCurrent("agent", entry.agent.id) ? (
                   <RowCheck label={t(($) => $.pages.current)} />
@@ -262,15 +276,7 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
               actorId={entry.squad.id}
               name={entry.squad.name}
               query={query}
-              disabled={!entry.runnable}
               onSelect={() => select("squad", entry.squad.id)}
-              detail={
-                entry.runnable ? undefined : (
-                  <span className="text-caption text-muted-foreground">
-                    {tIssues(($) => $.pickers.assignee.squad_runtime_required)}
-                  </span>
-                )
-              }
               trailing={isCurrent("squad", entry.squad.id) ? <RowCheck label={t(($) => $.pages.current)} /> : null}
             />
           ))}
@@ -313,37 +319,48 @@ export function IssueLabelsPage({ target, query }: { target: IssueTarget; query:
   });
   const attach = useAttachLabelToIssue();
   const detach = useDetachLabel(single?.id ?? "");
+  const writer = useIssueTargetWriter(target);
   const labelIdsOf = (issue: Issue) =>
     new Set((single && issue.id === single.id && singleLabels ? singleLabels : issue.labels ?? []).map((l) => l.id));
   const visible = filterByLabel(labels, query, (label) => label.name);
+  const countOf = (label: Label) => issues.filter((issue) => labelIdsOf(issue).has(label.id)).length;
 
+  // A row on every target is a checked toggle: selecting it removes the label.
   const toggle = (label: Label) => {
     palette.close();
-    const lacking = issues.filter((issue) => !labelIdsOf(issue).has(label.id));
-    if (lacking.length === 0 && single) {
-      // Every target already has it: on a single issue the row reads as a
-      // checked toggle, so selecting it removes the label.
-      detach.mutateAsync(label.id).then(
-        () => toast.success(t(($) => $.toast.label_removed, { name: label.name })),
-        (err: unknown) => toast.error(err instanceof Error ? err.message : String(err)),
+    const onAll = countOf(label) === issues.length;
+    if (!single) {
+      writer.applyLabels(
+        onAll ? { remove: [label.id] } : { add: [label.id] },
+        onAll
+          ? t(($) => $.toast.label_removed, { name: label.name })
+          : t(($) => $.toast.label_added, { name: label.name }),
       );
       return;
     }
-    void Promise.allSettled(
-      lacking.map((issue) => attach.mutateAsync({ issueId: issue.id, labelId: label.id })),
-    ).then((results) => {
-      const failed = results.filter((r) => r.status === "rejected").length;
-      if (failed > 0) toast.error(t(($) => $.toast.label_failed, { name: label.name }));
-      else toast.success(t(($) => $.toast.label_added, { name: label.name }));
-    });
+    const write = onAll
+      ? detach.mutateAsync(label.id)
+      : attach.mutateAsync({ issueId: single.id, labelId: label.id });
+    write.then(
+      () =>
+        toast.success(
+          onAll
+            ? t(($) => $.toast.label_removed, { name: label.name })
+            : t(($) => $.toast.label_added, { name: label.name }),
+        ),
+      (err: unknown) => toast.error(err instanceof Error ? err.message : String(err)),
+    );
   };
 
   return (
     <PaletteGroup heading={t(($) => $.pages.labels)}>
       {visible.map((label) => {
-        const onAll = issues.every((issue) => labelIdsOf(issue).has(label.id));
+        const n = countOf(label);
+        const onAll = n === issues.length;
         return (
           <CommandPrimitive.Item
+            data-mc="palette-item"
+            data-type="option"
             key={label.id}
             value={`label:${label.id}`}
             onSelect={() => toggle(label)}
@@ -351,12 +368,16 @@ export function IssueLabelsPage({ target, query }: { target: IssueTarget; query:
           >
             <span
               className="mx-1 size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: label.color }}
+              style={{ backgroundColor: paletteColor(label.color) }}
             />
             <span className="min-w-0 flex-1 truncate">
               <HighlightText text={label.name} query={query} />
             </span>
-            {onAll && <RowCheck label={t(($) => $.pages.current)} />}
+            {onAll ? (
+              <RowCheck label={t(($) => $.pages.current)} />
+            ) : (
+              n > 0 && <RowHint>{`${n}/${issues.length}`}</RowHint>
+            )}
           </CommandPrimitive.Item>
         );
       })}
@@ -370,24 +391,100 @@ export function IssueLabelsPage({ target, query }: { target: IssueTarget; query:
 export function IssueDueDatePage({ target, query }: { target: IssueTarget; query: string }) {
   const { t } = useT("search");
   const { t: tIssues } = useT("issues");
+  const { t: tInbox } = useT("inbox");
+  const locale = useLocale();
   const palette = usePalette();
   const writer = useIssueTargetWriter(target);
   const hasDueDate = writer.issues.some((issue) => !!issue.due_date);
+  const now = new Date();
   const today = todayDateOnly();
-  const options = filterByLabel(
-    [
-      { id: "today", label: tIssues(($) => $.actions.due_today), value: today as string | null },
-      { id: "tomorrow", label: tIssues(($) => $.actions.due_tomorrow), value: addDaysDateOnly(1) },
-      { id: "next-week", label: tIssues(($) => $.actions.due_next_week), value: addDaysDateOnly(7) },
-      ...(hasDueDate ? [{ id: "clear", label: tIssues(($) => $.actions.due_clear), value: null }] : []),
-    ],
+  const parsed = query.trim() ? parseNaturalDateOnly(query, now, { locale }) : { candidates: [] };
+  const parsedValues = new Set(parsed.candidates.map((c) => c.dateOnly));
+
+  type DueOption = {
+    id: string;
+    label: string;
+    value: string | null;
+    hint?: string;
+    keywords: string[];
+    parsed?: boolean;
+  };
+
+  const presetOptions: DueOption[] = [
+    {
+      id: "today",
+      label: tIssues(($) => $.actions.due_today),
+      value: today,
+      hint: today,
+      keywords: ["today", "今天"],
+    },
+    {
+      id: "tomorrow",
+      label: tIssues(($) => $.actions.due_tomorrow),
+      value: addDaysDateOnly(1),
+      hint: addDaysDateOnly(1),
+      keywords: ["tomorrow", "tom", "tmr", "明天"],
+    },
+    {
+      id: "next-week",
+      label: tIssues(($) => $.actions.due_next_week),
+      value: nextWeekDateOnly(now),
+      hint: nextWeekDateOnly(now),
+      keywords: ["next week", "下周", "下星期"],
+    },
+    ...(hasDueDate
+      ? [
+          {
+            id: "clear",
+            label: tIssues(($) => $.actions.due_clear),
+            value: null,
+            keywords: ["clear", "none", "remove", "清除", "无"],
+          },
+        ]
+      : []),
+  ].filter((option) => option.value === null || !parsedValues.has(option.value));
+
+  const visible = filterByLabel(
+    presetOptions,
     query,
     (o) => o.label,
+    (o) => o.keywords,
   );
+
+  for (let i = parsed.candidates.length - 1; i >= 0; i--) {
+    const candidate = parsed.candidates[i]!;
+    const label = formatDateOnly(
+      candidate.dateOnly,
+      {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        ...(candidate.date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const }),
+      },
+      locale,
+    );
+    const note =
+      candidate.disambiguation === "tomorrow_monday"
+        ? tInbox(($) => $.snooze.disambiguate_tomorrow_monday)
+        : candidate.disambiguation === "following_monday"
+          ? tInbox(($) => $.snooze.disambiguate_following_monday)
+          : undefined;
+    visible.unshift({
+      id: i === 0 ? "typed" : `typed-${i}`,
+      label,
+      value: candidate.dateOnly,
+      hint: note ? `${note} · ${candidate.dateOnly}` : candidate.dateOnly,
+      keywords: [],
+      parsed: true,
+    });
+  }
+
   return (
     <PaletteGroup heading={t(($) => $.pages.due_date)}>
-      {options.map((option) => (
+      {visible.map((option) => (
         <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
           key={option.id}
           value={`due:${option.id}`}
           onSelect={() => {
@@ -397,14 +494,14 @@ export function IssueDueDatePage({ target, query }: { target: IssueTarget; query
           className={ROW_CLASS}
         >
           {option.value ? (
-            <CalendarClock className={ROW_ICON_CLASS} />
+            <CalendarClock className={option.parsed ? "size-4 shrink-0 text-brand" : ROW_ICON_CLASS} />
           ) : (
             <CalendarX className={ROW_ICON_CLASS} />
           )}
           <span className="min-w-0 flex-1 truncate">
-            <HighlightText text={option.label} query={query} />
+            {option.parsed ? option.label : <HighlightText text={option.label} query={query} />}
           </span>
-          {option.value && <RowHint>{option.value}</RowHint>}
+          {option.hint && <RowHint>{option.hint}</RowHint>}
         </CommandPrimitive.Item>
       ))}
     </PaletteGroup>
@@ -418,7 +515,9 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
   const writer = useIssueTargetWriter(target);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const current = common(writer.issues, (issue) => issue.project_id);
-  const live = projects.filter((project) => project.status !== "cancelled" || project.id === current);
+  const live = selectableProjects(projects, current).filter(
+    (project) => project.status !== "cancelled" || project.id === current,
+  );
   const visible = filterByLabel(live, query, (project) => project.title);
   const noProjectLabel = t(($) => $.pages.no_project);
   const q = query.trim().toLowerCase();
@@ -426,6 +525,9 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
     <PaletteGroup heading={t(($) => $.pages.project)}>
       {(!q || scoreText(noProjectLabel, q) > 0) && (
         <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          data-no-auto-select={q ? "true" : undefined}
           value="project:none"
           onSelect={() => {
             palette.close();
@@ -440,6 +542,8 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
       )}
       {visible.map((project) => (
         <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
           key={project.id}
           value={`project:${project.id}`}
           onSelect={() => {
@@ -475,6 +579,8 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
       {hasParent && !query.trim() && (
         <PaletteGroup heading={t(($) => $.pages.parent)}>
           <CommandPrimitive.Item
+            data-mc="palette-item"
+            data-type="option"
             value="parent:none"
             onSelect={() => {
               palette.close();
@@ -519,7 +625,7 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
   const wsId = useWorkspaceId();
   const palette = usePalette();
   const { data = [] } = useQuery(quickActionListOptions(wsId));
-  const run = useRunQuickAction(issue.id);
+  const run = useQuickActionRunner(issue.id);
   const actions = filterByLabel(
     data.filter((action) => action.status === "active"),
     query,
@@ -532,25 +638,14 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
         const targetName = action.target_name || tIssues(($) => $.detail.quick_action_target_fallback);
         return (
           <CommandPrimitive.Item
+            data-mc="palette-item"
+            data-type="option"
             key={action.id}
             value={`quick-action:${action.id}`}
             onSelect={() => {
               palette.close();
-              run.mutateAsync({ quickActionId: action.id }).then(
-                (comment) => {
-                  const { message, kind } = outcomeMessage(comment.trigger_outcomes?.[0], targetName, tIssues);
-                  if (kind === "success") toast.success(message);
-                  else if (kind === "error") toast.error(message);
-                  else toast.info(message);
-                },
-                (error: unknown) => {
-                  if (dispatchReasonCode(error) === "invocation_not_allowed") {
-                    toast.error(tIssues(($) => $.detail.quick_action_blocked_body, { name: action.name }));
-                    return;
-                  }
-                  toast.error(error instanceof Error ? error.message : String(error));
-                },
-              );
+              noteInboxBarActionFromPalette(issue.id, { type: "quick_action", name: action.name });
+              void run(action).then((posted) => posted || takeInboxBarAction(issue.id));
             }}
             className={ROW_CLASS}
           >
@@ -562,6 +657,145 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
           </CommandPrimitive.Item>
         );
       })}
+    </PaletteGroup>
+  );
+}
+
+export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
+  const { t } = useT("inbox");
+  const wsId = useWorkspaceId();
+  const palette = usePalette();
+  const { candidates, filteredOptions, error, hasQuery } = useSnoozeChoices(query);
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+  const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
+  const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
+  const snooze = (until: Date) => snoozeIssue(issue, until);
+
+  type SnoozeEntry = {
+    id: string;
+    label: string;
+    hint?: string;
+    note?: string;
+    keywords: string[];
+    icon: "cancel" | "unsnooze" | "preset" | "parsed" | "custom";
+    run: () => void;
+  };
+
+  const controlEntries: SnoozeEntry[] = [];
+  if (snoozed?.standalone) {
+    controlEntries.push({
+      id: "cancel",
+      label: t(($) => $.snooze.cancel),
+      keywords: ["cancel", "clear", "remove", "取消"],
+      icon: "cancel",
+      run: () => unsnoozeIssue(issue.id, { discard: true }),
+    });
+  }
+  if (snoozed) {
+    controlEntries.push({
+      id: "unsnooze",
+      label: t(($) => $.snooze.unsnooze),
+      keywords: ["unsnooze", "bring back", "inbox", "移回", "恢复"],
+      icon: "unsnooze",
+      run: () => unsnoozeIssue(issue.id),
+    });
+  }
+
+  const matchedControls = filterByLabel(
+    controlEntries,
+    query,
+    (entry) => entry.label,
+    (entry) => entry.keywords,
+  );
+  const customEntry: SnoozeEntry = {
+    id: "custom",
+    label: t(($) => $.snooze.pick_time),
+    keywords: ["custom", "date", "calendar", "自定义", "日期"],
+    icon: "custom",
+    run: () => openSnoozeDialog(snooze),
+  };
+  const customMatchedByQuery =
+    hasQuery &&
+    filterByLabel(
+      [customEntry],
+      query,
+      (entry) => entry.label,
+      (entry) => entry.keywords,
+    ).length > 0;
+
+  const visible: SnoozeEntry[] = [
+    ...candidates.map((candidate) => ({
+      id: candidate.id,
+      label: candidate.label,
+      note: candidate.note,
+      keywords: [],
+      icon: "parsed" as const,
+      run: () => snooze(candidate.until),
+    })),
+    ...matchedControls,
+    ...filteredOptions.map(({ preset, label, hint, until, keywords }) => ({
+      id: preset,
+      label,
+      hint,
+      keywords: [preset.replace(/_/g, " "), ...keywords],
+      icon: "preset" as const,
+      run: () => snooze(until),
+    })),
+    customEntry,
+  ];
+
+  const hasNonCustomMatch =
+    candidates.length > 0 || matchedControls.length > 0 || filteredOptions.length > 0;
+  const hasAnyMatch = hasNonCustomMatch || customMatchedByQuery;
+  const errorMessage =
+    !hasAnyMatch && error
+      ? error === "past"
+        ? t(($) => $.snooze.input_past)
+        : error === "too_far"
+          ? t(($) => $.snooze.input_too_far)
+          : t(($) => $.snooze.input_invalid)
+      : null;
+
+  return (
+    <PaletteGroup heading={snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}>
+      {errorMessage && (
+        <div
+          role="status"
+          className={`px-2 py-1.5 text-caption ${
+            error === "past" || error === "too_far" ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {errorMessage}
+        </div>
+      )}
+      {visible.map((entry) => (
+        <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          data-no-auto-select={
+            entry.icon === "custom" && hasQuery && !hasAnyMatch ? "true" : undefined
+          }
+          key={entry.id}
+          value={`snooze:${entry.id}`}
+          onSelect={() => {
+            palette.close();
+            entry.run();
+          }}
+          className={ROW_CLASS}
+        >
+          {entry.icon === "cancel" ? (
+            <X className={ROW_ICON_CLASS} />
+          ) : entry.icon === "unsnooze" ? (
+            <Undo2 className={ROW_ICON_CLASS} />
+          ) : (
+            <Clock className={entry.icon === "parsed" ? "size-4 shrink-0 text-brand" : ROW_ICON_CLASS} />
+          )}
+          <span className="min-w-0 flex-1 truncate">
+            {entry.icon === "parsed" ? entry.label : <HighlightText text={entry.label} query={query} />}
+          </span>
+          {(entry.note || entry.hint) && <RowHint>{entry.note ?? entry.hint}</RowHint>}
+        </CommandPrimitive.Item>
+      ))}
     </PaletteGroup>
   );
 }

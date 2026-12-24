@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -90,8 +91,12 @@ func (h *Handler) ListWorkspaceWakeups(w http.ResponseWriter, r *http.Request) {
 			isAdmin = roleAllowed(manager.Role, "owner", "admin")
 		}
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	result, err := h.Queries.ListWorkspaceWakeups(r.Context(), db.ListWorkspaceWakeupsParams{
-		WorkspaceID: parseUUID(workspaceID), AgentIds: ids, MemberID: managerID, IsAdmin: isAdmin,
+		WorkspaceID: parseUUID(workspaceID), AgentIds: ids, MemberID: managerID, IsAdmin: isAdmin, HiddenProjectIds: hidden.Param(),
 		Scope: scope, Kind: kind, Source: source, AgentID: agentID, Search: search, PageLimit: int32(limit), PageOffset: int32(page),
 	})
 	if err != nil {
@@ -116,6 +121,8 @@ func wakeupError(w http.ResponseWriter, err error) {
 		writeError(w, 409, err.Error())
 	case errors.Is(err, service.ErrWakeupInput):
 		writeError(w, 400, err.Error())
+	case errors.Is(err, service.ErrWakeupAgentNotInvocable):
+		writeErrorCode(w, 403, "wakeup_agent_not_invocable", err.Error())
 	case errors.Is(err, service.ErrWakeupForbidden):
 		writeError(w, 403, "wakeup permission denied")
 	case errors.Is(err, pgx.ErrNoRows):
@@ -172,7 +179,11 @@ func (h *Handler) ListWorkspaceWakeupSummaries(w http.ResponseWriter, r *http.Re
 	for id := range allowed {
 		ids = append(ids, parseUUID(id))
 	}
-	rows, err := h.Queries.ListWorkspaceWakeupSummaryRows(r.Context(), db.ListWorkspaceWakeupSummaryRowsParams{WorkspaceID: parseUUID(workspaceID), AgentIds: ids})
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListWorkspaceWakeupSummaryRows(r.Context(), db.ListWorkspaceWakeupSummaryRowsParams{WorkspaceID: parseUUID(workspaceID), AgentIds: ids, HiddenProjectIds: hidden.Param()})
 	if err != nil {
 		wakeupError(w, err)
 		return
@@ -185,6 +196,53 @@ func (h *Handler) ListWorkspaceWakeupSummaries(w http.ResponseWriter, r *http.Re
 	out := make([]summaryRow, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, summaryRow{ListWorkspaceWakeupSummaryRowsRow: row, Condition: json.RawMessage(row.Condition)})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	allowed, ok := h.accessibleAgentIDs(r.Context(), workspaceID, actorType, actorID, member.Role)
+	if !ok {
+		writeError(w, 500, "failed to resolve agent access")
+		return
+	}
+	ids := make([]pgtype.UUID, 0, len(allowed))
+	for id := range allowed {
+		ids = append(ids, parseUUID(id))
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := service.ListWorkspaceWaitingSummaries(r.Context(), h.TxStarter, db.ListWorkspaceSelfWaitingSummaryRowsParams{
+		WorkspaceID:      parseUUID(workspaceID),
+		AgentIds:         ids,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		wakeupError(w, err)
+		return
+	}
+	type waitingRow struct {
+		db.ListWorkspaceSelfWaitingSummaryRowsRow
+		Condition json.RawMessage `json:"condition"`
+	}
+	out := make([]waitingRow, 0, len(rows))
+	for _, row := range rows {
+		if row.EventTypes == nil {
+			row.EventTypes = []string{}
+		}
+		var cond json.RawMessage
+		if len(row.Condition) > 0 {
+			cond = json.RawMessage(row.Condition)
+		}
+		out = append(out, waitingRow{ListWorkspaceSelfWaitingSummaryRowsRow: row, Condition: cond})
 	}
 	writeJSON(w, 200, out)
 }
@@ -229,6 +287,7 @@ func (h *Handler) CreateIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		wakeupError(w, err)
 		return
 	}
+	h.maybeRefreshPRsForIssueWakeup(r.Context(), issue.ID, result.Condition)
 	status := http.StatusCreated
 	if existingID.Valid {
 		status = http.StatusOK
@@ -297,7 +356,71 @@ func (h *Handler) EnableIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		wakeupError(w, err)
 		return
 	}
+	h.maybeRefreshPRsForIssueWakeup(r.Context(), issue.ID, result.Condition)
 	writeJSON(w, 200, result)
+}
+
+// RestoreIssueWakeup undoes the caller's own recent cancel and keeps the rule
+// as it was. EnableIssueWakeup starts it over as the caller's.
+func (h *Handler) RestoreIssueWakeup(w http.ResponseWriter, r *http.Request) {
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "wakeupID"), "wakeup id")
+	if !ok {
+		return
+	}
+	var in service.WakeupRestoreInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil {
+		writeError(w, 400, "invalid restore body")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
+	originator := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if originator == "" {
+		writeError(w, 403, "a human originator is required")
+		return
+	}
+	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	result, err := svc.Restore(r.Context(), issue.ID, id, parseUUID(originator), in)
+	if err != nil {
+		wakeupError(w, err)
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
+// maybeRefreshPRsForIssueWakeup kicks off a non-blocking snapshot refresh for
+// open/draft GitHub PRs linked to issue when a checks/conflicts wakeup is
+// created or re-enabled and the PR's snapshot is missing or stale.
+func (h *Handler) maybeRefreshPRsForIssueWakeup(ctx context.Context, issueID pgtype.UUID, rawCondition []byte) {
+	if !h.PRRefresh.Enabled() || len(rawCondition) == 0 {
+		return
+	}
+	var cond service.WakeupCondition
+	if json.Unmarshal(rawCondition, &cond) != nil || cond.Type != "pull_request" {
+		return
+	}
+	if cond.Event != "checks_finished" && cond.Event != "conflicts" {
+		return
+	}
+	rows, err := h.Queries.ListPullRequestsByIssue(ctx, issueID)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		if row.State != "open" && row.State != "draft" {
+			continue
+		}
+		h.PRRefresh.MaybeEnqueueOnView(
+			row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
+			row.SnapshotFetchedAt.Time,
+			row.SnapshotFetchedAt.Valid &&
+				row.SnapshotHeadSha != "" &&
+				row.SnapshotHeadSha == row.HeadSha,
+		)
+	}
 }
 
 func (h *Handler) EditIssueWakeupInstruction(w http.ResponseWriter, r *http.Request) {
@@ -361,6 +484,8 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		wakeupError(w, err)
 		return
 	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -385,8 +510,9 @@ func (h *Handler) DeleteIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// CheckInIssueWakeup ends a scheduled check silently: the calling run, which
-// the rule itself started, records a note instead of posting a comment.
+// CheckInIssueWakeup ends a scheduled check or repeating raw-event wakeup run
+// silently: the calling run, which the rule itself started, records a note
+// instead of posting a comment.
 func (h *Handler) CheckInIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -472,7 +598,11 @@ func (h *Handler) ListPausedWakeups(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	rows, err := h.Queries.ListPausedWakeupIssues(r.Context(), parseUUID(workspaceID))
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListPausedWakeupIssues(r.Context(), db.ListPausedWakeupIssuesParams{WorkspaceID: parseUUID(workspaceID), HiddenProjectIds: hidden.Param()})
 	if err != nil {
 		wakeupError(w, err)
 		return

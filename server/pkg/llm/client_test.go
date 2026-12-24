@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -150,6 +151,17 @@ func TestGenerateText(t *testing.T) {
 	}
 }
 
+func TestGenerateTextRejectsTruncatedContent(t *testing.T) {
+	srv := stubUpstream(t, func(w http.ResponseWriter, body map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}]}`)
+	})
+	c := New(Config{APIKey: "k", BaseURL: srv.URL})
+	if got, err := c.GenerateText(t.Context(), "", "", "Title"); err == nil || got != "" {
+		t.Fatalf("got %q, err=%v", got, err)
+	}
+}
+
 func TestGenerateJSONModelParameters(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -278,6 +290,86 @@ func TestDisableThinkingInjectsChatTemplateKwargs(t *testing.T) {
 	}
 	if _, ok := bodies[1]["reasoning_effort"]; ok {
 		t.Fatalf("non-GPT-5.6 models must not get reasoning_effort, got %#v", bodies[1])
+	}
+}
+
+// bodyCapturingHTTPClient answers every request with a canned completion and
+// records the decoded request bodies, so a test can pin the request shape for
+// a BaseURL (such as DeepSeek's real host) that no test server can claim.
+type bodyCapturingHTTPClient struct {
+	bodies []map[string]any
+}
+
+func (c *bodyCapturingHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	c.bodies = append(c.bodies, body)
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"cmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"actions\":[]}"},"finish_reason":"stop"}]}`)),
+		Request:    req,
+	}, nil
+}
+
+// TestDeepSeekAPIDisablesThinkingByDefault pins MUL-11335: DeepSeek models
+// think by default, so requests to DeepSeek's official API carry
+// thinking={"type":"disabled"} without any extra configuration, while every
+// other upstream — OpenAI included, and gateways serving deepseek-* models —
+// keeps the request shape it had before.
+func TestDeepSeekAPIDisablesThinkingByDefault(t *testing.T) {
+	cases := []struct {
+		name         string
+		baseURL      string
+		model        string
+		wantThinking bool
+	}{
+		{name: "deepseek official", baseURL: "https://api.deepseek.com", model: "deepseek-flash", wantThinking: true},
+		{name: "deepseek official v1 path", baseURL: "https://api.deepseek.com/v1", model: "deepseek-v4-pro", wantThinking: true},
+		{name: "deepseek official host case", baseURL: "https://API.DeepSeek.com/", model: "deepseek-flash", wantThinking: true},
+		{name: "openai default", baseURL: "", model: "", wantThinking: false},
+		{name: "openai explicit", baseURL: "https://api.openai.com/v1", model: "gpt-6-luna", wantThinking: false},
+		{name: "gateway serving deepseek model", baseURL: "https://gateway.example/v1", model: "deepseek-flash", wantThinking: false},
+		{name: "lookalike host", baseURL: "https://api.deepseek.com.gateway.example/v1", model: "deepseek-flash", wantThinking: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := &bodyCapturingHTTPClient{}
+			c := New(Config{APIKey: "k", BaseURL: tc.baseURL, DefaultModel: tc.model, HTTPClient: transport, MaxRetries: retries(0)})
+			// Both consumers: chat titles (GenerateText) and follow-up
+			// questions (GenerateJSON).
+			if _, err := c.GenerateText(context.Background(), "", "system", "make a title"); err != nil {
+				t.Fatalf("GenerateText failed: %v", err)
+			}
+			if _, err := c.GenerateJSON(context.Background(), "", "Return JSON.", "Generate actions.", 0.3, 800); err != nil {
+				t.Fatalf("GenerateJSON failed: %v", err)
+			}
+			if len(transport.bodies) != 2 {
+				t.Fatalf("expected two requests, got %d", len(transport.bodies))
+			}
+			for i, body := range transport.bodies {
+				thinking, ok := body["thinking"]
+				if !tc.wantThinking {
+					if ok {
+						t.Fatalf("request %d must not carry thinking, got body %#v", i+1, body)
+					}
+					continue
+				}
+				got, _ := thinking.(map[string]any)
+				if got["type"] != "disabled" {
+					t.Fatalf("request %d must carry thinking={type:disabled}, got body %#v", i+1, body)
+				}
+				if _, ok := body["chat_template_kwargs"]; ok {
+					t.Fatalf("request %d must not add chat_template_kwargs unless configured, got body %#v", i+1, body)
+				}
+			}
+		})
 	}
 }
 
@@ -475,5 +567,95 @@ func TestChatStream(t *testing.T) {
 	}
 	if content.String() != "Hello" {
 		t.Fatalf("expected assembled content %q, got %q", "Hello", content.String())
+	}
+}
+
+func TestGenerateJSONTemperatureCompatibility(t *testing.T) {
+	const defaultOnly = "Unsupported value: 'temperature' does not support 0.3 with this model. Only the default (1) value is supported."
+	for _, tc := range []struct {
+		name                 string
+		status               int
+		param, code, message string
+		requests             int
+	}{
+		{"default only", 400, "temperature", "unsupported_value", defaultOnly, 2},
+		{"unsupported parameter", 400, "temperature", "unsupported_parameter", "Unsupported parameter: temperature", 2},
+		{"different parameter", 400, "top_p", "unsupported_value", defaultOnly, 1},
+		{"invalid range", 400, "temperature", "unsupported_value", "Out of range", 1},
+		{"different code", 400, "temperature", "invalid_value", defaultOnly, 1},
+		{"different status", 422, "temperature", "unsupported_value", defaultOnly, 1},
+		{"missing parameter", 400, "", "unsupported_value", defaultOnly, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodies []map[string]any
+			srv := stubUpstream(t, func(w http.ResponseWriter, body map[string]any) {
+				bodies = append(bodies, body)
+				w.Header().Set("Content-Type", "application/json")
+				if len(bodies) == 1 {
+					w.WriteHeader(tc.status)
+					json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"param": tc.param, "code": tc.code, "message": tc.message}})
+					return
+				}
+				io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}]}`)
+			})
+			c := New(Config{APIKey: "k", BaseURL: srv.URL, DefaultModel: "custom", MaxRetries: retries(0)})
+			got, err := c.GenerateJSON(t.Context(), "", "Return JSON.", "Next steps", 0.3, 2048)
+			if len(bodies) != tc.requests || (err == nil) != (tc.requests == 2) {
+				t.Fatalf("requests=%d, err=%v", len(bodies), err)
+			}
+			if bodies[0]["temperature"] != 0.3 {
+				t.Fatal("first request lost temperature")
+			}
+			if tc.requests == 2 {
+				if got != "{}" {
+					t.Fatalf("unexpected content %q", got)
+				}
+				delete(bodies[0], "temperature")
+				if !reflect.DeepEqual(bodies[0], bodies[1]) {
+					t.Fatalf("retry must omit only temperature: %v", bodies)
+				}
+			}
+		})
+	}
+}
+
+func TestGenerateJSONTemperatureAndLegacyTokens(t *testing.T) {
+	for _, first := range []string{"temperature", "max_completion_tokens"} {
+		t.Run(first, func(t *testing.T) {
+			calls := 0
+			srv := stubUpstream(t, func(w http.ResponseWriter, b map[string]any) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				for _, field := range []string{first, "temperature", "max_completion_tokens"} {
+					if _, ok := b[field]; ok {
+						w.WriteHeader(400)
+						json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"param": field, "code": "unsupported_parameter", "message": "Unsupported parameter: " + field}})
+						return
+					}
+				}
+				if b["max_tokens"] != float64(2048) {
+					t.Error("lost token budget")
+				}
+				io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}]}`)
+			})
+			c := New(Config{APIKey: "k", BaseURL: srv.URL, MaxRetries: retries(0)})
+			if _, err := c.GenerateJSON(t.Context(), "custom", "Return JSON.", "Next steps", 0.3, 2048); err != nil || calls != 3 {
+				t.Fatalf("requests=%d, err=%v", calls, err)
+			}
+		})
+	}
+}
+
+func TestGenerateJSONDoesNotRetryTemperatureTwice(t *testing.T) {
+	calls := 0
+	srv := stubUpstream(t, func(w http.ResponseWriter, b map[string]any) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"param":"temperature","code":"unsupported_parameter","message":"Unsupported parameter: temperature"}}`)
+	})
+	c := New(Config{APIKey: "k", BaseURL: srv.URL, MaxRetries: retries(0)})
+	if _, err := c.GenerateJSON(t.Context(), "custom", "Return JSON.", "Next steps", 0.3, 2048); err == nil || calls != 2 {
+		t.Fatalf("requests=%d, err=%v", calls, err)
 	}
 }

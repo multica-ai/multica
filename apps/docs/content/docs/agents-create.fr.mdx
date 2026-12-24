@@ -23,10 +23,12 @@ Sur la page **Agents** de l'espace de travail, cliquez sur **Nouvel agent**, pui
 
 **Configurez l'agent.** Renseignez le nom, la description, les instructions, les skills, le modèle et l'Accès. Pour ne pas tout rédiger vous-même, cliquez sur **Laisser l'IA rédiger** : le brouillon actuel est confié à l'Agent Builder, qui pose les questions clés dans une conversation et complète la configuration. Ce bouton n'apparaît que si le runtime choisi est en ligne et n'est pas un runtime cloud. Pendant la conversation, vous pouvez modifier à tout moment le brouillon affiché à côté.
 
+L’agent conserve le robot en pixel art de l’aperçu à la création et après un changement de nom. Cliquez sur l’avatar pour importer une image ou choisir un emoji. Si vous retirez cet avatar avant la création, le robot initial réapparaît.
+
 </Step>
 <Step>
 
-**Cliquez sur Créer l'agent.** La page de fin indique sur quel runtime l'agent s'exécute et propose la suite : lui confier une première tâche, le mentionner dans une tâche ou l'ajouter à un squad.
+**Cliquez sur Créer l'agent.** La page de fin indique sur quel runtime l'agent s'exécute et propose la suite : lui confier une première tâche, discuter avec lui, le mentionner dans une tâche ou l'ajouter à un squad.
 
 </Step>
 </Steps>
@@ -37,7 +39,7 @@ Sur la page **Agents** de l'espace de travail, cliquez sur **Nouvel agent**, pui
 
 La création d'un agent ne requiert que deux éléments :
 
-- **Nom** — doit être unique dans l'espace de travail.
+- **Nom** — doit être unique parmi les agents non archivés de l'espace de travail. Un agent archivé ne réserve pas son nom.
 - **Runtime** — l'environnement qui effectue réellement les exécutions.
 
 Tous les autres champs peuvent garder leur valeur par défaut et être ajustés après la création. Par défaut, seul le créateur peut exécuter un nouvel agent.
@@ -78,7 +80,7 @@ Les skills conviennent aux méthodes et aux supports réutilisés par plusieurs 
 
 Ajoutez jusqu'à trois **amorces de conversation** pour montrer ce que cet agent sait bien faire avant que l'on envoie un premier message dans une discussion. Elles apparaissent au-dessus du champ de saisie lorsque quelqu'un ouvre une nouvelle discussion avec l'agent. Chaque amorce comporte un libellé court et un prompt complet. En choisir une remplit le champ de saisie pour que l'utilisateur puisse la relire ou la modifier ; elle ne lance jamais d'exécution automatiquement.
 
-À la création, elles sont une ligne facultative de la section **Identité**. Ensuite, elles se trouvent dans **Paramètres → Général**, avec l'avatar, le nom et la description, à côté d'un aperçu exact de ce que montrera une nouvelle discussion. Toute personne pouvant modifier l'agent voit aussi, dans cet état vide, un lien **Personnaliser les amorces** qui y mène directement.
+À la création, elles sont une ligne facultative de la section **Identité**. Ensuite, elles se trouvent dans **Paramètres → Général**, avec l'avatar, le nom et la description, à côté d'un aperçu exact de ce que montrera une nouvelle discussion.
 
 Si vous laissez la liste vide, la Discussion affiche des amorces génériques par défaut, localisées. Des exemples propres à l'agent sont généralement plus utiles, car ils peuvent refléter le rôle et les limites définis dans les instructions.
 
@@ -101,12 +103,14 @@ L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@me
 | Accès | Signification |
 |---|---|
 | **Moi uniquement** | Vous seul pouvez l'exécuter. Valeur par défaut. |
-| **Tout l'espace de travail** | Tous les membres de l'espace de travail peuvent l'exécuter. |
-| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. |
+| **Tout l'espace de travail** | Les membres ayant le rôle `owner`, `admin` ou `member`. |
+| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features). |
 
 ![Paramètres d'Accès : Moi uniquement, Tout l'espace de travail, Personnes précises](/images/docs/agent-access-settings.webp)
 
 Seul le propriétaire de l'agent peut modifier l'Accès ; les administrateurs de l'espace de travail ne le peuvent pas. Les `owner` et `admin` de l'espace de travail peuvent gérer le reste de la configuration, mais ne peuvent pas se servir de leur rôle d'administrateur pour exécuter des agents auxquels ils n'ont pas accès.
+
+Après la création, **Paramètres → Accès → Journaux d'exécution** propose également **Restreindre les détails des outils** (modifiable par le propriétaire de l'agent ou un `owner` / `admin` de l'espace de travail) pour réserver les entrées et sorties d'outils dans les journaux d'exécution à ces rôles, tout en laissant visibles les noms d'outils, durées, raisonnements et réponses pour les autres membres. Voir [Permissions et accès](/agents#permissions-et-accès).
 
 ## Configuration après la création
 
@@ -118,7 +122,7 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 | **Variables d'environnement** | Injectent des variables au démarrage de l'outil de codage IA. |
 | **Arguments personnalisés** | Ajoutés un par un aux arguments CLI de l'outil de codage IA. |
 | **MCP** | Configure les serveurs MCP des outils de codage IA qui les prennent en charge : ajoutez-en un propre à cet agent, ou choisissez parmi les serveurs MCP partagés de l'espace de travail. |
-| **Intégrations** | Connecte les services externes que cet agent peut utiliser. |
+| **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom ou Telegram. |
 
 Le daemon qui héberge le runtime a aussi un plafond global de parallélisme (20 par défaut) ; le parallélisme effectif est le plus petit des deux.
 
@@ -129,19 +133,21 @@ Modifier la configuration ne change pas les exécutions déjà en cours. Les ex�
 Les variables d'environnement conviennent aux identifiants à privilèges limités dont l'agent a besoin pendant l'exécution, comme une clé d'API en lecture seule ou un jeton à portée unique.
 
 <Callout type="warning">
-**Les valeurs de `custom_env` sont stockées en clair dans la base de données du serveur Multica** — il ne s'agit pas de données qui « restent sur cette machine ». Les endpoints de liste et de détail des agents ne renvoient plus aucune valeur de variable, seulement un nombre opaque ; seuls les `owner` et `admin` de l'espace de travail peuvent déverrouiller et modifier les valeurs, et chaque lecture ou modification laisse une trace d'audit. Un agent en cours d'exécution ne peut pas appeler les endpoints d'administration pour lire les variables d'un autre agent.
+**Les valeurs de `custom_env` sont stockées dans la base de données du serveur Multica** (chiffrées au repos en AES-256-GCM lorsque le chiffrement AWS KMS via `MULTICA_DATA_KEY_KMS_KEY_ID` est configuré ; en clair par défaut en auto-hébergement) — il ne s'agit pas de données qui « restent sur cette machine ». Les endpoints de liste et de détail des agents ne renvoient aucune valeur de variable, seulement un nombre opaque ; seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail (membres humains uniquement) peuvent déverrouiller et modifier les valeurs, et chaque lecture ou modification laisse une trace d'audit. Les agents en cours d'exécution et les identifiants machine ne peuvent pas appeler les endpoints de variables d'environnement.
 </Callout>
 
 N'utilisez pas de mots de passe d'administration de bases de données de production ni d'autres identifiants de grande valeur à longue durée de vie.
 
 Les variables d'exécution critiques comme `PATH`, `HOME` et `MULTICA_*` ne peuvent pas être remplacées ici.
 
+Pour modifier plusieurs agents à la fois, par exemple pour renouveler une clé d'API qu'ils partagent, sélectionnez-les dans la liste des agents et choisissez **Variables d'environnement**. Vous pouvez définir ou retirer les mêmes variables sur tous ; celles que vous ne listez pas restent inchangées. Avant d'appliquer, un aperçu indique pour chaque agent quelles variables seront ajoutées, remplacées ou retirées, et quels agents seront ignorés faute de droits de modification. Les valeurs ne sont jamais affichées, et la modification de chaque agent est auditée comme une modification individuelle. Les exécutions déjà en cours gardent les anciennes valeurs.
+
 ## Arguments personnalisés et MCP
 
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.
 
 <Callout type="warning">
-Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, mais cela ne protège pas la liste des processus du système d'exploitation.
+Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, les réponses d'API masquent en `****` les valeurs ressemblant à des identifiants dans `custom_args` (`custom_args_redacted: true`) pour les appelants qui ne peuvent pas consulter la configuration MCP de l'agent, et les `fixed_args` des profils de runtime personnalisés rejettent d'emblée ces valeurs — mais rien de tout cela ne protège la liste des processus du système d'exploitation.
 </Callout>
 
 La configuration MCP peut contenir des jetons ; ses règles de stockage et d'affichage sont les mêmes que pour les variables d'environnement. Seuls les runtimes qui prennent en charge la configuration MCP gérée affichent cette section ; les outils sans prise en charge de MCP ne l'acquièrent pas simplement parce qu'une configuration est enregistrée. Quand un agent a une configuration MCP, le daemon y fusionne aussi les serveurs MCP déjà configurés sur la machine du runtime ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
@@ -154,16 +160,16 @@ L'onglet **MCP** d'un agent répartit les serveurs MCP qu'il peut utiliser en tr
 | **Depuis la bibliothèque de l'espace de travail** | Serveurs partagés de l'espace de travail assignés à cet agent ; voir la section suivante. |
 | **Hérité du runtime** | La configuration utilisateur de l'outil de codage IA sur la machine du runtime, en lecture seule. Elle n'est lisible que lorsqu'un runtime local est en ligne. |
 
-En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**.
+En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution échoue avant de démarrer ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
 
 ### Serveurs MCP partagés de l'espace de travail
 
-Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Serveurs MCP**, puis l'assigne aux agents qui en ont besoin.
+Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Outils MCP partagés**, puis l'assigne aux agents qui en ont besoin.
 
 <Steps>
 <Step>
 
-Un administrateur ouvre **Paramètres → Serveurs MCP**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
+Un administrateur ouvre **Paramètres → Outils MCP partagés**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
 
 </Step>
 <Step>
@@ -178,7 +184,7 @@ Chaque assignation a son propre interrupteur : vous pouvez désactiver un serveu
 </Step>
 </Steps>
 
-Dans la liste **Paramètres → Serveurs MCP**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
+Dans la liste **Paramètres → Outils MCP partagés**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
 
 - **La configuration est en écriture seule.** Une fois enregistrées, les URL, commandes, en-têtes et valeurs d'environnement ne sont plus jamais affichés, à personne, owners compris. Pour les changer, cliquez sur **Remplacer la configuration** et saisissez une configuration complète. Renommer conserve la configuration et toutes les assignations.
 - **La suppression touche tous les agents.** Supprimer un serveur dans les paramètres le retire aussi de tous les agents auxquels il était assigné, à partir de leur prochaine exécution. Pour qu'un seul agent cesse de l'utiliser, désactivez-le ou retirez-le dans l'onglet **MCP** de cet agent.

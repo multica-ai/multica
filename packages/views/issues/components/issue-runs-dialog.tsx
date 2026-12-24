@@ -1,9 +1,15 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "@multica/core/appearance";
+import { issueTasksOptions } from "@multica/core/issues/queries";
 import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
+import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -54,8 +60,8 @@ import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-label
 // newest first — it is also the chart's accessible, exact-value view. The
 // cumulative cost curve over time is the chart's second view.
 //
-// Every figure comes from the same `summarizeTaskUsage` helpers the sidebar
-// uses, so the total here can never disagree with the total that opened it.
+// Every figure uses the same pricing helpers as the sidebar, but the dialog
+// can independently narrow or expand the scope after opening.
 
 // Cost categories in the order and colours the runtime usage charts stack them
 // (`costStackConfig` in runtimes/components/charts/daily-cost-chart.tsx), so a
@@ -108,35 +114,54 @@ function usePercent(): (share: number) => string {
   return (share) => fmt.format(share);
 }
 
-export function IssueRunsDialog({
-  open,
-  onOpenChange,
-  issueId,
-  identifier,
-  issueTitle,
-  tasks,
-}: {
+type IssueRunsDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   issueId: string;
   identifier: string;
   issueTitle?: string;
-  tasks: AgentTask[];
-}) {
+  hasChildren?: boolean;
+  includeDescendants?: boolean;
+};
+
+export function IssueRunsDialog({ open, onOpenChange, ...props }: IssueRunsDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {/* Each opening inherits the sidebar scope; edits remain local to this session. */}
+      {open && <IssueRunsDialogContent key={props.issueId} {...props} />}
+    </Dialog>
+  );
+}
+
+function IssueRunsDialogContent({
+  issueId,
+  identifier,
+  issueTitle,
+  hasChildren = false,
+  includeDescendants = false,
+}: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
   const { t } = useT("issues");
+  // Follows the sidebar, whose scope can still settle while this is open, until
+  // the reader picks one here.
+  const [pickedScope, setPickedScope] = useState<boolean>();
+  const includeChildren = pickedScope ?? includeDescendants;
+  const scopeLabelId = useId();
+  const { data: tasks = [], isPending, isError, refetch } = useQuery(
+    issueTasksOptions(issueId, includeChildren, "history"),
+  );
   // `estimateCost` reads custom rates imperatively out of the Zustand store,
   // so nothing re-renders this dialog when the user saves a new rate. Subscribe
   // to the snapshot and carry it into every memo that prices usage — same
   // reason the runtime usage page subscribes in usage-section.tsx.
   const pricings = useCustomPricingStore((s) => s.pricings);
   // Active runs stretch to "now". The clock is re-read when the task list
-  // changes or the dialog reopens rather than ticking: the bars move by
+  // changes or the dialog mounts rather than ticking: the bars move by
   // minutes, and a live timer already runs in the sidebar row.
   const timeline = useMemo(
     () => buildRunTimeline(tasks, Date.now()),
-    // `pricings` re-prices on a saved custom rate; `open` re-reads the clock.
+    // `pricings` re-prices on a saved custom rate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, pricings, open],
+    [tasks, pricings],
   );
   // Models with no rate-table entry and no provider-reported cost: their tokens
   // are counted but their spend is not, so the totals understate reality.
@@ -147,19 +172,42 @@ export function IssueRunsDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
       {/* DialogContent's base is `sm:max-w-sm`, which a same-specificity
           `max-w-5xl` does not beat — `!` wins it, matching the transcript
           dialog. Fixed height so the chart stays put while the list scrolls. */}
-      <DialogContent className="flex !h-[min(56rem,calc(100dvh-4rem))] !w-[calc(100vw-4rem)] !max-w-5xl flex-col !gap-0 overflow-hidden !p-0">
+      <DialogContent className="flex !h-[min(56rem,calc(100%-4rem))] !w-[calc(100%-4rem)] !max-w-5xl flex-col !gap-0 overflow-hidden !p-0">
         <DialogHeader className="px-6 pt-5 pb-4">
           <DialogTitle>{t(($) => $.runs_timeline.title)}</DialogTitle>
-          <DialogDescription>
-            {issueTitle ? `${identifier} · ${issueTitle}` : identifier}
-          </DialogDescription>
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <DialogDescription className="min-w-0 break-words">
+              {issueTitle ? `${identifier} · ${issueTitle}` : identifier}
+            </DialogDescription>
+            {(hasChildren || includeDescendants) && (
+              <label className="ml-auto flex min-h-5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-micro text-muted-foreground">
+                <Checkbox
+                  className="size-3 [&_svg]:size-2.5"
+                  checked={includeChildren}
+                  onCheckedChange={setPickedScope}
+                  aria-labelledby={scopeLabelId}
+                />
+                <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>
+              </label>
+            )}
+          </div>
         </DialogHeader>
 
-        {timeline.runs.length > 0 && (
+        {isPending ? (
+          <p role="status" aria-label={t(($) => $.execution_log.loading)} className="px-6 py-4 text-body text-muted-foreground">
+            {t(($) => $.execution_log.loading)}
+          </p>
+        ) : isError ? (
+          <button type="button" onClick={() => void refetch()} className="mx-6 my-4 self-start text-body text-muted-foreground hover:text-foreground">
+            {t(($) => $.execution_log.load_failed_retry)}
+          </button>
+        ) : timeline.runs.length === 0 ? (
+          <p className="px-6 py-4 text-body text-muted-foreground">{t(($) => $.execution_log.empty)}</p>
+        ) : (
           <>
             <RunStats timeline={timeline} />
             <RunCharts timeline={timeline} />
@@ -167,7 +215,7 @@ export function IssueRunsDialog({
             {/* `min-h-0`: the dialog is a flex column; without it this flex
                 item sizes to its content and the list never scrolls. */}
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
-              <RunDayList timeline={timeline} issueId={issueId} />
+              <RunDayList timeline={timeline} issueId={issueId} showIssue={includeChildren} />
               <div className="mt-4 space-y-1 text-micro text-muted-foreground">
                 {unmapped.length > 0 && (
                   <p>{t(($) => $.runs_timeline.note_unmapped, { models: unmapped.join(", ") })}</p>
@@ -178,7 +226,7 @@ export function IssueRunsDialog({
           </>
         )}
       </DialogContent>
-    </Dialog>
+    </>
   );
 }
 
@@ -511,7 +559,7 @@ function RunActivityChart({
                       className={cn(
                         "w-[70%] max-w-10 min-w-px rounded-t-xs transition-opacity",
                         run.active
-                          ? "bg-info animate-pulse"
+                          ? "bg-info animate-pulse motion-reduce:animate-none"
                           : "border border-b-0 border-dashed border-faint-foreground",
                         dimmed && "opacity-35",
                       )}
@@ -543,7 +591,7 @@ function RunActivityChart({
             <div
               aria-hidden
               data-hover-card
-              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-[var(--menu-shadow)]"
+              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-menu"
               style={{
                 left: `${((cardOnLeft ? hover.index : hover.index + 1) / n) * 100}%`,
                 transform: cardOnLeft ? "translateX(calc(-100% - 8px))" : "translateX(8px)",
@@ -608,6 +656,7 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
     hour12: false,
   }).format(run.startMs);
   const facts = [
+    run.task.issue_identifier,
     when,
     run.task.status === "completed" && run.durationMs != null
       ? formatDuration(run.durationMs / 1000, UNDER_A_SECOND)
@@ -747,7 +796,7 @@ const COL = {
   toggle: "w-6 shrink-0",
 } as const;
 
-function RunDayList({ timeline, issueId }: { timeline: RunTimeline; issueId: string }) {
+function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; issueId: string; showIssue: boolean }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -807,7 +856,7 @@ function RunDayList({ timeline, issueId }: { timeline: RunTimeline; issueId: str
               </span>
             </div>
             {group.runs.map((run) => (
-              <RunListRow key={run.task.id} run={run} issueId={issueId} costWidth={costWidth} />
+              <RunListRow key={run.task.id} run={run} issueId={run.task.issue_id || issueId} showIssue={showIssue} costWidth={costWidth} />
             ))}
           </section>
         );
@@ -817,7 +866,14 @@ function RunDayList({ timeline, issueId }: { timeline: RunTimeline; issueId: str
 }
 
 function useStatusReason(task: AgentTask): string | null {
+  const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
+  const { getActorName } = useActorName();
+  if (task.status === "cancelled" && task.reassigned_to_agent_id) {
+    return t(($) => $.inline_run.reassigned_to_agent, {
+      name: getActorName("agent", task.reassigned_to_agent_id),
+    });
+  }
   // Same localized reason the sidebar rows show — never the raw `task.error`,
   // which is operator-facing English (#7411).
   const reason =
@@ -828,7 +884,7 @@ function useStatusReason(task: AgentTask): string | null {
   return [cancelledBy, reason].filter(Boolean).join(" · ") || null;
 }
 
-function RunListRow({ run, issueId, costWidth }: { run: TimelineRun; issueId: string; costWidth: string }) {
+function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; issueId: string; showIssue: boolean; costWidth: string }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -872,6 +928,11 @@ function RunListRow({ run, issueId, costWidth }: { run: TimelineRun; issueId: st
                   run.usage || run.active ? "text-foreground" : "text-muted-foreground",
                 )}
               >
+                {showIssue && (
+                  <span className="mr-2 font-mono text-micro text-muted-foreground" title={task.issue_title}>
+                    {task.issue_identifier || task.issue_id}
+                  </span>
+                )}
                 {text}
               </span>
             </TruncatedTooltip>
@@ -954,16 +1015,41 @@ function RunListRow({ run, issueId, costWidth }: { run: TimelineRun; issueId: st
                 aria-controls={detailsId}
                 aria-label={t(($) => $.runs_timeline.details_toggle)}
                 onClick={() => setExpanded((v) => !v)}
-                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
+                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>
             }
           />
         </span>
       </div>
-      {expanded && <RunDetails id={detailsId} run={run} reason={reason} />}
+      <RunDetailsDisclosure open={expanded}>
+        <RunDetails id={detailsId} run={run} reason={reason} />
+      </RunDetailsDisclosure>
     </div>
+  );
+}
+
+function RunDetailsDisclosure({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          key="run-details"
+          initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
+          animate={{
+            opacity: 1,
+            height: "auto",
+            transitionEnd: { overflow: "visible" },
+          }}
+          exit={{ opacity: 0, height: 0, overflow: "hidden" }}
+          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -995,7 +1081,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">
             {t(($) => $.runs_timeline.detail_breakdown)}
           </div>
-          <div aria-hidden className="mb-2.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
             {COST_PARTS.map((part) =>
               breakdown[part.key] > 0 ? (
                 <span
@@ -1054,7 +1140,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
         {run.task.branch_name && (
           <>
             <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_branch)}</dt>
-            <TruncatedTooltip content={run.task.branch_name}>
+            <TruncatedTooltip content={run.task.branch_name} focusable>
               <dd className="min-w-0 truncate font-mono text-micro">
                 {run.task.branch_name}
               </dd>

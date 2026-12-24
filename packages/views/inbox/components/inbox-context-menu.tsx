@@ -19,7 +19,7 @@ import {
   ContextMenuSeparator,
 } from "@multica/ui/components/ui/context-menu";
 import type { InboxView } from "./inbox-view";
-import { useInboxItemActions, type InboxRowActions } from "./inbox-item-actions";
+import { useInboxItemActions, type InboxRowActions, type InboxRowMenuOptions } from "./inbox-item-actions";
 
 /**
  * Right-click actions for inbox rows.
@@ -41,9 +41,14 @@ import { useInboxItemActions, type InboxRowActions } from "./inbox-item-actions"
 interface ActiveMenu {
   item: InboxItem;
   position: { x: number; y: number };
+  options?: InboxRowMenuOptions;
 }
 
-type OpenInboxContextMenu = (item: InboxItem, event: MouseEvent) => void;
+type OpenInboxContextMenu = (
+  item: InboxItem,
+  event: MouseEvent,
+  options?: InboxRowMenuOptions,
+) => void;
 
 interface InboxContextMenuValue {
   open: OpenInboxContextMenu;
@@ -68,13 +73,17 @@ export function InboxContextMenuProvider({
   // without re-rendering every row on open/close.
   const triggerElRef = useRef<HTMLElement | null>(null);
 
-  const openMenu = useCallback<OpenInboxContextMenu>((item, event) => {
+  const openMenu = useCallback<OpenInboxContextMenu>((item, event, options) => {
     event.preventDefault();
     triggerElRef.current?.removeAttribute("data-popup-open");
     const el = event.currentTarget as HTMLElement;
     el.setAttribute("data-popup-open", "");
     triggerElRef.current = el;
-    setActive({ item, position: { x: event.clientX, y: event.clientY } });
+    setActive({
+      item,
+      position: { x: event.clientX, y: event.clientY },
+      options,
+    });
     setOpen(true);
   }, []);
 
@@ -100,6 +109,7 @@ export function InboxContextMenuProvider({
         <InboxContextMenuSingleton
           item={active.item}
           position={active.position}
+          options={active.options}
           view={view}
           actions={actions}
           open={open}
@@ -130,6 +140,7 @@ export function useInboxRowActions(): InboxRowActions | null {
 function InboxContextMenuSingleton({
   item,
   position,
+  options,
   view,
   actions,
   open,
@@ -140,7 +151,7 @@ function InboxContextMenuSingleton({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const groups = useInboxItemActions(item, view, actions);
+  const groups = useInboxItemActions(item, view, actions, options);
 
   // Point-sized virtual anchor at the right-click position, so the menu opens
   // at the cursor rather than at the row's top-left corner.
@@ -152,6 +163,8 @@ function InboxContextMenuSingleton({
     [position.x, position.y],
   );
 
+  if (groups.length === 0) return null;
+
   return (
     <ContextMenu open={open} onOpenChange={onOpenChange}>
       <ContextMenuContent anchor={anchor}>
@@ -159,7 +172,11 @@ function InboxContextMenuSingleton({
           <Fragment key={group[0]?.key ?? index}>
             {index > 0 && <ContextMenuSeparator />}
             {group.map((action) => (
-              <ContextMenuItem key={action.key} onClick={action.onSelect}>
+              <ContextMenuItem
+                key={action.key}
+                variant={action.danger ? "destructive" : "default"}
+                onClick={action.onSelect}
+              >
                 {action.icon}
                 {action.label}
               </ContextMenuItem>

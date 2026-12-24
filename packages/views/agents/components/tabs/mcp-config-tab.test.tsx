@@ -87,7 +87,6 @@ const baseAgent: Agent = {
   runtime_id: "runtime-1",
   name: "Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -910,6 +909,26 @@ describe("McpConfigTab effective set", () => {
     // runtime's own server — which is exactly the state under test.
     await waitFor(() => expect(screen.getAllByText("fetch")).toHaveLength(2));
     expect(screen.queryByText("Overridden by Multica")).toBeNull();
+  });
+
+  // Antigravity keeps its own server on a name clash and the daemon fails
+  // the run, so the badge must not promise that Multica's server wins.
+  it("marks a same-named Antigravity runtime server as a conflict", async () => {
+    mockRuntimeCapabilities.mockResolvedValue({
+      mcpSupported: true,
+      mcpServers: [{ name: "fetch", transport: "stdio", enabled: true, source: "User config" }],
+    });
+    renderTab(
+      { mcp_config: { mcpServers: { fetch: { command: "uvx" } } } },
+      vi.fn(),
+      { ...onlineRuntime, provider: "antigravity" },
+    );
+
+    expect(await screen.findByText("Name conflict")).toBeInTheDocument();
+    expect(screen.queryByText("Overridden by Multica")).toBeNull();
+    expect(
+      screen.getByText(/Antigravity loads these servers on every run/),
+    ).toBeInTheDocument();
   });
 
   // Same transport hazard as before, reached through the SAVED config: the

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -85,6 +86,47 @@ type Command struct {
 	// probeDir isolates discovery from the daemon's inherited directory.
 	// Task commands leave it empty and keep their execution directory.
 	probeDir string
+	// versionArgs replaces `--version` in detectCLIVersion for a provider
+	// whose plain `--version` is not a cheap local read. Empty means
+	// `--version`. Set only through ForVersionProbe.
+	versionArgs []string
+	// versionEnv holds KEY=VALUE defaults detectCLIVersion applies to every
+	// probe it runs for this provider, on top of the inherited environment and
+	// behind anything that already set the key. Set only through
+	// ForVersionProbe.
+	versionEnv []string
+}
+
+// ForVersionProbe returns c set up to probe provider's version the way that
+// provider can answer it without side effects. Most CLIs answer `--version`
+// locally; for them this returns c unchanged.
+//
+// Hermes is the exception. `hermes --version` runs a synchronous update check
+// that talks to GitHub (`git ls-remote`, and a `git fetch` on older installs).
+// On a slow network that outlasts detectVersionTimeout, the kill leaves a
+// partial `tmp_pack_*` in the Hermes checkout on every registration round, and
+// because Hermes caches the update result only after the check finishes, the
+// next round fetches again (MUL-9132). `hermes acp --version` prints the same
+// version from the local install stamp or `git rev-parse` and never checks for
+// updates. It is also the entry point the backend launches.
+//
+// Antigravity answers `--version` locally too, but an `agy` invocation that
+// finds the 15-minute update gate open first spawns a detached background
+// updater, whose `agy --version` child flashes a console window on Windows
+// (google-antigravity/antigravity-cli#942). The probe therefore carries
+// AGY_CLI_DISABLE_AUTO_UPDATE=true as a default, like every other `agy`
+// subprocess; see antigravityDisableAutoUpdateEnv.
+func (c Command) ForVersionProbe(provider string) Command {
+	if provider == "hermes" {
+		c.versionArgs = hermesVersionProbeArgs
+	}
+	if provider == "amp" {
+		c.versionArgs = []string{"version"}
+	}
+	if provider == "antigravity" {
+		c.versionEnv = []string{antigravityDisableAutoUpdateEnv}
+	}
+	return c
 }
 
 // NewCommand builds a Command from a resolved executable path and a launch
@@ -144,6 +186,31 @@ func (c Command) withProbeDirectory() (Command, func(), error) {
 	return c, func() { _ = os.RemoveAll(dir) }, nil
 }
 
+// miseVersionProbeEnv checks Unix mise shim entrypoints before dispatching
+// them. A lazy shim can install its tool even with auto-install disabled, so
+// ask mise to look up an installed tool without invoking the shim. Once it is
+// found, keep the original entrypoint so mise still dispatches by name.
+func (c Command) miseVersionProbeEnv(ctx context.Context) ([]string, error) {
+	name := filepath.Base(c.Path)
+	if runtime.GOOS == "windows" || strings.EqualFold(name, "mise") {
+		return nil, nil
+	}
+	target, err := filepath.EvalSymlinks(c.Path)
+	if err != nil || !strings.EqualFold(filepath.Base(target), "mise") {
+		return nil, nil
+	}
+
+	// Offline mode also suppresses mise's on-launch tool updates.
+	env := []string{"MISE_OFFLINE=true", "MISE_AUTO_INSTALL=false", "MISE_NOT_FOUND_AUTO_INSTALL=false"}
+	manager := Command{Path: target, probeDir: c.probeDir, logger: c.logger}
+	cmd := manager.exec(ctx, "which", "--", name)
+	cmd.Env = append(cmd.Environ(), env...)
+	if err := runOwned(cmd, c.logger); err != nil {
+		return nil, fmt.Errorf("mise could not resolve an installed %s: %w", name, err)
+	}
+	return env, nil
+}
+
 // newRuntimeCmd applies the process-lifecycle defaults every runtime process in
 // this package gets. It runs at construction because both of them have to be in
 // place before the process exists.
@@ -196,13 +263,13 @@ func runOwned(cmd *exec.Cmd, logger *slog.Logger) error {
 	if err := startOwnedProcessTree(cmd, logger); err != nil {
 		return err
 	}
+	// A plain Wait, not waitOwnedProcessTree: a wrapper can exit before the
+	// program it started has printed the answer, and only os/exec's wait for
+	// pipe EOF (bounded above) collects it.
 	err := cmd.Wait()
-	// The probe is over the moment its leader is: nothing it spawned should
-	// outlive the answer. Signalling before the release covers Unix, where
-	// releasing a process group is a no-op; on Windows closing the Job Object
-	// would take the tree down on its own.
-	signalProcessGroup(cmd, syscall.SIGKILL)
-	releaseProcessGroup(cmd)
+	// The probe is over the moment its output is: nothing it spawned should
+	// outlive the answer.
+	releaseOwnedProcessTree(cmd)
 	return err
 }
 
@@ -496,6 +563,8 @@ var launchPrefixBlockedArgs = map[string]map[string]blockedArgMode{
 	"qoderclicn":  qoderBlockedArgs,
 	"qwen":        qwenBlockedArgs,
 	"qwenpaw":     qwenpawBlockedArgs,
+	"droid":       droidBlockedArgs,
+	"amp":         ampBlockedArgs,
 	"reasonix":    reasonixBlockedArgs,
 	"traecli":     traecliBlockedArgs,
 	"dim":         dimBlockedArgs,
@@ -535,6 +604,9 @@ func ValidateCustomArgs(agentType string, args []string) error {
 func FilterLaunchPrefix(agentType string, prefix []string, logger *slog.Logger) []string {
 	if family, ok := RuntimeProtocolFamily(agentType); ok {
 		agentType = family
+	}
+	if agentType == "amp" {
+		prefix = normalizeAmpArgs(prefix)
 	}
 	return filterLaunchPrefix(prefix, agentType, logger)
 }

@@ -24,7 +24,9 @@
     "resources": "资源",
     "lead": "负责人",
     "no_resources": "尚未添加资源。",
-    "add_resource": "添加资源"
+    "add_resource": "添加资源",
+    "add_description": "添加描述",
+    "progress": "进度"
   },
   "form": {
     "icon_emoji": "图标（emoji）",
@@ -60,7 +62,28 @@
     "status": "状态",
     "priority": "优先级",
     "lead": "负责人",
+    "lead_agent": "对话 Lead Agent",
     "unassigned": "未分配"
+  },
+  "chat": {
+    "tab_chat": "对话",
+    "tab_details": "详情",
+    "lead_agent": "Lead Agent",
+    "activate_title": "开启项目对话",
+    "activate_description": "选择一位 Lead Agent，开启此项目的专属 1:1 私密对话。",
+    "activate_picker_title": "选择 Lead Agent",
+    "swap_picker_title": "切换 Lead Agent",
+    "swap_picker_hint": "切换后历史对话与项目概览会完整保留。",
+    "private_note": "此对话仅你本人可见。",
+    "archived_readonly": "项目已归档，对话仅支持查看",
+    "origin_with_lead": "你与 {{name}} 的专属项目对话。",
+    "starter_plan": "帮我梳理这个项目的目标和下一步计划",
+    "starter_review": "总结一下当前项目进展和主要卡点",
+    "swap_failed": "切换 Lead Agent 失败",
+    "swap_blocked_title": "暂时无法切换 Lead Agent",
+    "swap_blocked_unbound_pending": "该 Agent 未绑定运行环境。当前有进行中或排队中的消息，请等待完成或停止后再切换，避免未发送的消息与附件丢失。",
+    "swap_blocked_unbound_unverified": "该 Agent 未绑定运行环境，且暂未能确认当前是否有排队中的消息。请重试同步后再切换，避免未发送的消息与附件丢失。",
+    "activate_failed": "开启项目对话失败"
   },
   "resources": {
     "title": "资源",
@@ -72,7 +95,5 @@
   "runs": {
     "working": "处理中",
     "count": "运行 · {{count}}"
-  },
-  "status.planned": "计划中",
-  "form.description_placeholder": "这个项目是做什么的？"
+  }
 }

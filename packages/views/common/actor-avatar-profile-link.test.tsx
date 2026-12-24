@@ -13,9 +13,15 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { AppLink } from "../navigation/app-link";
 import { NavigationProvider } from "../navigation/context";
 import type { NavigationAdapter } from "../navigation/types";
+import { CardControl } from "./card-control";
 import { DeferredPopup } from "./deferred-popup";
 
 const actorDirectory = vi.hoisted(() => ({ known: true as boolean | undefined }));
+const viewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
+
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: viewer.role, userId: "viewer-1", member: null, isLoading: viewer.role === null }),
+}));
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -78,23 +84,11 @@ function renderAvatar(adapter: NavigationAdapter) {
   );
 }
 
-function PickerWrapper({ children }: { children: React.ReactNode }) {
-  const stop = (event: React.SyntheticEvent) => {
-    event.stopPropagation();
-    event.preventDefault();
-  };
-  return (
-    <div onClick={stop} onMouseDown={stop} onPointerDown={stop}>
-      {children}
-    </div>
-  );
-}
-
 function renderCardPicker(adapter: NavigationAdapter) {
   return render(
     <NavigationProvider value={adapter}>
       <AppLink href="/acme/issues/issue-1">
-        <PickerWrapper>
+        <CardControl>
           <DeferredPopup
             trigger={
               <span>
@@ -113,7 +107,7 @@ function renderCardPicker(adapter: NavigationAdapter) {
               </span>
             )}
           </DeferredPopup>
-        </PickerWrapper>
+        </CardControl>
       </AppLink>
     </NavigationProvider>,
   );
@@ -122,6 +116,7 @@ function renderCardPicker(adapter: NavigationAdapter) {
 describe("ActorAvatar profile link", () => {
   afterEach(() => {
     actorDirectory.known = true;
+    viewer.role = "member";
     vi.restoreAllMocks();
   });
 
@@ -235,6 +230,105 @@ describe("ActorAvatar profile link", () => {
       "_blank",
       "noopener,noreferrer",
     );
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { actorType: "member", actorId: MEMBER_ID },
+    { actorType: "agent", actorId: "agent-1" },
+    { actorType: "squad", actorId: "squad-1" },
+  ] as const)(
+    "disables profile navigation for a guest clicking a $actorType avatar",
+    ({ actorType, actorId }) => {
+      viewer.role = "guest";
+      const push = vi.fn();
+      const openInNewTab = vi.fn();
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+
+      const { container } = render(
+        <NavigationProvider value={makeAdapter({ push, openInNewTab })}>
+          <ActorAvatar actorType={actorType} actorId={actorId} />
+        </NavigationProvider>,
+      );
+
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      const avatar = container.querySelector('[data-slot="avatar"]');
+      expect(avatar).not.toBeNull();
+
+      fireEvent.click(avatar!);
+      fireEvent.click(avatar!, { metaKey: true });
+
+      expect(push).not.toHaveBeenCalled();
+      expect(openInNewTab).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps profile navigation disabled while viewer role is unresolved, then enables it only for non-guests", () => {
+    viewer.role = null;
+    const push = vi.fn();
+    const adapter = makeAdapter({ push });
+
+    const { container, rerender } = render(
+      <NavigationProvider value={adapter}>
+        <ActorAvatar
+          actorType="member"
+          actorId={MEMBER_ID}
+          name="Ada Lovelace"
+          profileRequiresDirectoryEntry
+          enableHoverCard
+        />
+      </NavigationProvider>,
+    );
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(container.querySelector('[data-slot="avatar"]')!);
+    expect(push).not.toHaveBeenCalled();
+
+    // Resolving as guest stays fail-closed.
+    viewer.role = "guest";
+    rerender(
+      <NavigationProvider value={adapter}>
+        <ActorAvatar
+          actorType="member"
+          actorId={MEMBER_ID}
+          name="Ada Lovelace"
+          profileRequiresDirectoryEntry
+          enableHoverCard
+        />
+      </NavigationProvider>,
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+
+    // Resolving as member activates the profile link.
+    viewer.role = "member";
+    rerender(
+      <NavigationProvider value={adapter}>
+        <ActorAvatar
+          actorType="member"
+          actorId={MEMBER_ID}
+          name="Ada Lovelace"
+          profileRequiresDirectoryEntry
+          enableHoverCard
+        />
+      </NavigationProvider>,
+    );
+    fireEvent.click(screen.getByRole("link"));
+    expect(push).toHaveBeenCalledWith(HREF);
+  });
+
+  it("keeps profile navigation disabled for guests even when profileLink={true} is passed", () => {
+    viewer.role = "guest";
+    const push = vi.fn();
+
+    const { container } = render(
+      <NavigationProvider value={makeAdapter({ push })}>
+        <ActorAvatar actorType="member" actorId={MEMBER_ID} profileLink />
+      </NavigationProvider>,
+    );
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(container.querySelector('[data-slot="avatar"]')!);
     expect(push).not.toHaveBeenCalled();
   });
 });

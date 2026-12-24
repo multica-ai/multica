@@ -1,0 +1,321 @@
+/* Clean Thinking Stream — Multica-tokenized card-less timeline for Chat turns.
+ * All motion respects both the Appearance "Reduce motion" toggle and system
+ * `prefers-reduced-motion: reduce` (audited by reduced-motion.test.ts). */
+
+.chat-think {
+  position: relative;
+  width: 100%;
+  color: var(--foreground);
+}
+
+/* 3x3 pixel matrix mark: diagonal wave while working, settled once done. */
+.chat-think__mark {
+  display: grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-auto-rows: 3px;
+  gap: 1.5px;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.chat-think__pixel {
+  display: block;
+  border-radius: 0.75px;
+  background: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+
+.chat-think__pixel--live {
+  animation: chat-think-pixel 1.2s ease-in-out infinite both;
+}
+
+.chat-think__pixel--settled {
+  background: var(--muted-foreground);
+  opacity: 0.7;
+}
+
+.chat-think__pixel--static {
+  background: var(--muted-foreground);
+  opacity: 0.45;
+}
+
+/* Connected timeline rail between consecutive nodes. */
+.chat-think__item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.chat-think__item[data-has-chips="true"] {
+  padding-bottom: 12px;
+}
+
+.chat-think__item--live {
+  animation: chat-think-in var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
+}
+
+/* Symmetrical rail centered between consecutive 5px dots (centers at y=10). */
+.chat-think__item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 7.5px;
+  top: 18px;
+  bottom: -2px;
+  width: 1px;
+  background: color-mix(in oklab, var(--foreground) 11%, transparent);
+  transform-origin: top;
+}
+
+.chat-think__item[data-kind="search"]:not(:last-child)::before {
+  top: 20px;
+}
+
+.dark .chat-think__item:not(:last-child)::before {
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.chat-think__item--live:not(:last-child)::before {
+  animation: chat-think-rail var(--duration-ui-standard, 200ms) var(--ease-ui-out) both;
+}
+
+.chat-think__item--done {
+  padding-bottom: 2px;
+}
+
+/* Step dots: quiet gray circle when finished, restrained monochrome pulse when active. */
+.chat-think__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--faint-foreground);
+  opacity: 0.75;
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), transform var(--duration-ui-fast, 150ms) var(--ease-ui-out);
+}
+
+.chat-think__dot--active {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--foreground) 72%, transparent);
+  opacity: 1;
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--foreground) 12%, transparent);
+  animation: chat-think-pulse 1.1s ease-in-out infinite;
+}
+
+/* Source & file chips. */
+.chat-think__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  border-radius: 6px;
+  corner-shape: var(--surface-corner-shape, round);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 0.5px var(--surface-border),
+    0 1px 2px 0 rgb(15 23 42 / 0.05);
+  color: var(--foreground);
+  text-decoration: none;
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), color var(--duration-ui-fast, 150ms) var(--ease-ui-out);
+}
+
+.dark .chat-think__chip {
+  box-shadow:
+    0 0 0 0.5px oklch(1 0 0 / 12%),
+    0 1px 2px 0 rgb(0 0 0 / 0.4);
+}
+
+.chat-think__chip--live {
+  animation: chat-think-chip var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
+}
+
+a.chat-think__chip:hover,
+button.chat-think__chip:hover {
+  background: var(--surface-hover);
+}
+
+.chat-think__more {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  corner-shape: var(--surface-corner-shape, round);
+  background: transparent;
+  box-shadow: inset 0 0 0 0.5px var(--input);
+  color: var(--muted-foreground);
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), color var(--duration-ui-fast, 150ms) var(--ease-ui-out);
+}
+
+.chat-think__more:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+/* Monochrome check badge on the completion terminator row. */
+.chat-think__check {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.chat-think__check-circle {
+  fill: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+
+.chat-think__check--live {
+  animation: chat-think-pop var(--duration-ui-narrative, 260ms) var(--ease-ui-spring) both;
+}
+
+.chat-think__check-path {
+  fill: none;
+  stroke: var(--background);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-think__check-path--live {
+  stroke-dasharray: 10;
+  stroke-dashoffset: 10;
+  animation: chat-think-draw var(--duration-ui-narrative, 260ms) var(--ease-ui-out) 60ms forwards;
+}
+
+/* Multi-line safe shimmer sweep for the currently active step label. */
+.chat-think__shimmer {
+  position: relative;
+  color: var(--muted-foreground);
+}
+
+.chat-think__shimmer::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: inherit;
+  color: transparent;
+  background: linear-gradient(
+      90deg,
+      transparent 35%,
+      var(--foreground) 50%,
+      transparent 65%
+    )
+    100% 0 / 300% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: chat-think-sweep 1.8s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes chat-think-pixel {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+@keyframes chat-think-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes chat-think-rail {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes chat-think-chip {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes chat-think-pulse {
+  50% {
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+}
+
+@keyframes chat-think-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes chat-think-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes chat-think-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-think__pixel--live,
+  .chat-think__item--live,
+  .chat-think__item--live:not(:last-child)::before,
+  .chat-think__dot--active,
+  .chat-think__chip--live,
+  .chat-think__check--live,
+  .chat-think__check-path--live,
+  .chat-think__shimmer::after {
+    animation: none;
+  }
+
+  .chat-think__shimmer::after {
+    display: none;
+  }
+
+  .chat-think__check-path--live {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .chat-think__shimmer {
+    color: CanvasText;
+  }
+
+  .chat-think__shimmer::after {
+    display: none;
+  }
+}

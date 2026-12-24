@@ -1,393 +1,122 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import {
+  mocks,
+  navigationState,
+  byTextContent,
+  resetBillingTabTestState,
+  visibleText,
+} from "../../test/billing-tab-harness";
+import { storageUpgradeHref } from "../../billing/storage-upgrade";
+import { BillingTab, formatStripeMinorAmount } from "./billing-tab";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@multica/core/api";
 import { configStore } from "@multica/core/config";
-import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
-import type {
-  AutopilotQuotaUsage,
-  IssueLimitUsage,
-  WorkspaceSubscriptionEntitlements,
-  WorkspaceSubscriptionSummary,
-} from "@multica/core/types";
+import { bindUpgradeInviteCheckout, readUpgradeInvite, saveUpgradeInvite } from "@multica/core/billing";
 import { renderWithI18n } from "../../test/i18n";
-
-const mocks = vi.hoisted(() => ({
-  useQuery: vi.fn(),
-  checkout: vi.fn(),
-  portal: vi.fn(),
-  previewSeats: vi.fn(),
-  purchaseSeats: vi.fn(),
-  refetch: vi.fn(),
-  refetchSummary: vi.fn(),
-  refetchUsage: vi.fn(),
-  refetchIssueLimitUsage: vi.fn(),
-  refetchPrices: vi.fn(),
-  openExternal: vi.fn(),
-  workspaceId: "workspace-1",
-  prices: null as {
-    month: {
-      currency: string;
-      unitAmount: number;
-      interval: "month";
-      intervalCount: number;
-    };
-    year: {
-      currency: string;
-      unitAmount: number;
-      interval: "year";
-      intervalCount: number;
-    };
-  } | null,
-  pricesLoading: false,
-  pricesFetching: false,
-  pricesError: false,
-  summaryPending: false,
-  summaryFetching: false,
-  summaryError: false,
-  summaryMalformed: false,
-  purchasePending: false,
-  usagePending: false,
-  usageFetching: false,
-  usageError: false,
-  summaryDataUpdatedAt: 0,
-  summaryFetchedAfterMount: false,
-  entitlements: {
-    workspaceId: "workspace-1",
-    plan: "free",
-    status: "inactive",
-    seats: 3,
-    limits: {
-      issueCount: { mode: "limited", limit: 17 },
-      autopilotRuns: { mode: "limited", limit: 7 },
-    },
-    currentPeriodEnd: null as string | null,
-    snapshotExpiresAt: null as string | null,
-    version: 0,
-  } as WorkspaceSubscriptionEntitlements,
-  summary: {
-    entitlement: null as unknown as WorkspaceSubscriptionEntitlements,
-    billingInterval: null,
-    humanMembers: 3,
-    seatCapacity: null as {
-      purchased: number;
-      used: number;
-      reserved: number;
-      available: number;
-      version: number;
-      pendingQuantity: number | null;
-      activePurchase: {
-        requestId: string;
-        targetSeats: number;
-        status: "pending" | "processing" | "submitted";
-        expiresAt: string | null;
-      } | null;
-    } | null,
-    cancelAtPeriodEnd: false,
-    graceUntil: null as string | null,
-    hasStripeCustomer: false,
-    availableActions: {
-      checkout: true,
-      portal: false,
-      purchaseSeats: false,
-    },
-  } as WorkspaceSubscriptionSummary,
-  issueLimitUsage: {
-    used: 11,
-    limit: 17,
-  } as IssueLimitUsage,
-  usage: {
-    action: "enforce" as "off" | "observe" | "enforce",
-    used: 3 as number | null,
-    reserved: 2 as number | null,
-    total: 5 as number | null,
-    limit: 7 as number | null,
-    reached: false as boolean | null,
-    period_start: "2030-01-01T00:00:00Z" as string | null,
-    period_end: "2030-02-01T00:00:00Z" as string | null,
-    reset_at: "2030-02-01T00:00:00Z" as string | null,
-    blocked_counts: {} as Record<string, number> | null,
-  } as AutopilotQuotaUsage,
-}));
-
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: (options: unknown) => mocks.useQuery(options),
-}));
-
-vi.mock("@multica/core/billing", () => ({
-  workspaceSubscriptionPricesOptions: (wsId: string) => ({
-    queryKey: ["workspace-subscriptions", wsId, "prices"],
-  }),
-  workspaceSubscriptionSummaryOptions: (wsId: string) => ({
-    queryKey: ["workspace-subscriptions", wsId, "summary"],
-  }),
-  issueLimitUsageOptions: (wsId: string) => ({
-    queryKey: ["workspace-subscriptions", wsId, "issue-limit-usage"],
-  }),
-  useCreateWorkspaceSubscriptionCheckout: () => ({
-    mutateAsync: mocks.checkout,
-    isPending: false,
-  }),
-  useCreateWorkspaceSubscriptionPortal: () => ({
-    mutateAsync: mocks.portal,
-    isPending: false,
-  }),
-  usePreviewWorkspaceSeatPurchase: () => ({
-    mutateAsync: mocks.previewSeats,
-    isPending: false,
-  }),
-  usePurchaseWorkspaceSeats: () => ({
-    mutateAsync: mocks.purchaseSeats,
-    isPending: mocks.purchasePending,
-  }),
-}));
-
-vi.mock("@multica/core/autopilots", () => ({
-  autopilotQuotaUsageOptions: (wsId: string) => ({
-    queryKey: ["autopilots", wsId, "usage"],
-  }),
-}));
-
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({
-    id: mocks.workspaceId,
-    slug: "acme",
-    name: "Acme",
-  }),
-}));
-
-const navigationState = {
-  search: "tab=billing",
-  replace: vi.fn(),
-};
-vi.mock("../../navigation", () => ({
-  useNavigation: () => ({
-    pathname: "/acme/settings",
-    searchParams: new URLSearchParams(navigationState.search),
-    hash: "",
-    push: vi.fn(),
-    replace: navigationState.replace,
-    back: vi.fn(),
-    getShareableUrl: vi.fn(),
-  }),
-}));
-
-vi.mock("../../platform", () => ({ openExternal: mocks.openExternal }));
-
-import { BillingTab, formatStripeMinorAmount } from "./billing-tab";
-
-// The component formats dates in the viewer's own time zone, so a midnight-UTC
-// fixture reads as the previous calendar day anywhere behind UTC. Build the
-// expected text with the same formatter instead of hard-coding the calendar day.
-function formatExpectedDate(iso: string): string {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-    new Date(iso),
-  );
-}
-
-const FEB_1_2030 = formatExpectedDate("2030-02-01T00:00:00Z");
-const FEB_15_2030 = formatExpectedDate("2030-02-15T00:00:00Z");
-const MAR_1_2030 = formatExpectedDate("2030-03-01T00:00:00Z");
-const APR_1_2030 = formatExpectedDate("2030-04-01T00:00:00Z");
-
-function setSeatCapacity({
-  humanMembers = 4,
-  purchased = 5,
-  used = humanMembers,
-  reserved = 0,
-  available = Math.max(0, purchased - used - reserved),
-  version = 9,
-  pendingQuantity = null,
-  activePurchase = null,
-}: {
-  humanMembers?: number;
-  purchased?: number;
-  used?: number;
-  reserved?: number;
-  available?: number;
-  version?: number;
-  pendingQuantity?: number | null;
-  activePurchase?: NonNullable<typeof mocks.summary.seatCapacity>["activePurchase"];
-} = {}) {
-  mocks.summary.humanMembers = humanMembers;
-  mocks.summary.seatCapacity = {
-    purchased,
-    used,
-    reserved,
-    available,
-    overcommitted: used > purchased,
-    version,
-    pendingQuantity,
-    activePurchase,
-  };
-  Object.assign(mocks.summary.availableActions, {
-    checkout: false,
-    portal: true,
-    purchaseSeats: activePurchase === null,
-  });
-}
+import type { Invitation } from "@multica/core/types";
 
 describe("BillingTab", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    navigationState.search = "tab=billing";
-    mocks.workspaceId = "workspace-1";
-    mocks.prices = {
-      month: {
-        currency: "usd",
-        unitAmount: 1000,
-        interval: "month",
-        intervalCount: 1,
-      },
-      year: {
-        currency: "usd",
-        unitAmount: 9600,
-        interval: "year",
-        intervalCount: 1,
-      },
-    };
-    mocks.pricesLoading = false;
-    mocks.pricesFetching = false;
-    mocks.pricesError = false;
-    mocks.summaryPending = false;
-    mocks.summaryFetching = false;
-    mocks.summaryError = false;
-    mocks.summaryMalformed = false;
-    mocks.purchasePending = false;
-    mocks.usagePending = false;
-    mocks.usageFetching = false;
-    mocks.usageError = false;
-    mocks.summaryDataUpdatedAt = 0;
-    mocks.summaryFetchedAfterMount = false;
-    Object.assign(mocks.entitlements, {
-      plan: "free",
-      status: "inactive",
-      seats: 3,
-      limits: {
-        issueCount: { mode: "limited", limit: 17 },
-        autopilotRuns: { mode: "limited", limit: 7 },
-      },
-      currentPeriodEnd: null,
-      snapshotExpiresAt: null,
-      version: 0,
+    resetBillingTabTestState();
+  });
+
+  describe("storage-driven checkout", () => {
+    beforeEach(() => {
+      navigationState.search = storageUpgradeHref("tab=billing&upgrade=business", {
+        workspaceId: "workspace-1", filename: "draft.png", bytes: 15_000_000, plan: "business", changePlan: false,
+      });
+      mocks.summary.humanMembers = 2;
+      mocks.summary.storageUpgrade = { seats: 2, proBytes: 20e9, businessBytes: 200e9, trialBytes: null };
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 24e9 } });
     });
-    Object.assign(mocks.summary, {
-      entitlement: mocks.entitlements,
-      billingInterval: null,
-      humanMembers: 3,
-      seatCapacity: null,
-      cancelAtPeriodEnd: false,
-      graceUntil: null,
-      hasStripeCustomer: false,
-      availableActions: {
-        checkout: true,
-        portal: false,
-        purchaseSeats: false,
-      },
+
+    it("uses the refreshed checkout capacity, then rechecks it before sending", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      expect(confirm).toHaveTextContent("draft.png (15 MB)");
+      expect(confirm).toHaveTextContent("2 seats");
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({
+        plan: "business", expectedStorageBytes: 200e9,
+      })));
     });
-    Object.assign(mocks.issueLimitUsage, {
-      used: 11,
-      limit: 17,
+
+    it("requires another confirmation when the seat count changes but the file still fits", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      mocks.summary.storageUpgrade = { seats: 3, proBytes: 30e9, businessBytes: 300e9, trialBytes: null };
+      const pay = within(confirm).getByRole("button", { name: "Continue to Stripe" });
+      await user.click(pay);
+      await within(confirm).findByText("276 GB available");
+      expect(confirm).toHaveTextContent("3 seats");
+      expect(confirm).toHaveTextContent("Pending invitations take a paid seat too (1 now)");
+      expect(confirm).toHaveTextContent("The seat count or estimate changed");
+      expect(mocks.checkout).not.toHaveBeenCalled();
+      await user.click(pay);
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({
+        expectedStorageBytes: 300e9,
+      })));
     });
-    Object.assign(mocks.usage, {
-      action: "enforce",
-      used: 3,
-      reserved: 2,
-      total: 5,
-      limit: 7,
-      reached: false,
-      period_start: "2030-01-01T00:00:00Z",
-      period_end: "2030-02-01T00:00:00Z",
-      reset_at: "2030-02-01T00:00:00Z",
-      blocked_counts: {},
+
+    it("discards a pending recheck when checkout is cancelled", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      const pending = Promise.withResolvers<{ data: { usedBytes: number } }>();
+      mocks.refetchStorage.mockReturnValueOnce(pending.promise);
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await act(async () => pending.resolve({ data: { usedBytes: 24e9 } }));
+      expect(mocks.checkout).not.toHaveBeenCalled();
     });
-    mocks.useQuery.mockImplementation((options: unknown) => {
-      const queryKey = (options as { queryKey?: readonly unknown[] }).queryKey;
-      if (queryKey?.[queryKey.length - 1] === "prices") {
-        return {
-          data: mocks.prices,
-          isLoading: mocks.pricesLoading,
-          isFetching: mocks.pricesFetching,
-          isError: mocks.pricesError,
-          refetch: mocks.refetchPrices,
-        };
-      }
-      if (queryKey?.[queryKey.length - 1] === "summary") {
-        return {
-          data: mocks.summaryError
-            ? undefined
-            : mocks.summaryMalformed
-              ? null
-              : mocks.summary,
-          isPending: mocks.summaryPending,
-          isFetching: mocks.summaryFetching,
-          isError: mocks.summaryError,
-          dataUpdatedAt: mocks.summaryDataUpdatedAt,
-          isFetchedAfterMount: mocks.summaryFetchedAfterMount,
-          refetch: mocks.refetchSummary,
-        };
-      }
-      if (queryKey?.[queryKey.length - 1] === "issue-limit-usage") {
-        return {
-          data: mocks.issueLimitUsage,
-          isPending: false,
-          isFetching: false,
-          isError: false,
-          refetch: mocks.refetchIssueLimitUsage,
-        };
-      }
-      if (queryKey?.[queryKey.length - 1] === "usage") {
-        return {
-          data: mocks.usageError ? undefined : mocks.usage,
-          isPending: mocks.usagePending,
-          isFetching: mocks.usageFetching,
-          isError: mocks.usageError,
-        refetch: mocks.refetchUsage,
-      };
-    }
-      return {
-        data: mocks.entitlements,
-        isPending: false,
-        isError: false,
-        refetch: mocks.refetch,
-      };
+
+    it("does not submit if usage grew after opening", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 200e9 } });
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await within(confirm).findByText(/Still 15 MB short/);
+      expect(mocks.checkout).not.toHaveBeenCalled();
+      expect(within(confirm).getByRole("button", { name: "Continue to Stripe" })).toBeDisabled();
     });
-    mocks.checkout.mockResolvedValue({
-      requestId: "request-1",
-      sessionId: "cs_test_1",
-      url: "https://checkout.stripe.com/test-session",
+
+    it("blocks a failed refresh even with cached usage", async () => {
+      mocks.refetchStorage.mockResolvedValue({ isError: true, data: { usedBytes: 100 } });
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText(/verify storage/);
+      expect(within(confirm).getByRole("button", { name: "Continue to Stripe" })).toBeDisabled();
     });
-    mocks.portal.mockResolvedValue({
-      url: "https://billing.stripe.com/test-session",
-    });
-    mocks.refetchSummary.mockResolvedValue({ data: mocks.summary });
-    mocks.previewSeats.mockResolvedValue({
-      currentSeats: 5,
-      additionalSeats: 1,
-      resultingSeats: 6,
-      purchaseVersion: 9,
-      currency: "usd",
-      prorationAmount: 250,
-      nextInvoiceAmount: 6000,
-      quotedAt: "2030-01-01T00:00:00Z",
-    });
-    mocks.purchaseSeats.mockResolvedValue({
-      requestId: "seat-request-1",
-      currentSeats: 5,
-      additionalSeats: 1,
-      resultingSeats: 6,
-      currency: "usd",
-      prorationAmount: 250,
-      nextInvoiceAmount: 6000,
-      status: "submitted",
-    });
-    configStore.getState().setFeatureFlags({
-      [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true,
+
+    it("ignores stale storage links in another workspace", () => {
+      mocks.workspaceId = "workspace-2";
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
     });
   });
 
   it("renders nothing and issues no query when the feature flag is absent", () => {
     configStore.getState().setFeatureFlags({});
+    // Nothing that rides on the subscription read either: no trial offer, no
+    // discount.
+    mocks.summary.availableActions.startTrial = true;
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      },
+    };
 
     const { container } = renderWithI18n(<BillingTab />);
 
@@ -395,27 +124,138 @@ describe("BillingTab", () => {
     expect(mocks.useQuery).not.toHaveBeenCalled();
   });
 
-  it("shows server prices and keeps the selected interval in sync", async () => {
+  it("shows the plan's analytics history range only when Cloud reports it", () => {
+    const { unmount } = renderWithI18n(<BillingTab />);
+    expect(screen.queryByText(/Analytics history/)).toBeNull();
+    unmount();
+
+    mocks.entitlements.limits = {
+      ...mocks.entitlements.limits,
+      dashboardHistoryDays: { mode: "limited", limit: 30 },
+    };
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByText("Analytics history: 30 days")).toBeInTheDocument();
+  });
+
+  it("shows server prices on Yearly first and keeps the selected interval in sync", async () => {
     const user = userEvent.setup();
     renderWithI18n(<BillingTab />);
 
     expect(screen.getByRole("heading", { name: "Billing" })).toBeInTheDocument();
-    expect(screen.getByText("11 / 17")).toBeInTheDocument();
-    expect(screen.getByText("5 / 7")).toBeInTheDocument();
+    expect(screen.getByText(byTextContent("5 / 7"))).toBeInTheDocument();
     expect(screen.getByText("3 completed · 2 in progress")).toBeInTheDocument();
-    expect(screen.getByText("$10.00 per human seat")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$24.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
     expect(mocks.useQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         queryKey: ["workspace-subscriptions", "workspace-1", "prices"],
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Yearly" }));
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
 
-    expect(screen.getByText("$96.00 per human seat")).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("hides the inactive status badge on Free while preserving paid and warning status badges", () => {
+    const { unmount } = renderWithI18n(<BillingTab />);
+    expect(screen.queryByText("Inactive")).not.toBeInTheDocument();
+    unmount();
+
+    Object.assign(mocks.entitlements, { plan: "free", status: "canceled" });
+    const { unmount: unmountCanceled } = renderWithI18n(<BillingTab />);
+    expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    unmountCanceled();
+
+    Object.assign(mocks.entitlements, { plan: "pro", status: "active" });
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByText("Active")).toBeInTheDocument();
+  });
+
+  it("lists every quota each paid plan raises", () => {
+    renderWithI18n(<BillingTab />);
+
+    for (const feature of [
+      "Up to 50 free guests",
+      "500 app calls per member each month",
+      "1,500 app calls per member each month",
+      "100 GB of attachment storage per member",
+      "365 days of analytics history",
+    ]) {
+      expect(screen.getByText(feature)).toBeInTheDocument();
+    }
+  });
+
+  it("opens on the launch discount and shows it on the yearly plans only while it lasts", async () => {
+    const user = userEvent.setup();
+    const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
+    mocks.prices = {
+      ...mocks.prices!,
+      launchDiscount: {
+        interval: "year",
+        percentOff: 20,
+        duration: "once",
+        durationInMonths: null,
+        endsAt: endsAt.toISOString(),
+      },
+    };
+    const note = `20% off the first year when you subscribe before ${new Intl.DateTimeFormat("en", {
+      dateStyle: "long",
+    }).format(endsAt)}`;
+    const { unmount } = renderWithI18n(<BillingTab />);
+
+    const yearly = screen.getByRole("button", { name: /Yearly/ });
+    expect(yearly).toHaveTextContent("20% off");
+    expect(screen.getAllByText(note)).toHaveLength(2);
+    expect(
+      screen.getByText(byTextContent("$9.60$12.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$19.20$24.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+
+    // Monthly plans are not discounted; the toggle keeps pointing at Yearly.
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
+    expect(yearly).toHaveTextContent("20% off");
+    expect(
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
+    ).toBeInTheDocument();
+    unmount();
+
+    // A cached price list that outlives the window shows nothing.
+    mocks.prices = {
+      ...mocks.prices,
+      launchDiscount: { ...mocks.prices.launchDiscount!, endsAt: new Date(Date.now() - 1000).toISOString() },
+    };
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByRole("button", { name: "Yearly" })).not.toHaveTextContent("off");
+  });
+
+  it("offers a workspace that predates trials to start one", async () => {
+    const user = userEvent.setup();
+    mocks.summary.availableActions.startTrial = true;
+    mocks.startTrial.mockResolvedValue({});
+    renderWithI18n(<BillingTab />);
+
+    expect(screen.getByText("Try Business free")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start Business trial" }));
+    expect(mocks.startTrial).toHaveBeenCalledTimes(1);
   });
 
   it("formats Stripe minor units for decimal, zero-decimal, and special currencies", () => {
@@ -475,7 +315,7 @@ describe("BillingTab", () => {
 
       expect(
         screen.getByText(
-          /Stripe Checkout shows the authoritative per-seat price/,
+          /Stripe shows the final per-seat price/,
         ),
       ).toBeInTheDocument();
       expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
@@ -521,9 +361,41 @@ describe("BillingTab", () => {
 
     renderWithI18n(<BillingTab />);
 
-    expect(screen.getByText("$10.00 per human seat")).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Estimated monthly total/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
+  });
+
+  it("counts pending member invitations in the seats Checkout will charge", async () => {
+    const user = userEvent.setup();
+    const invitation = (role: Invitation["role"], expiresInMs: number, id: string): Invitation => ({
+      id,
+      workspace_id: "workspace-1",
+      inviter_id: "user-1",
+      invitee_email: `${id}@example.com`,
+      invitee_user_id: null,
+      role,
+      status: "pending",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      expires_at: new Date(Date.now() + expiresInMs).toISOString(),
+    });
+    mocks.invitations = [
+      invitation("member", 60_000, "a"),
+      invitation("admin", 60_000, "b"),
+      invitation("guest", 60_000, "c"),
+      invitation("member", -60_000, "d"),
+    ];
+    renderWithI18n(<BillingTab />);
+
+    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Seats: 5.");
+    expect(dialog).toHaveTextContent("Pending invitations take a paid seat too (2 now).");
+    expect(dialog).not.toHaveTextContent("Current human members");
   });
 
   it("creates Checkout with a client idempotency key and opens Stripe externally", async () => {
@@ -537,986 +409,438 @@ describe("BillingTab", () => {
       expect(mocks.checkout).toHaveBeenCalledTimes(1);
     });
     const request = mocks.checkout.mock.calls[0]?.[0] as {
+      plan: string;
       interval: string;
       idempotencyKey: string;
     };
-    expect(request.interval).toBe("month");
+    expect(request.plan).toBe("pro");
+    expect(request.interval).toBe("year");
     expect(request.idempotencyKey).toMatch(/^workspace-checkout-workspace-1-/);
-    expect(Object.keys(request).sort()).toEqual(["idempotencyKey", "interval"]);
+    expect(Object.keys(request).sort()).toEqual([
+      "idempotencyKey",
+      "interval",
+      "plan",
+    ]);
     expect(mocks.openExternal).toHaveBeenCalledWith(
       "https://checkout.stripe.com/test-session",
       { webTarget: "same-tab" },
     );
   });
 
-  it("reuses the Checkout idempotency key after an ambiguous failure", async () => {
-    const user = userEvent.setup();
-    mocks.checkout
-      .mockRejectedValueOnce(new Error("network lost after submit"))
-      .mockResolvedValueOnce({
-        requestId: "request-1",
-        sessionId: "cs_test_1",
-        url: "https://checkout.stripe.com/test-session",
-      });
-    renderWithI18n(<BillingTab />);
+  describe("member limit", () => {
+    const upgraded = () => {
+      Object.assign(mocks.entitlements, { plan: "pro", status: "active", version: 1 });
+      mocks.summary.availableActions.checkout = false;
+      mocks.summaryDataUpdatedAt = Date.now() + 1;
+      mocks.summaryFetchedAfterMount = true;
+    };
+    const boundHeldInvite = (email: string, requestId: string) => {
+      const token = saveUpgradeInvite("acme", { email, role: "member" });
+      bindUpgradeInviteCheckout("acme", token, { requestId, baseVersion: 0 });
+      return token;
+    };
+    const membersResume = (token: string) =>
+      `/acme/settings?tab=members&invite=resume&held_invite=${token}`;
 
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-    await screen.findByText("Billing action failed");
-
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-
-    await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(2));
-    expect(mocks.checkout.mock.calls[1]?.[0].idempotencyKey).toBe(
-      mocks.checkout.mock.calls[0]?.[0].idempotencyKey,
-    );
-  });
-
-  it("starts a new Checkout intent after explicit cancellation", async () => {
-    const user = userEvent.setup();
-    mocks.checkout
-      .mockRejectedValueOnce(new Error("network lost after submit"))
-      .mockResolvedValueOnce({
-        requestId: "request-2",
-        sessionId: "cs_test_2",
-        url: "https://checkout.stripe.com/test-session-2",
-      });
-    renderWithI18n(<BillingTab />);
-
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-    await screen.findByText("Billing action failed");
-
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-
-    await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(2));
-    expect(mocks.checkout.mock.calls[1]?.[0].idempotencyKey).not.toBe(
-      mocks.checkout.mock.calls[0]?.[0].idempotencyKey,
-    );
-  });
-
-  it.each([
-    [503, "Billing is temporarily unavailable. Retry in a moment."],
-    [
-      403,
-      "Your workspace role no longer allows this action. Refresh the page to see your current access.",
-    ],
-  ])("maps a %s Checkout response to actionable copy", async (status, copy) => {
-    const user = userEvent.setup();
-    mocks.checkout.mockRejectedValue(
-      new ApiError("request failed", status, "Request Failed"),
-    );
-    renderWithI18n(<BillingTab />);
-
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-
-    expect(await screen.findByText(copy)).toBeInTheDocument();
-  });
-
-  it("explains that a disabled billing capability requires an administrator", async () => {
-    const user = userEvent.setup();
-    mocks.checkout.mockRejectedValue(
-      new ApiError("request failed", 403, "Forbidden", {
-        code: "workspace_subscriptions_disabled",
-      }),
-    );
-    renderWithI18n(<BillingTab />);
-
-    await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-    await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
-
-    expect(
-      await screen.findByText(
-        "Workspace subscriptions are not enabled for this deployment. Contact your administrator.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("consumes cancel callback params once while preserving the active tab", () => {
-    navigationState.search =
-      "tab=billing&result=cancel&session_id=cs_test_1&source=email";
-
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText("Checkout canceled")).toBeInTheDocument();
-    expect(navigationState.replace).toHaveBeenCalledOnce();
-    expect(navigationState.replace).toHaveBeenCalledWith(
-      "/acme/settings?tab=billing&source=email",
-    );
-  });
-
-  it("polls after a success callback and surfaces a bounded sync timeout", () => {
-    vi.useFakeTimers();
-    navigationState.search = "tab=billing&result=success&session_id=cs_test_1";
-    try {
+    it("opens the Pro checkout confirmation when Members asks for an upgrade", async () => {
+      navigationState.search = "tab=billing&upgrade=pro";
       renderWithI18n(<BillingTab />);
 
-      expect(
-        screen.getByText("Activating your subscription"),
-      ).toBeInTheDocument();
-      const summaryOptions = mocks.useQuery.mock.calls
-        .map(([options]) => options)
-        .find(
-          (options) =>
-            options.queryKey?.[options.queryKey.length - 1] === "summary",
-        );
-      expect(
-        summaryOptions.refetchInterval({ state: { data: mocks.summary } }),
-      ).toBe(2_000);
-      expect(navigationState.replace).toHaveBeenCalledWith(
-        "/acme/settings?tab=billing",
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Plan: Pro");
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    });
+
+    it("buys a seat for the held invitation and binds it to that checkout", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+        "One more paid seat is included for the invitation to sarah@acme.dev",
       );
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
 
-      act(() => vi.advanceTimersByTime(30_000));
-
-      expect(
-        screen.getByText(
-          "Payment was received, but the subscription is still syncing. Refresh this page in a moment.",
-        ),
-      ).toBeInTheDocument();
-      expect(navigationState.replace).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("keeps Checkout syncing while Cloud still exposes Checkout", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
-    navigationState.search = "tab=billing&result=success&session_id=cs_test_1";
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+      expect(mocks.checkout.mock.calls[0]?.[0]).toMatchObject({ plan: "pro", additionalSeats: 1 });
+      expect(readUpgradeInvite("acme", token)?.checkout).toMatchObject({ requestId: "request-1", baseVersion: 0 });
     });
-    mocks.summaryDataUpdatedAt = Date.now() - 1;
-    mocks.summaryFetchedAfterMount = true;
-    try {
+
+    // Desktop: Stripe opens in the system browser, the person closes it and
+    // upgrades again from the same page. That checkout is a plain one.
+    it("makes the next checkout from the same page a plain one once the held one started", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      const user = userEvent.setup();
       renderWithI18n(<BillingTab />);
 
-      expect(
-        screen.getByText("Activating your subscription"),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("Pro is active")).not.toBeInTheDocument();
-      expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
-      expect(screen.getByText("11 / 17")).toBeInTheDocument();
-      expect(screen.getByText("5 / 7")).toBeInTheDocument();
-      const summaryOptions = mocks.useQuery.mock.calls
-        .map(([options]) => options)
-        .find(
-          (options) =>
-            options.queryKey?.[options.queryKey.length - 1] === "summary",
-        );
-      expect(
-        summaryOptions.refetchInterval({ state: { data: mocks.summary } }),
-      ).toBe(2_000);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+      await screen.findByRole("alertdialog");
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
 
-  it("confirms Checkout from refreshed Cloud actions and limit modes", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
-    navigationState.search = "tab=billing&result=success&session_id=cs_test_1";
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      limits: {
-        issueCount: { mode: "unlimited", limit: null },
-        autopilotRuns: { mode: "unlimited", limit: null },
-      },
+      await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      expect(screen.getByRole("alertdialog")).not.toHaveTextContent("One more paid seat");
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(2));
+
+      const [held, plain] = mocks.checkout.mock.calls.map(([request]) => request);
+      expect(plain).not.toHaveProperty("additionalSeats");
+      expect(plain.idempotencyKey).not.toBe(held.idempotencyKey);
     });
-    mocks.summary.availableActions.checkout = false;
-    mocks.summaryDataUpdatedAt = Date.now() + 1;
-    mocks.summaryFetchedAfterMount = true;
-    try {
+
+    it("drops a cancelled held invitation, so a later upgrade buys no seat for it", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      const user = userEvent.setup();
       renderWithI18n(<BillingTab />);
 
-      expect(screen.getByText("Pro is active")).toBeInTheDocument();
-      expect(screen.getAllByText("Unlimited")).toHaveLength(2);
-      expect(screen.queryByText("5 / 7")).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+      await screen.findByRole("alertdialog");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(readUpgradeInvite("acme", token)).toBeNull();
 
-  it("keeps plan facts visible but hides mutations denied by Cloud", () => {
-    Object.assign(mocks.summary.availableActions, {
-      checkout: false,
-      portal: false,
-      purchaseSeats: false,
+      await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+      expect(mocks.checkout.mock.calls[0]?.[0]).not.toHaveProperty("additionalSeats");
     });
 
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getAllByText("3 members")).toHaveLength(1);
-    expect(screen.queryByText("Purchased seats")).not.toBeInTheDocument();
-    expect(screen.queryByText("$10.00 per human seat")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Upgrade to Pro" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders authoritative subscription seat facts and opens their calculation help", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      currentPeriodEnd: "2030-02-01T00:00:00Z",
-    });
-    Object.assign(mocks.usage, {
-      action: "off",
-      used: null,
-      reserved: null,
-      limit: null,
-      reset_at: null,
-    });
-    Object.assign(mocks.summary, {
-      billingInterval: "month",
-      hasStripeCustomer: true,
-    });
-    setSeatCapacity({
-      humanMembers: 4,
-      purchased: 5,
-      used: 4,
-      reserved: 1,
-      available: 0,
-      pendingQuantity: 4,
-    });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText("Monthly")).toBeInTheDocument();
-    expect(screen.getByText("5 seats")).toBeInTheDocument();
-    expect(screen.getByText("4 seats")).toBeInTheDocument();
-    expect(screen.getByText("1 seat")).toBeInTheDocument();
-    expect(screen.getByText("0 seats")).toBeInTheDocument();
-    expect(
-      screen.getByText(new RegExp(`4 seats from ${FEB_1_2030}`)),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("4 members")).toHaveLength(1);
-    expect(screen.getByText("Available seats").closest("summary")).toBeNull();
-    const formula = "Purchased seats minus members and reserved invitations.";
-    expect(screen.queryByText(formula)).not.toBeInTheDocument();
-    const help = screen.getByRole("button", { name: "How available seats are calculated" });
-    help.focus();
-    await user.keyboard("{Enter}");
-    expect(await screen.findByText(formula)).toBeVisible();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByText(formula)).not.toBeInTheDocument());
-    expect(help).toHaveFocus();
-  });
-
-  it("quotes and confirms an additive seat purchase", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.previewSeats.mockImplementation(
-      ({ additionalSeats }: { additionalSeats: number }) =>
-        Promise.resolve({
-          currentSeats: 5,
-          additionalSeats,
-          resultingSeats: 5 + additionalSeats,
-          purchaseVersion: 9,
-          currency: "usd",
-          prorationAmount: 250 * additionalSeats,
-          nextInvoiceAmount: 1000 * (5 + additionalSeats),
-          quotedAt: "2030-01-01T00:00:00Z",
-        }),
-    );
-    mocks.purchaseSeats.mockResolvedValue({
-      requestId: "seat-request-2",
-      currentSeats: 5,
-      additionalSeats: 2,
-      resultingSeats: 7,
-      currency: "usd",
-      prorationAmount: 500,
-      nextInvoiceAmount: 7000,
-      status: "submitted",
-    });
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-
-    await waitFor(() =>
-      expect(mocks.previewSeats).toHaveBeenCalledWith({ additionalSeats: 1 }),
-    );
-    expect(screen.getByText("Estimated charge today")).toBeInTheDocument();
-    expect(screen.getByText("$2.50")).toBeInTheDocument();
-    expect(screen.getByText("$60.00")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Add 1 seat" }),
-    ).toBeInTheDocument();
-
-    const input = screen.getByRole("spinbutton", { name: "Additional seats" });
-    await user.clear(input);
-    await user.type(input, "2");
-    await waitFor(() =>
-      expect(mocks.previewSeats).toHaveBeenLastCalledWith({
-        additionalSeats: 2,
-      }),
-    );
-    await waitFor(() => expect(screen.getByText("$5.00")).toBeInTheDocument());
-
-    await user.click(screen.getByRole("button", { name: "Add 2 seats" }));
-    expect(mocks.purchaseSeats).toHaveBeenCalledWith(
-      expect.objectContaining({
-        additionalSeats: 2,
-        expectedCurrentSeats: 5,
-        expectedPurchaseVersion: 9,
-        acceptedProrationAmount: 500,
-        currency: "usd",
-        idempotencyKey: expect.stringContaining(
-          "workspace-seat-purchase-workspace-1-",
-        ),
-      }),
-    );
-    await waitFor(() => expect(mocks.refetchSummary).toHaveBeenCalled());
-  });
-
-  it("refreshes and retries a preview after Stripe seat capacity changes", async () => {
-    const user = userEvent.setup();
-    let resolveSummaryRefresh!: (value: { data: typeof mocks.summary }) => void;
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.refetchSummary.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveSummaryRefresh = resolve;
-      }),
-    );
-    mocks.previewSeats
-      .mockRejectedValueOnce(
-        new ApiError("conflict", 409, "Conflict", {
-          code: "seat_capacity_changed",
-        }),
-      )
-      .mockResolvedValueOnce({
-        currentSeats: 4,
-        additionalSeats: 1,
-        resultingSeats: 5,
-        purchaseVersion: 10,
-        currency: "usd",
-        prorationAmount: 250,
-        nextInvoiceAmount: 5000,
-        quotedAt: "2030-01-01T00:00:00Z",
-      });
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-
-    await waitFor(() => expect(mocks.refetchSummary).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Updating estimate...",
-    );
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-    await act(async () => {
-      setSeatCapacity({ purchased: 4, version: 10 });
-      resolveSummaryRefresh({ data: mocks.summary });
-    });
-
-    await waitFor(
-      () => expect(mocks.previewSeats).toHaveBeenCalledTimes(2),
-      { timeout: 3_000 },
-    );
-    expect(await screen.findByText("$2.50")).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "The estimate is temporarily unavailable. Retry in a moment.",
-      ),
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not retry when the refreshed seat summary is unchanged", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.previewSeats.mockRejectedValueOnce(
-      new ApiError("conflict", 409, "Conflict", {
-        code: "seat_capacity_changed",
-      }),
-    );
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-
-    expect(
-      await screen.findByText(
-        "The seat count in Stripe does not match the billing record. Contact support before retrying this purchase.",
-        {},
-        { timeout: 3_000 },
-      ),
-    ).toBeInTheDocument();
-    expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
-    expect(mocks.refetchSummary).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps a summary refresh failure distinct from a seat mismatch", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.refetchSummary.mockResolvedValueOnce({
-      data: mocks.summary,
-      isError: true,
-    });
-    mocks.previewSeats.mockRejectedValueOnce(
-      new ApiError("conflict", 409, "Conflict", {
-        code: "seat_capacity_changed",
-      }),
-    );
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-
-    expect(
-      await screen.findByText(
-        "The estimate is temporarily unavailable. Retry in a moment.",
-        {},
-        { timeout: 3_000 },
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "The seat count in Stripe does not match the billing record. Contact support before retrying this purchase.",
-      ),
-    ).not.toBeInTheDocument();
-    expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
-    expect(mocks.refetchSummary).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not refresh again when the retried preview still conflicts", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.refetchSummary.mockImplementationOnce(async () => {
-      setSeatCapacity({ purchased: 4, version: 10 });
-      return { data: mocks.summary };
-    });
-    mocks.previewSeats.mockRejectedValue(
-      new ApiError("conflict", 409, "Conflict", {
-        code: "seat_capacity_changed",
-      }),
-    );
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-
-    expect(
-      await screen.findByText(
-        "The seat count in Stripe does not match the billing record. Contact support before retrying this purchase.",
-        {},
-        { timeout: 3_000 },
-      ),
-    ).toBeInTheDocument();
-    expect(mocks.previewSeats).toHaveBeenCalledTimes(2);
-    expect(mocks.refetchSummary).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    [
-      "seat_quote_changed",
-      "The seat count or estimate changed. Review the refreshed quote before confirming again.",
-    ],
-    [
-      "seat_purchase_in_progress",
-      "Another seat purchase is being processed. Wait for it to finish; contact support if it remains here.",
-    ],
-  ])("maps purchase conflict %s to actionable copy", async (code, copy) => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.purchaseSeats.mockRejectedValue(
-      new ApiError("conflict", 409, "Conflict", { code }),
-    );
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-    await screen.findByRole("button", { name: "Add 1 seat" });
-    await user.click(screen.getByRole("button", { name: "Add 1 seat" }));
-
-    expect(await screen.findByText(copy)).toBeInTheDocument();
-    expect(mocks.refetchSummary).toHaveBeenCalled();
-    if (code === "seat_quote_changed") {
-      await waitFor(() => expect(mocks.previewSeats).toHaveBeenCalledTimes(2));
-    } else {
-      expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
-    }
-  });
-
-  it("keeps the seat dialog open while purchase submission is pending", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-
-    const { rerender } = renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-    await screen.findByRole("button", { name: "Add 1 seat" });
-
-    mocks.purchasePending = true;
-    rerender(<BillingTab />);
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "Add seats" })).toBeInTheDocument();
-
-    mocks.purchasePending = false;
-    rerender(<BillingTab />);
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Add seats" })).not.toBeInTheDocument(),
-    );
-  });
-
-  it("reuses an unreadable purchase intent after closing and reopening", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.purchaseSeats.mockResolvedValue(null);
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-    await screen.findByRole("button", { name: "Add 1 seat" });
-    await user.click(screen.getByRole("button", { name: "Add 1 seat" }));
-    expect(
-      await screen.findByText(
-        "The purchase response could not be read. Retry this quote; the same purchase request will be reused.",
-      ),
-    ).toBeInTheDocument();
-    const firstKey = mocks.purchaseSeats.mock.calls[0]?.[0].idempotencyKey;
-
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-    await user.click(
-      await screen.findByRole("button", { name: "Add 1 seat" }),
-    );
-
-    expect(mocks.purchaseSeats).toHaveBeenCalledTimes(2);
-    expect(mocks.purchaseSeats.mock.calls[1]?.[0].idempotencyKey).toBe(firstKey);
-    expect(mocks.previewSeats).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows payment recovery copy and releases the local intent on 402", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity();
-    mocks.purchaseSeats.mockRejectedValue(
-      new ApiError("payment failed", 402, "Payment Required", {
-        code: "seat_purchase_payment_failed",
-      }),
-    );
-
-    renderWithI18n(<BillingTab />);
-    await user.click(screen.getByRole("button", { name: "Add seats" }));
-    await user.click(
-      await screen.findByRole("button", { name: "Add 1 seat" }),
-    );
-
-    expect(
-      await screen.findByText(
-        "Payment could not be completed. Update the payment method in Stripe, then request a new quote.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("stops seat purchase polling after two minutes", () => {
-    vi.useFakeTimers();
-    Object.assign(mocks.entitlements, { plan: "pro", status: "active" });
-    setSeatCapacity({
-      activePurchase: {
-        requestId: "seat-request-pending",
-        targetSeats: 7,
-        status: "pending",
-        expiresAt: "2030-01-01T00:15:00Z",
-      },
-    });
-    try {
-      renderWithI18n(<BillingTab />);
-      expect(screen.getByText("Seat purchase processing")).toBeInTheDocument();
-
-      act(() => vi.advanceTimersByTime(2 * 60_000));
-
-      expect(
-        screen.getByText("Seat confirmation is taking longer than expected"),
-      ).toBeInTheDocument();
-      const formattedExpiry = new Intl.DateTimeFormat("en", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date("2030-01-01T00:15:00Z"));
-      expect(
-        screen.getByText(
-          `Automatic checking has stopped. If the attempt is still pending after ${formattedExpiry}, reload this page before requesting another quote; contact support if it remains pending.`,
-        ),
-      ).toBeInTheDocument();
-      const summaryOptions = mocks.useQuery.mock.calls
-        .map(([options]) => options)
-        .filter(
-          (options) =>
-            options.queryKey?.[options.queryKey.length - 1] === "summary",
-        )
-        .at(-1);
-      expect(
-        summaryOptions.refetchInterval({ state: { data: mocks.summary } }),
-      ).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not promise an unlock time for a submitted seat purchase", () => {
-    vi.useFakeTimers();
-    Object.assign(mocks.entitlements, { plan: "pro", status: "active" });
-    setSeatCapacity({
-      activePurchase: {
-        requestId: "seat-request-submitted",
-        targetSeats: 7,
-        status: "submitted",
-        expiresAt: null,
-      },
-    });
-    try {
-      renderWithI18n(<BillingTab />);
-      act(() => vi.advanceTimersByTime(2 * 60_000));
-
-      expect(
-        screen.getByText(
-          "Automatic checking has stopped. The purchase may still complete; check again later or contact support before starting another purchase.",
-        ),
-      ).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("renders Cloud's completed, reserved, total, and reached facts", () => {
-    Object.assign(mocks.usage, {
-      used: 5,
-      reserved: 2,
-      total: 7,
-      limit: 7,
-      reached: true,
-    });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText("Limit reached")).toBeInTheDocument();
-    expect(screen.getByText("7 / 7")).toBeInTheDocument();
-    expect(screen.getByText("5 completed · 2 in progress")).toBeInTheDocument();
-  });
-
-  it("does not render missing limited usage as zero or unlimited", async () => {
-    const user = userEvent.setup();
-    Object.assign(mocks.usage, {
-      action: "off",
-      used: null,
-      reserved: null,
-      limit: null,
-      reset_at: null,
-    });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(
-      screen.getByText("Usage is temporarily unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("7 / month")).toBeInTheDocument();
-    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
-    expect(screen.queryByText(/0 \/ 7/)).not.toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole("button", { name: "Retry automation usage" }),
-    );
-    expect(mocks.refetchUsage).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    ["request fails", true, false],
-    ["response is malformed", false, true],
-  ])(
-    "fails closed when the authoritative subscription summary %s",
-    (_case, isError, isMalformed) => {
-      mocks.summaryError = isError;
-      mocks.summaryMalformed = isMalformed;
-
+    it("leaves other tabs' held invitations alone when an upgrade starts without one", async () => {
+      const token = boundHeldInvite("sarah@acme.dev", "req-tab-a");
+      const user = userEvent.setup();
       renderWithI18n(<BillingTab />);
 
-      expect(screen.getByText("Billing is temporarily unavailable")).toBeInTheDocument();
-      expect(screen.queryByText("Free")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+      expect(mocks.checkout.mock.calls[0]?.[0]).not.toHaveProperty("additionalSeats");
+      expect(readUpgradeInvite("acme", token)?.checkout?.requestId).toBe("req-tab-a");
+    });
+
+    it("waits for the paid plan: an incomplete payment still reads as Free", () => {
+      const token = boundHeldInvite("sarah@acme.dev", "req-held");
+      navigationState.search = "tab=billing&result=success&session_id=cs_test_1";
+      Object.assign(mocks.entitlements, { plan: "free", status: "incomplete", version: 1 });
+      mocks.summary.availableActions.checkout = false;
+      renderWithI18n(<BillingTab />);
+
+      expect(navigationState.push).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Send invitation" })).not.toBeInTheDocument();
+      expect(readUpgradeInvite("acme", token)).not.toBeNull();
+    });
+
+    // Desktop pays in the system browser and never sees the return; another
+    // admin may also have upgraded from elsewhere. Neither proves this
+    // invitation's checkout was paid.
+    it("asks before sending when no return ties the paid plan to the held checkout", async () => {
+      const token = boundHeldInvite("sarah@acme.dev", "req-unverified");
+      upgraded();
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+
+      expect(navigationState.push).not.toHaveBeenCalled();
+      expect(screen.getByText("The workspace is on Pro now")).toBeInTheDocument();
+      expect(
+        screen.getByText("You held back an invitation for sarah@acme.dev as a member until the upgrade. Send it now?"),
+      ).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Send invitation" }));
+      expect(navigationState.push).toHaveBeenCalledWith(membersResume(token));
+    });
+
+    // Desktop: held checkout A, then plain checkout B, then A is paid in the
+    // system browser. Nothing proves which was paid, so A stays on offer.
+    it("keeps offering a held invitation a later plain checkout might have hidden", async () => {
+      const token = boundHeldInvite("sarah@acme.dev", "req-a");
+      const user = userEvent.setup();
+      const view = renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+      view.unmount();
+
+      upgraded();
+      renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Send invitation" }));
+      expect(navigationState.push).toHaveBeenCalledWith(membersResume(token));
+    });
+
+    it("starts only plain checkouts from this page after a held checkout failed", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      mocks.checkout.mockRejectedValueOnce(new Error("timeout creating the Stripe session"));
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+
+      await screen.findByRole("alertdialog");
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+
+      await user.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      expect(screen.getByRole("alertdialog")).not.toHaveTextContent("One more paid seat");
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(2));
+      expect(mocks.checkout.mock.calls[1]?.[0]).not.toHaveProperty("additionalSeats");
+    });
+
+    it("keeps the upgrade intent and its invitation while the summary cannot be read", () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "admin" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      mocks.summaryError = true;
+      renderWithI18n(<BillingTab />);
+
+      expect(navigationState.replace).not.toHaveBeenCalled();
+      expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev", role: "admin" });
+    });
+
+    it("waits to open the checkout until a failed refresh of a cached summary recovers", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      mocks.summaryError = true;
+      mocks.summaryErrorKeepsData = true;
+      const { rerender } = renderWithI18n(<BillingTab />);
+
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
-    },
-  );
+      expect(navigationState.replace).not.toHaveBeenCalled();
+      expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev" });
 
-  it.each([
-    ["incomplete", "Subscription setup is incomplete"],
-    ["incomplete_expired", "Subscription setup expired"],
-    ["paused", "Subscription is paused"],
-    ["unpaid", "Subscription is unpaid"],
-    ["canceled", "Subscription is canceled"],
-  ])("renders a recovery notice for %s", (status, title) => {
-    mocks.entitlements.status = status;
+      mocks.summaryError = false;
+      rerender(<BillingTab />);
 
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText(title)).toBeInTheDocument();
-  });
-
-  it("shows grace and scheduled-cancellation dates from subscription facts", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "past_due",
-      currentPeriodEnd: "2030-03-01T00:00:00Z",
-      snapshotExpiresAt: "2030-02-15T00:00:00Z",
-    });
-    Object.assign(mocks.summary, {
-      graceUntil: "2030-02-15T00:00:00Z",
-      cancelAtPeriodEnd: true,
-      hasStripeCustomer: true,
-    });
-    setSeatCapacity();
-
-    renderWithI18n(<BillingTab />);
-
-    expect(
-      screen.getByText(
-        new RegExp(`Update your payment method by ${FEB_15_2030}`),
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Cancellation is scheduled")).toBeInTheDocument();
-    expect(
-      screen.getByText(new RegExp(`subscription will cancel on ${MAR_1_2030}`)),
-    ).toBeInTheDocument();
-  });
-
-  it("renders Cloud-resolved Free access without deriving from past_due", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "free",
-      status: "past_due",
-    });
-    Object.assign(mocks.summary, {
-      graceUntil: null,
-      availableActions: {
-        checkout: false,
-        portal: true,
-        purchaseSeats: false,
-      },
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Plan: Pro");
+      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
+      expect(confirm).toHaveTextContent("invitation to sarah@acme.dev");
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
     });
 
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
-    expect(screen.getByText("11 / 17")).toBeInTheDocument();
-    expect(screen.getByText("5 / 7")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Update your payment method in billing management.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/keep Pro access/)).not.toBeInTheDocument();
-  });
-
-  it("keeps cancellation and pending-seat dates on one summary snapshot", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      currentPeriodEnd: "2030-03-01T00:00:00Z",
-    });
-    Object.assign(mocks.summary, {
-      entitlement: {
-        ...mocks.entitlements,
-        currentPeriodEnd: "2030-04-01T00:00:00Z",
-      },
-      cancelAtPeriodEnd: true,
-      hasStripeCustomer: true,
-    });
-    setSeatCapacity({ pendingQuantity: 4 });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(
-      screen.getByText(new RegExp(`subscription will cancel on ${APR_1_2030}`)),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(new RegExp(`4 seats from ${APR_1_2030}`)),
-    ).toBeInTheDocument();
-    expect(screen.getByText(APR_1_2030)).toBeInTheDocument();
-    expect(screen.queryByText(MAR_1_2030)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(new RegExp(`subscription will cancel on ${MAR_1_2030}`)),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText(/Pro remains available/)).not.toBeInTheDocument();
-  });
-
-  it("shows Cloud's explicit unlimited limits on a normal load", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      limits: {
-        issueCount: { mode: "unlimited", limit: null },
-        autopilotRuns: { mode: "unlimited", limit: null },
-      },
-      currentPeriodEnd: "2026-09-13T00:00:00Z",
-      version: 3,
-    });
-    mocks.summary.hasStripeCustomer = true;
-    setSeatCapacity({ humanMembers: 3, purchased: 3 });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(
-      screen.getByRole("button", { name: "Manage billing" }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("Unlimited")).toHaveLength(2);
-    expect(screen.queryByText("5 / 7")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Upgrade to Pro" }),
-    ).not.toBeInTheDocument();
-    expect(mocks.useQuery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        queryKey: ["workspace-subscriptions", "workspace-1", "prices"],
-        enabled: false,
-      }),
-    );
-  });
-
-  it("warns when actual members exceed purchased seats", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      version: 3,
-    });
-    setSeatCapacity({ humanMembers: 5, purchased: 4, used: 5 });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(screen.getByText("Members exceed purchased seats")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "This workspace has 5 members but only 4 purchased seats. Add enough seats or remove members before sending more invitations.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("does not expose a transient used-seat ledger delay to customers", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "pro",
-      status: "active",
-      version: 3,
-    });
-    setSeatCapacity({ humanMembers: 5, purchased: 5, used: 5 });
-
-    renderWithI18n(<BillingTab />);
-
-    expect(
-      screen.queryByText("Members exceed purchased seats"),
-    ).not.toBeInTheDocument();
-  });
-
-  it.each(["canceled", "incomplete_expired"])(
-    "keeps management and self-service repurchase available for %s Free",
-    (status) => {
-      Object.assign(mocks.entitlements, {
-        plan: "free",
-        status,
-        currentPeriodEnd: "2026-09-13T00:00:00Z",
-        version: 4,
-      });
-      Object.assign(mocks.summary, {
-        seatCapacity: null,
-        hasStripeCustomer: true,
-        availableActions: {
-          checkout: true,
-          portal: true,
-          purchaseSeats: false,
-        },
-      });
-
+    // Two tabs held A and B, B is newer; A's checkout is the one paid. Both
+    // are offered, so the seat just bought can go to A.
+    it("offers every paid-for held invitation so the person picks which to send", async () => {
+      const a = boundHeldInvite("sarah@acme.dev", "req-a");
+      boundHeldInvite("omar@acme.dev", "req-b");
+      navigationState.search = "tab=billing&result=success&session_id=cs_test_1";
+      upgraded();
+      const user = userEvent.setup();
       renderWithI18n(<BillingTab />);
 
-      expect(
-        screen.getByRole("button", { name: "Manage billing" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Upgrade to Pro" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("Purchased seats")).not.toBeInTheDocument();
-      expect(mocks.useQuery).toHaveBeenCalledWith(
-        expect.objectContaining({
-          queryKey: ["workspace-subscriptions", "workspace-1", "prices"],
-          enabled: true,
-        }),
-      );
-    },
-  );
-
-  it("keeps payment recovery available when past-due grace has resolved to Free", () => {
-    Object.assign(mocks.entitlements, {
-      plan: "free",
-      status: "past_due",
-      snapshotExpiresAt: null,
-      version: 4,
-    });
-    Object.assign(mocks.summary, {
-      graceUntil: null,
-      hasStripeCustomer: true,
-      availableActions: {
-        checkout: false,
-        portal: true,
-        purchaseSeats: false,
-      },
+      expect(screen.getByText(/invitation for omar@acme\.dev/)).toBeInTheDocument();
+      const sarah = screen.getByText(/invitation for sarah@acme\.dev/).closest("li")!;
+      await user.click(within(sarah).getByRole("button", { name: "Send invitation" }));
+      expect(navigationState.push).toHaveBeenCalledWith(membersResume(a));
     });
 
-    renderWithI18n(<BillingTab />);
+    it("discards a held invitation the person no longer wants", async () => {
+      const token = boundHeldInvite("sarah@acme.dev", "req-unverified");
+      upgraded();
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
 
-    expect(screen.getByText("Payment needs attention")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Update your payment method in billing management.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/keep Pro access/)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Manage billing" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Upgrade to Pro" }),
-    ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+
+      expect(readUpgradeInvite("acme", token)).toBeNull();
+      expect(navigationState.push).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Send invitation" })).not.toBeInTheDocument();
+    });
+
+    const heldCheckoutPollInterval = () => {
+      const summaryOptions = mocks.useQuery.mock.calls
+        .map(([options]) => options)
+        .findLast((options) => options.queryKey?.[options.queryKey.length - 1] === "summary");
+      return summaryOptions.refetchInterval({ state: { data: mocks.summary } });
+    };
+
+    it("stops polling a held checkout after two minutes and offers the invitation after a focus refresh", () => {
+      vi.useFakeTimers();
+      try {
+        const token = boundHeldInvite("sarah@acme.dev", "req-desktop");
+        const view = renderWithI18n(<BillingTab />);
+        expect(heldCheckoutPollInterval()).toBe(5_000);
+        expect(screen.queryByRole("button", { name: "Send invitation" })).not.toBeInTheDocument();
+
+        act(() => vi.advanceTimersByTime(120_000));
+        expect(heldCheckoutPollInterval()).toBe(false);
+        expect(readUpgradeInvite("acme", token)).not.toBeNull();
+
+        act(() => window.dispatchEvent(new Event("focus")));
+        expect(mocks.refetchSummary).toHaveBeenCalledWith({ cancelRefetch: false });
+        upgraded();
+        view.rerender(<BillingTab />);
+        expect(screen.getByRole("button", { name: "Send invitation" })).toBeInTheDocument();
+        expect(navigationState.push).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not restart fast polling when Billing opens with an older held checkout", () => {
+      vi.useFakeTimers();
+      try {
+        const token = boundHeldInvite("sarah@acme.dev", "req-old");
+        vi.advanceTimersByTime(25 * 60 * 60_000);
+        renderWithI18n(<BillingTab />);
+
+        expect(heldCheckoutPollInterval()).toBe(false);
+        expect(mocks.refetchSummary).toHaveBeenCalledOnce();
+        expect(readUpgradeInvite("acme", token)).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows attachment storage against the plan's limit (MUL-9489)", () => {
+      mocks.storageUsage = { action: "observe", usedBytes: 23_400_000_000, limitBytes: 120_000_000_000, reached: null };
+      renderWithI18n(<BillingTab />);
+
+      expect(screen.getByText("Attachment storage")).toBeInTheDocument();
+      expect(screen.getByText("Attachments in issues, comments, and chat.")).toBeInTheDocument();
+      expect(screen.getByText("23.4 GB / 120 GB")).toBeInTheDocument();
+    });
+
+    it("offers owners and admins, and nobody else, a way to free storage (MUL-11338)", async () => {
+      const user = userEvent.setup();
+      mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
+      const { unmount } = renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Free up space" }));
+      expect(screen.getByRole("dialog", { name: "Free up attachment storage" })).toBeInTheDocument();
+      unmount();
+
+      mocks.memberRole = "member";
+      renderWithI18n(<BillingTab />);
+      expect(screen.getByText("Attachment storage")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Free up space" })).not.toBeInTheDocument();
+    });
+
+    it("opens the storage cleanup a full-storage toast links to, for admins only (MUL-11338)", () => {
+      mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
+      navigationState.search = "tab=billing&cleanup=storage";
+      const { unmount } = renderWithI18n(<BillingTab />);
+      expect(screen.getByRole("dialog", { name: "Free up attachment storage" })).toBeInTheDocument();
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+      unmount();
+
+      navigationState.replace.mockClear();
+      mocks.memberRole = "member";
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByRole("dialog", { name: "Free up attachment storage" })).not.toBeInTheDocument();
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    });
+
+    it("reports enforced full storage as reached, and hides storage without a limit", () => {
+      mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
+      const { unmount } = renderWithI18n(<BillingTab />);
+      expect(screen.getByText("1 GB / 1 GB")).toBeInTheDocument();
+      expect(screen.getAllByText("Limit reached").length).toBeGreaterThan(0);
+      unmount();
+
+      mocks.storageUsage = { action: "off", usedBytes: null, limitBytes: null, reached: null };
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByText("Attachment storage")).not.toBeInTheDocument();
+    });
+
+    it("shows storage usage it could not read as unavailable, with a retry", async () => {
+      const user = userEvent.setup();
+      mocks.refetchStorage.mockReset();
+      mocks.storageUsage = { action: "observe", usedBytes: null, limitBytes: 1_000_000_000, reached: null };
+      renderWithI18n(<BillingTab />);
+
+      expect(screen.getByText("Attachment storage")).toBeInTheDocument();
+      expect(screen.getByText("1 GB")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Retry attachment storage usage" }));
+      expect(mocks.refetchStorage).toHaveBeenCalledOnce();
+    });
+
+    // After Pro moves to Business (or seats are added) the summary carries
+    // the new limit at once, while the usage read can still hold the old one.
+    it("shows the plan's new storage limit as soon as the subscription changes", () => {
+      mocks.storageUsage = { action: "observe", usedBytes: 12_000_000_000, limitBytes: 30_000_000_000, reached: null };
+      mocks.entitlements.limits = { ...mocks.entitlements.limits, storageBytes: { mode: "limited", limit: 30_000_000_000 } };
+      const { rerender } = renderWithI18n(<BillingTab />);
+      expect(screen.getByText("12 GB / 30 GB")).toBeInTheDocument();
+      mocks.invalidateQueries.mockClear();
+
+      mocks.entitlements.limits = { ...mocks.entitlements.limits, storageBytes: { mode: "limited", limit: 300_000_000_000 } };
+      mocks.entitlements.version = 1;
+      rerender(<BillingTab />);
+
+      expect(screen.getByText("12 GB / 300 GB")).toBeInTheDocument();
+      expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-storage-usage", expect.any(String)] });
+    });
+
+    it("shows the new autopilot limit and re-reads every plan-backed query when the plan switches (MUL-12016)", () => {
+      const { rerender } = renderWithI18n(<BillingTab />);
+      const grid = () => document.querySelector('[data-slot="billing-usage-grid"]')!;
+      expect(visibleText(grid())).toContain("5 / 7");
+      mocks.invalidateQueries.mockClear();
+
+      // The usage read still answers with the old plan's limit.
+      mocks.entitlements.limits = { ...mocks.entitlements.limits, autopilotRuns: { mode: "limited", limit: 50 } };
+      mocks.entitlements.version = 1;
+      rerender(<BillingTab />);
+
+      expect(visibleText(grid())).toContain("5 / 50");
+      for (const queryKey of [
+        ["workspace-features", "workspace-1"],
+        ["autopilots", "workspace-1", "usage"],
+        ["workspace-app-call-usage", "workspace-1"],
+        ["workspace-storage-usage", "workspace-1"],
+      ]) {
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey });
+      }
+    });
+
+    it("shows this month's app calls against the plan's limit, expanding per-person breakdown on demand (MUL-10047)", async () => {
+      const user = userEvent.setup();
+      const names = ["Ada", "Ben", "Cy", "Di", "Ed", "Flo"];
+      mocks.members = names.map((name) => ({ user_id: `user-${name}`, name }));
+      mocks.appCallUsage = {
+        action: "observe",
+        used: 230,
+        limit: 1500,
+        reached: null,
+        resetAt: "2030-02-01T00:00:00Z",
+        members: [
+          ...names.map((name, i) => ({ userId: `user-${name}`, calls: 60 - i * 10 })),
+          { userId: null, calls: 20 },
+        ],
+      };
+      renderWithI18n(<BillingTab />);
+
+      expect(screen.getByText("App calls")).toBeInTheDocument();
+      expect(screen.getByText(byTextContent("230 / 1,500"))).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "App calls by person" })).not.toBeInTheDocument();
+
+      const toggle = screen.getByRole("button", { name: "By member (7)" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+      const byPerson = screen.getByRole("list", { name: "App calls by person" });
+      expect(within(byPerson).getAllByRole("listitem")).toHaveLength(7);
+      for (const name of names) expect(within(byPerson).getByText(name)).toBeInTheDocument();
+      expect(within(byPerson).getByText("Automated runs")).toBeInTheDocument();
+    });
+
+    it("reports enforced app calls as reached, and hides them without a limit", () => {
+      mocks.appCallUsage = { action: "enforce", used: 100, limit: 100, reached: true, resetAt: null, members: [] };
+      const { unmount } = renderWithI18n(<BillingTab />);
+      expect(screen.getByText(byTextContent("100 / 100"))).toBeInTheDocument();
+      expect(screen.getAllByText("Limit reached").length).toBeGreaterThan(0);
+      unmount();
+
+      mocks.appCallUsage = { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] };
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByText("App calls")).not.toBeInTheDocument();
+    });
+
+    it("shows members and pending invitations against the plan's limit", () => {
+      mocks.memberLimit = { action: "observe", limit: 5, members: 4, pendingInvitations: 2 };
+      renderWithI18n(<BillingTab />);
+
+      expect(screen.getByText("Members")).toBeInTheDocument();
+      expect(screen.getByText(byTextContent("6 / 5"))).toBeInTheDocument();
+      expect(screen.getByText("Pending invitations: 2")).toBeInTheDocument();
+    });
   });
 });

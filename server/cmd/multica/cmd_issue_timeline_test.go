@@ -200,7 +200,7 @@ func TestTimelineDetail(t *testing.T) {
 			want:  "member:abcdefgh → (none)",
 		},
 		{
-			name:  "task_completed carries no from/to and falls back",
+			name:  "activity without from/to falls back to key=value",
 			entry: map[string]any{"type": "activity", "details": map[string]any{"task_id": "t1"}},
 			want:  "task_id=t1",
 		},
@@ -282,9 +282,7 @@ func TestWarnTimelineTruncated(t *testing.T) {
 func TestRunIssueTimelineReportsTruncationOnStderr(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			w.Header().Set("X-Timeline-Truncated", "activity")
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
@@ -332,9 +330,7 @@ func TestRunIssueTimelineReportsTruncationOnStderr(t *testing.T) {
 func TestRunIssueTimelineSilentWhenNotTruncated(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
 			http.NotFound(w, r)
@@ -389,13 +385,7 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPaths = append(gotPaths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-6253",
-				"title":      "timeline CLI",
-			})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			gotRawQuery = r.URL.RawQuery
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
@@ -428,8 +418,9 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 	if gotRawQuery != "" {
 		t.Fatalf("timeline query = %q, want empty (any pagination param changes the response shape)", gotRawQuery)
 	}
-	want := []string{"/api/issues/MUL-6253", "/api/issues/issue-uuid/timeline"}
-	if len(gotPaths) != len(want) || gotPaths[0] != want[0] || gotPaths[1] != want[1] {
+	// The endpoint takes the key, so no resolve GET precedes it (MUL-11037).
+	want := []string{"/api/issues/MUL-6253/timeline"}
+	if strings.Join(gotPaths, ",") != strings.Join(want, ",") {
 		t.Fatalf("paths = %v, want %v", gotPaths, want)
 	}
 
@@ -445,9 +436,7 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 func TestRunIssueTimelineEmptyResultPrintsEmptyJSONArray(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		default:
 			http.NotFound(w, r)
@@ -481,5 +470,24 @@ func TestRunIssueTimelineEmptyResultPrintsEmptyJSONArray(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("entries = %v, want empty", entries)
+	}
+}
+
+func TestIssueTimelineTableKeepsTimeZones(t *testing.T) {
+	entries := []map[string]any{
+		{"created_at": "2026-10-30T13:15:22.123Z"},
+		{"created_at": "2026-10-30T21:15:22+08:00"},
+	}
+	out, err := captureStdout(t, func() error {
+		printIssueTimelineTable(entries, actorDisplayLookup{}, false)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2026-10-30T13:15Z", "2026-10-30T21:15+08:00"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in timeline:\n%s", want, out)
+		}
 	}
 }

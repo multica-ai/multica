@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -15,7 +19,7 @@ import (
 // pin which rules a pass reaches, not how fast a loaded CI machine runs them.
 func drainTick(t *testing.T, s *IssueWakeupService, ws pgtype.UUID) {
 	t.Helper()
-	if err := s.tickWith(context.Background(), []pgtype.UUID{ws}, tickLimits{budget: 5 * time.Minute, inputBudget: 5 * time.Minute}); err != nil {
+	if err := s.tickWith(context.Background(), []pgtype.UUID{ws}, tickLimits{budget: 5 * time.Minute, inputBudget: 5 * time.Minute, touchTimeout: 5 * time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,6 +135,150 @@ func TestWakeupTickDrainsBothLanesInOnePass(t *testing.T) {
 	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE workspace_id=$1 AND instruction='never' AND next_fire_at<=now()", f.WorkspaceID); n != 0 {
 		t.Fatalf("%d due checks were crowded out", n)
 	}
+}
+
+// MUL-11136: a pass reads the due lane once, however many batches it
+// dispatches; scanning again for every batch repeated the whole due scan
+// several times per pass. Due rules that the input lane took first are not
+// visited again from that list.
+func TestWakeupTickReadsDueLaneOncePerPass(t *testing.T) {
+	f, s, _, agent := conditionFixture(t)
+	ws := parseTestUUID(t, f.WorkspaceID)
+	const dueRules = 2*wakeupTickBatch + 30
+	idleConditionRules(t, f, s, agent, dueRules)
+	// The last due rules in scan order also have a pending hint, so both
+	// lanes list them and the input lane reaches them first.
+	f.Exec(t, `INSERT INTO issue_wakeup_receipt(id,wakeup_id,revision,event_key,event_type,payload)
+		SELECT gen_random_uuid(),id,revision,'k','issue.status_changed','{}' FROM issue_wakeup
+		WHERE workspace_id=$1 AND instruction='never' ORDER BY updated_at DESC,id DESC LIMIT 60`, f.WorkspaceID)
+	replica := &queryCountingPool{Pool: f.Pool}
+	s.Tasks.ReadSelector = dbreader.New(s.Tasks.Queries, replica, nil)
+
+	visits := map[pgtype.UUID]int{}
+	err := s.tickWith(context.Background(), []pgtype.UUID{ws}, tickLimits{budget: 5 * time.Minute, inputBudget: 5 * time.Minute,
+		beforeDispatch: func(w db.IssueWakeup) {
+			if w.Instruction == "never" {
+				visits[w.ID]++
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := replica.queries.Load(); n != 1 {
+		t.Fatalf("due scans in one pass = %d, want 1", n)
+	}
+	if len(visits) != dueRules {
+		t.Fatalf("visited %d of %d due rules", len(visits), dueRules)
+	}
+	for id, n := range visits {
+		if n != 1 {
+			t.Fatalf("rule %v visited %d times in one pass", id, n)
+		}
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE workspace_id=$1 AND instruction='never' AND next_fire_at<=now()", f.WorkspaceID); n != 0 {
+		t.Fatalf("%d due checks were left for a later pass", n)
+	}
+}
+
+// touchCountingPool counts the scan-order writes a pass sends and the rows
+// they change.
+type touchCountingPool struct {
+	*pgxpool.Pool
+	statements, rows int64
+}
+
+func (p *touchCountingPool) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tag, err := p.Pool.Exec(ctx, sql, args...)
+	if strings.Contains(sql, "TouchWakeupDispatch") {
+		p.statements++
+		p.rows += tag.RowsAffected()
+	}
+	return tag, err
+}
+
+// heldInputRule adds a rule whose only input is reserved by a claimed run that
+// has not started: every pass lists it, and its dispatch commits without
+// writing the rule.
+func heldInputRule(t *testing.T, f principalFixture, s *IssueWakeupService, issue pgtype.UUID, agent string) db.IssueWakeup {
+	t.Helper()
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "held"})
+	run := f.Task(t, agent, testutil.Cols{"issue_id": issue.String(), "status": "dispatched",
+		"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')")})
+	f.Exec(t, `INSERT INTO issue_wakeup_receipt(id,wakeup_id,revision,event_key,event_type,payload,task_id)
+		VALUES(gen_random_uuid(),$1,$2,'k','comment.created','{}',$3)`, w.ID, w.Revision, run)
+	f.Exec(t, "UPDATE issue_wakeup SET updated_at=now()-interval '1 hour' WHERE id=$1", w.ID)
+	return w
+}
+
+// MUL-11907: every visited rule used to get its own scan-order commit, though
+// a condition check had just written the same column. A pass now sends one
+// statement per batch, and it writes only the rules dispatch left alone.
+func TestWakeupTickTouchesScanOrderInBatches(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ws := parseTestUUID(t, f.WorkspaceID)
+	idleConditionRules(t, f, s, agent, 2*wakeupTickBatch+30)
+	heldInputRule(t, f, s, issue, agent)
+	pool := &touchCountingPool{Pool: f.Pool}
+	s.Tasks.Queries = db.New(pool)
+
+	drainTick(t, s, ws)
+	if pool.statements != 3 {
+		t.Errorf("scan-order writes for %d rules = %d, want 3", 2*wakeupTickBatch+31, pool.statements)
+	}
+	if pool.rows != 1 {
+		t.Errorf("scan-order writes changed %d rules, want only the one dispatch did not write", pool.rows)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup WHERE workspace_id=$1 AND updated_at<now()-interval '30 minutes'", f.WorkspaceID); n != 0 {
+		t.Errorf("%d visited rules kept their place at the front of the scan", n)
+	}
+}
+
+// A rule that stays a candidate must not lead the next scan again, whatever
+// kept its dispatch from finishing and however the pass ended.
+func TestWakeupTickMovesUnfinishedRulesToTheBack(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ws := []pgtype.UUID{parseTestUUID(t, f.WorkspaceID)}
+	limits := tickLimits{budget: 5 * time.Minute, inputBudget: 5 * time.Minute, touchTimeout: 5 * time.Minute}
+	moved := func(w db.IssueWakeup) bool { return time.Since(w.UpdatedAt.Time) < 30*time.Minute }
+
+	t.Run("pass cancelled during its dispatch", func(t *testing.T) {
+		w := heldInputRule(t, f, s, issue, agent)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		lim := limits
+		lim.beforeDispatch = func(db.IssueWakeup) { cancel() }
+		if err := s.tickWith(ctx, ws, lim); err == nil {
+			t.Fatal("a cancelled pass reported no error")
+		}
+		got, err := f.q.LocklessWakeup(context.Background(), w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !moved(got) {
+			t.Fatalf("the rule kept its place: updated_at=%v", got.UpdatedAt.Time)
+		}
+	})
+	t.Run("locks never acquired", func(t *testing.T) {
+		busy := parseTestUUID(t, f.Issue(t, "Busy issue"))
+		f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", busy)
+		f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", busy)
+		w := wakeCreate(t, f, s, busy, WakeupInput{AgentID: agent, Kind: "event", Instruction: "blocked",
+			Condition: condition(t, map[string]any{"type": "issue_field", "field": "status", "value": "in_review"})})
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second', updated_at=now()-interval '1 hour' WHERE id=$1", w.ID)
+		tx, err := f.Pool.Begin(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err = tx.Exec(context.Background(), "SELECT 1 FROM issue WHERE id=$1 FOR UPDATE", busy); err != nil {
+			t.Fatal(err)
+		}
+		untilFailureNoted(t, f, w.ID, func() {
+			if err := s.tickWith(context.Background(), ws, limits); err == nil {
+				t.Fatal("a rule blocked on its issue row reported no error")
+			}
+		}, moved)
+	})
 }
 
 // Slow inputs must not starve due checks (PR #9202 review): dispatches

@@ -8,23 +8,26 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// involvesFixture seeds, for a single test, the data needed to exercise every
-// branch of the `involves_user_id` 4-branch filter — owned agent, squad human
-// member, squad canonical leader (via squad.leader_id, NOT a squad_member copy
-// row), and squad agent member — plus a parallel set in a second workspace so
-// the cross-workspace negative tests can prove subquery-level isolation.
+// involvesFixture seeds, for a single test, the data needed to exercise the
+// `involves_user_id` filter — owned agent and squad canonical leader (via
+// squad.leader_id, NOT a squad_member copy row) — plus negative shapes for
+// shared squads where the user or one of their agents is only a member, and a
+// parallel set in a second workspace so cross-workspace negative tests can
+// prove subquery-level isolation.
 type involvesFixture struct {
 	// All IDs are in the primary handler-test workspace unless noted otherwise.
 	userID  string // the "me" user the filter is keyed on (== testUserID)
 	otherID string // a different user in the same workspace
 
-	ownedAgentID    string // agent.owner_id = userID — branch (1) seed
+	ownedAgentID    string // agent.owner_id = userID — matches
 	otherAgentID    string // agent.owner_id = otherID — must NOT match
-	squadMemberID   string // squad with userID as human member — branch (2)
-	squadLeaderID   string // squad whose leader_id is an agent owned by userID — branch (3)
-	squadAgentMemID string // squad with an owned-agent as squad_member row — branch (4)
+	squadMemberID   string // squad with userID as human member (other leader) — must NOT match
+	squadLeaderID   string // squad whose leader_id is an agent owned by userID — matches
+	squadAgentMemID string // squad with an owned-agent as squad_member row (other leader) — must NOT match
 
 	// Other workspace, mirror objects — used by ExcludesOtherWorkspace* tests
 	otherWsID            string
@@ -48,7 +51,7 @@ func setupInvolvesFixture(t *testing.T) *involvesFixture {
 	`, "Involves Other User", fmt.Sprintf("involves-other-%d@multica.ai", suffix)).Scan(&otherUserID); err != nil {
 		t.Fatalf("create other user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, otherUserID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, otherUserID) })
 	fx.otherID = otherUserID
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
@@ -106,7 +109,7 @@ func setupInvolvesFixture(t *testing.T) *involvesFixture {
 	`, fmt.Sprintf("InvolvesOtherWs-%d", suffix), fmt.Sprintf("involves-other-ws-%d", suffix)).Scan(&otherWsID); err != nil {
 		t.Fatalf("create other workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, otherWsID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, otherWsID) })
 	fx.otherWsID = otherWsID
 
 	// Membership in other workspace (so the user could legitimately be assigned
@@ -171,7 +174,7 @@ func insertAgent(t *testing.T, ctx context.Context, workspaceID, runtimeID, owne
 	`, workspaceID, name, runtimeID, ownerID).Scan(&id); err != nil {
 		t.Fatalf("create agent %q: %v", name, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, id) })
 	return id
 }
 
@@ -186,7 +189,7 @@ func insertSquad(t *testing.T, ctx context.Context, workspaceID, leaderAgentID, 
 	`, workspaceID, name, leaderAgentID, testUserID).Scan(&id); err != nil {
 		t.Fatalf("create squad %q: %v", name, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, id) })
 	return id
 }
 
@@ -219,7 +222,7 @@ func insertIssueTo(t *testing.T, ctx context.Context, workspaceID, title, assign
 	`, workspaceID, title, assigneeType, assigneeID, testUserID, number).Scan(&id); err != nil {
 		t.Fatalf("create issue %q: %v", title, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, id) })
 	return id
 }
 
@@ -293,13 +296,13 @@ func TestListIssues_InvolvesUserID_MatchesOwnedAgentAssignee(t *testing.T) {
 	}
 }
 
-func TestListIssues_InvolvesUserID_MatchesSquadMember(t *testing.T) {
+func TestListIssues_InvolvesUserID_ExcludesSquadHumanMember(t *testing.T) {
 	ctx := context.Background()
 	fx := setupInvolvesFixture(t)
-	wantID := insertIssueTo(t, ctx, testWorkspaceID,
-		"issue assigned to a squad I'm a member of", "squad", fx.squadMemberID)
-	if got := listIssuesInvolves(t, fx.userID); !containsIssueID(got, wantID) {
-		t.Fatalf("branch (2) miss: human-member squad assignee not surfaced (want %s, got %v)", wantID, got)
+	issueID := insertIssueTo(t, ctx, testWorkspaceID,
+		"issue assigned to a shared squad I'm a human member of", "squad", fx.squadMemberID)
+	if got := listIssuesInvolves(t, fx.userID); containsIssueID(got, issueID) {
+		t.Fatalf("shared squad human-member assignee should not surface in involves_user_id (id=%s, got=%v)", issueID, got)
 	}
 }
 
@@ -307,21 +310,21 @@ func TestListIssues_InvolvesUserID_MatchesLeaderViaCanonicalRelation(t *testing.
 	ctx := context.Background()
 	fx := setupInvolvesFixture(t)
 	// Fixture deliberately omits the squad_member leader-copy row, so this
-	// can only match if the SQL reads squad.leader_id directly (branch 3).
+	// can only match if the SQL reads squad.leader_id directly.
 	wantID := insertIssueTo(t, ctx, testWorkspaceID,
 		"issue assigned to a squad my agent leads", "squad", fx.squadLeaderID)
 	if got := listIssuesInvolves(t, fx.userID); !containsIssueID(got, wantID) {
-		t.Fatalf("branch (3) miss: squad-leader-via-canonical assignee not surfaced (want %s, got %v)", wantID, got)
+		t.Fatalf("squad-leader-via-canonical assignee not surfaced (want %s, got %v)", wantID, got)
 	}
 }
 
-func TestListIssues_InvolvesUserID_MatchesSquadAgentMember(t *testing.T) {
+func TestListIssues_InvolvesUserID_ExcludesSquadAgentMember(t *testing.T) {
 	ctx := context.Background()
 	fx := setupInvolvesFixture(t)
-	wantID := insertIssueTo(t, ctx, testWorkspaceID,
-		"issue assigned to a squad my agent is a member of", "squad", fx.squadAgentMemID)
-	if got := listIssuesInvolves(t, fx.userID); !containsIssueID(got, wantID) {
-		t.Fatalf("branch (4) miss: squad agent-member assignee not surfaced (want %s, got %v)", wantID, got)
+	issueID := insertIssueTo(t, ctx, testWorkspaceID,
+		"issue assigned to another squad where my agent is only a member", "squad", fx.squadAgentMemID)
+	if got := listIssuesInvolves(t, fx.userID); containsIssueID(got, issueID) {
+		t.Fatalf("non-leader squad agent-member assignee should not surface in involves_user_id (id=%s, got=%v)", issueID, got)
 	}
 }
 
@@ -454,14 +457,25 @@ func TestListIssues_InvolvesUserID_InvalidUUIDReturns400(t *testing.T) {
 	}
 }
 
-// Grouped path also exercises canonical-leader resolution, so a single positive
-// guards the dynamic SQL builder against accidentally dropping branch (3).
+// Grouped path also exercises canonical-leader resolution and excludes
+// non-leader squad memberships, guarding the dynamic SQL builder.
 func TestListGroupedIssues_InvolvesUserID_MatchesLeaderViaCanonicalRelation(t *testing.T) {
 	ctx := context.Background()
 	fx := setupInvolvesFixture(t)
 	wantID := insertIssueTo(t, ctx, testWorkspaceID,
 		"grouped: squad my agent leads", "squad", fx.squadLeaderID)
-	if got := listGroupedIssuesInvolves(t, fx.userID); !containsIssueID(got, wantID) {
-		t.Fatalf("grouped branch (3) miss: squad-leader-via-canonical not surfaced (want %s, got %v)", wantID, got)
+	humanMemberID := insertIssueTo(t, ctx, testWorkspaceID,
+		"grouped: shared squad where I am a human member", "squad", fx.squadMemberID)
+	agentMemberID := insertIssueTo(t, ctx, testWorkspaceID,
+		"grouped: squad where my agent is only a member", "squad", fx.squadAgentMemID)
+	got := listGroupedIssuesInvolves(t, fx.userID)
+	if !containsIssueID(got, wantID) {
+		t.Fatalf("grouped squad-leader-via-canonical not surfaced (want %s, got %v)", wantID, got)
+	}
+	if containsIssueID(got, humanMemberID) {
+		t.Fatalf("grouped shared squad human-member should not surface (id=%s, got=%v)", humanMemberID, got)
+	}
+	if containsIssueID(got, agentMemberID) {
+		t.Fatalf("grouped non-leader squad agent-member should not surface (id=%s, got=%v)", agentMemberID, got)
 	}
 }

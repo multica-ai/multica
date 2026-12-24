@@ -37,13 +37,25 @@
 // reflected here.
 //
 //   - Chat auto-titling — server/internal/handler/chat_title.go. Sends the
-//     first user message of a new chat session, verbatim and uncapped.
+//     first user message of a new chat session, cut to its first 1000 and
+//     last 1000 runes when longer than 2000.
 //     Attachments are never included.
 //   - Chat follow-up questions, a.k.a. quick actions —
 //     server/internal/service/chat_quick_actions_generate.go.
 //     Sends the tail of the conversation: up to 6 messages, the reply being
 //     answered capped at 3000 runes (2000 head + 1000 tail) and each older
 //     message at 800.
+//   - Issue auto-titling — server/internal/handler/issue_title.go. Sends the
+//     user's issue description (cut to its first 1000 and last 1000 runes when
+//     longer than 2000) plus an optional read-only source-context excerpt (up
+//     to 800 runes) when creating a sub-issue from a comment with an empty
+//     title. Attachment/signed URLs are stripped before sending.
+//   - Project chat rolling summary —
+//     server/internal/service/chat_rolling_summary.go. Incrementally folds
+//     settled conversation messages (each capped at 1500 runes, up to 80 per
+//     pass) plus the prior rolling summary into a compact summary (capped at
+//     3500 runes) used across session rollovers and manual context compaction.
+//     Attachments are never included.
 //
 // Request shape beyond the prompts is deployment-controlled and lives in
 // Config: MaxRetries (transport budget) and DisableThinking, which appends
@@ -51,7 +63,10 @@
 // gateways that honor it — some GLM/Qwen-style routes spend a thinking pass
 // that dominates the assist calls' latency budget. Standard OpenAI endpoints
 // reject unknown body fields, so the knob is opt-in per deployment and off by
-// default.
+// default. One provider is recognized automatically instead: when BaseURL
+// points at DeepSeek's official API, every request carries
+// `thinking: {"type": "disabled"}`, because DeepSeek models think by default
+// and the field is part of that API (MUL-11335). No other upstream sees it.
 //
 // Both consumers send private chat content, which is why an unconfigured
 // deployment making zero upstream requests is a contract rather than a side
@@ -84,6 +99,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -162,6 +178,9 @@ type Config struct {
 	// per deployment rather than automatic. It never touches reasoning_effort:
 	// GPT-5.6-family models and GPT-6 Luna already get ReasoningEffortNone from
 	// GenerateJSON; this knob targets gateways that ignore that field instead.
+	//
+	// DeepSeek's official API does not need this knob: New turns its thinking
+	// mode off automatically (see isDeepSeekAPI).
 	DisableThinking bool
 	// HTTPClient, when set, replaces the SDK's default transport. Primarily a
 	// test seam.
@@ -274,6 +293,12 @@ func New(cfg Config) *Client {
 		// response_format, ...). The mutation runs after the typed body is
 		// marshaled, so it survives every GenerateText/GenerateJSON shape.
 		opts = append(opts, option.WithJSONSet("chat_template_kwargs", map[string]any{"enable_thinking": false}))
+	}
+	if isDeepSeekAPI(cfg.BaseURL) {
+		// DeepSeek models think by default (effort high) unless the request
+		// says otherwise, which would put a reasoning pass in front of every
+		// title and follow-up question. Same body-mutation mechanism as above.
+		opts = append(opts, option.WithJSONSet("thinking", map[string]any{"type": "disabled"}))
 	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
@@ -388,6 +413,9 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 	if len(completion.Choices) == 0 {
 		return "", errors.New("llm: upstream returned no choices")
 	}
+	if completion.Choices[0].FinishReason == "length" {
+		return "", errors.New("llm: upstream reached the token limit before completing the text")
+	}
 	return completion.Choices[0].Message.Content, nil
 }
 
@@ -405,10 +433,11 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 // the GPT-5.6 family it disables reasoning and leaves sampling controls at the
 // model default. That keeps maxCompletionTokens available to the visible JSON
 // instead of spending it on reasoning, and avoids sampling parameters that
-// those models may reject. Other models keep the caller's temperature so a
-// configurable deployment does not change behavior. temperature and
-// maxCompletionTokens apply only when positive; zero leaves the corresponding
-// upstream default in place. Model empty -> the configured default.
+// those models may reject. Other models keep the caller's temperature unless
+// the upstream explicitly requires the default or rejects the parameter. Both
+// sampling temperature and maxCompletionTokens apply only when positive.
+// Zero leaves the corresponding upstream default in place.
+// Model empty -> the configured default.
 func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userPrompt string, temperature float64, maxCompletionTokens int64) (string, error) {
 	if !c.Enabled() {
 		return "", ErrNotConfigured
@@ -452,8 +481,8 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
-	// Some older OpenAI-compatible gateways have not implemented one or both
-	// modern fields. Negotiate only when the upstream explicitly identifies an
+	// The token limit can be combined with either temperature or reasoning
+	// effort, never both. Negotiate only when the upstream identifies an
 	// unsupported parameter: validation fails before generation, and each field
 	// can be removed or replaced at most once under the shared deadline.
 	//
@@ -478,6 +507,8 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 		case params.MaxCompletionTokens.Valid() && isUnsupportedParameter(err, "max_completion_tokens"):
 			params.MaxCompletionTokens = param.Opt[int64]{}
 			params.MaxTokens = openai.Int(maxCompletionTokens)
+		case params.Temperature.Valid() && (isUnsupportedParameter(err, "temperature") || requiresDefaultTemperature(err)):
+			params.Temperature = param.Opt[float64]{}
 		case params.ReasoningEffort != "" && isUnsupportedParameter(err, "reasoning_effort"):
 			params.ReasoningEffort = ""
 		default:
@@ -497,6 +528,15 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 	return choice.Message.Content, nil
 }
 
+// An out-of-range temperature can also produce unsupported_value. Only
+// drop the caller's sampling preference for a default-only model.
+func requiresDefaultTemperature(err error) bool {
+	var apiErr *openai.Error
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest &&
+		apiErr.Param == "temperature" && apiErr.Code == "unsupported_value" &&
+		strings.Contains(strings.ToLower(apiErr.Message), "only the default")
+}
+
 func isUnsupportedParameter(err error, parameter string) bool {
 	var apiErr *openai.Error
 	if !errors.As(err, &apiErr) ||
@@ -506,6 +546,27 @@ func isUnsupportedParameter(err error, parameter string) bool {
 	}
 	return apiErr.Code == "unsupported_parameter" ||
 		(apiErr.Code == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(apiErr.Message)), "unsupported parameter"))
+}
+
+// deepSeekAPIHost is the host of DeepSeek's official OpenAI-compatible API.
+const deepSeekAPIHost = "api.deepseek.com"
+
+// isDeepSeekAPI reports whether baseURL points at DeepSeek's official API,
+// where `thinking: {"type": "disabled"}` is the documented way to turn the
+// models' default thinking mode off.
+//
+// It matches the host rather than the model name on purpose. The field is
+// DeepSeek API syntax, not an OpenAI one: OpenAI rejects unknown body fields,
+// and other gateways that serve DeepSeek models under a deepseek-* name have
+// their own switch (or reject unknown fields too), so keying on the model
+// name could break a deployment that works today. A gateway in front of
+// DeepSeek keeps its current request shape.
+func isDeepSeekAPI(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), deepSeekAPIHost)
 }
 
 func isGPT56Family(model string) bool {

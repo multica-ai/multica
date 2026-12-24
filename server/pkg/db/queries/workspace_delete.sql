@@ -1,20 +1,37 @@
 -- Workspace deletion is application-owned. These statements form a fixed,
--- bottom-up deletion plan; the legacy foreign keys remain only as a
--- compatibility safety net during the expand phase.
+-- bottom-up deletion plan, and the database has no foreign key to fall back on
+-- (MUL-11569): a table this plan misses keeps its rows.
 
 -- name: SetWorkspaceTeardownMode :exec
 -- The setting is transaction-local. Migration 242 makes only the three DELETE
 -- dirty triggers skip their per-row work while this flag is on.
 SELECT set_config('multica.workspace_teardown', 'on', true);
 
--- name: LockTaskUsageRollupForWorkspaceDelete :exec
--- Advisory lock 4246 is the hourly rollup family's key: the rollup function
--- takes it per transaction (migration 272) and the backfill commands take it
--- per session. An in-flight rollup finishes first, then no new rollup can
--- write the workspace's aggregates until this delete commits. The caller
--- bounds this wait with SET LOCAL lock_timeout — batch jobs hold 4246 for
--- minutes, and an unbounded wait here hangs the delete request (MUL-5983).
-SELECT pg_advisory_xact_lock(4246);
+-- name: DeleteUnlockedWorkspaceUsageRollups :exec
+-- Removes the workspace's hourly usage rollup rows without waiting on the
+-- rollup. A rollup tick holds global advisory lock 4246 and the rows it is
+-- recomputing for as long as the tick runs, which can be minutes, so the
+-- teardown takes neither: rows a tick holds right now are skipped. Those rows,
+-- and any a tick that overlapped this delete writes back after it commits, are
+-- removed by the final workspace object purge pass
+-- (DeleteWorkspaceUsageRollupLeftovers).
+--
+-- ctid is stable here: every row the subqueries return is locked FOR UPDATE by
+-- this transaction until it commits.
+WITH deleted_dirty AS (
+    DELETE FROM task_usage_hourly_dirty
+    WHERE ctid = ANY(ARRAY(
+        SELECT dirty.ctid FROM task_usage_hourly_dirty dirty
+        WHERE dirty.workspace_id = $1
+        FOR UPDATE SKIP LOCKED
+    ))
+)
+DELETE FROM task_usage_hourly
+WHERE ctid = ANY(ARRAY(
+    SELECT hourly.ctid FROM task_usage_hourly hourly
+    WHERE hourly.workspace_id = $1
+    FOR UPDATE SKIP LOCKED
+));
 
 -- name: LockWorkspaceTaskOwnerAgents :exec
 -- The three LockWorkspaceTaskOwner* statements are a write fence, not a lookup —
@@ -33,7 +50,7 @@ SELECT pg_advisory_xact_lock(4246);
 -- This fence is defence in depth, not the only guarantee: deleteWorkspaceTasks
 -- re-verifies every owner after sweeping it and fails closed if tasks keep
 -- appearing, so teardown does not silently leak rows even if the fence is ever
--- weakened (for example by removing the legacy FKs this one leans on).
+-- weakened (for example by a task writer that skips lock_task_owner_rows).
 SELECT 1 FROM agent WHERE agent.workspace_id = $1 FOR UPDATE;
 
 -- name: LockWorkspaceTaskOwnerIssues :exec
@@ -136,6 +153,18 @@ ORDER BY id
 LIMIT $3
 FOR UPDATE;
 
+-- name: ListIssueOwnersWithTasks :many
+-- Screen a bounded, already-fenced owner page on the server. The lateral
+-- limit keeps each probe a single issue_id lookup instead of estimating a
+-- join over all tasks. This is a hint only: the sweep still rechecks and locks
+-- tasks before deletion, so a task that moved away is never deleted here.
+SELECT owner.id::uuid AS id
+FROM unnest(@issue_ids::uuid[]) AS owner(id)
+CROSS JOIN LATERAL (
+    SELECT 1 FROM agent_task_queue WHERE issue_id = owner.id LIMIT 1
+) AS task
+ORDER BY owner.id;
+
 -- name: ListTaskIDsByIssueFirstPage :many
 -- First page of the same walk; see ListWorkspaceAgentIDFirstPage for why this is
 -- a separate query rather than a zero-uuid cursor, and ListTaskIDsByAgentPage for
@@ -176,11 +205,12 @@ LIMIT $3
 FOR UPDATE;
 
 -- name: DetachTaskBatchReferences :exec
--- Break inbound references to a task batch before deleting it, in the
--- application layer rather than through the FKs' ON DELETE SET NULL. Both
--- referencing columns are indexed (idx_agent_task_queue_parent from migration
--- 055, idx_autopilot_run_task_id from migration 277) so this stays a per-batch
--- index scan instead of the per-row full scan the FK action would do.
+-- Break inbound references to a task batch before deleting it: what the
+-- dropped parent_task_id and autopilot_run.task_id foreign keys did with ON
+-- DELETE SET NULL (MUL-11577). A retry outside the batch and a run keep their
+-- history without the task. Both referencing columns are indexed
+-- (idx_agent_task_queue_parent from migration 055, idx_autopilot_run_task_id
+-- from migration 277) so this stays a per-batch index scan.
 --
 -- Kept separate from DeleteTaskBatch: a task can be both a member of the batch
 -- and the parent of another member, and updating plus deleting the same row
@@ -197,8 +227,8 @@ WHERE parent_task_id = ANY(@task_ids::uuid[]);
 -- name: DeleteTaskBatch :exec
 -- Deletes one bounded batch of tasks together with everything that hangs off
 -- them, every arm keyed by task_id against an existing index, then the task rows
--- by primary key. The legacy FK cascades stay a safety net only: this statement
--- is what actually removes the rows, so teardown keeps working when they go.
+-- by primary key. No foreign key cascades from the task (MUL-11577): this
+-- statement is what removes the rows.
 WITH
 batch AS MATERIALIZED (
     SELECT id FROM unnest(@task_ids::uuid[]) AS t(id)
@@ -229,42 +259,57 @@ deleted_channel_task_deliveries AS (
 ),
 deleted_draft_restores AS (
     DELETE FROM chat_draft_restore WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_task_context_receipts AS (
+    DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
 )
 DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch);
+
+-- name: DeleteWorkspaceIssueFeedBatch :exec
+-- One page of the workspace's issue activity and inbox rows. Both tables are
+-- leaves — nothing references their rows — so a page can go on its own, and
+-- each uses its issue_id index; neither has one on workspace_id. It runs over
+-- every issue before the teardown transaction (see purgeWorkspaceBulkData),
+-- which does the bulk of the work in short transactions, and again inside it
+-- (deleteWorkspaceIssueLeaves) for rows written in between. Rows without an
+-- issue are left to DeleteWorkspaceLeafData.
+WITH deleted_activity AS (
+    DELETE FROM activity_log
+    WHERE activity_log.issue_id = ANY(@issue_ids::uuid[])
+      AND activity_log.workspace_id = @workspace_id
+)
+DELETE FROM inbox_item
+WHERE inbox_item.issue_id = ANY(@issue_ids::uuid[])
+  AND inbox_item.workspace_id = @workspace_id;
+
+-- name: DeleteWorkspaceIssueReactionBatch :exec
+-- One page of the issue and comment reactions on the workspace's issues,
+-- through their issue_id and comment_id indexes: neither table has one on
+-- workspace_id, and deleting by it read each table in full (MUL-11574).
+--
+-- Only inside the teardown transaction (deleteWorkspaceIssueLeaves). Deleting
+-- a reaction fires capture_reaction_wakeup, which writes a reaction.removed
+-- receipt for any event wakeup on the issue; DeleteWorkspaceIssueRoots deletes
+-- those receipts later in the same transaction, so none is ever committed.
+WITH deleted_issue_reactions AS (
+    DELETE FROM issue_reaction
+    WHERE issue_reaction.issue_id = ANY(@issue_ids::uuid[])
+      AND issue_reaction.workspace_id = @workspace_id
+)
+DELETE FROM comment_reaction
+WHERE comment_reaction.comment_id IN (
+    SELECT comment.id FROM comment WHERE comment.issue_id = ANY(@issue_ids::uuid[])
+)
+  AND comment_reaction.workspace_id = @workspace_id;
 
 -- name: DeleteTaskTokensByAgent :exec
 -- The third explicit task_token path. workspace_id (in DeleteWorkspaceLeafData)
 -- and task_id (in DeleteTaskBatch) do not cover a token whose own workspace_id
--- points at a neighbour while its agent lives here, and teardown must not fall
--- back on the agent_id cascade for it. Uses idx_task_token_agent_id
+-- points at a neighbour while its agent lives here, and no agent_id cascade
+-- removes it (MUL-11577). Uses idx_task_token_agent_id
 -- (migration 275); one agent key per call for the same planner reason as
 -- ListTaskIDsByAgentBatch.
 DELETE FROM task_token WHERE agent_id = $1;
-
--- name: PrepareWorkspaceDeletionLinks :exec
--- Break self-references and the task/run cycle explicitly before deleting
--- either side. This keeps their ordering in the application-owned graph
--- instead of relying on ON DELETE SET NULL actions.
---
--- The task half of this step now lives in DetachTaskBatchReferences, which runs
--- once per bounded batch instead of once for a whole workspace's task set.
-WITH
-detached_comments AS (
-    UPDATE comment
-    SET parent_id = NULL
-    WHERE comment.workspace_id = $1
-      AND parent_id IS NOT NULL
-),
-detached_issues AS (
-    UPDATE issue
-    SET parent_issue_id = NULL
-    WHERE issue.workspace_id = $1
-      AND parent_issue_id IS NOT NULL
-)
-UPDATE webhook_delivery
-SET replayed_from_delivery_id = NULL
-WHERE webhook_delivery.workspace_id = $1
-  AND replayed_from_delivery_id IS NOT NULL;
 
 -- name: DeleteWorkspaceLeafData :exec
 -- Everything task-keyed moved to DeleteTaskBatch, which runs in bounded batches
@@ -310,9 +355,9 @@ ws_lark_installations AS MATERIALIZED (
 -- One of three explicit task_token paths. This is the workspace-keyed one;
 -- DeleteTaskBatch covers task_id and DeleteTaskTokensByAgent covers agent_id, so
 -- a token whose workspace_id points at a neighbour while its task or agent lives
--- here is still removed by this teardown rather than by the FK cascade. The
--- former single statement combined all three with OR, which cost a full scan of
--- task_token (MUL-5999); split, each path is an index scan.
+-- here is still removed by this teardown. The former single statement combined
+-- all three with OR, which cost a full scan of task_token (MUL-5999); split,
+-- each path is an index scan.
 deleted_task_tokens AS (
     DELETE FROM task_token
     WHERE workspace_id = $1
@@ -323,11 +368,8 @@ deleted_orphan_task_supplements AS (
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
 ),
-deleted_hourly_dirty AS (
-    DELETE FROM task_usage_hourly_dirty WHERE workspace_id = $1
-),
-deleted_hourly AS (
-    DELETE FROM task_usage_hourly WHERE workspace_id = $1
+deleted_orphan_task_context_receipts AS (
+    DELETE FROM task_context_receipt WHERE workspace_id = $1
 ),
 deleted_attachments AS (
     DELETE FROM attachment WHERE workspace_id = $1
@@ -340,9 +382,22 @@ deleted_lark_outbound_cards AS (
     DELETE FROM lark_outbound_card_message
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
 ),
+deleted_chat_submission_receipts AS (
+    DELETE FROM chat_submission_receipt WHERE chat_submission_receipt.workspace_id = $1
+),
 deleted_draft_restores AS (
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
+),
+-- = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
+-- With IN, a generic plan that expects a large session set hashes it and reads
+-- every workspace's rows instead (MUL-11712).
+deleted_chat_session_agent_states AS (
+    DELETE FROM chat_session_agent_state
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM ws_sessions))
+),
+deleted_chat_wakeups AS (
+    DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
 -- Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 -- than the session set because that column exists precisely so this statement
@@ -350,17 +405,25 @@ deleted_draft_restores AS (
 deleted_agent_builder_drafts AS (
     DELETE FROM agent_builder_draft WHERE workspace_id = $1
 ),
-deleted_comment_reactions AS (
-    DELETE FROM comment_reaction WHERE workspace_id = $1
+deleted_comment_idempotency_receipts AS (
+    DELETE FROM comment_idempotency_receipt WHERE comment_idempotency_receipt.workspace_id = $1
 ),
-deleted_issue_reactions AS (
-    DELETE FROM issue_reaction WHERE workspace_id = $1
+deleted_comment_delivery_obligations AS (
+    DELETE FROM comment_delivery_obligation WHERE workspace_id = $1
 ),
-deleted_activity AS (
-    DELETE FROM activity_log WHERE workspace_id = $1
+-- Issue and comment reactions, and activity on an issue, were deleted page by
+-- page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
+-- agent environment audit rows. idx_activity_log_unlinked_workspace (migration
+-- 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+-- idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
+deleted_unlinked_activity AS (
+    DELETE FROM activity_log WHERE workspace_id = $1 AND issue_id IS NULL
 ),
 deleted_inbox AS (
     DELETE FROM inbox_item WHERE workspace_id = $1
+),
+deleted_issue_blockers AS (
+ DELETE FROM issue_blocker WHERE workspace_id=$1
 ),
 deleted_issue_dependencies AS (
     DELETE FROM issue_dependency
@@ -434,8 +497,11 @@ deleted_autopilot_subscribers AS (
     DELETE FROM autopilot_subscriber
     WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
 ),
+-- Through the autopilot: webhook_delivery has no index on workspace_id, and
+-- every delivery belongs to one of the workspace's autopilots.
 deleted_webhook_deliveries AS (
-    DELETE FROM webhook_delivery WHERE workspace_id = $1
+    DELETE FROM webhook_delivery
+    WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
 ),
 deleted_github_check_runs AS (
     DELETE FROM github_pull_request_check_run
@@ -493,6 +559,54 @@ deleted_channel_binding_tokens AS (
 deleted_wecom_install_sessions AS (
     DELETE FROM wecom_install_session WHERE workspace_id = $1
 ),
+deleted_weixin_login_sessions AS (
+    DELETE FROM weixin_login_session WHERE workspace_id = $1
+),
+deleted_weixin_account_states AS (
+    DELETE FROM weixin_account_state
+    WHERE installation_id IN (SELECT id FROM ws_channel_installations)
+),
+deleted_workspace_composio_connections AS (
+    DELETE FROM workspace_composio_connection WHERE workspace_id = $1
+),
+deleted_remote_app_connections AS (
+    DELETE FROM remote_app_connection
+    WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
+),
+deleted_lark_app_connections AS (
+    DELETE FROM lark_app_connection
+    WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
+),
+deleted_personal_composio_connections AS (
+    DELETE FROM user_composio_connection WHERE workspace_id = $1
+),
+deleted_agent_apps AS (
+    DELETE FROM agent_app WHERE workspace_id = $1
+),
+deleted_app_action_rules AS (
+    DELETE FROM app_action_rule WHERE workspace_id = $1
+),
+deleted_app_action_requests AS (
+    DELETE FROM app_action_request WHERE workspace_id = $1
+),
+deleted_app_tool_calls AS (
+    DELETE FROM app_tool_call WHERE workspace_id = $1
+),
+deleted_issue_environments AS (
+    DELETE FROM issue_environment WHERE workspace_id = $1
+),
+deleted_issue_environment_commands AS (
+    DELETE FROM issue_environment_command WHERE workspace_id = $1
+),
+deleted_issue_environment_configs AS (
+    DELETE FROM issue_environment_config WHERE workspace_id = $1
+),
+deleted_workspace_app_settings AS (
+    DELETE FROM workspace_app_setting WHERE workspace_id = $1
+),
+deleted_app_tool_class_overrides AS (
+    DELETE FROM app_tool_class_override WHERE workspace_id = $1
+),
 deleted_lark_chat_bindings AS (
     DELETE FROM lark_chat_session_binding
     WHERE installation_id IN (SELECT id FROM ws_lark_installations)
@@ -509,8 +623,10 @@ deleted_lark_inbound_audit AS (
 deleted_lark_user_bindings AS (
     DELETE FROM lark_user_binding WHERE workspace_id = $1
 ),
+-- Through the installation, for the same reason as webhook_delivery above.
 deleted_lark_binding_tokens AS (
-    DELETE FROM lark_binding_token WHERE workspace_id = $1
+    DELETE FROM lark_binding_token
+    WHERE installation_id IN (SELECT id FROM ws_lark_installations)
 )
 -- Keep the two-system cleanup ledger until object storage has been settled.
 -- Moving every row out of pending also prevents a concurrent media bind from
@@ -565,6 +681,18 @@ deleted_child_events AS (
 deleted_unread AS (
  DELETE FROM issue_unread WHERE workspace_id=$1
 ),
+deleted_notify_cursors AS (
+ DELETE FROM issue_notify_cursor WHERE workspace_id=$1
+),
+deleted_pending_reports AS (
+ DELETE FROM issue_pending_report WHERE workspace_id=$1
+),
+deleted_description_collab_state AS (
+ DELETE FROM issue_description_collab_state WHERE workspace_id=$1
+),
+deleted_description_revisions AS (
+ DELETE FROM issue_description_revision WHERE workspace_id=$1
+),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
 ),
@@ -597,6 +725,30 @@ WHERE autopilot_quota_reservation.workspace_id = $1;
 DELETE FROM autopilot_quota_period
 WHERE autopilot_quota_period.workspace_id = $1;
 
+-- name: DeleteWorkspaceAppToolCallQuotaPeriods :exec
+DELETE FROM app_tool_call_quota_period
+WHERE app_tool_call_quota_period.workspace_id = $1;
+
+-- name: DeleteWorkspaceEntitlementLimitOverages :exec
+DELETE FROM entitlement_limit_overage
+WHERE entitlement_limit_overage.workspace_id = $1;
+
+-- name: DeleteWorkspaceEntitlementFeatureAttempts :exec
+DELETE FROM entitlement_feature_attempt
+WHERE entitlement_feature_attempt.workspace_id = $1;
+
+-- name: DeleteWorkspaceDashboardRangeViews :exec
+DELETE FROM dashboard_range_view
+WHERE dashboard_range_view.workspace_id = $1;
+
+-- name: DeleteWorkspaceStorageCleanupPreviews :exec
+DELETE FROM storage_cleanup_preview
+WHERE storage_cleanup_preview.workspace_id = $1;
+
+-- name: DeleteWorkspaceStorageCleanupPreviewAttachments :exec
+DELETE FROM storage_cleanup_preview_attachment
+WHERE storage_cleanup_preview_attachment.workspace_id = $1;
+
 -- name: DeleteWorkspaceAutopilotChildren :exec
 WITH
 deleted_triggers AS (
@@ -608,7 +760,31 @@ deleted_triggers AS (
 DELETE FROM autopilot_rule_version
 WHERE autopilot_rule_version.workspace_id = $1;
 
+-- name: LockWorkspaceAutopilotsForDelete :exec
+-- Run right before DeleteWorkspaceAutopilots, which would take the same row
+-- locks at the same point, so teardown's lock order is unchanged.
+--
+-- The write fence for the autopilots' runs and triggers. CreateAutopilotRun and
+-- CreateAutopilotTrigger take FOR KEY SHARE on the autopilot, so a run or
+-- trigger written after DeleteWorkspaceAutopilotRuns or
+-- DeleteWorkspaceAutopilotChildren swept the table has either committed before
+-- this lock, and DeleteWorkspaceAutopilots, a later statement, deletes it; or it
+-- waits, finds the autopilot gone, and writes no row. That is what the
+-- autopilot_id foreign keys' cascade did (MUL-11571).
+SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspaceAutopilots :exec
+-- After LockWorkspaceAutopilotsForDelete: deletes the runs and triggers written
+-- since the earlier steps, then the autopilots.
+WITH ws_autopilots AS MATERIALIZED (
+    SELECT id FROM autopilot WHERE autopilot.workspace_id = $1
+),
+deleted_late_runs AS (
+    DELETE FROM autopilot_run WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+),
+deleted_late_triggers AS (
+    DELETE FROM autopilot_trigger WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+)
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1;
 
 -- name: DeleteWorkspacePullRequests :exec
@@ -625,8 +801,25 @@ WITH deleted_github_installations AS (
 )
 DELETE FROM vcs_connection WHERE vcs_connection.workspace_id = $1;
 
+-- name: LockWorkspaceSquadsForDelete :exec
+-- Run right before DeleteWorkspaceSquadsAndSkills, which would take the same
+-- row locks at the same point, so teardown's lock order is unchanged.
+--
+-- The write fence for squad members. AddSquadMember takes FOR KEY SHARE on the
+-- squad, so a member added after DeleteWorkspaceLeafData swept the table has
+-- either committed before this lock, and DeleteWorkspaceSquadsAndSkills, a later
+-- statement, deletes it; or it waits, finds the squad gone, and writes no row.
+-- That is what the squad_id foreign key's cascade did (MUL-11571).
+SELECT 1 FROM squad WHERE squad.workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspaceSquadsAndSkills :exec
-WITH deleted_squads AS (
+-- After LockWorkspaceSquadsForDelete: deletes the squad members added since
+-- DeleteWorkspaceLeafData, then the squads.
+WITH deleted_late_squad_members AS (
+    DELETE FROM squad_member
+    WHERE squad_id IN (SELECT squad.id FROM squad WHERE squad.workspace_id = $1)
+),
+deleted_squads AS (
     DELETE FROM squad WHERE squad.workspace_id = $1
 ),
 deleted_skill_versions AS (
@@ -694,8 +887,35 @@ WITH
 deleted_runtimes AS (
     DELETE FROM agent_runtime WHERE agent_runtime.workspace_id = $1
 ),
+deleted_runtime_rate_limits AS (
+    DELETE FROM runtime_rate_limit WHERE runtime_rate_limit.workspace_id = $1
+),
 deleted_profiles AS (
     DELETE FROM runtime_profile WHERE runtime_profile.workspace_id = $1
+),
+deleted_channel_posts AS (
+    DELETE FROM project_channel_post WHERE project_channel_post.workspace_id = $1
+),
+deleted_channel_readers AS (
+    DELETE FROM project_channel_reader WHERE project_channel_reader.workspace_id = $1
+),
+deleted_project_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_member_chat.workspace_id = $1
+),
+deleted_project_members AS (
+    DELETE FROM project_member WHERE project_member.workspace_id = $1
+),
+deleted_project_subscribers AS (
+    DELETE FROM project_subscriber WHERE project_subscriber.workspace_id = $1
+),
+deleted_project_folders AS (
+    DELETE FROM project_folder WHERE project_folder.workspace_id = $1
+),
+deleted_secret_findings AS (
+    DELETE FROM secret_finding WHERE secret_finding.workspace_id = $1
+),
+deleted_secret_scan_settings AS (
+    DELETE FROM secret_scan_setting WHERE secret_scan_setting.workspace_id = $1
 )
 DELETE FROM project WHERE project.workspace_id = $1;
 
@@ -714,6 +934,8 @@ deleted_pins AS (
 deleted_daemon_tokens AS (
     DELETE FROM daemon_token WHERE daemon_token.workspace_id = $1
 ),
+-- Feedback and invitations belong to nothing else in the workspace;
+-- idx_feedback_workspace and idx_workspace_invitation_workspace serve these.
 detached_feedback AS (
     UPDATE feedback
     SET workspace_id = NULL
@@ -730,3 +952,28 @@ deleted_share_links AS (
 )
 DELETE FROM workspace_invitation
 WHERE workspace_invitation.workspace_id = $1;
+
+-- name: DeleteWorkspacePersonalAccessTokens :many
+-- Delete PATs pinned to the deleted workspace (leaving global PATs with
+-- workspace_id IS NULL untouched) and return their hashes for cache eviction.
+DELETE FROM personal_access_token
+WHERE workspace_id = $1
+RETURNING token_hash;
+
+-- name: DeleteWorkspaceMCPOAuthData :exec
+-- Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.workspace_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.workspace_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.workspace_id = $1;
+
+-- name: DeleteWorkspaceMCPCallLogs :exec
+DELETE FROM mcp_call_log
+WHERE workspace_id = $1;

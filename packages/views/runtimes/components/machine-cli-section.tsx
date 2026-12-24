@@ -1,4 +1,6 @@
+import { CLI_TOOL_LARK_CLI, resolveRuntimeCLIToolStatus } from "@multica/core/runtimes";
 import type { AgentRuntime } from "@multica/core/types";
+import { MachineLarkCLIRow } from "../../apps/components/lark-cli-readiness";
 import type { RuntimeMachine } from "./runtime-machines";
 import { UpdateSection } from "./update-section";
 
@@ -69,12 +71,27 @@ export function MachineCliSection({
     return <span className="font-mono">CLI {machine.cliVersion}</span>;
   }
 
+  const larkCLITool =
+    machine.runtimes
+      .map((rt) => resolveRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI))
+      .find((st) => st !== null && st.status !== "not_installed") ?? null;
+
   return (
-    <UpdateSection
-      runtimeId={updateRuntime?.id ?? null}
-      currentVersion={machine.cliVersion}
-      isOnline={updateRuntime?.status === "online"}
-      launchedBy={machine.launchedBy}
-    />
+    <div>
+      <UpdateSection
+        runtimeId={updateRuntime?.id ?? null}
+        currentVersion={machine.cliVersion}
+        isOnline={updateRuntime?.status === "online"}
+        launchedBy={machine.launchedBy}
+      />
+      {larkCLITool && (
+        <MachineLarkCLIRow
+          runtimeId={updateRuntime?.id ?? null}
+          machineName={machine.title}
+          isOnline={updateRuntime?.status === "online"}
+          tool={larkCLITool}
+        />
+      )}
+    </div>
   );
 }
