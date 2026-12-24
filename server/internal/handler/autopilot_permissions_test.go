@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -28,7 +29,7 @@ func createPlainMember(t *testing.T, email string) string {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 
 	if _, err := testPool.Exec(ctx,
@@ -72,7 +73,7 @@ func createAutopilotAs(t *testing.T, userID, title string) string {
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ap.ID)
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_trigger WHERE autopilot_id = $1`, ap.ID)
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_collaborator WHERE autopilot_id = $1`, ap.ID)
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, ap.ID)
 	})
 	return ap.ID
 }

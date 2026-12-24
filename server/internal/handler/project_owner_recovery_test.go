@@ -44,11 +44,6 @@ func TestWorkspaceOwnerListsPrivateProjects(t *testing.T) {
 	asAgent.Header.Set("X-Task-ID", task)
 	list(asAgent).Want(http.StatusForbidden)
 
-	// Nor a cloud node PAT, which auth stamps with its owner's user id.
-	asCloudPAT := get(testUserID)
-	asCloudPAT.Header.Set("X-Actor-Source", "cloud_pat")
-	list(asCloudPAT).Want(http.StatusForbidden)
-
 	var resp struct {
 		Projects []PrivateProjectOverview `json:"projects"`
 	}
@@ -106,7 +101,7 @@ func TestWorkspaceOwnerJoinsPrivateProject(t *testing.T) {
 	join(f.outsideAdmin, f.projectID).Want(http.StatusForbidden)
 	join(f.outsider, f.projectID).Want(http.StatusForbidden)
 	// Machine credentials carry the owner's user id but not their way in.
-	for _, source := range []string{"task_token", "cloud_pat"} {
+	for _, source := range []string{"task_token"} {
 		req := withURLParam(asUser(newRequest(http.MethodPost, "/api/projects/"+f.projectID+"/join", nil), testUserID), "id", f.projectID)
 		req.Header.Set("X-Actor-Source", source)
 		testutil.Call(t, testHandler.JoinPrivateProject, req).Want(http.StatusForbidden)

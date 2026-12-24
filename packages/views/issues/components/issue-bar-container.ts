@@ -1,16 +1,16 @@
 /**
- * The bars that show an issue's status, assignee and quick actions as chips:
- * the Inbox's floating group above the composer, and the issue page header
- * while the properties sidebar is closed. Each is a named size container, and
- * its chips drop their labels as it narrows.
+ * Where an issue's status, assignee and quick actions show as chips while the
+ * properties sidebar is off screen: under the title, or in the header once the
+ * title has scrolled away.
  *
  * The class names are spelled out in full so Tailwind can find them.
  */
-export type IssueBarContainer = "inbox-bar" | "issue-header";
+export type IssueBarContainer = "issue-header" | "inline";
 
 export const ISSUE_BAR_HIDE_LABEL: Record<IssueBarContainer, string> = {
-  "inbox-bar": "@max-[40rem]/inbox-bar:hidden",
-  // The header also holds the breadcrumb and the issue title, so it needs more
-  // room than the Inbox bar before the chips can afford their labels.
+  // The header also holds the breadcrumb and issue title, so chips drop their
+  // labels before crowding them.
   "issue-header": "@max-[60rem]/issue-header:hidden",
+  // Under the title they have the whole column, so the labels always show.
+  inline: "",
 };

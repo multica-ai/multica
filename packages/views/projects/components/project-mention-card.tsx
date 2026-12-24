@@ -81,7 +81,7 @@ export function ProjectMentionCard({
         <ProjectChip
           projectId={projectId}
           fallbackLabel={fallbackLabel}
-          className="cursor-pointer hover:bg-accent transition-colors"
+          className="cursor-pointer hover:bg-surface-selected transition-colors"
         />
       </AppLink>
       {project && rowMenu.menu.point && (

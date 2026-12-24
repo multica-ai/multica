@@ -74,11 +74,11 @@ func TestTypingInputLifecycleDB(t *testing.T) {
 			case "completed", "failed", "cancelled":
 				f.Exec(t, "UPDATE agent_task_queue SET status=$2 WHERE id=$1", f.taskID, scenario)
 			case "missing task":
-				f.Exec(t, "DELETE FROM agent_task_queue WHERE id=$1", f.taskID)
+				f.Exec(t, dbfx.DeleteTaskByID, f.taskID)
 			case "deleted input":
 				f.Exec(t, "DELETE FROM chat_message WHERE id=$1", f.messageID)
 			case "deleted session":
-				f.Exec(t, "DELETE FROM chat_session WHERE id=$1", f.sessionID)
+				f.Exec(t, dbfx.DeleteChatSessionByID, f.sessionID)
 			case "archived session":
 				f.Exec(t, "UPDATE chat_session SET status='archived' WHERE id=$1", f.sessionID)
 			case "revoked installation":

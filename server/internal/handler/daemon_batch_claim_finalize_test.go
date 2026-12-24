@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -112,7 +113,7 @@ func seedCommentBackedQueuedTask(t *testing.T, ctx context.Context, agentID, run
 	`, agentID, runtimeID, issueID, commentID).Scan(&taskID); err != nil {
 		t.Fatalf("seed comment-backed task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	return taskID, commentID
 }
 
@@ -163,6 +164,9 @@ func TestClaimTasksByRuntime_PersistsCommentDeliveryReceipt(t *testing.T) {
 		t.Fatalf("response delivered_comment_ids %v missing trigger comment %s", resp.Tasks[0].DeliveredCommentIDs, commentID)
 	}
 	assertCommentDelivered(t, ctx, taskID, commentID)
+	if revisions := deliveredCommentRevisionsForTask(t, taskID); revisions[commentID] != 1 {
+		t.Fatalf("batch claim did not persist its rendered revision: %v", revisions)
+	}
 }
 
 // TestClaimTasksByRuntime_StaleReclaimRecordsDeliveryReceipt pins that a
@@ -196,7 +200,7 @@ func TestClaimTasksByRuntime_StaleReclaimRecordsDeliveryReceipt(t *testing.T) {
 	`, a, rt, i, commentID).Scan(&taskID); err != nil {
 		t.Fatalf("seed stale dispatched comment task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	w := postBatchClaim(t, testWorkspaceID, []string{rt}, 5)
 	if w.Code != http.StatusOK {
@@ -210,6 +214,9 @@ func TestClaimTasksByRuntime_StaleReclaimRecordsDeliveryReceipt(t *testing.T) {
 		t.Fatalf("expected the stale task %s reclaimed, got %+v", taskID, resp.Tasks)
 	}
 	assertCommentDelivered(t, ctx, taskID, commentID)
+	if revisions := deliveredCommentRevisionsForTask(t, taskID); revisions[commentID] != 1 {
+		t.Fatalf("batch reclaim did not replace its rendered revision: %v", revisions)
+	}
 }
 
 // TestClaimTasksByRuntime_SkipsRuntimeOwnedByAnotherDaemon pins the MUL-4257
@@ -231,7 +238,7 @@ func TestClaimTasksByRuntime_SkipsRuntimeOwnedByAnotherDaemon(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&rt); err != nil {
 		t.Fatalf("create other-daemon runtime: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, rt) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, rt) })
 
 	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "Other daemon agent")
 	taskID := seedQueuedIssueTask(t, ctx, a, rt, i)
@@ -311,8 +318,8 @@ func TestClaimTasksByRuntime_RepairsStaleCommentPlan(t *testing.T) {
 	`, agentID, rt, issueID, survivorID).Scan(&staleID); err != nil {
 		t.Fatalf("seed stale task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, staleID) })
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, staleID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	w := postBatchClaim(t, testWorkspaceID, []string{rt}, 5)
 	if w.Code != http.StatusOK {

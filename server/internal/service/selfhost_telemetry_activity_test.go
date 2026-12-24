@@ -89,7 +89,9 @@ func TestSelfHostTelemetryAutomaticChildDoneMustNotCountHumanActivity(t *testing
 	if err := s.ProcessChildEvents(ctx, issue); err != nil {
 		t.Fatal(err)
 	}
-	f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", child)
+	run := f.Task(t, agent, testutil.Cols{"issue_id": child, "status": "completed", "originator_user_id": f.UserID, "accountable_user_id": f.UserID,
+		"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id = '" + agent + "')")})
+	f.execAs(t, "agent", agent, run, "UPDATE issue SET status='done' WHERE id=$1", child)
 	if err := s.ProcessChildEvents(ctx, issue); err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +149,13 @@ func TestSelfHostTelemetryCoalescedHumanActionsMustRetainUsersAndDates(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	commentRow, err := f.q.GetComment(ctx, parseTestUUID(t, commentB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := db.CommentDeliveryObligation{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agentRow.ID, CommentID: commentRow.ID, ActorType: commentRow.AuthorType, ActorID: commentRow.AuthorID, InputUpdatedAt: commentRow.CreatedAt}
 	// The same steps handler.mergeCommentIntoPendingTask runs.
-	attr, err := s.Tasks.AttributionForMergedComment(ctx, issue.WorkspaceID, parseTestUUID(t, commentB), false, agentRow)
+	attr, err := s.Tasks.AttributionForMergedComment(ctx, issue, accepted, false, agentRow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,9 +202,9 @@ func TestSelfHostTelemetryCreateAssignedIssueMarksToday(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.Cleanup(t, "DELETE FROM issue WHERE id=$1", result.Issue.ID)
+			f.Cleanup(t, testutil.DeleteIssueByID, result.Issue.ID)
 			f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", result.Issue.ID)
-			f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", result.Issue.ID)
+			f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), result.Issue.ID)
 			if !result.AssignedTaskID.Valid {
 				t.Fatal("no assigned run was created")
 			}

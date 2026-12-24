@@ -69,7 +69,9 @@ func TestCanUseRuntimeForAgent_Pure(t *testing.T) {
 				UserID: util.MustParseUUID(tc.userID),
 				Role:   tc.role,
 			}
-			got := canUseRuntimeForAgent(member, tc.rt)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-User-ID", tc.userID)
+			got := testHandler.canUseRuntimeForAgent(req, member, tc.rt)
 			if got != tc.want {
 				t.Fatalf("canUseRuntimeForAgent(role=%s, visibility=%s, owner=%s, caller=%s) = %v; want %v",
 					tc.role, tc.rt.Visibility, ownerUserID, tc.userID, got, tc.want)
@@ -97,7 +99,7 @@ func runtimeVisibilityFixture(t *testing.T) (runtimeID, runtimeOwnerID, plainMem
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'runtime-owner@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'runtime-owner@multica.test'"))
 	})
 
 	if _, err := testPool.Exec(ctx, `
@@ -116,7 +118,7 @@ func runtimeVisibilityFixture(t *testing.T) (runtimeID, runtimeOwnerID, plainMem
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'plain-runtime-member@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'plain-runtime-member@multica.test'"))
 	})
 
 	if _, err := testPool.Exec(ctx, `
@@ -138,7 +140,7 @@ func runtimeVisibilityFixture(t *testing.T) (runtimeID, runtimeOwnerID, plainMem
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+			testutil.DeleteRuntimeByID, runtimeID)
 	})
 
 	return runtimeID, runtimeOwnerID, plainMemberID
@@ -158,7 +160,7 @@ func TestCreateAgent_RejectsPrivateRuntimeForNonOwner(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'runtime-visibility-test-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'runtime-visibility-test-%'"),
 			testWorkspaceID)
 	})
 
@@ -214,7 +216,7 @@ func TestCreateAgent_AllowsPublicRuntimeForPlainMember(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name = 'runtime-visibility-test-public-runtime'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name = 'runtime-visibility-test-public-runtime'"),
 			testWorkspaceID)
 	})
 
@@ -388,7 +390,7 @@ func TestUpdateAgent_RejectsRebindToPrivateRuntime(t *testing.T) {
 		t.Fatalf("create public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, publicRuntimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, publicRuntimeID)
 	})
 
 	var agentID string
@@ -405,7 +407,7 @@ func TestUpdateAgent_RejectsRebindToPrivateRuntime(t *testing.T) {
 		t.Fatalf("create agent on public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	body := map[string]any{
@@ -451,7 +453,7 @@ func TestUpdateAgent_WorkspaceAdminCannotRebindToMemberPrivateRuntime(t *testing
 		t.Fatalf("create agent on the workspace owner's runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	rebind := func() *httptest.ResponseRecorder {
@@ -528,7 +530,9 @@ func TestCanSetRuntimeVisibility_Pure(t *testing.T) {
 				UserID: util.MustParseUUID(tc.userID),
 				Role:   tc.role,
 			}
-			if got := canSetRuntimeVisibility(member, tc.rt); got != tc.want {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-User-ID", tc.userID)
+			if got := testHandler.canSetRuntimeVisibility(req, member, tc.rt); got != tc.want {
 				t.Fatalf("canSetRuntimeVisibility(role=%s, caller=%s) = %v; want %v",
 					tc.role, tc.userID, got, tc.want)
 			}

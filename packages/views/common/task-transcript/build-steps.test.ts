@@ -296,6 +296,30 @@ describe("buildLanes", () => {
     expect(lanes.modelMs).toBe(0);
   });
 
+  it("counts in-flight tool calls up to nowMs and deduplicates parallel live calls", () => {
+    // 0-5s model, 5-30s still-running command (plus an overlapping live command from 10s).
+    const single = buildSteps([call("Bash", 5, { command: "pnpm test" })]);
+    const singleLanes = buildLanes(single, at(0), undefined, Date.parse(at(30)))!;
+
+    expect(singleLanes.totalMs).toBe(30_000);
+    expect(singleLanes.modelMs).toBe(5_000);
+    expect(singleLanes.toolMs).toBe(25_000);
+    expect(singleLanes.tool).toEqual([{ startMs: 5_000, durationMs: 25_000, kind: "tool" }]);
+
+    const parallel = buildSteps([
+      { ...call("Bash", 5, { command: "cmd-a" }), callId: "a" },
+      { ...call("Bash", 10, { command: "cmd-b" }), callId: "b" },
+    ]);
+    const parallelLanes = buildLanes(parallel, at(0), undefined, Date.parse(at(30)))!;
+
+    expect(parallelLanes.totalMs).toBe(30_000);
+    expect(parallelLanes.modelMs).toBe(5_000);
+    expect(parallelLanes.toolMs).toBe(25_000);
+    expect(parallelLanes.tool).toHaveLength(1);
+
+    expect(toolKindTotals(single, Date.parse(at(30))).command).toBe(25_000);
+  });
+
   it("returns null when no event carries a timestamp", () => {
     const steps = buildSteps([
       { seq: 1, type: "tool_use", tool: "Bash" },

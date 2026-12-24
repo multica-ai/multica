@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   ChevronDown,
@@ -203,7 +204,7 @@ export function CollectionFilterButton({
       <Filter className="size-4" />
       {count > 0 ? (
         <span className="rounded-sm bg-brand/10 px-1 text-caption font-medium tabular-nums text-brand">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       ) : null}
     </IconButton>
@@ -477,7 +478,7 @@ export function CollectionPageState({
       role={role}
       className={cn(
         "rounded-none border-0 px-6",
-        compact ? "gap-3.5 py-12" : "py-16",
+        compact ? "gap-3 py-12" : "py-16",
         className,
       )}
     >
@@ -486,7 +487,7 @@ export function CollectionPageState({
           variant="icon"
           className={cn(
             "rounded-full",
-            compact ? "mb-2.5 size-10 [&_svg]:size-5" : "mb-3 size-12 [&_svg]:size-6",
+            compact ? "mb-3 size-10 [&_svg]:size-5" : "mb-3 size-12 [&_svg]:size-6",
             stateToneClass[tone],
           )}
         >

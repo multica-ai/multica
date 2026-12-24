@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// An agent task token and a cloud node PAT both authenticate as their owner,
+// An agent task token authenticates as its owner,
 // so the owner-role check alone would let a running agent delete its owner's
 // whole workspace. Deleting a workspace takes every issue, doc and agent with
 // it, and doc deletion is already human-only.
@@ -18,7 +20,7 @@ func TestDeleteWorkspaceRefusesMachineCredentials(t *testing.T) {
 	ctx := context.Background()
 
 	const slug = "handler-tests-delete-machine-actor"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
 INSERT INTO workspace (name, slug, description)
@@ -28,7 +30,7 @@ RETURNING id
 		t.Fatalf("create workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx, `
 INSERT INTO member (workspace_id, user_id, role)
@@ -37,7 +39,7 @@ VALUES ($1, $2, 'owner')
 		t.Fatalf("create owner member: %v", err)
 	}
 
-	for _, source := range []string{"task_token", "cloud_pat"} {
+	for _, source := range []string{"task_token"} {
 		t.Run(source, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			req := withURLParam(newRequest("DELETE", "/api/workspaces/"+wsID, nil), "id", wsID)

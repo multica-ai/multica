@@ -17,19 +17,18 @@ import (
 )
 
 const (
-	chatQuickActionsFence    = "```quick-actions\n"
-	chatQuickActionMaxCount  = 3
-	chatQuickActionLabelMax  = 80
-	chatQuickActionPromptMax = 500
+	chatQuickActionsFence   = "```quick-actions\n"
+	chatQuickActionMaxCount = 3
+	chatQuickActionLabelMax = 80
 )
 
 // parseChatQuickActionsOutput parses the suggestion pass's raw output into
 // sanitized actions. The pass is instructed to emit {"actions":[...]}, but this
 // parser is deliberately lenient — models wrap output in code fences, drop the
-// wrapper, or lead with a sentence often enough that strict parsing would
-// silently drop good suggestions. Anything unparseable degrades to "no
-// suggestions"; this output never reaches the transcript, so there is nothing
-// to leak.
+// wrapper, lead with a sentence, or follow the JSON with stray tokens often
+// enough that strict parsing would silently drop good suggestions. Anything
+// unparseable degrades to "no suggestions"; this output never reaches the
+// transcript, so there is nothing to leak.
 func parseChatQuickActionsOutput(raw string) []protocol.ChatQuickAction {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -85,14 +84,40 @@ func unmarshalChatQuickActions(raw string) ([]protocol.ChatQuickAction, bool) {
 	var wrapper struct {
 		Actions []protocol.ChatQuickAction `json:"actions"`
 	}
-	if err := json.Unmarshal([]byte(raw), &wrapper); err == nil && wrapper.Actions != nil {
-		return sanitizeChatQuickActions(wrapper.Actions), true
+	if trailing, err := decodeFirstJSONValue(raw, &wrapper); err == nil && wrapper.Actions != nil {
+		return acceptChatQuickActions(wrapper.Actions, trailing)
 	}
 	var candidates []protocol.ChatQuickAction
-	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
+	trailing, err := decodeFirstJSONValue(raw, &candidates)
+	if err != nil {
 		return nil, false
 	}
-	return sanitizeChatQuickActions(candidates), true
+	return acceptChatQuickActions(candidates, trailing)
+}
+
+// acceptChatQuickActions sanitizes a decoded value and reports whether it
+// settles the parse. A value followed by more output only settles it when it
+// yields at least one action: an empty leading value says nothing about a
+// fenced block or bracket span later in the reply, so those still get tried.
+func acceptChatQuickActions(candidates []protocol.ChatQuickAction, trailing bool) ([]protocol.ChatQuickAction, bool) {
+	actions := sanitizeChatQuickActions(candidates)
+	if trailing && len(actions) == 0 {
+		return nil, false
+	}
+	return actions, true
+}
+
+// decodeFirstJSONValue decodes the first JSON value in raw into v and reports
+// whether anything other than whitespace follows it. json.Unmarshal rejects
+// trailing data, and GPT-6 Luna in JSON mode sometimes ends a complete, valid
+// object with a stray token and a second copy of the object; rejecting the
+// whole reply for that throws away three good suggestions.
+func decodeFirstJSONValue(raw string, v any) (trailing bool, err error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(v); err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(raw[dec.InputOffset():]) != "", nil
 }
 
 // splitChatQuickActions separates one reserved trailing quick-actions fence
@@ -143,10 +168,11 @@ func splitChatQuickActions(output string) (string, []protocol.ChatQuickAction) {
 	return visible, sanitizeChatQuickActions(candidates)
 }
 
-// sanitizeChatQuickActions enforces the server-side contract on agent-supplied
+// sanitizeChatQuickActions enforces the server-side contract on follow-up
 // candidates regardless of which channel they arrived through: at most three
-// actions, normalized non-empty labels, case-insensitive label dedup, prompts
-// defaulting to the label, rune-safe truncation, and exactly one primary.
+// actions, normalized non-empty labels, case-insensitive label dedup, rune-safe
+// truncation, prompt mirrored to label (so mixed-version clients send the
+// visible title verbatim), and exactly one primary.
 func sanitizeChatQuickActions(candidates []protocol.ChatQuickAction) []protocol.ChatQuickAction {
 	actions := make([]protocol.ChatQuickAction, 0, min(len(candidates), chatQuickActionMaxCount))
 	seen := make(map[string]struct{}, chatQuickActionMaxCount)
@@ -166,21 +192,39 @@ func sanitizeChatQuickActions(candidates []protocol.ChatQuickAction) []protocol.
 		}
 		seen[key] = struct{}{}
 
-		prompt := strings.TrimSpace(candidate.Prompt)
-		if prompt == "" {
-			prompt = label
-		}
-		prompt = truncateChatQuickAction(prompt, chatQuickActionPromptMax)
 		primary := candidate.Primary && !primarySeen
 		primarySeen = primarySeen || primary
 		actions = append(actions, protocol.ChatQuickAction{
 			Label:   label,
-			Prompt:  prompt,
+			Prompt:  label,
 			Primary: primary,
 		})
 	}
 	if len(actions) > 0 && !primarySeen {
 		actions[0].Primary = true
+	}
+	return actions
+}
+
+// DecodeChatQuickActions decodes persisted chat_message.quick_actions JSONB
+// into the wire contract, capping at three items and mirroring Prompt to Label
+// so legacy rows with expanded prompts also send the visible title verbatim.
+func DecodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
+	actions := make([]protocol.ChatQuickAction, 0)
+	if len(raw) == 0 {
+		return actions
+	}
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return []protocol.ChatQuickAction{}
+	}
+	if actions == nil {
+		return []protocol.ChatQuickAction{}
+	}
+	if len(actions) > chatQuickActionMaxCount {
+		actions = actions[:chatQuickActionMaxCount]
+	}
+	for i := range actions {
+		actions[i].Prompt = actions[i].Label
 	}
 	return actions
 }
@@ -245,7 +289,7 @@ func (s *TaskService) SupplementChatQuickActions(ctx context.Context, task db.Ag
 	actions := parseChatQuickActionsOutput(raw)
 	for i := range actions {
 		actions[i].Label = redact.Text(actions[i].Label)
-		actions[i].Prompt = redact.Text(actions[i].Prompt)
+		actions[i].Prompt = actions[i].Label
 	}
 
 	var msg db.ChatMessage
@@ -278,10 +322,9 @@ func (s *TaskService) SupplementChatQuickActions(ctx context.Context, task db.Ag
 		ChatSessionID: util.UUIDToString(task.ChatSessionID),
 		TaskID:        util.UUIDToString(task.ID),
 		MessageID:     util.UUIDToString(msg.ID),
-		QuickActions:  []protocol.ChatQuickAction{},
+		QuickActions:  DecodeChatQuickActions(msg.QuickActions),
 		Failed:        failed,
 	}
-	_ = json.Unmarshal(msg.QuickActions, &payload.QuickActions)
 	s.Bus.Publish(events.Event{
 		Type:               protocol.EventChatQuickActions,
 		WorkspaceID:        workspaceID,

@@ -24,6 +24,36 @@ export function shouldHandleSubmitShortcut(
   );
 }
 
+export function alternateSubmitShortcut(
+  configuredShortcut: ShortcutChord | null,
+): ShortcutChord | null {
+  if (!configuredShortcut) return null;
+  return {
+    ...configuredShortcut,
+    modifiers: {
+      ...configuredShortcut.modifiers,
+      alt: true,
+    },
+  };
+}
+
+export function shouldHandleAlternateSubmitShortcut(
+  event: KeyboardEvent,
+  options: {
+    configuredShortcut: ShortcutChord | null;
+    composing: boolean;
+  },
+): boolean {
+  const alternate = alternateSubmitShortcut(options.configuredShortcut);
+  return (
+    alternate !== null &&
+    !event.repeat &&
+    !options.composing &&
+    !isImeComposing(event) &&
+    shortcutMatchesEvent(alternate, event)
+  );
+}
+
 /**
  * When plain Enter becomes Send, Shift+Enter must inherit the old Enter
  * behavior instead of Tiptap's normal hard-break behavior. Replaying the
@@ -54,6 +84,7 @@ export function shouldReplayNativeEnter(
 export function createSubmitShortcutExtension(
   onSubmit: () => boolean,
   getEnterAction?: () => (() => void) | undefined,
+  onAlternateSubmit?: () => boolean,
 ) {
   return Extension.create({
     name: "submitShortcut",
@@ -92,6 +123,16 @@ export function createSubmitShortcutExtension(
                 } finally {
                   replayingEnter = false;
                 }
+              }
+
+              if (
+                onAlternateSubmit &&
+                shouldHandleAlternateSubmitShortcut(event, {
+                  configuredShortcut: shortcut,
+                  composing: view.composing,
+                })
+              ) {
+                return onAlternateSubmit();
               }
 
               if (

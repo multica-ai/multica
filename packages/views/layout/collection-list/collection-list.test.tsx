@@ -1,12 +1,14 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import {
   ScrollRestorationProvider,
   type ScrollRestorationAdapter,
 } from "../../platform";
 import { renderWithI18n } from "../../test/i18n";
-import { CollectionList, type CollectionColumn } from "./collection-list";
+import { CollectionList, type CollectionColumn, type CollectionGroup } from "./collection-list";
 
 type Row = { id: string; name: string };
 
@@ -103,5 +105,227 @@ describe("CollectionList scroll restoration", () => {
       0,
     );
     expect(height).toBe(200 * 36);
+  });
+});
+
+const groupedItems: readonly CollectionGroup<Row>[] = [
+  {
+    key: "machines",
+    label: "Machines",
+    count: 2,
+    rows: [
+      { id: "m1", name: "MacBook Pro" },
+      { id: "m2", name: "Linux Box" },
+    ],
+  },
+  {
+    key: "cloud",
+    label: "Cloud services",
+    count: 1,
+    rows: [{ id: "c1", name: "Qoder Cloud Agents" }],
+  },
+];
+
+describe("CollectionList collapsibleGroups", () => {
+  afterEach(() => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
+  });
+
+  it("keeps group headers non-interactive when collapsibleGroups is omitted", () => {
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    expect(screen.getByText("Machines")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Machines/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cloud services/ })).not.toBeInTheDocument();
+  });
+
+  it("starts expanded and toggles only the clicked group", async () => {
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+    const cloudBtn = screen.getByRole("button", { name: /Cloud services/ });
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    expect(cloudBtn).toHaveAttribute("aria-expanded", "true");
+    expect(machinesBtn.getAttribute("aria-controls")).toMatch(/-group-machines$/);
+    expect(machinesBtn.querySelector("svg")?.getAttribute("class")).toContain("rotate-90");
+    expect(screen.getByText("MacBook Pro")).toBeInTheDocument();
+    expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
+
+    fireEvent.click(machinesBtn);
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "false");
+    expect(machinesBtn).not.toHaveAttribute("aria-controls");
+    expect(machinesBtn.querySelector("svg")?.getAttribute("class")).not.toContain("rotate-90");
+    await waitFor(() => expect(screen.queryByText("MacBook Pro")).not.toBeInTheDocument());
+    expect(screen.queryByText("Linux Box")).not.toBeInTheDocument();
+    expect(cloudBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
+
+    fireEvent.click(machinesBtn);
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    expect(machinesBtn.getAttribute("aria-controls")).toMatch(/-group-machines$/);
+    expect(await screen.findByText("MacBook Pro")).toBeInTheDocument();
+    expect(screen.getByText("Linux Box")).toBeInTheDocument();
+  });
+
+  it("unmounts collapsed rows synchronously when reduced motion is enabled", () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+    fireEvent.click(machinesBtn);
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("MacBook Pro")).not.toBeInTheDocument();
+    expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
+  });
+
+  it("skips rows in collapsed groups during keyboard navigation", () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Machines/ }));
+    const grid = screen.getByRole("grid", { name: "Grouped list" });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    const qoderRow = screen.getByText("Qoder Cloud Agents").closest("[role='row']");
+    expect(qoderRow).toHaveAttribute("data-active", "true");
+  });
+
+  it("clears aria-activedescendant when collapsing the group containing the active row", () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    const grid = screen.getByRole("grid", { name: "Grouped list" });
+    const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(grid.getAttribute("aria-activedescendant")).toMatch(/-row-m1$/);
+    expect(screen.getByText("MacBook Pro").closest("[role='row']")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+
+    fireEvent.click(machinesBtn);
+    expect(grid).not.toHaveAttribute("aria-activedescendant");
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    const qoderRow = screen.getByText("Qoder Cloud Agents").closest("[role='row']");
+    expect(qoderRow).toHaveAttribute("data-active", "true");
+    expect(grid.getAttribute("aria-activedescendant")).toMatch(/-row-c1$/);
+
+    // Focusing a toggle button clears the active row highlight so re-expanding
+    // does not leave a stale active descendant while the button holds focus.
+    fireEvent.focus(machinesBtn);
+    expect(grid).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.click(machinesBtn);
+    expect(grid).not.toHaveAttribute("aria-activedescendant");
+  });
+
+  it.each(["{ArrowDown}", "j"])(
+    "moves focus from a group toggle to the grid on %s so Enter opens the row",
+    async (key) => {
+      const user = userEvent.setup();
+      const onRowOpen = vi.fn();
+      renderWithI18n(
+        <NavigationProvider value={navigation}>
+          <CollectionList
+            label="Grouped list"
+            columns={columns}
+            groups={groupedItems}
+            collapsibleGroups
+            getRowId={(row) => row.id}
+            onRowOpen={onRowOpen}
+          />
+        </NavigationProvider>,
+      );
+
+      const grid = screen.getByRole("grid", { name: "Grouped list" });
+      const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+      await user.tab();
+      await user.tab();
+      expect(machinesBtn).toHaveFocus();
+
+      await user.keyboard(key);
+      expect(grid).toHaveFocus();
+      expect(grid.getAttribute("aria-activedescendant")).toMatch(/-row-m1$/);
+
+      await user.keyboard("{Enter}");
+      expect(onRowOpen).toHaveBeenCalledExactlyOnceWith(groupedItems[0]!.rows[0]);
+      expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    },
+  );
+
+  it("keeps focus on the group toggle when there is no visible row to move to", async () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    const user = userEvent.setup();
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Cloud services/ }));
+    const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+    await user.click(machinesBtn);
+    await user.keyboard("{ArrowDown}");
+    expect(machinesBtn).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard(" ");
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "false");
   });
 });

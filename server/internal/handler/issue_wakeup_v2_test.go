@@ -13,42 +13,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// A status write outside the HTTP handlers still records the child's change
-// in its own transaction; the sweep turns it into the parent's wake exactly
-// once.
-func TestChildDoneRecordedByAnyWriterAndSweptOnce(t *testing.T) {
-	fx := newChildDoneFixture(t, "in_progress")
-	sweep := func() {
-		t.Helper()
-		if err := (&service.IssueWakeupService{Tasks: testHandler.TaskService}).SweepChildEvents(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", fx.child.ID)
-	if n := dbfx.Count(t, "SELECT count(*) FROM issue_child_event WHERE parent_id=$1 AND child_id=$2 AND kind='closed' AND processed_at IS NULL", fx.parent.ID, fx.child.ID); n != 1 {
-		t.Fatalf("recorded closings = %d, want 1", n)
-	}
-	// Moving between closed statuses is not a change the rule cares about.
-	dbfx.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", fx.child.ID)
-	if n := dbfx.Count(t, "SELECT count(*) FROM issue_child_event WHERE parent_id=$1 AND kind IN ('closed','reopened')", fx.parent.ID); n != 1 {
-		t.Fatalf("closed-to-closed recorded %d changes, want 1", n)
-	}
-	// Fresh rows belong to the request that wrote them; the sweep waits.
-	sweep()
-	if got := len(childDoneEntries(t, fx.parent.ID)); got != 0 {
-		t.Fatalf("sweep took a fresh change: %d entries", got)
-	}
-	dbfx.Exec(t, "UPDATE issue_child_event SET created_at=created_at-interval '1 minute' WHERE parent_id=$1", fx.parent.ID)
-	sweep()
-	sweep()
-	if got := len(childDoneEntries(t, fx.parent.ID)); got != 1 {
-		t.Fatalf("swept change fired %d entries, want 1", got)
-	}
-	if n := dbfx.Count(t, "SELECT count(*) FROM issue_child_event WHERE parent_id=$1 AND processed_at IS NULL", fx.parent.ID); n != 0 {
-		t.Fatalf("%d changes left pending", n)
-	}
-}
-
 // The request path processes its own change; a later sweep finds nothing.
 func TestChildDoneRequestPathLeavesNothingToSweep(t *testing.T) {
 	fx := newChildDoneFixture(t, "in_progress")
@@ -225,7 +189,7 @@ func TestIssueWakeupManagementEndpoints(t *testing.T) {
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	dbfx.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
-	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
 	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
 	w, err := svc.Create(context.Background(), parseUUID(issue), parseUUID(testUserID), pgtype.UUID{}, service.WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "check staging"})
 	if err != nil {

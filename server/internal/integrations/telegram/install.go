@@ -59,6 +59,7 @@ var (
 type installQueries interface {
 	WithTx(tx pgx.Tx) installQueries
 	UpsertChannelInstallation(ctx context.Context, arg db.UpsertChannelInstallationParams) (db.ChannelInstallation, error)
+	ClearPreviousBotMessageState(ctx context.Context, arg db.ClearPreviousBotMessageStateParams) error
 	ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg db.ReclaimDeadChannelInstallationByAppIDParams) (pgtype.UUID, error)
 	GetChannelInstallationOwnerByAppID(ctx context.Context, arg db.GetChannelInstallationOwnerByAppIDParams) (db.GetChannelInstallationOwnerByAppIDRow, error)
 	ListChannelInstallationsByWorkspace(ctx context.Context, arg db.ListChannelInstallationsByWorkspaceParams) ([]db.ChannelInstallation, error)
@@ -224,6 +225,20 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 		AgentID:     p.agentID,
 	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return db.ChannelInstallation{}, fmt.Errorf("reclaim dead telegram installation: %w", err)
+	}
+
+	// The upsert keeps the row when an agent moves to a different bot. That bot
+	// numbers its private messages from 1 again, so forget which ones the
+	// previous bot processed or the new bot's are dropped as duplicates, and
+	// stop unfinished replies that would edit or quote the previous bot's
+	// messages through the new one.
+	if err := qtx.ClearPreviousBotMessageState(ctx, db.ClearPreviousBotMessageStateParams{
+		WorkspaceID: p.wsID,
+		AgentID:     p.agentID,
+		ChannelType: string(TypeTelegram),
+		NewAppID:    p.appIDKey,
+	}); err != nil {
+		return db.ChannelInstallation{}, fmt.Errorf("clear previous bot's message state: %w", err)
 	}
 
 	inst, err := qtx.UpsertChannelInstallation(ctx, db.UpsertChannelInstallationParams{

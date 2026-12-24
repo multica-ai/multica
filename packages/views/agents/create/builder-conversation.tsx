@@ -56,7 +56,7 @@ export function BuilderConversation({
     // `@container`: this is one column of the studio's split layout, so the
     // shared chat gutter must size against the column, not the viewport.
     <section className="flex h-full min-h-0 flex-col bg-background @container">
-      <header className="flex min-h-14 shrink-0 items-center justify-between gap-4 border-b px-5 py-2.5">
+      <header className="flex min-h-14 shrink-0 items-center justify-between gap-4 border-b px-5 py-2">
         <div className="min-w-0">
           <h2 className="truncate text-body font-semibold">
             {t(($) => $.creation_studio.builder.chat_title)}
@@ -83,6 +83,9 @@ export function BuilderConversation({
           messages={messages}
           pendingTask={pendingTask}
           availability={runtimeOnline ? "online" : "offline"}
+          quickActionsDisabled={pending || !runtimeOnline}
+          onResendMessage={(message) => onSend(message.content)}
+          freshContextMode="in_place"
           // Applies to the live stream as well as history, which is what keeps
           // the half-written JSON block off the screen mid-reply.
           transformContent={stripBuilderDraft}

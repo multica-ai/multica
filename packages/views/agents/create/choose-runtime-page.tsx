@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Search } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentBuilderSessionListOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
 import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
-import { useWSEvent } from "@multica/core/realtime";
 import { memberListOptions } from "@multica/core/workspace/queries";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { useBackOrReplace, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
@@ -24,7 +26,11 @@ import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
 import { buildRuntimeChoiceGroups, type HarnessOption } from "./runtime-choice";
 import { RuntimeChoiceList, qoderChoiceState } from "./runtime-choice-list";
-import { createPathWithParams } from "./squad-param";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  createPathWithParams,
+  sanitizeReturnPath,
+} from "./squad-param";
 import { UnfinishedDraftsBanner } from "./unfinished-drafts";
 
 type Selection = { kind: "runtime"; runtimeId: string } | { kind: "qoder" } | null;
@@ -38,6 +44,7 @@ export interface ChooseRuntimePageProps {
   localMachineName?: string | null;
   /** Desktop-only: this device can run harnesses, even before any registered. */
   hasLocalMachine?: boolean;
+  identityLoading?: boolean;
   /** The bundled daemon is starting and has not registered yet. */
   bootstrapping?: boolean;
 }
@@ -51,6 +58,7 @@ export function ChooseRuntimePage({
   localDaemonId = null,
   localMachineName = null,
   hasLocalMachine = false,
+  identityLoading = false,
   bootstrapping = false,
 }: ChooseRuntimePageProps = {}) {
   const { t } = useT("agents");
@@ -60,6 +68,8 @@ export function ChooseRuntimePage({
   const navigation = useNavigation();
   const backOrReplace = useBackOrReplace();
   const squadId = navigation.searchParams.get("squad");
+  const fromParam = navigation.searchParams.get("from");
+  const returnToParam = sanitizeReturnPath(navigation.searchParams.get("return_to"));
   const runtimeParam = navigation.searchParams.get("runtime");
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
 
@@ -67,12 +77,8 @@ export function ChooseRuntimePage({
     runtimeListOptions(wsId),
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: qoderConnection } = useQuery(qoderOptions(wsId));
-  const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
-
-  useWSEvent("daemon:register", () => {
-    void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-  });
+  const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
+  const { data: sessions = [], isLoading: draftsLoading } = useQuery(agentBuilderSessionListOptions(wsId));
 
   const groups = useMemo(() => {
     const machines = buildRuntimeMachines(runtimes, {
@@ -120,15 +126,15 @@ export function ChooseRuntimePage({
   // `?runtime=` comes back from step 2's "change runtime" and from the Qoder
   // card on the runtimes page; it preselects once the list can resolve it.
   const seeded = useRef(false);
-  useEffect(() => {
-    if (seeded.current || runtimesLoading) return;
+  useLayoutEffect(() => {
+    if (seeded.current || runtimesLoading || identityLoading) return;
     seeded.current = true;
     if (!runtimeParam) return;
     if (qoderRuntime?.id === runtimeParam) setSelection({ kind: "qoder" });
     else if (options.has(runtimeParam)) {
       setSelection({ kind: "runtime", runtimeId: runtimeParam });
     }
-  }, [runtimeParam, runtimesLoading, options, qoderRuntime]);
+  }, [runtimeParam, runtimesLoading, identityLoading, options, qoderRuntime]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -178,13 +184,28 @@ export function ChooseRuntimePage({
       createPathWithParams(paths.newAgentManual(), {
         squad: squadId,
         runtime: runtimeId,
+        from: fromParam,
+        returnTo: returnToParam,
       }),
     );
 
   const resumeSession = (sessionId: string) =>
     navigation.push(
-      createPathWithParams(paths.newAgentAiSession(sessionId), { squad: squadId }),
+      createPathWithParams(paths.newAgentAiSession(sessionId), {
+        squad: squadId,
+        from: fromParam,
+        returnTo: returnToParam,
+      }),
     );
+
+  const handleClose = () => {
+    if (fromParam === CREATE_PROJECT_RETURN_ORIGIN) {
+      navigation.replace(returnToParam ?? paths.projects());
+      useModalStore.getState().open("create-project");
+      return;
+    }
+    backOrReplace(paths.agents());
+  };
 
   const summary =
     selection?.kind === "qoder"
@@ -202,7 +223,7 @@ export function ChooseRuntimePage({
       }
       step={t(($) => $.creation_studio.steps.runtime)}
       stepIndex={1}
-      onClose={() => backOrReplace(paths.agents())}
+      onClose={handleClose}
     >
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-5 py-8 sm:px-8">
@@ -221,6 +242,7 @@ export function ChooseRuntimePage({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if (event.key === "Escape") setQuery("");
                 }}
                 placeholder={t(($) => $.creation_studio.runtime_step.search_placeholder)}
@@ -240,37 +262,45 @@ export function ChooseRuntimePage({
           ) : null}
 
           <div className="mt-5">
-            <RuntimeChoiceList
-              local={groups.local}
-              localAvailable={hasLocalMachine}
-              localStarting={bootstrapping}
-              remotes={groups.remotes}
-              hiddenRemoteCount={groups.hiddenRemoteCount}
-              cloud={groups.cloud}
-              qoder={qoder}
-              qoderState={qoderState}
-              qoderSelected={selection?.kind === "qoder"}
-              selectedRuntimeId={selection?.kind === "runtime" ? selection.runtimeId : null}
-              query={query}
-              currentUserId={currentUserId}
-              canManage={canManage}
-              ownerName={ownerName}
-              onSelect={(runtimeId) =>
-                setSelection((current) =>
-                  current?.kind === "runtime" && current.runtimeId === runtimeId
-                    ? null
-                    : { kind: "runtime", runtimeId },
-                )
-              }
-              onSelectQoder={() =>
-                setSelection((current) => (current?.kind === "qoder" ? null : { kind: "qoder" }))
-              }
-              onConnectQoder={() => setQoderDialogOpen(true)}
-              onManageQoder={() =>
-                navigation.push(paths.runtimeDetail(QODER_RUNTIME_LOCATOR))
-              }
-              onAddRemote={() => setShowConnectRemote(true)}
-            />
+            {runtimesLoading || draftsLoading || qoderLoading || identityLoading ? (
+              <div aria-busy="true" className="space-y-3">
+                <Skeleton className="h-5 w-24" />
+                <Skeleton className="h-20 w-full rounded-lg" />
+                <Skeleton className="h-20 w-full rounded-lg" />
+              </div>
+            ) : (
+              <RuntimeChoiceList
+                local={groups.local}
+                localAvailable={hasLocalMachine}
+                localStarting={bootstrapping}
+                remotes={groups.remotes}
+                hiddenRemoteCount={groups.hiddenRemoteCount}
+                cloud={groups.cloud}
+                qoder={qoder}
+                qoderState={qoderState}
+                qoderSelected={selection?.kind === "qoder"}
+                selectedRuntimeId={selection?.kind === "runtime" ? selection.runtimeId : null}
+                query={query}
+                currentUserId={currentUserId}
+                canManage={canManage}
+                ownerName={ownerName}
+                onSelect={(runtimeId) =>
+                  setSelection((current) =>
+                    current?.kind === "runtime" && current.runtimeId === runtimeId
+                      ? null
+                      : { kind: "runtime", runtimeId },
+                  )
+                }
+                onSelectQoder={() =>
+                  setSelection((current) => (current?.kind === "qoder" ? null : { kind: "qoder" }))
+                }
+                onConnectQoder={() => setQoderDialogOpen(true)}
+                onManageQoder={() =>
+                  navigation.push(paths.runtimeDetail(QODER_RUNTIME_LOCATOR))
+                }
+                onAddRemote={() => setShowConnectRemote(true)}
+              />
+            )}
           </div>
         </div>
       </main>
@@ -285,7 +315,7 @@ export function ChooseRuntimePage({
           ) : null
         }
       >
-        <Button variant="ghost" onClick={() => backOrReplace(paths.agents())}>
+        <Button variant="ghost" onClick={handleClose}>
           {t(($) => $.creation_studio.runtime_step.cancel)}
         </Button>
         <Button disabled={!nextRuntimeId} onClick={() => nextRuntimeId && goNext(nextRuntimeId)}>

@@ -97,7 +97,7 @@ function MethodsArt() {
       {SKILL_CREATE_METHODS.map(({ key, icon: Icon }, i) => (
         <div
           key={key}
-          className={cn("flex items-center gap-2.5 rounded-md p-1.5", i === 2 && "bg-muted")}
+          className={cn("flex items-center gap-2 rounded-md p-1.5", i === 2 && "bg-muted")}
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface ring-1 ring-surface-border">
             <Icon className="size-3.5" />

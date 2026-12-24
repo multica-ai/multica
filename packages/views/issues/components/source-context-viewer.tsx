@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, LocateFixed, Maximize2, Minimize2, XIcon } from "@multica/ui/icons";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -48,11 +48,14 @@ export function SourceContextBadge({
   context,
   refetchIssue,
   parentIssue,
+  parentAction,
   parentProgress,
 }: {
   context: IssueSourceContext;
   refetchIssue: () => Promise<Issue | null | undefined>;
   parentIssue?: Issue | null;
+  /** Follows the parent's name and progress. */
+  parentAction?: ReactNode;
   parentProgress?: { done: number; total: number };
 }) {
   const { t } = useT("issues");
@@ -186,6 +189,7 @@ export function SourceContextBadge({
               </span>
             </span>
           )}
+          {parentIssue && parentAction}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {sourceStateLabel && (
@@ -273,9 +277,9 @@ export function SourceContextBadge({
             {current.display_state !== "unchanged" && (
               <div
                 data-slot="source-context-change-summary"
-                className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-caption"
+                className="flex gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-caption text-foreground"
               >
-                <AlertTriangle className="size-4 shrink-0" aria-hidden />
+                <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="break-words font-medium" role="status" aria-live="polite">
                     {sourceStateSentence}

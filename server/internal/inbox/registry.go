@@ -49,7 +49,10 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
+	"issue_subscribed": "",
+	// Personal snooze reminder created when snoozing an issue that is not
+	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
+	"issue_snoozed":            "",
 	"quick_create_done":        "",
 	"quick_create_failed":      "",
 	"quick_create_unconfirmed": "",
@@ -61,7 +64,12 @@ var typeGroups = map[string]string{
 	"blockers_done":                 "",
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
-	"app_action_requested":  "",
+	"app_action_requested": "",
+	// An agent asked this person a question on an issue (MUL-7067) and
+	// ended its turn waiting for the answer.
+	"agent_question": "",
+	// A dismissed card's existing row becomes an ordinary personal action.
+	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }
@@ -94,14 +102,18 @@ func Group(notifType string) (group string, ok bool) {
 	return group, ok
 }
 
-// mutedByDefault are the groups a member hears nothing from until they turn
-// them on. Every other group defaults to "all". Preferences are stored sparse,
-// so a missing key means its group's default.
+// mutedByDefault are the groups/preferences a member hears nothing from until
+// they turn them on. Every other group defaults to "all". Preferences are
+// stored sparse, so a missing key means its group's default.
 //
 // Status changes are routine churn on most issues, so they start muted
-// (MUL-9449). An explicit "all" is how a member opts back in.
+// (MUL-9449). Intermediate agent/squad handoffs also start muted under the
+// turn-settlement model (MUL-10815): the settled final report, explicit
+// @mentions and unrecovered failures still arrive by default. An explicit
+// "all" is how a member opts back in.
 var mutedByDefault = map[string]bool{
 	GroupStatusChanges: true,
+	SquadHandoffsPref:  true,
 }
 
 // WithLegacyDefaults returns prefs with every group that is muted by default
@@ -120,39 +132,47 @@ func WithLegacyDefaults(prefs map[string]string) map[string]string {
 	return result
 }
 
-// SquadHandoffsPref narrows the comments group: "muted" drops the new_comment
-// rows the comment listener marked with SquadHandoffDetail, the agents of an
-// issue's squad handing work to each other (MUL-10008). Absent means "all".
+// SquadHandoffsPref controls whether intermediate agent/squad handoff rows
+// (new_comment and delegated-recovery task_failed marked with
+// SquadHandoffDetail) are delivered live (MUL-10008, MUL-10815). Absent or
+// "muted" is the default quiet turn-settlement mode; explicit "all" opts in.
 const SquadHandoffsPref = "squad_handoffs"
 
-// SquadHandoffDetail is the new_comment details key, set to "true", that
-// marks a squad handoff. Details values stay strings: clients parse them as
-// a string map and reject the whole Inbox list otherwise.
+// SquadHandoffDetail is the details key, set to "true", that marks an
+// intermediate agent/squad turn comment or delegated-recovery failure. Details
+// values stay strings: clients parse them as a string map and reject the whole
+// Inbox list otherwise.
 const SquadHandoffDetail = "squad_handoff"
 
+// ClosedByAnswerDetail is the agent_question details key naming the answer
+// comment that had already closed the question when its card was written. Such
+// a card starts out archived and unannounced. The key tells it apart from one
+// its recipient archived, so taking that answer back can deliver it.
+const ClosedByAnswerDetail = "closed_by_answer"
+
 // SquadResultDetail is the new_comment details key, set to "true", on the row
-// that delivers the handoff a squad's chain ended with: its leader's run
-// finished without passing the work on, so that report is the result
-// (MUL-10054). Only members who muted squad handoffs receive it; everyone
-// else already has the report's own row.
+// that delivers a request's result (MUL-10054, MUL-10815). A member who opted
+// into squad_handoffs may already have the comment as a live handoff row; that
+// row then becomes the result instead of a second one (MUL-12028).
 const SquadResultDetail = "squad_result"
 
+// RequestWaitingDetail is the new_comment details key, set to "true" next to
+// SquadResultDetail, when an agent of the request stopped to wait for something
+// that will start the work again, such as CI. The Multica 1.0 Inbox shows such a
+// report with the wait instead of announcing it as finished (MUL-12054).
+const RequestWaitingDetail = "request_waiting"
+
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
-// new_comment row: a squad handoff for a member who muted them, or a squad
-// result for one who did not.
+// intermediate handoff row: it is dropped unless the member opted into "all".
 func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {
-	if notifType != "new_comment" || len(details) == 0 {
+	if (notifType != "new_comment" && notifType != "task_failed") || len(details) == 0 {
 		return false
 	}
 	var d map[string]any
 	if err := json.Unmarshal(details, &d); err != nil {
 		return false
 	}
-	muted := prefs[SquadHandoffsPref] == "muted"
-	if d[SquadResultDetail] == "true" {
-		return !muted
-	}
-	return muted && d[SquadHandoffDetail] == "true"
+	return prefs[SquadHandoffsPref] != "all" && d[SquadHandoffDetail] == "true"
 }
 
 // Muted reports whether a member's parsed preferences mute notifType. nil

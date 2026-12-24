@@ -8,6 +8,8 @@ func TestPriceForRuntimeModelCursorVariants(t *testing.T) {
 		want  string
 	}{
 		// Effort and thinking parts, in either order, don't change the rate.
+		{"claude-opus-5-6-xhigh", "claude-opus-5-6"},
+		{"claude-sonnet-5-6-medium", "claude-sonnet-5-6"},
 		{"claude-opus-5-5-xhigh", "claude-opus-5-5"},
 		{"claude-opus-5-thinking-max", "claude-opus-5"},
 		{"claude-4.6-sonnet-medium-thinking", "claude-4.6-sonnet"},
@@ -52,6 +54,8 @@ func TestPriceForRuntimeModelCursorRates(t *testing.T) {
 		input, output, cacheRead, cacheWrite float64
 	}{
 		{"claude-opus-4-7-high-fast", 30, 150, 3, 37.5},
+		{"claude-opus-5-6-high", 4, 20, 0.2, 5},
+		{"claude-sonnet-5-6-high", 2, 10, 0.1, 2.5},
 		{"claude-opus-5-5-high-fast", 8, 40, 0.4, 10},
 		{"claude-opus-5-high-fast", 10, 50, 1, 12.5},
 		{"claude-fable-5-2-xhigh", 8, 40, 0.2, 10},
@@ -75,6 +79,7 @@ func TestPriceForRuntimeModelCursorRates(t *testing.T) {
 
 func TestPriceForRuntimeModelCursorFastNeverBorrowsStandardRate(t *testing.T) {
 	for _, model := range []string{
+		"claude-opus-5-6-high-fast",
 		"claude-sonnet-5-5-high-fast",
 		"claude-sonnet-5[fast=true]",
 		"kimi-k3-fast",

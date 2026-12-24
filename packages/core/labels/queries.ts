@@ -1,6 +1,6 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { LabelResourceType } from "../types";
+import type { Issue, IssueLabelsResponse, LabelResourceType } from "../types";
 
 export const labelKeys = {
   all: (wsId: string) => ["labels", wsId] as const,
@@ -35,11 +35,34 @@ export function resourceLabelsOptions(
   });
 }
 
-export function issueLabelsOptions(wsId: string, issueId: string) {
+/** The part of an issue payload that answers its labels query. */
+export type IssueLabelsSource = Pick<Issue, "labels" | "revision">;
+
+function labelsFromIssue(issue: IssueLabelsSource | undefined): IssueLabelsResponse | undefined {
+  return issue?.labels && { labels: issue.labels, issue_revision: issue.revision };
+}
+
+/** Pass a loaded `issue` to seed an empty cache entry from it instead of requesting its labels. */
+export function issueLabelsOptions(wsId: string, issueId: string, issue?: IssueLabelsSource) {
   return queryOptions({
     queryKey: labelKeys.byIssue(wsId, issueId),
     queryFn: () => api.listLabelsForIssue(issueId),
+    initialData: labelsFromIssue(issue),
     select: (data) => data.labels,
     enabled: Boolean(issueId),
   });
+}
+
+/** Store a fetched issue's labels as the answer to its labels query, unless the cached answer is at least as new. */
+export function cacheIssueLabels(
+  qc: QueryClient,
+  wsId: string,
+  issue: IssueLabelsSource & Pick<Issue, "id">,
+) {
+  qc.setQueryData<IssueLabelsResponse>(labelKeys.byIssue(wsId, issue.id), (old) =>
+    // Skip with undefined: writing `old` back would clear its stale mark.
+    old?.issue_revision !== undefined && (issue.revision ?? 0) <= old.issue_revision
+      ? undefined
+      : labelsFromIssue(issue),
+  );
 }

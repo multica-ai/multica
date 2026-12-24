@@ -14,7 +14,7 @@ import type { IssueViewScope } from "./queries";
  */
 export type IssueViewPreferenceScope =
   | IssueViewScope
-  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page"; scope_id?: null };
+  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page" | "v1_sidebar"; scope_id?: null };
 
 export interface ViewBarPrefs {
   hidden: string[];

@@ -35,6 +35,7 @@ const providerProps = vi.hoisted<{ attachments: Attachment[] | undefined }>(
 
 const uploadAndInsertFileMock = vi.hoisted(() => vi.fn());
 const preprocessMarkdownMock = vi.hoisted(() => vi.fn((value: string) => value));
+const mockSerialize = vi.hoisted(() => vi.fn((json: { markdown: string }) => json.markdown));
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -109,6 +110,24 @@ const latestEditorOptions = vi.hoisted<{
   current?: { onUpdate?: (args: { editor: unknown }) => void };
 }>(() => ({}));
 
+const mockDocs = new Map<string, object>();
+function mockDoc(markdown: string) {
+  let doc = mockDocs.get(markdown);
+  if (!doc) {
+    doc = {
+      content: { size: 0 },
+      toJSON: () => ({ markdown }),
+      descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
+        for (const node of editorState.uploadingNodes) {
+          if (cb(node) === false) break;
+        }
+      },
+    };
+    mockDocs.set(markdown, doc);
+  }
+  return doc;
+}
+
 vi.mock("@tiptap/react", () => ({
   useEditor: (options: {
     onCreate?: (args: { editor: unknown }) => void;
@@ -130,6 +149,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
+        markdown: { serialize: mockSerialize },
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -144,13 +164,10 @@ vi.mock("@tiptap/react", () => ({
           get tr() {
             return emptyTr;
           },
-          doc: {
-            content: { size: 0 },
-            descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
-              for (const node of editorState.uploadingNodes) {
-                if (cb(node) === false) break;
-              }
-            },
+          // ProseMirror documents are immutable, and the editor caches
+          // serialization per document: hand out a new one per content.
+          get doc() {
+            return mockDoc(editorState.markdown);
           },
           selection: { empty: true, from: 0, to: 0 },
         },
@@ -397,6 +414,59 @@ describe("ContentEditor", () => {
     });
 
     expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses the initial document once, not on every render", () => {
+    vi.useFakeTimers();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("see dev.de");
+      return <ContentEditor value={draft} onUpdate={setDraft} debounceMs={0} />;
+    }
+
+    render(<SynchronizedDraftHost />);
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    editorState.markdown = "see dev.de, typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    // The host re-rendered with the emitted draft. That is an echo, and the
+    // initial document is not read again, so nothing linkifies the text.
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("serializes each document once across the update, its emit and the echoed value", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor
+          value={draft}
+          onUpdate={(md) => {
+            onUpdate(md);
+            setDraft(md);
+          }}
+          debounceMs={0}
+          flushPendingOnUnmount
+        />
+      );
+    }
+
+    render(<SynchronizedDraftHost />);
+    mockSerialize.mockClear();
+    editorState.markdown = "typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    expect(onUpdate).toHaveBeenCalledWith("typed");
+    expect(mockSerialize).toHaveBeenCalledTimes(1);
   });
 
   it("recognizes a synchronized value echo before preprocessing it", () => {
@@ -655,6 +725,29 @@ describe("ContentEditor", () => {
     expect(ref.current?.getMarkdown()).toBe("kept body\n\n");
   });
 
+  it("withholds IME candidates from shared autosave until composition finishes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(<ContentEditor value="base" onUpdate={onUpdate} debounceMs={1500} deferUpdateDuringComposition />);
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(1600);
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
   it("flushes a pending debounced update on unmount when flushPendingOnUnmount is set", () => {
     vi.useFakeTimers();
     const onUpdate = vi.fn();
@@ -690,6 +783,89 @@ describe("ContentEditor", () => {
     );
     act(() => {
       vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushes a pending debounced update when the page closes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "old content";
+    render(
+      <ContentEditor
+        defaultValue="old content"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        flushPendingOnUnmount
+      />,
+    );
+
+    editorState.markdown = "old content and the last words";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // Closing the window or reloading never unmounts the tree.
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("old content and the last words", "old content");
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("withholds IME candidates when the page closes, and saves once after they are confirmed", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(
+      <ContentEditor
+        value="base"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        deferUpdateDuringComposition
+        flushPendingOnUnmount
+      />,
+    );
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // The back/forward cache brought the page back.
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
+  it("leaves a pending update to its timer when the page hides by default", () => {
+    // A page restored from the back/forward cache keeps running, so an editor
+    // that did not opt in must still emit once its pause is over.
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    render(<ContentEditor defaultValue="" onUpdate={onUpdate} debounceMs={300} />);
+
+    editorState.markdown = "typed content";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
     });
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
@@ -1118,5 +1294,28 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
+  });
+});
+
+describe("editor placeholder height reservation", () => {
+  it("reserves wrapped placeholder height via hidden ::after across ProseMirror editors", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const targets = [
+      { file: "./styles/shell.css", scope: ".rich-text-editor", empty: "is-editor-empty" },
+      { file: "./title-editor.css", scope: ".title-editor", empty: "is-empty" },
+      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor", empty: "is-editor-empty" },
+    ];
+
+    for (const { file, scope, empty } of targets) {
+      const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
+      const escaped = scope.replace(".", "\\.");
+      expect(css).toMatch(
+        new RegExp(
+          `${escaped} \\.${empty}:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
+          "s",
+        ),
+      );
+    }
   });
 });

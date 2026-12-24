@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import {
   effectiveAccessScope,
@@ -24,7 +25,6 @@ function makeRow(
       runtime_id: "rt-1",
       name: "Test",
       description: "",
-      instructions: "",
       avatar_url: null,
       runtime_mode: "local",
       runtime_config: {},

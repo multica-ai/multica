@@ -282,6 +282,7 @@ func BuildSourceIssueSnapshot(ctx context.Context, q *db.Queries, workspaceID, i
 	sort.Slice(attachments, func(i, j int) bool {
 		return util.UUIDToString(attachments[i].ID) < util.UUIDToString(attachments[j].ID)
 	})
+	attachments = AttachmentsOnIssue(issue.Description.String, attachments)
 	attachmentSnapshots := make([]SourceContextAttachment, 0, len(attachments))
 	for _, attachment := range attachments {
 		attachmentSnapshots = append(attachmentSnapshots, attachmentSnapshot(attachment, "issue", util.UUIDToString(issue.ID)))

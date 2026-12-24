@@ -104,6 +104,61 @@ func TestReplyNeedsBindingInPrivateChatMintsQuotedLink(t *testing.T) {
 	}
 }
 
+func TestReplyTellsSenderTheyMayNotRunTheAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source channel.Source
+		// wantQuoted is the message the notice replies to; 0 means none.
+		wantQuoted int64
+	}{
+		{
+			name:       "private chat is answered in place",
+			source:     channel.Source{ChatID: "42", ChatType: channel.ChatTypeP2P, SenderID: "42"},
+			wantQuoted: 19,
+		},
+		{
+			name:   "group is answered in the sender's private chat",
+			source: channel.Source{ChatID: "-100", ChatType: channel.ChatTypeGroup, SenderID: "42", ThreadID: "8"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []sendMessageParams
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body sendMessageParams
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				got = append(got, body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"chat":{"id":42,"type":"private"}}}`))
+			}))
+			defer srv.Close()
+
+			r := NewOutboundReplier(OutboundReplierConfig{APIBase: srv.URL, HTTPClient: srv.Client(), Logger: testLogger()})
+			inst := engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: []byte(`{"bot_token_encrypted":"MTIzOnNlY3JldA=="}`)}}
+			msg := channel.InboundMessage{MessageID: tc.source.ChatID + ":19", Text: "hello", AddressedToBot: true, Source: tc.source}
+
+			r.Reply(context.Background(), inst, msg, engine.Result{
+				Outcome: engine.OutcomeInvokeDenied, DropReason: engine.DropReasonInvokeDenied,
+			})
+
+			if len(got) != 1 {
+				t.Fatalf("got %d replies, want 1: %+v", len(got), got)
+			}
+			if got[0].ChatID != 42 || got[0].MessageThreadID != 0 || got[0].Text != msgInvokeDenied {
+				t.Errorf("notice = %+v, want %q in the sender's private chat", got[0], msgInvokeDenied)
+			}
+			var quoted int64
+			if got[0].ReplyParameters != nil {
+				quoted = got[0].ReplyParameters.MessageID
+			}
+			if quoted != tc.wantQuoted {
+				t.Errorf("notice quotes message %d, want %d", quoted, tc.wantQuoted)
+			}
+		})
+	}
+}
+
 func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 	var got []sendMessageParams
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +185,7 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		{Outcome: engine.OutcomeHelp},
 		{Outcome: engine.OutcomeChatStarted},
 		{Outcome: engine.OutcomeIssueUsage},
+		{Outcome: engine.OutcomeAgentWaiting},
 		{Outcome: engine.OutcomeIngested, IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title", IssueDuplicate: true},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonNonWorkspaceMember},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonRevokedInstallation},
@@ -137,7 +193,7 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		r.Reply(context.Background(), inst, msg, res)
 	}
 
-	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgIssueNotMember, msgIssueDisabled}
+	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, msgAgentWaiting, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgIssueNotMember, msgIssueDisabled}
 	if len(got) != len(want) {
 		t.Fatalf("got %d replies, want %d: %+v", len(got), len(want), got)
 	}

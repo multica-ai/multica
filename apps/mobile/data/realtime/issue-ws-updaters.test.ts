@@ -1,11 +1,14 @@
 import { QueryClient } from "@tanstack/react-query";
 import type { Issue, IssueReaction, TimelineEntry } from "@multica/core/types";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { issueKeys } from "@/data/queries/issue-keys";
+import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import {
   addCommentReaction,
   addIssueReaction,
+  appendCreatedComment,
+  appendTimelineEntry,
   commentToTimelineEntry,
   onIssueAuxiliaryRevision,
   invalidateIssueAfterReconnect,
@@ -342,5 +345,142 @@ describe("commentToTimelineEntry", () => {
     });
 
     expect(entry.deleted_at).toBe("2026-09-11T08:00:00Z");
+  });
+});
+
+// Timeline fixtures for the append helpers: a comment from earlier, the one
+// the server just confirmed, and the `optimistic-*` row `useCreateComment`
+// holds while that send's POST is in flight.
+function timelineComment(
+  id: string,
+  content: string,
+  fields: Partial<TimelineEntry> = {},
+): TimelineEntry {
+  return {
+    type: "comment",
+    id,
+    actor_type: "member",
+    actor_id: "member-1",
+    created_at: "2026-09-11T09:00:00Z",
+    content,
+    parent_id: null,
+    ...fields,
+  };
+}
+const earlier = timelineComment("comment-earlier", "earlier comment", {
+  created_at: "2026-09-11T07:00:00Z",
+});
+const sent = "sent just now";
+const confirmed = timelineComment("comment-confirmed", sent);
+const inFlight = (id: string, fields: Partial<TimelineEntry> = {}) =>
+  timelineComment(id, sent, { created_at: "2026-09-11T08:00:00Z", ...fields });
+
+describe("appendTimelineEntry", () => {
+  const wsId = "workspace-1";
+  const issueId = "issue-1";
+  const key = issueKeys.timeline(wsId, issueId);
+
+  it("appends in timeline order and ignores an entry that is already cached", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<TimelineEntry[]>(key, [earlier]);
+
+    appendTimelineEntry(qc, wsId, issueId, confirmed);
+    const once = qc.getQueryData<TimelineEntry[]>(key);
+    appendTimelineEntry(qc, wsId, issueId, confirmed);
+
+    expect(once?.map((e) => e.id)).toEqual(["comment-earlier", "comment-confirmed"]);
+    expect(qc.getQueryData<TimelineEntry[]>(key)).toBe(once);
+  });
+});
+
+// The server broadcasts `comment:created` before it answers the POST, so the
+// author's own event finds that send still cached as an `optimistic-*` row.
+describe("appendCreatedComment", () => {
+  const wsId = "workspace-1";
+  const issueId = "issue-1";
+  const key = issueKeys.timeline(wsId, issueId);
+  let qc: QueryClient;
+  const ids = () =>
+    qc.getQueryData<TimelineEntry[]>(key)?.map((e) => e.id);
+
+  beforeEach(() => {
+    qc = new QueryClient();
+    useFailedCommentsStore.setState({ failed: {} });
+  });
+
+  it("replaces the in-flight row for the same send with the server comment", () => {
+    qc.setQueryData<TimelineEntry[]>(key, [earlier, inFlight("optimistic-1")]);
+
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+
+    expect(ids()).toEqual(["comment-earlier", "comment-confirmed"]);
+  });
+
+  it("replaces the in-flight reply under the same parent", () => {
+    const reply = { ...confirmed, id: "comment-reply", parent_id: "comment-earlier" };
+    qc.setQueryData<TimelineEntry[]>(key, [
+      earlier,
+      inFlight("optimistic-1", { parent_id: "comment-earlier" }),
+    ]);
+
+    appendCreatedComment(qc, wsId, issueId, reply);
+
+    expect(ids()).toEqual(["comment-earlier", "comment-reply"]);
+  });
+
+  it.each([
+    ["carrying other content", { content: "still typing" }],
+    ["replying to another comment", { parent_id: "comment-other" }],
+    ["by another member", { actor_id: "member-2" }],
+    ["by an agent", { actor_type: "agent" }],
+  ] as const)("keeps an in-flight row %s and appends the server comment", (_case, fields) => {
+    qc.setQueryData<TimelineEntry[]>(key, [earlier, inFlight("optimistic-1", fields)]);
+
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+
+    expect(ids()).toEqual(["comment-earlier", "optimistic-1", "comment-confirmed"]);
+  });
+
+  it("keeps a matching row that failed, for Retry and Discard", () => {
+    qc.setQueryData<TimelineEntry[]>(key, [earlier, inFlight("optimistic-1")]);
+    useFailedCommentsStore
+      .getState()
+      .markFailed("optimistic-1", { content: sent, error: "Send failed" });
+
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+
+    expect(ids()).toEqual(["comment-earlier", "optimistic-1", "comment-confirmed"]);
+  });
+
+  it("replaces the oldest matching row first when the same text is sent twice", () => {
+    const again = { ...confirmed, id: "comment-again", created_at: "2026-09-11T09:01:00Z" };
+    qc.setQueryData<TimelineEntry[]>(key, [
+      earlier,
+      inFlight("optimistic-1"),
+      inFlight("optimistic-2"),
+    ]);
+
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+    expect(ids()).toEqual(["comment-earlier", "optimistic-2", "comment-confirmed"]);
+
+    appendCreatedComment(qc, wsId, issueId, again);
+    expect(ids()).toEqual(["comment-earlier", "comment-confirmed", "comment-again"]);
+  });
+
+  it("leaves an in-flight row alone when the event re-emits a cached comment", () => {
+    // A reconnect re-delivers the first "sent just now" while an identical
+    // send is in flight.
+    const cached = [earlier, confirmed, inFlight("optimistic-1")];
+    qc.setQueryData<TimelineEntry[]>(key, cached);
+
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+
+    expect(qc.getQueryData(key)).toBe(cached);
+  });
+
+  it("does not seed the cache before the timeline has loaded", () => {
+    appendCreatedComment(qc, wsId, issueId, confirmed);
+
+    expect(qc.getQueryData(key)).toBeUndefined();
   });
 });

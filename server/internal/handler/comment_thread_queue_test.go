@@ -22,7 +22,7 @@ func TestCommentThreadQueuesMergeAndExecuteIndependently(t *testing.T) {
 	rootB := dbfx.Comment(t, issueID, "thread B")
 	replyA := dbfx.Comment(t, issueID, "A supplement", testutil.Cols{"parent_id": rootA})
 	nestedA := dbfx.Comment(t, issueID, "A nested supplement", testutil.Cols{"parent_id": replyA})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestCommentThreadQueuesMergeAndExecuteIndependently(t *testing.T) {
 	}
 	enqueue := func(commentID string, pending bool, want DispatchStatus) {
 		t.Helper()
-		result := testHandler.enqueueCommentAgentTriggers(ctx, issue, parseUUID(commentID),
+		result := testHandler.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySourceForTest(t, parseUUID(commentID)),
 			[]commentAgentTrigger{{Agent: agent, Source: commentTriggerSourceMentionAgent, AlreadyPending: pending}})
 		if result[agentID].status != want {
 			t.Fatalf("enqueue %s: got %+v, want %s", commentID, result[agentID], want)
@@ -65,7 +65,7 @@ func TestCommentThreadQueuesMergeAndExecuteIndependently(t *testing.T) {
 	if uuidToString(a.TriggerCommentID) != nestedA || len(a.CoalescedCommentIds) != 2 || len(b.CoalescedCommentIds) != 0 {
 		t.Fatalf("wrong input batches: A=%+v B=%+v", a.TriggerCommentID, b.CoalescedCommentIds)
 	}
-	claim := db.ClaimAgentTaskParams{AgentID: parseUUID(agentID), RuntimeID: parseUUID(runtimeID), PrepareLeaseSecs: 60, RuntimeStaleSecs: 120}
+	claim := db.ClaimAgentTaskParams{AgentID: parseUUID(agentID), RuntimeID: parseUUID(runtimeID), PrepareLeaseSecs: 60}
 	claimed, err := testHandler.Queries.ClaimAgentTask(ctx, claim)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestCommentFoldedIntoQueuedRunBroadcastsCoalesced(t *testing.T) {
 	issueID := dbfx.Issue(t, "coalesced broadcast issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
 	root := dbfx.Comment(t, issueID, "release flow is incomplete")
 	reply := dbfx.Comment(t, issueID, "so is the issue pipeline", testutil.Cols{"parent_id": root})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestCommentFoldedIntoQueuedRunBroadcastsCoalesced(t *testing.T) {
 	})
 	enqueue := func(commentID string, pending bool, want DispatchStatus) {
 		t.Helper()
-		result := testHandler.enqueueCommentAgentTriggers(ctx, issue, parseUUID(commentID),
+		result := testHandler.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySourceForTest(t, parseUUID(commentID)),
 			[]commentAgentTrigger{{Agent: agent, Source: commentTriggerSourceIssueAssignee, AlreadyPending: pending}})
 		if result[agentID].status != want {
 			t.Fatalf("enqueue %s: got %+v, want %s", commentID, result[agentID], want)
@@ -183,7 +183,7 @@ func TestDeferredCommentThreadsPromoteIndependently(t *testing.T) {
 	}
 	a, b := create(rootA), create(rootB)
 	anotherA := create(rootA)
-	promoted, err := testHandler.Queries.PromoteDueDeferredTasksForRuntime(ctx, db.PromoteDueDeferredTasksForRuntimeParams{RuntimeID: parseUUID(runtimeID), RuntimeStaleSecs: 120})
+	promoted, err := testHandler.Queries.PromoteDueDeferredTasksForRuntime(ctx, parseUUID(runtimeID))
 	if err != nil {
 		t.Fatal(err)
 	}
