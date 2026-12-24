@@ -524,7 +524,7 @@ function DocTreeSettingsPopover({
             tooltipSide="bottom"
             className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
           >
-            <SlidersHorizontal />
+            <SlidersHorizontal className="size-4" />
           </IconButton>
         }
       />
