@@ -209,9 +209,7 @@ export function CreateProjectModal({
     if (draft.leadAgentId) {
       return draft.leadAgentId;
     }
-    return workbenchEnabled && workbenchAgents.length === 1
-      ? workbenchAgents[0]!.agent.id
-      : null;
+    return null;
   });
   const updateLeadAgentId = (next: string | null) => {
     setLeadAgentId(next);
@@ -418,15 +416,6 @@ export function CreateProjectModal({
     () => workbenchAgents.find((item) => item.agent.id === leadAgentId) ?? null,
     [workbenchAgents, leadAgentId],
   );
-
-  // Only auto-select when there is a single candidate; with multiple agents,
-  // let the user pick intentionally instead of silently picking the first one.
-  useEffect(() => {
-    if (!workbenchEnabled) return;
-    if (workbenchAgents.length === 1 && !selectedLeadOption) {
-      setLeadAgentId(workbenchAgents[0]!.agent.id);
-    }
-  }, [workbenchEnabled, workbenchAgents, selectedLeadOption]);
 
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();

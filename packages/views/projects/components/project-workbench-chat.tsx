@@ -33,11 +33,12 @@ import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-he
 import { ProjectIcon } from "./project-icon";
 import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { ProjectWakeupControl } from "./project-wakeup-control";
-import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { ProjectLeadChooser, ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
 interface ProjectWorkbenchChatProps {
   project: Project;
+  /** This person's own chat; empty until they choose a Lead Agent. */
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
   /** Compact status signature of project issues so active wakeup progress refreshes live. */
@@ -77,7 +78,7 @@ function ProjectConversationHeader({
   project: Project;
   leadAgentId: string | null;
   leadAgentName: string | null;
-  mode: "active" | "offline" | "static";
+  mode: "active" | "offline" | "static" | "choosing";
 }) {
   const { t } = useT("projects");
 
@@ -126,18 +127,16 @@ function ProjectConversationHeader({
               {t(($) => $.workbench.chat_origin_static_suffix)}
             </p>
           ) : (
-            <>
-              <p>
-                {t(($) => $.workbench.chat_origin_prefix)}{" "}
-                <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
-                {t(($) => $.workbench.chat_origin_active_suffix)}
-              </p>
-              <p>{t(($) => $.workbench.adopt_private_note)}</p>
-            </>
+            <p>
+              {t(($) => $.workbench.chat_origin_prefix)}{" "}
+              <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
+              {t(($) => $.workbench.chat_origin_active_suffix)}
+            </p>
           )
-        ) : (
+        ) : mode === "choosing" ? null : (
           <p>{t(($) => $.workbench.chat_origin_no_lead)}</p>
         )}
+        <p>{t(($) => $.workbench.chat_private_note)}</p>
       </div>
     </div>
   );
@@ -172,6 +171,7 @@ export function ProjectWorkbenchChat({
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
   const isArchived = Boolean(project.archived_at);
+  const choosing = !sessionId;
   // Hide the corner floating ChatFab while this embedded chat composer is on screen.
   useSuppressChatFab(visible && present);
 
@@ -188,7 +188,7 @@ export function ProjectWorkbenchChat({
     keepMessagesLoaded: true,
     isReadOnly: isArchived,
     noAgent: false,
-    inputNoAgent: !project.lead_agent_id,
+    inputNoAgent: choosing,
     draftKeyOverride: draftKey,
     editorKeyOverride: draftKey,
     filterQueuedTask: isSpaceUserQueuedTask,
@@ -310,21 +310,24 @@ export function ProjectWorkbenchChat({
           <span className="truncate text-label font-medium text-foreground" title={project.title}>
             {project.title}
           </span>
-          <ProjectWakeupControl
-            key={sessionId}
-            anchor={headerRef}
-            project={project}
-            wakeups={conversation.wakeups}
-          />
+          {!choosing && (
+            <ProjectWakeupControl
+              key={sessionId}
+              anchor={headerRef}
+              project={project}
+              wakeups={conversation.wakeups}
+            />
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
-          <ProjectWorkbenchLeadPicker
-            leadAgentId={project.lead_agent_id}
-            onSelect={onSwapLeadAgent}
-            disabled={swappingLead || isArchived}
-            variant="swap"
-          />
+          {!choosing && (
+            <ProjectWorkbenchLeadPicker
+              leadAgentId={project.lead_agent_id}
+              onSelect={onSwapLeadAgent}
+              disabled={swappingLead || isArchived}
+            />
+          )}
           {(menu || canCompact) && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -413,6 +416,7 @@ export function ProjectWorkbenchChat({
         kickoffStatusLabels={kickoffStatusLabels}
         statusBannerSlotKey="project-chat-status-banner"
         inputContextItems={contextItems}
+        inputNoAgentPlaceholder={t(($) => $.workbench.lead_chooser_placeholder)}
         emptyState={
           <div
             data-testid="project-workbench-empty-state"
@@ -421,11 +425,19 @@ export function ProjectWorkbenchChat({
             <div className={cn(CHAT_COLUMN, "pt-4 pb-8")}>
               <ProjectConversationHeader
                 project={project}
-                leadAgentId={leadAgent?.id ?? null}
-                leadAgentName={leadAgent?.name ?? null}
-                mode={isLeadOffline && conversation.canSend ? "offline" : "static"}
+                leadAgentId={choosing ? null : (leadAgent?.id ?? null)}
+                leadAgentName={choosing ? null : (leadAgent?.name ?? null)}
+                mode={
+                  choosing
+                    ? "choosing"
+                    : isLeadOffline && conversation.canSend
+                      ? "offline"
+                      : "static"
+                }
               />
-              {conversation.canSend && (
+              {choosing ? (
+                <ProjectLeadChooser onSelect={onSwapLeadAgent} disabled={swappingLead} />
+              ) : conversation.canSend && (
                 <div className="flex flex-col items-start gap-2">
                   {starters.map((starter, idx) => (
                     <button

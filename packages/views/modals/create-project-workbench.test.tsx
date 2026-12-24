@@ -370,6 +370,8 @@ describe("CreateProjectModal workbench flow", () => {
     renderModal();
 
     await user.type(screen.getByPlaceholderText(/project title/i), "Workbench Launch");
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     await user.click(screen.getByTestId("create-project-more-workflow"));
     await user.click(screen.getByRole("button", { name: /Release Train/i }));
     await user.click(screen.getByTestId("create-project-submit"));
@@ -483,15 +485,18 @@ describe("CreateProjectModal workbench flow", () => {
     );
   });
 
-  it("auto-preselects the sole active agent even if a stale archived agent id was in draft", async () => {
+  it("never preselects a Lead Agent, even with one agent and a stale archived id in the draft", async () => {
     const user = userEvent.setup();
     useProjectDraftStore.getState().setDraft({ leadAgentId: "archived-agent-id" });
     renderModal({ agents: [AGENT_1] });
 
-    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).not.toContain(
       "Alpha Lead",
     );
     await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
   });
 

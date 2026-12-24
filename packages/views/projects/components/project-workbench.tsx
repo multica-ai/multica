@@ -154,7 +154,6 @@ interface ProjectWorkbenchProps {
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
   menu?: ReactNode;
-  adopted?: boolean;
   /** Mobile viewport (<768px): single-pane stack without ResizablePanelGroup so touch scrolling is never intercepted. */
   isMobile?: boolean;
   /** Explicit tab requested via URL (e.g. clicking Overview/Issues from Activity). */
@@ -273,7 +272,6 @@ export function ProjectWorkbench({
   onStatusChange,
   onOpenWorkflow,
   menu,
-  adopted = false,
   isMobile = false,
   initialRightTab,
   initialCompactRightOpen = false,
@@ -304,7 +302,6 @@ export function ProjectWorkbench({
   const backChatRef = useRef<HTMLButtonElement>(null);
   const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
   const showRight = compact ? narrowRight : rightPanelOpen;
-  const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
 
@@ -397,10 +394,7 @@ export function ProjectWorkbench({
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
     const fullState = fullStore.getState();
     setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
-    // When adopting a legacy project from a non-list view, clicking "Open project chat"
-    // on a compact/mobile viewport should land directly on Chat rather than Issues.
-    setNarrowRight(!openChatHint);
-    setOpenChatHint(false);
+    setNarrowRight(true);
     workbenchIssueStore.setState(extractFilterSnapshot(fullState));
     if (fullState.viewMode === "list") {
       workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
@@ -410,7 +404,7 @@ export function ProjectWorkbench({
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
-  }, [frame, fullScopeKey, openChatHint, project.id, workbenchIssueStore]);
+  }, [frame, fullScopeKey, project.id, workbenchIssueStore]);
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_WORKBENCH_LAYOUT_ID,
@@ -479,10 +473,14 @@ export function ProjectWorkbench({
 
   const handleSwapLeadAgent = useCallback(
     async (agentId: string) => {
-      if (swappingLead || agentId === project.lead_agent_id) return;
+      const first = !project.lead_agent_id || !project.chat_session_id;
+      if (swappingLead || (!first && agentId === project.lead_agent_id)) return;
       setSwappingLead(true);
       try {
-        const updated = await api.updateProject(project.id, { lead_agent_id: agentId });
+        const updated = await api.updateProject(project.id, {
+          lead_agent_id: agentId,
+          ...(first && { trigger_lead_kickoff: true }),
+        });
         qc.setQueryData(projectKeys.detail(wsId, project.id), updated);
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
         const targetSessionId = updated.chat_session_id ?? project.chat_session_id;
@@ -492,7 +490,7 @@ export function ProjectWorkbench({
           void qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
           void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
         }
-        toast.success(t(($) => $.workbench.lead_switched));
+        if (!first) toast.success(t(($) => $.workbench.lead_switched));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t(($) => $.workbench.lead_switch_failed));
       } finally {
@@ -503,7 +501,8 @@ export function ProjectWorkbench({
   );
 
   const isArchived = Boolean(project.archived_at);
-  const sessionId = project.chat_session_id ?? "";
+  // Clearing the lead ends the chat; it comes back with the next pick.
+  const sessionId = project.lead_agent_id ? (project.chat_session_id ?? "") : "";
 
   const renderIssuesHeader = useCallback(
     (context: IssueSurfaceRenderContext) => (
@@ -556,7 +555,7 @@ export function ProjectWorkbench({
               className="h-7 gap-1.5 px-2.5 text-caption"
             >
               <Minimize2 className="size-3.5 text-muted-foreground" />
-              <span>{openChatHint ? t(($) => $.workbench.open_adopted_chat) : t(($) => $.workbench.restore_split)}</span>
+              <span>{t(($) => $.workbench.restore_split)}</span>
             </Button>
           }
         />

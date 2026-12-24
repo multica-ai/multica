@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
+import { useCurrentMember } from "@multica/core/permissions";
+import { canAssignAgentToIssue } from "@multica/core/permissions/rules";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import type { Agent } from "@multica/core/types";
@@ -46,14 +48,16 @@ export interface WorkbenchLeadAgentOption {
   subtitle: string;
 }
 
+/** The agents this person may talk to: the server refuses any other as their Lead Agent. */
 export function useWorkbenchLeadAgents(wsId: string): WorkbenchLeadAgentOption[] {
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+  const { userId, role } = useCurrentMember(wsId);
 
   return useMemo(() => {
     const runtimeById = new Map(runtimes.map((rt) => [rt.id, rt]));
     const active = agents
-      .filter((a) => !a.archived_at)
+      .filter((a) => !a.archived_at && canAssignAgentToIssue(a, { userId, role }).allowed)
       .map((agent) => {
         const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
         const isOnline = runtime?.status === "online";
@@ -69,7 +73,7 @@ export function useWorkbenchLeadAgents(wsId: string): WorkbenchLeadAgentOption[]
       return a.agent.name.localeCompare(b.agent.name);
     });
     return active;
-  }, [agents, runtimes]);
+  }, [agents, runtimes, userId, role]);
 }
 
 interface LeadAgentSelectorListProps {
@@ -166,6 +170,9 @@ export function LeadAgentSelectorList({
             <span className="min-w-0 truncate text-caption text-muted-foreground">{item.subtitle}</span>
           )}
         </div>
+        {!item.isOnline && (
+          <span className="shrink-0 text-caption text-faint-foreground">{t(($) => $.workbench.agent_offline)}</span>
+        )}
         {selected && <Check className="size-4 shrink-0 text-foreground" />}
       </button>
     );
