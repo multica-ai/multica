@@ -9,6 +9,7 @@ import {
   buildV1WorkingEntries,
   countV1InboxUnread,
   partitionV1InboxItems,
+  presentV1InboxItem,
   type V1InboxPlacementInput,
 } from "./v1-inbox-sections";
 
@@ -202,5 +203,44 @@ describe("where an issue shows in the Multica 1.0 Inbox", () => {
     const type = "something_new" as InboxItemType;
     expect(look({ items: [{ type, severity: "action_required" }] }).shown).toEqual(["Needs me"]);
     expect(look({ items: [{ type, severity: "info" }] }).shown).toEqual(["Updates"]);
+  });
+});
+
+/** Which notification an issue's row shows, and so where it opens (MUL-12153). */
+describe("the notification a row presents", () => {
+  const present = (items: Partial<InboxItem>[], extra: Partial<V1InboxPlacementInput> = {}) => {
+    const raw = items.map(notification);
+    const placement = buildV1InboxPlacement({ items: raw, activityByIssueId: new Map(), pendingAppRequests: [], ...extra });
+    return presentV1InboxItem([...raw].reverse(), placement).id;
+  };
+  const APPROVAL = { type: "app_action_requested", details: { request_id: "request-1" } } as const;
+  const pending = { id: "request-1", issue_id: ISSUE, status: "pending", can_decide: true };
+
+  it.each<[string, Partial<InboxItem>[], string]>([
+    ["the newest of several updates", [{}, {}, {}], "item-2"],
+    ["a question over a later comment", [{}, QUESTION, {}], "item-1"],
+    ["a question over a later mention", [QUESTION, { type: "mentioned" }], "item-0"],
+    ["the newest open question", [QUESTION, QUESTION, {}], "item-1"],
+    ["a mention over a later comment", [{ type: "mentioned" }, {}], "item-0"],
+    ["a failed run over a later comment", [{ type: "task_failed" }, {}], "item-0"],
+    ["the newest thing to act on", [{ type: "task_failed" }, { type: "mentioned" }, {}], "item-1"],
+    ["a comment over a later live handoff's question", [{}, { ...QUESTION, details: { squad_handoff: "true" } }, {}], "item-2"],
+  ])("is %s", (_name, items, shown) => {
+    expect(present(items)).toBe(shown);
+  });
+
+  it("is an app request only while it can still be answered", () => {
+    const items = [APPROVAL, { type: "mentioned" } as const, {}];
+    expect(present(items, { pendingAppRequests: [pending] })).toBe("item-0");
+    expect(present(items, { pendingAppRequests: [{ ...pending, status: "approved" }] })).toBe("item-1");
+    expect(present(items, { pendingAppRequests: [{ ...pending, can_decide: false }] })).toBe("item-1");
+    expect(present(items, { pendingAppRequests: undefined })).toBe("item-0");
+  });
+
+  it("is the newest again once a new run took over what it asked", () => {
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [ISSUE, { isWorking: true, isQueued: false, runningTasks: [run("me", 1)], queuedTasks: [] }],
+    ]);
+    expect(present([{ type: "mentioned" }, {}], { activityByIssueId })).toBe("item-1");
   });
 });

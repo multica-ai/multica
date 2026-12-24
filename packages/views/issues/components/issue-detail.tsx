@@ -3147,6 +3147,40 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     });
   }, [pendingQuestionJump, items, effectiveTimelineFilter, scrollContainerEl, timelineSized, flashJumpTarget]);
 
+  // Land on the app request a notification or link opened. Its card sits below
+  // the timeline, which is still taking its height when the card appears, so it
+  // goes through the same landing as a comment: wait for the timeline, then
+  // hold the card in place until the layout settles or the reader scrolls. The
+  // shared memento keeps a remount from landing a second time.
+  const [appRequestLanding, setAppRequestLanding] = useState<{ issueId: string; requestId: string } | null>(null);
+  const consumedHighlightIdRef = useRef(consumedHighlightId);
+  consumedHighlightIdRef.current = consumedHighlightId;
+  const landOnAppRequest = useCallback((requestId: string) => {
+    if (consumedHighlightIdRef.current !== requestId) setAppRequestLanding({ issueId: id, requestId });
+  }, [id]);
+  useEffect(() => {
+    const container = scrollContainerEl;
+    if (!appRequestLanding || appRequestLanding.issueId !== id || !container) return;
+    if (timelineLoading || commentTasksLoading) return;
+    const { requestId } = appRequestLanding;
+    const done = () => {
+      writeViewState(issueHighlightMementoKey(id), requestId);
+      setAppRequestLanding((current) => (current === appRequestLanding ? null : current));
+    };
+    if (items.length > 0 && !timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, done) : undefined;
+    }
+    return scrollToTimelineComment({
+      container,
+      virtualizer: virtuosoRef.current,
+      index: Math.max(0, items.length - 1),
+      commentId: requestId,
+      selector: `[data-app-request="${requestId}"]`,
+      onComplete: done,
+    });
+  }, [appRequestLanding, id, items.length, scrollContainerEl, timelineSized, timelineLoading, commentTasksLoading, writeViewState]);
+
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
   // itself. A reply's folds are opened by jumpToReply.
@@ -5756,7 +5790,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               sticky composer it rides the composer itself; without it, it rides
               a zero-height sticky anchor just above the composer, clear of a
               phone's chat launcher. */}
-          <IssueAppRequests issueId={id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />
+          <IssueAppRequests
+            issueId={id}
+            highlightId={highlightAppRequestId}
+            highlightToken={highlightRequestToken}
+            onHighlight={landOnAppRequest}
+          />
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (

@@ -22,6 +22,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, Issue, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentCollapseStore } from "@multica/core/issues/stores";
@@ -1898,4 +1900,61 @@ describe("IssueDetail (comment navigation)", () => {
     }
   });
 
+  it("lands on an app request once the timeline above it is in, and again only when asked", async () => {
+    const request = {
+      id: "request-1", kind: "connect", status: "pending", agent_id: "agent-1", issue_id: "issue-1",
+      chat_session_id: null, approver_user_id: "user-1", account_scope: "personal", toolkit_slug: "notion",
+      tool_slug: "", action_class: "read", summary: "Needs Notion", error: null, reason: null, redacted: false,
+      expires_at: "2099-01-01T00:00:00Z", decided_by: null, decided_at: null, created_at: "2026-01-01T00:00:00Z",
+    };
+    Object.assign(mockApiObj, { listAppRequests: vi.fn().mockResolvedValue({ requests: [request] }) });
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    let resolveTimeline: (entries: TimelineEntry[]) => void = () => {};
+    mockApiObj.listTimeline.mockReturnValue(new Promise((resolve) => { resolveTimeline = resolve; }));
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) return new DOMRect(0, 0, 1280, 768);
+      if (this.hasAttribute("data-app-request")) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 2016 - scrollTop, 760, 130);
+      }
+      return nativeRect.call(this);
+    });
+    try {
+      const queryClient = createTestQueryClient();
+      const page = (token: number) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" highlightAppRequestId="request-1" highlightRequestToken={token} />
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { container, rerender } = render(page(0));
+      await waitFor(() => expect(container.querySelector('[data-app-request="request-1"]')).not.toBeNull());
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      expect(scroller.scrollTop).toBe(0);
+
+      await act(async () => resolveTimeline(mockTimeline));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+
+      // The reader moves away; a new comment must not pull them back.
+      fireEvent.wheel(scroller);
+      scroller.scrollTop = 100;
+      act(() => {
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+          ...mockTimeline,
+          { ...mockTimeline[0]!, id: "comment-late", content: "Arrived while reading" },
+        ]);
+      });
+      await screen.findByText("Arrived while reading");
+      expect(scroller.scrollTop).toBe(100);
+
+      rerender(page(1));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+    } finally {
+      rectSpy.mockRestore();
+      configStore.getState().setFeatureFlags({});
+    }
+  });
 });
