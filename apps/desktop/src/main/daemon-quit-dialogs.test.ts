@@ -4,13 +4,28 @@ import { quitConfirmationOptions, quitFailureOptions } from "./daemon-quit-dialo
 
 describe("daemon quit dialog copy", () => {
   it.each([
-    [1, "1 run is active on this device."],
-    [3, "3 runs are active on this device."],
-    [null, "Couldn’t verify local activity."],
-  ])("distinguishes known run count %s from unknown state", (count, message) => {
-    expect(quitConfirmationOptions("en-US", { runs: count, environments: false }, true)).toMatchObject({
-      detail: expect.stringContaining(message), buttons: ["Cancel", "Stop now and quit"], defaultId: 0, cancelId: 0,
+    [{ runs: 1, environments: false }, "Quitting will interrupt 1 run on this device."],
+    [{ runs: 3, environments: true }, "Quitting will interrupt 3 runs on this device."],
+    [{ runs: 0, environments: true }, "Quitting may affect work in progress on this device."],
+    [{ runs: null, environments: null }, "Quitting may affect work in progress on this device."],
+    [{ runs: 0, environments: false }, "This device will stop accepting work."],
+  ])("states one consequence when stopping with %o", (activity, detail) => {
+    expect(quitConfirmationOptions("en-US", activity, true)).toMatchObject({
+      message: "Quit Multica?", detail, buttons: ["Cancel", "Quit"], defaultId: 0, cancelId: 0,
     });
+  });
+
+  it("uses the same sentence whenever work continues in the background", () => {
+    for (const activity of [
+      { runs: 0, environments: false }, { runs: 2, environments: true }, { runs: null, environments: null },
+    ]) {
+      expect(quitConfirmationOptions("en", activity, false).detail)
+        .toBe("Multica will keep working in the background on this device.");
+    }
+  });
+
+  it("omits the consequence when no daemon exists", () => {
+    expect(quitConfirmationOptions("en", { runs: 0, environments: false, absent: true }, false).detail).toBeUndefined();
   });
 
   it.each([
@@ -42,7 +57,7 @@ describe("daemon quit dialog copy", () => {
     expect(unknown.buttons).toEqual(stopped.buttons);
   });
 
-  it("offers opt-out only for verified idle and names the real consequences", () => {
+  it("offers opt-out only for verified idle", () => {
     const idle = { runs: 0, environments: false };
     expect(quitConfirmationOptions("en", idle, false)).toMatchObject({
       checkboxLabel: "Don’t ask when idle", checkboxChecked: false, defaultId: 0, cancelId: 0,
@@ -50,8 +65,6 @@ describe("daemon quit dialog copy", () => {
     for (const environments of [true, null]) {
       expect(quitConfirmationOptions("en", { runs: 0, environments }, true).checkboxLabel).toBeUndefined();
     }
-    expect(quitConfirmationOptions("en", { runs: 0, environments: true }, true).detail).toContain("without supervision");
-    expect(quitConfirmationOptions("en", { runs: 2, environments: false }, false).detail).toContain("continue");
   });
 
   it("explains the resulting cancellation state without asserting an unconfirmed kill", () => {

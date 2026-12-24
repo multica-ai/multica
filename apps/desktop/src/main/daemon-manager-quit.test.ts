@@ -241,8 +241,8 @@ describe("desktop daemon lifecycle", () => {
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.finishStop).toBeTypeOf("function"));
     expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.stringContaining("1 run is active on this device."),
-      buttons: ["Cancel", "Stop now and quit"], defaultId: 0,
+      detail: expect.stringContaining("Quitting will interrupt 1 run on this device."),
+      buttons: ["Cancel", "Quit"], defaultId: 0,
     }));
     expect(context.exec).toHaveBeenCalledWith(expect.any(String), ["daemon", "stop", "--force", "--profile", "desktop-example.test"], expect.objectContaining({ timeout: 55_000 }), expect.any(Function));
     expect(context.quit).not.toHaveBeenCalled();
@@ -254,7 +254,7 @@ describe("desktop daemon lifecycle", () => {
     context.locale = "zh-CN"; context.dialog.mockResolvedValue({ response: 0 });
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.emit).toHaveBeenCalledWith("activate"));
-    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["取消", "停止并退出"] }));
+    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["取消", "退出"] }));
     expect(context.exec).not.toHaveBeenCalled(); expect(context.quit).not.toHaveBeenCalled();
   });
 
@@ -353,7 +353,7 @@ describe("desktop daemon lifecycle", () => {
     context.dialog.mockResolvedValue({ response: 0 });
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.stringContaining("Couldn’t verify local activity."),
+      detail: expect.stringContaining("Quitting may affect work in progress on this device."),
     })));
     expect(context.exec).not.toHaveBeenCalled();
   });
@@ -443,7 +443,7 @@ describe("desktop daemon lifecycle", () => {
     context.dialog.mockResolvedValue({ response: 0 });
     requestQuit();
     await vi.waitFor(() => expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      type: "warning", buttons: ["Cancel", "Stop now and quit"], defaultId: 0,
+      type: "warning", buttons: ["Cancel", "Quit"], defaultId: 0,
     })));
     expect(context.exec).not.toHaveBeenCalled();
     expect(context.quit).not.toHaveBeenCalled();
