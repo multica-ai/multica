@@ -979,6 +979,11 @@ describe("LoginPage", () => {
       expect(screen.getByText(/enter one of your recovery codes/i)).toBeInTheDocument();
       const verify = screen.getByRole("button", { name: /^verify$/i });
       expect(verify).toBeDisabled();
+      // Verify belongs to the code, so it comes before the other methods.
+      const otherMethod = screen.getByRole("button", { name: /use your authenticator app/i });
+      expect(
+        verify.compareDocumentPosition(otherMethod) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
 
       await user.type(screen.getByLabelText(/recovery code/i), "abcd-efgh-jkmn-pqrs");
       await user.click(verify);
@@ -1087,7 +1092,13 @@ describe("LoginPage", () => {
       const user = userEvent.setup();
       await reachSecondStep(user);
 
-      await user.click(screen.getByRole("button", { name: /^back$/i }));
+      // The way out sits in the card's footer, apart from the ways to verify.
+      const back = screen.getByRole("button", { name: /^back$/i });
+      expect(back.closest("[data-slot='card-footer']")).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: /use a recovery code/i }).closest("[data-slot='card-footer']"),
+      ).toBeNull();
+      await user.click(back);
 
       expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();

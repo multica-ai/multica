@@ -28,7 +28,9 @@ import { Download, Loader2 } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  TWO_FACTOR_METHOD_ICONS,
   TwoFactorCodeEntry,
+  TwoFactorError,
   TwoFactorMethodSwitch,
   useTwoFactorFailureMessage,
 } from "../../auth/two-factor-code-entry";
@@ -92,13 +94,8 @@ export function useDialogLock(setLocked: (locked: boolean) => void, locked: bool
   }, [setLocked, locked]);
 }
 
-export function FormError({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="text-center text-body text-destructive">
-      {children}
-    </p>
-  );
-}
+/** A failure in a dialog step, worded the way the sign-in step words its own. */
+export const FormError = TwoFactorError;
 
 /**
  * The dialog body. Switching steps fades the old one out and the new one in,
@@ -275,46 +272,43 @@ export function useBeginPasskeyProof() {
 
 /**
  * A second-step prompt inside a dialog: what to do for the method in use,
- * the code input when it takes one, and the links to the other methods. The
- * dialog's own button submits it.
+ * marked with that method's icon, the code input when it takes one, what
+ * went wrong, and the other methods. The dialog's own button submits it.
  */
 export function ProofFields({ entry }: { entry: TwoFactorProofEntry }) {
   const { t } = useT("settings");
   const { t: tAuth } = useT("auth");
   const { method } = entry;
   if (method === null) return null;
+  const Icon = TWO_FACTOR_METHOD_ICONS[method];
   return (
     <>
-      <p className="text-center text-body text-muted-foreground">
+      <p className="text-center text-body text-pretty text-muted-foreground">
+        <Icon className="mr-1.5 inline size-4 align-text-bottom" aria-hidden="true" />
         {method === "passkey"
           ? t(($) => $.account.two_factor.confirm.passkey_description)
           : method === "totp"
             ? tAuth(($) => $.two_factor.totp_description)
             : tAuth(($) => $.two_factor.recovery_description)}
       </p>
-      {method === "passkey" ? (
-        <>
-          {entry.error ? <FormError>{entry.error}</FormError> : null}
-          <TwoFactorMethodSwitch
-            methods={entry.methods}
-            method={method}
-            onMethodChange={entry.setMethod}
-            disabled={entry.busy}
-          />
-        </>
-      ) : (
+      {method === "passkey" ? null : (
         <TwoFactorCodeEntry
-          methods={entry.methods}
           method={method}
-          onMethodChange={entry.setMethod}
           code={entry.code}
           onCodeChange={entry.setCode}
           disabled={entry.busy}
-          error={entry.error}
+          invalid={Boolean(entry.error)}
           shakeKey={entry.shakeKey}
           autoFocus
         />
       )}
+      {entry.error ? <FormError>{entry.error}</FormError> : null}
+      <TwoFactorMethodSwitch
+        methods={entry.methods}
+        method={method}
+        onMethodChange={entry.setMethod}
+        disabled={entry.busy}
+      />
     </>
   );
 }
