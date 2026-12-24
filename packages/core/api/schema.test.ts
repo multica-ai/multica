@@ -1138,6 +1138,16 @@ describe("ApiClient schema fallback", () => {
       expect(config.daemon_app_url).toBeUndefined();
       expect(config.feature_flags?.composio_mcp_apps).toBe(true);
     });
+
+    it.each([
+      ["an older server that does not say", {}, false],
+      ["a server that says something else", { passkey_sign_in_available: "yes" }, false],
+      ["a server that has it on", { passkey_sign_in_available: true }, true],
+    ])("offers passkey sign-in only when the server says so: %s", async (_name, body, want) => {
+      stubFetchJson({ cdn_domain: "", ...body });
+      const config = await new ApiClient("https://api.example.test").getConfig();
+      expect(config.passkey_sign_in_available).toBe(want);
+    });
   });
 
   describe("listComments", () => {

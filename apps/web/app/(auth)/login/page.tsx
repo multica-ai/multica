@@ -92,12 +92,39 @@ function LoginPageContent() {
   const platform = searchParams.get("platform");
   const desktopNonce = searchParams.get("desktop_nonce") || "";
   const isDesktopHandoff = platform === "desktop" && cliCallbackRaw === null;
+  // Desktop sent the person here because the sign-in they chose needs a
+  // passkey, which its own window cannot use.
+  const passkeyIntent =
+    isDesktopHandoff && searchParams.get("method") === "passkey";
   // `next` carries a protected URL the user was originally headed to
   // (e.g. /invite/{id}). With URL-driven workspaces there is no legacy
   // "/issues" default — if `next` is absent we decide after login based on
   // the user's workspace list. Sanitize first so a crafted `?next=https://evil`
   // cannot bounce the user off-origin after a successful login.
   const nextUrl = sanitizeNextUrl(searchParams.get("next"));
+
+  // The account this browser was already signed in to when the page settled:
+  // false for none, null until that is known.
+  const [arrivalUserId, setArrivalUserId] = useState<string | false | null>(
+    null,
+  );
+  if (!isLoading && arrivalUserId === null) {
+    setArrivalUserId(user?.id ?? false);
+  }
+  // What to do with a session that was already here when Desktop asked for a
+  // passkey sign-in. It may belong to another account than the passkey the
+  // person means to use, so it is handed to Desktop only once they say so:
+  // "ask" shows whose it is, "switch" signs in again, "continue" hands over.
+  // A session for any other account was signed in to on this page, and is
+  // the person's choice already.
+  const [existingSession, setExistingSession] = useState<
+    "ask" | "switch" | "continue"
+  >("ask");
+  const holdsExistingSession =
+    passkeyIntent &&
+    existingSession !== "continue" &&
+    typeof arrivalUserId === "string" &&
+    user?.id === arrivalUserId;
 
   const [desktopToken, setDesktopToken] = useState<string | null>(null);
   const [desktopError, setDesktopError] = useState("");
@@ -120,6 +147,7 @@ function LoginPageContent() {
     }
     if (cliCallbackRaw !== null) return;
     if (isDesktopHandoff) {
+      if (holdsExistingSession) return;
       if (desktopHandoffStartedRef.current) return;
       desktopHandoffStartedRef.current = true;
       // Desktop opened the browser for login but the web session is already
@@ -167,6 +195,7 @@ function LoginPageContent() {
     nextUrl,
     cliCallbackRaw,
     isDesktopHandoff,
+    holdsExistingSession,
     desktopNonce,
     hasOnboarded,
     qc,
@@ -174,7 +203,12 @@ function LoginPageContent() {
   ]);
 
   const handleSuccess = async () => {
-    if (isDesktopHandoff) return;
+    if (isDesktopHandoff) {
+      // The effect above hands the session over. Signing in again to the
+      // account that was already here is the person choosing it.
+      if (holdsExistingSession) setExistingSession("continue");
+      return;
+    }
     // Read the latest user snapshot directly — the closure's `hasOnboarded`
     // was captured before login completed and would be stale here.
     const currentUser = useAuthStore.getState().user;
@@ -193,6 +227,7 @@ function LoginPageContent() {
   const googleStatePayload: GoogleOAuthStateMetadata = {
     ...(platform === "desktop" ? { platform: "desktop" as const } : {}),
     ...(platform === "desktop" && desktopNonce ? { desktopNonce } : {}),
+    ...(passkeyIntent ? { desktopMethod: "passkey" as const } : {}),
     ...(nextUrl ? { next: nextUrl } : {}),
     ...(cliCallbackRaw && isValidCliCallback
       ? { cliCallback: cliCallbackRaw }
@@ -216,10 +251,41 @@ function LoginPageContent() {
 
   if (invalidCliCallback) return <CliCallbackError />;
 
+  if (holdsExistingSession && existingSession === "ask" && user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Card className="w-full max-w-sm">
+          <CardHeader className="text-center">
+            <CardTitle className="text-display-sm">
+              {t(($) => $.web.desktop_handoff.account_title)}
+            </CardTitle>
+            <CardDescription>
+              {t(($) => $.web.desktop_handoff.account_description, {
+                email: user.email,
+              })}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <Button size="lg" onClick={() => setExistingSession("continue")}>
+              {t(($) => $.web.desktop_handoff.account_continue)}
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              onClick={() => setExistingSession("switch")}
+            >
+              {t(($) => $.cli.different_account)}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   // While the desktop handoff is in progress (or has produced a token/error),
   // render a dedicated screen instead of flashing the login form or redirecting
   // away to a workspace page.
-  if (isDesktopHandoff && user) {
+  if (isDesktopHandoff && user && !holdsExistingSession) {
     if (desktopError) {
       return (
         <div className="flex min-h-screen items-center justify-center">
