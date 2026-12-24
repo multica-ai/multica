@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -1290,4 +1292,108 @@ func TestClaimTasksByRuntime_CommentReadFailureKeepsDeliveryWindow(t *testing.T)
 			t.Fatalf("task past the delivery window: status=%s receipt=%v, want dispatched for the sweeper", task.Status, task.DeliveredCommentIds)
 		}
 	})
+}
+
+func TestTruncatePromptComment_KeepsPrefixAndReadPointer(t *testing.T) {
+	issueID := "11111111-1111-1111-1111-111111111111"
+	commentID := "22222222-2222-2222-2222-222222222222"
+	threadID := "33333333-3333-3333-3333-333333333333"
+	total := maxPromptCommentRunes + 2500
+	full := strings.Repeat("界", total)
+
+	got := truncatePromptComment(full, commentID, threadID, issueID)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated comment is not valid UTF-8")
+	}
+	prefix := strings.Repeat("界", maxPromptCommentRunes)
+	if !strings.HasPrefix(got, prefix) {
+		t.Fatalf("truncated comment does not keep the first %d runes", maxPromptCommentRunes)
+	}
+	if strings.Contains(got, strings.Repeat("界", maxPromptCommentRunes+1)) {
+		t.Fatalf("truncated comment kept more than %d runes", maxPromptCommentRunes)
+	}
+	marker := strings.TrimPrefix(got, prefix)
+	for _, want := range []string{
+		fmt.Sprintf("first %d of %d characters", maxPromptCommentRunes, total),
+		commentID,
+		threadID,
+		issueID,
+		"multica issue comment list",
+	} {
+		if !strings.Contains(marker, want) {
+			t.Fatalf("truncation marker missing %q: %s", want, marker)
+		}
+	}
+	if short := "post a short note"; truncatePromptComment(short, commentID, threadID, issueID) != short {
+		t.Fatalf("short comment was changed")
+	}
+}
+
+func TestTruncatePromptComment_UsesCommentIDWhenThreadUnknown(t *testing.T) {
+	commentID := "22222222-2222-2222-2222-222222222222"
+	issueID := "11111111-1111-1111-1111-111111111111"
+	got := truncatePromptComment(strings.Repeat("x", maxPromptCommentRunes+1), commentID, "", issueID)
+	if !strings.Contains(got, "--thread "+commentID) {
+		t.Fatalf("truncation marker without thread id should point at the comment id: %s", got[len(got)-200:])
+	}
+}
+
+func TestClaimTaskByRuntime_OversizedCommentPromptIsBounded(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	longTrigger := strings.Repeat("界", maxPromptCommentRunes+500)
+	longCoalesced := "A" + strings.Repeat("b", maxPromptCommentRunes+500)
+	for _, tc := range []struct {
+		name   string
+		caps   string
+		legacy bool
+	}{
+		{"structured", protocol.DaemonCapabilityCoalescedCommentsV1, false},
+		{"legacy", protocol.DaemonCapabilitySkillBundlesV1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := createCommentDeliveryFixture(t, "Bounded prompt "+tc.name)
+			if _, err := testPool.Exec(context.Background(), `UPDATE comment SET content = $2 WHERE id = $1`, fixture.commentID[2], longTrigger); err != nil {
+				t.Fatalf("make trigger oversized: %v", err)
+			}
+			if _, err := testPool.Exec(context.Background(), `UPDATE comment SET content = $2 WHERE id = $1`, fixture.commentID[0], longCoalesced); err != nil {
+				t.Fatalf("make coalesced comment oversized: %v", err)
+			}
+
+			task := claimCommentDeliveryFixture(t, fixture, tc.caps)
+			if !slices.Equal(task.DeliveredCommentIDs, fixture.commentID) {
+				t.Fatalf("receipt = %v, want all comments %v", task.DeliveredCommentIDs, fixture.commentID)
+			}
+			if tc.legacy {
+				body := task.TriggerCommentContent
+				if strings.Contains(body, longTrigger) || strings.Contains(body, longCoalesced) {
+					t.Fatalf("legacy bundle embedded an unbounded comment")
+				}
+				for _, want := range []string{
+					fixture.commentID[2], fixture.commentID[0], fixture.issueID,
+					"Comment truncated", "multica issue comment list",
+				} {
+					if !strings.Contains(body, want) {
+						t.Fatalf("legacy bundle missing %q", want)
+					}
+				}
+				return
+			}
+			wantTrigger := truncatePromptComment(longTrigger, fixture.commentID[2], fixture.threadID[2], fixture.issueID)
+			if task.TriggerCommentContent != wantTrigger {
+				t.Fatalf("trigger prompt content was not bounded with its read pointer")
+			}
+			if len(task.CoalescedComments) != 2 {
+				t.Fatalf("coalesced comments = %d, want 2", len(task.CoalescedComments))
+			}
+			wantCoalesced := truncatePromptComment(longCoalesced, fixture.commentID[0], fixture.threadID[0], fixture.issueID)
+			if task.CoalescedComments[0].Content != wantCoalesced {
+				t.Fatalf("coalesced prompt content was not bounded with its read pointer")
+			}
+			if task.CoalescedComments[1].Content != fixture.content[1] {
+				t.Fatalf("short coalesced comment changed: %q", task.CoalescedComments[1].Content)
+			}
+		})
+	}
 }

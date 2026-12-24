@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -4079,6 +4080,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		triggerCommentID := uuidToString(task.TriggerCommentID)
+		issueIDString := uuidToString(task.IssueID)
 		var deliveredComments []CoalescedCommentData
 		triggerLoaded := false
 		for _, comment := range loadedComments {
@@ -4120,7 +4122,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				// earned the receipt. The richer GetComment lookup below resolves
 				// initiator ids and count hints, but a transient second-read failure
 				// must never acknowledge a body that was not embedded.
-				resp.TriggerCommentContent = comment.Content
+				resp.TriggerCommentContent = promptLimitedComment(comment, issueIDString).Content
 				resp.TriggerThreadID = comment.ThreadID
 				resp.TriggerReplyOverride = comment.ReplyParentOverride
 				resp.TriggerReplyParentID = comment.ReplyParentID
@@ -4129,7 +4131,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				continue
 			}
 			resp.CoalescedCommentIDs = append(resp.CoalescedCommentIDs, comment.ID)
-			resp.CoalescedComments = append(resp.CoalescedComments, comment)
+			resp.CoalescedComments = append(resp.CoalescedComments, promptLimitedComment(comment, issueIDString))
 		}
 
 		// Fetch the triggering comment content so the daemon can embed it
@@ -4171,6 +4173,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						resp.TriggerThreadID = ""
 					}
 				}
+				resp.TriggerCommentContent = truncatePromptComment(
+					resp.TriggerCommentContent, uuidToString(comment.ID), resp.TriggerThreadID, issueIDString,
+				)
 				resp.TriggerAuthorType = comment.AuthorType
 				// Preserve the direct trigger actor independently from the human
 				// whose authority this run uses. They can differ on delegated runs
@@ -4227,7 +4232,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// sections in intermediate daemons that understand them but do not yet
 			// advertise the capability.
 			if len(resp.CoalescedComments) > 0 || (resp.TriggerCommentContent == "" && len(deliveredComments) > 0) {
-				resp.TriggerCommentContent = formatLegacyCommentBundle(deliveredComments)
+				resp.TriggerCommentContent = formatLegacyCommentBundle(promptLimitedComments(deliveredComments, issueIDString))
 			}
 			resp.CoalescedCommentIDs = nil
 			resp.CoalescedComments = nil
@@ -6379,6 +6384,57 @@ func commentDataIDs(comments []CoalescedCommentData) []pgtype.UUID {
 }
 
 const maxClaimCommentPayloadBytes = 512 << 10 // 512 KiB of comment input per claim
+
+// maxPromptCommentRunes bounds one comment body embedded in a claim response.
+// Stored comments may reach fieldlimit.CommentContentMaxChars; embedding even
+// one of those at full length spends tens of thousands of tokens before the
+// agent starts. A longer body keeps its opening and a pointer to the original
+// comment, so the agent can fetch the full text only when it needs it.
+const maxPromptCommentRunes = 16 << 10
+
+// truncatePromptComment clips content to maxPromptCommentRunes and appends a
+// read pointer naming the issue, comment and thread. The pointer is part of
+// the content so both coalesced-comments-v1 and legacy claim encodings stay
+// self-describing without a protocol change. Empty thread ids fall back to the
+// comment id, which `multica issue comment list --thread` accepts directly.
+func truncatePromptComment(content, commentID, threadID, issueID string) string {
+	total := utf8.RuneCountInString(content)
+	if total <= maxPromptCommentRunes {
+		return content
+	}
+	cut := 0
+	count := 0
+	for offset := range content {
+		if count == maxPromptCommentRunes {
+			cut = offset
+			break
+		}
+		count++
+	}
+	if threadID == "" {
+		threadID = commentID
+	}
+	return content[:cut] + fmt.Sprintf(
+		"\n\n[Comment truncated: showing the first %d of %d characters. Read full comment %s with `multica issue comment list %s --thread %s --tail 30 --compact --output json`.]",
+		maxPromptCommentRunes, total, commentID, issueID, threadID,
+	)
+}
+
+func promptLimitedComment(comment CoalescedCommentData, issueID string) CoalescedCommentData {
+	comment.Content = truncatePromptComment(comment.Content, comment.ID, comment.ThreadID, issueID)
+	return comment
+}
+
+func promptLimitedComments(comments []CoalescedCommentData, issueID string) []CoalescedCommentData {
+	if len(comments) == 0 {
+		return comments
+	}
+	out := make([]CoalescedCommentData, len(comments))
+	for i, comment := range comments {
+		out[i] = promptLimitedComment(comment, issueID)
+	}
+	return out
+}
 
 // selectCommentDelivery applies a deterministic budget to comment input. The
 // primary trigger is mandatory when it still exists, even when that single
