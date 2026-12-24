@@ -645,9 +645,9 @@ export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.duplicates(wsId, id),
     queryFn: () => api.listIssueDuplicates(id),
-    // Same reason as childIssuesOptions: a mark written while this workspace
-    // is not the active realtime subscription would otherwise leave the
-    // Infinity-stale snapshot wrong when the issue is opened again.
+    // A mark written while this workspace is not the active realtime
+    // subscription would otherwise leave the Infinity-stale snapshot wrong
+    // when the issue is opened again.
     refetchOnMount: "always",
   });
 }
@@ -656,28 +656,10 @@ export function childIssuesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.children(wsId, id),
     queryFn: () => api.listChildIssues(id).then((r) => r.issues),
-    // Child creation can happen while this workspace is not the active
-    // realtime subscription (for example, an agent creates it while a
-    // desktop tab is showing another workspace). The global Infinity
-    // staleTime would otherwise reuse an incomplete children snapshot when
-    // the parent is opened again, with no later event guaranteed to heal it.
-    // Force a refetch on the first active observer, and fall back to `true`
-    // (refetch only when invalidated/errored) when a secondary surface such as
-    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
-    // redundant refetch and `isFetching` flash on fresh data while still
-    // recovering after a failed refresh or outdated mark (MUL-11438).
-    refetchOnMount: (query) => {
-      const activeObservers = query.observers.filter((observer) => {
-        const enabled = observer.options.enabled;
-        return typeof enabled === "function"
-          ? enabled(query) !== false
-          : enabled !== false;
-      }).length;
-      return activeObservers <= 1 ? "always" : true;
-    },
-    // Pinned rather than inherited: readers take `isStale` to mean a realtime
-    // event marked the list outdated (see outdated-child-lists.ts), which
-    // holds only while nothing goes stale by age.
+    // Pinned rather than inherited: opening an issue refetches this list only
+    // once an event, a reconnect or a workspace switch invalidated it, and
+    // readers take `isStale` to mean the same (see outdated-child-lists.ts).
+    // Both hold only while nothing goes stale by age.
     staleTime: Infinity,
   });
 }
