@@ -30,6 +30,7 @@ import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
+import { useReadProjectReply } from "./project-chat-activity";
 import { ProjectIcon } from "./project-icon";
 import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { ProjectWakeupControl } from "./project-wakeup-control";
@@ -172,6 +173,7 @@ export function ProjectWorkbenchChat({
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
   const isArchived = Boolean(project.archived_at);
+  const pane = useReadProjectReply(wsId, sessionId, visible && present && !isArchived);
   // Hide the corner floating ChatFab while this embedded chat composer is on screen.
   useSuppressChatFab(visible && present);
 
@@ -292,6 +294,7 @@ export function ProjectWorkbenchChat({
       aria-label={chat(($) => $.empty_state.chat_with_named, {
         name: leadAgent?.name || t(($) => $.lead.agent),
       })}
+      ref={pane}
       data-testid="project-workbench-chat"
       className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas @container"
     >

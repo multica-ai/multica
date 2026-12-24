@@ -72,6 +72,7 @@ export type WSEventType =
   | "chat:message"
   | "chat:done"
   | "chat:reply_notification"
+  | "chat:project_activity"
   | "chat:quick_actions"
   | "chat:cancel_finalized"
   | "chat:wakeup_changed"
@@ -805,6 +806,7 @@ export interface WSEventPayloadMap {
   "chat:message": ChatMessageEventPayload;
   "chat:done": ChatDonePayload;
   "chat:reply_notification": ChatReplyNotificationPayload;
+  "chat:project_activity": Pick<ChatReplyNotificationPayload, "workspace_id" | "chat_session_id" | "message_id">;
   "chat:quick_actions": ChatQuickActionsPayload;
   "chat:cancel_finalized": ChatCancelFinalizedPayload;
   "chat:wakeup_changed": ChatWakeupChangedPayload;

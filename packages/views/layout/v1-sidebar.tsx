@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark, useHasUnlistedReplies } from "../projects/components/project-chat-activity";
 import {
   useCallback,
   useEffect,
@@ -338,6 +339,7 @@ function ProjectSidebarRow({
           />
         </span>
         <span className="min-w-0 flex-1 truncate">{entry.project.title}</span>
+        <ProjectReplyMark projectId={entry.project.id} />
       </AppLink>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
@@ -1301,6 +1303,7 @@ function V1WorkspaceSidebarContent({
               <span>
                 {guest ? t(($) => $.panels.work.shared_projects) : t(($) => $.nav.projects)}
               </span>
+              {prefs.projectsCollapsed && <ProjectReplyMark />}
               <ChevronRight
                 className={cn(
                   "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
@@ -1367,6 +1370,7 @@ function V1WorkspaceSidebarContent({
                       <span className="min-w-0 flex-1 truncate">
                         {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
                       </span>
+                      <ProjectReplyMark />
                     </AppLink>
                     <button
                       type="button"
@@ -1419,6 +1423,7 @@ function V1WorkspaceSidebarContent({
                             <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
+                          <ProjectReplyMark exclude={visibleProjectIds} />
                         </AppLink>
                       </li>
                     ) : null}
@@ -1907,6 +1912,7 @@ function V1CollapsedPinItem({
         aria-current={active ? "page" : undefined}
         className={className}
       >
+        <ProjectReplyMark overlay projectId={pin.item_id} />
         {project ? (
           <ProjectIcon
             project={project}
@@ -2057,6 +2063,8 @@ function V1CollapsedRailContent({
     [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
   );
 
+  const visibleIds = visibleProjects.map(entry => entry.project.id);
+  const unlistedReplies = useHasUnlistedReplies(visibleIds);
   const onInbox = isPathWithin(pathname, p.inbox());
   const onAllAgents = pathname === p.agents() || pathname === p.squads();
   const onAllProjects = pathname === p.projects();
@@ -2183,7 +2191,7 @@ function V1CollapsedRailContent({
           className="flex flex-col items-center gap-0.5"
         >
           <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
-          {visibleProjects.length > 0 ? (
+          {visibleProjects.length > 0 && (
             visibleProjects.map((entry) => (
               <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
                 <AppLink
@@ -2192,6 +2200,7 @@ function V1CollapsedRailContent({
                   aria-current={entry.active ? "page" : undefined}
                   className={railItemClass(entry.active)}
                 >
+                  <ProjectReplyMark projectId={entry.project.id} overlay />
                   <ProjectIcon
                     project={entry.project}
                     size="sm"
@@ -2200,7 +2209,8 @@ function V1CollapsedRailContent({
                 </AppLink>
               </TooltipHint>
             ))
-          ) : (
+          )}
+          {(!visibleProjects.length || (!guest && unlistedReplies)) && (
             <TooltipHint label={t(($) => $.v1.all_projects)} side="right">
               <AppLink
                 href={p.projects()}
@@ -2208,6 +2218,7 @@ function V1CollapsedRailContent({
                 aria-current={onAllProjects ? "page" : undefined}
                 className={railItemClass(onAllProjects)}
               >
+                <ProjectReplyMark overlay exclude={visibleIds} />
                 <Folder aria-hidden="true" className="size-[16px]" />
               </AppLink>
             </TooltipHint>

@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -475,7 +476,7 @@ function PinRow({
       label={project.title}
       active={active}
       v1={v1}
-      labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
+      labelSuffix={<>{project.visibility === "private" && <PrivateProjectLock />}<ProjectReplyMark projectId={project.id} /></>}
       trailing={
         project.archived_at ? (
           <Archive

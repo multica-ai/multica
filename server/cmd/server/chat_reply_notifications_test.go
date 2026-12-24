@@ -166,3 +166,22 @@ func TestChatReplyAlertReachesOtherWorkspaceConnection(t *testing.T) {
 		t.Fatalf("removed source member received another alert: %s (%v)", raw, err)
 	}
 }
+
+func TestProjectChatActivityDelivery(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb)
+	registerChatReplyNotifications(bus, fb, chatMembershipFunc(func(_ context.Context, user, workspace string) (bool, error) {
+		return user == "owner" && workspace == "source", nil
+	}))
+	e := chatAlertEvent()
+	e.Type = protocol.EventProjectChatActivity
+	bus.Publish(e) // wrong payload contains a transcript, must be dropped
+	e.Payload = protocol.ProjectChatActivityPayload{WorkspaceID: e.WorkspaceID, ChatSessionID: e.ChatSessionID, MessageID: "message"}
+	bus.Publish(e)
+	e.ChatSessionOwnerID = "removed"
+	bus.Publish(e)
+	if len(fb.scopeCalls) != 0 || len(fb.userCalls) != 1 || fb.userCalls[0].userID != "owner" {
+		t.Fatalf("unexpected delivery: %+v", fb)
+	}
+}

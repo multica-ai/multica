@@ -151,20 +151,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 	// Personal events should NOT be broadcast to the whole workspace.
 	personalEvents := map[string]bool{
-		protocol.EventInboxNew:           true,
-		protocol.EventInboxRead:          true,
-		protocol.EventInboxUnread:        true,
-		protocol.EventInboxArchived:      true,
-		protocol.EventInboxUnarchived:    true,
-		protocol.EventInboxDeleted:       true,
-		protocol.EventInboxBatchRead:     true,
-		protocol.EventInboxBatchArchived: true,
-		protocol.EventInboxSnoozed:       true,
-		protocol.EventInboxUnsnoozed:     true,
-		protocol.EventInvitationCreated:  true,
-		protocol.EventInvitationRevoked:  true,
-		protocol.EventIssueUnreadChanged: true,
-		protocol.EventAccountDeleted:     true,
+		protocol.EventProjectChatActivity: true,
+		protocol.EventInboxNew:            true,
+		protocol.EventInboxRead:           true,
+		protocol.EventInboxUnread:         true,
+		protocol.EventInboxArchived:       true,
+		protocol.EventInboxUnarchived:     true,
+		protocol.EventInboxDeleted:        true,
+		protocol.EventInboxBatchRead:      true,
+		protocol.EventInboxBatchArchived:  true,
+		protocol.EventInboxSnoozed:        true,
+		protocol.EventInboxUnsnoozed:      true,
+		protocol.EventInvitationCreated:   true,
+		protocol.EventInvitationRevoked:   true,
+		protocol.EventIssueUnreadChanged:  true,
+		protocol.EventAccountDeleted:      true,
 	}
 
 	// account:deleted — closes every realtime connection of the deleted
