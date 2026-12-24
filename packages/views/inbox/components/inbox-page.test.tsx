@@ -3158,3 +3158,149 @@ describe("InboxPage", () => {
     }
   });
 });
+
+// Multica 1.0: a row opens at the notification it shows (MUL-12153).
+describe("InboxPage opening a Multica 1.0 row", () => {
+  const at = (minute: number) => `2026-12-23T10:0${minute}:00Z`;
+  const comment = (id: string, minute: number, over: Partial<InboxItem> = {}) =>
+    item({ id, read: false, created_at: at(minute), details: { comment_id: `c-${id}` }, ...over });
+  const page = () => (
+    <SidebarProvider>
+      <AppShellProvider v1Enabled>
+        <InboxPage />
+      </AppShellProvider>
+    </SidebarProvider>
+  );
+  const target = () => {
+    const props = issueDetailProps.at(-1);
+    return props?.highlightAppRequestId ?? props?.highlightCommentId;
+  };
+  const readAll = () => {
+    listData.active = listData.active.map((current) => ({ ...current, read: true }));
+  };
+
+  beforeEach(() => {
+    reset();
+    layout.width = DESKTOP;
+    configStore.setState({ featureFlags: { [COMPOSIO_MCP_APPS_FLAG]: true } });
+  });
+  afterEach(() => {
+    searchParams = new URLSearchParams();
+    configStore.setState({ featureFlags: {} });
+    reset();
+  });
+
+  it.each<[string, () => InboxItem[], string | undefined]>([
+    ["a question asked after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "agent_question" })], "c-b"],
+    ["a question with a later comment", () => [comment("a", 1, { type: "agent_question" }), comment("b", 2)], "c-a"],
+    ["a mention after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "mentioned" })], "c-b"],
+    ["a failed run after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "task_failed", details: { task_id: "run-b" } })], "run-b"],
+    ["the newest of two updates", () => [comment("a", 1), comment("b", 2)], "c-b"],
+    ["a reaction", () => [comment("a", 1), comment("b", 2, { type: "reaction_added" })], "c-b"],
+    ["a status change, without borrowing a comment", () => [comment("a", 1), comment("b", 2, { type: "status_changed", details: null })], undefined],
+  ])("lands on %s, the same before and after reading", (_name, items, expected) => {
+    listData.active = items();
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBe(expected);
+    readAll();
+    view.rerender(page());
+    expect(target()).toBe(expected);
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).not.toBe(token);
+    expect(target()).toBe(expected);
+  });
+
+  it("lands on what the filter left", () => {
+    listData.active = [comment("a", 1), comment("b", 2, { type: "mentioned" }), comment("c", 3)];
+    useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mention");
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+    readAll();
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+  });
+
+  it("lands on a pending approval under a later comment, and reads the issue through its newest row", () => {
+    listData.active = [
+      comment("approval", 1, { type: "app_action_requested", details: { request_id: "request-1" } }),
+      comment("b", 2),
+    ];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightAppRequestId).toBe("request-1");
+    expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
+    expect(markReadMutate).toHaveBeenCalledWith("b", expect.anything());
+  });
+
+  it("stays where the reader is when something new arrives on the open issue", () => {
+    listData.active = [comment("a", 1)];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-a");
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+
+    listData.active = [...listData.active, comment("q", 3, { type: "agent_question" })];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    listData.active = [...listData.active, comment("p", 4, { type: "app_action_requested", details: { request_id: "request-1" } })];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).toBe(token);
+  });
+
+  it("opens a Working row as the issue, and stays there when its result arrives", () => {
+    listData.active = [comment("a", 1, { read: true })];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("working-row-issue-1"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    listData.active = [...listData.active, comment("b", 2)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("stays put when a followed running issue gets its first notification", () => {
+    listData.subscribed = ["issue-1"];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.keyDown(document, { key: "j" });
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-1");
+    listData.active = [comment("a", 1)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("waits to land until it knows what the row shows", () => {
+    listData.active = [comment("a", 1, { type: "mentioned" }), comment("b", 2)];
+    listData.tasksLoading = true;
+    searchParams = new URLSearchParams("issue=issue-1");
+    const view = render(page());
+    expect(target()).toBeUndefined();
+    listData.tasksLoading = false;
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+  });
+
+  it("opens an archived row at its own place only", () => {
+    searchParams = new URLSearchParams("view=archived&issue=issue-1");
+    listData.archived = [
+      item({ archived: true, type: "status_changed", details: { comment_id: "c-other" }, comment_id_borrowed: true }),
+    ];
+    const view = render(page());
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    view.unmount();
+    listData.archived = [item({ archived: true, type: "mentioned", details: { comment_id: "c-own" } })];
+    render(page());
+    expect(target()).toBe("c-own");
+  });
+});

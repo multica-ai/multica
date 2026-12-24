@@ -2148,6 +2148,16 @@ describe("InboxItemListSchema", () => {
     ...overrides,
   });
 
+  it("reads a malformed or missing borrowed-comment mark as not borrowed", () => {
+    const parsed = parseWithFallback(
+      [row(), row({ comment_id_borrowed: true }), row({ comment_id_borrowed: "yes" }), row({ comment_id_borrowed: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.comment_id_borrowed)).toEqual([undefined, true, undefined, undefined]);
+  });
+
   it("parses a well-formed archived list and tolerates extra fields", () => {
     const parsed = parseWithFallback(
       [row({

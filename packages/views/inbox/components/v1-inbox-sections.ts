@@ -30,6 +30,9 @@ const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
  */
 export type V1InboxSection = "needs_me" | "updates" | "working" | "waiting";
 
+/** A question or app request still to be answered, or anything else to act on. */
+type V1InboxAsk = "request" | "follow_up";
+
 export interface V1InboxPlacement {
   /** Issues with a running or queued agent. */
   activeIssueIds: ReadonlySet<string>;
@@ -37,6 +40,8 @@ export interface V1InboxPlacement {
   waitingIssueIds: ReadonlySet<string>;
   /** Issues holding something only the viewer can settle. */
   needsMeIssueIds: ReadonlySet<string>;
+  /** The notifications those issues are in Needs me for, by id. */
+  asks: ReadonlyMap<string, V1InboxAsk>;
   /** Issues that stay out of Working and Waiting: `needsMeIssueIds` and those with an unread result. */
   heldIssueIds: ReadonlySet<string>;
   /** Issues with a live (unarchived, non-snoozed) notification. */
@@ -181,7 +186,7 @@ export interface V1InboxPlacementInput {
    * a decided or expired one does not, even with its notification unarchived.
    * While `undefined`, the live notifications stand in for them.
    */
-  pendingAppRequests?: readonly Pick<AppRequest, "issue_id" | "status" | "can_decide">[];
+  pendingAppRequests?: readonly Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide">[];
   /** The open row, which stays in the section it was opened in. */
   openRow?: OpenInboxRowSection | null;
   now?: number;
@@ -199,23 +204,32 @@ export function buildV1InboxPlacement({
   const liveIssueIds = new Set<string>();
   const needsMeIssueIds = new Set<string>();
   const resultIssueIds = new Set<string>();
+  const asks = new Map<string, V1InboxAsk>();
+  const openAppRequests = (pendingAppRequests ?? []).filter(
+    (request) => request.status === "pending" && request.can_decide !== false,
+  );
+  const openAppRequestIds = new Set(openAppRequests.map((request) => request.id));
 
   for (const item of items) {
     if (!item.issue_id || item.archived || isInboxItemSnoozed(item, now)) continue;
     liveIssueIds.add(item.issue_id);
-    if (V1_APP_ACTION_INBOX_TYPES.has(item.type) && pendingAppRequests) continue;
+    const isAppRequest = V1_APP_ACTION_INBOX_TYPES.has(item.type);
+    if (isAppRequest && pendingAppRequests) {
+      if (openAppRequestIds.has(item.details?.request_id ?? "")) asks.set(item.id, "request");
+      continue;
+    }
     // Only a still-answerable question survives a new run unconditionally.
     // A dismissed card is an ordinary personal follow-up.
     if (item.type !== "agent_question" && askedAgain(item, activityByIssueId.get(item.issue_id))) continue;
     if (isV1NeedsMeInboxItem(item, now)) {
       needsMeIssueIds.add(item.issue_id);
+      asks.set(item.id, isAppRequest || item.type === "agent_question" ? "request" : "follow_up");
     } else if (isV1ResultInboxItem(item)) {
       const stillOpen = openRow?.section === "updates" && openRow.key === item.issue_id;
       if (item.read !== true || stillOpen) resultIssueIds.add(item.issue_id);
     }
   }
-  for (const request of pendingAppRequests ?? []) {
-    if (request.status !== "pending" || request.can_decide === false) continue;
+  for (const request of openAppRequests) {
     // Without a notification there is no row to show it on.
     if (request.issue_id && liveIssueIds.has(request.issue_id)) needsMeIssueIds.add(request.issue_id);
   }
@@ -224,6 +238,7 @@ export function buildV1InboxPlacement({
     activeIssueIds: new Set(activityByIssueId.keys()),
     waitingIssueIds,
     needsMeIssueIds,
+    asks,
     heldIssueIds: new Set([...needsMeIssueIds, ...resultIssueIds]),
     liveIssueIds,
     openRow,
@@ -266,6 +281,22 @@ export function placeV1InboxItem(
     return isV1NeedsMeInboxItem(item) ? "needs_me" : "updates";
   }
   return "updates";
+}
+
+/**
+ * The notification an issue's row shows and opens, from those the filters
+ * leave (newest first): in Needs me the newest request still to be answered,
+ * then the newest other thing to act on; otherwise simply the newest.
+ */
+export function presentV1InboxItem(
+  matches: readonly InboxItem[],
+  { asks }: Pick<V1InboxPlacement, "asks">,
+): InboxItem {
+  return (
+    matches.find((item) => asks.get(item.id) === "request") ??
+    matches.find((item) => asks.has(item.id)) ??
+    matches[0]!
+  );
 }
 
 /** Splits the visible rows into the sections of the Inbox tab, leaving out the Waiting tab's. */

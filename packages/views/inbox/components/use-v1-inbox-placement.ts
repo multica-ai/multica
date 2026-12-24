@@ -24,12 +24,17 @@ export function useV1InboxPlacement(
   rawInboxItems: readonly InboxItem[] | undefined,
   activityByIssueId: ReadonlyMap<string, IssueActivityState>,
   enabled: boolean,
-): { placement: V1InboxPlacement; waiting: V1WaitingIssuesState } {
+): {
+  placement: V1InboxPlacement;
+  waiting: V1WaitingIssuesState;
+  /** Until these load, live notifications stand in for the pending app requests. */
+  appRequestsLoading: boolean;
+} {
   const safeWsId = wsId ?? "";
   const isGuest = useIsGuest(safeWsId);
   const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const canQueryPendingApps = enabled && !isGuest && appsEnabled && !!safeWsId;
-  const { data: pendingAppsData } = useQuery({
+  const { data: pendingAppsData, isLoading: appRequestsLoading } = useQuery({
     ...myPendingAppRequestsOptions(safeWsId),
     enabled: canQueryPendingApps,
   });
@@ -49,5 +54,5 @@ export function useV1InboxPlacement(
       }),
     [enabled, rawInboxItems, activityByIssueId, waitingIssueIds, pendingAppRequests, openRow],
   );
-  return { placement, waiting };
+  return { placement, waiting, appRequestsLoading };
 }
