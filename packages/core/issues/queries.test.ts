@@ -887,6 +887,35 @@ describe("fetchIssueByRef", () => {
     await fetchIssueByRef(qc, WS_ID, issue.identifier);
     expect(getIssue).toHaveBeenCalledTimes(1);
   });
+
+  it("answers an identifier from the issue loaded by UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), issue);
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(getIssue).not.toHaveBeenCalled();
+    // An identifier URL resolves through this entry.
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
+  });
+
+  it("refreshes an invalidated UUID entry instead of keeping its outdated issue", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    const outdated = { ...issue, title: "Outdated" };
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), outdated);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), outdated);
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("prefetchIssuePage", () => {

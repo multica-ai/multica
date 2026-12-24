@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { issueRouteRef, type IssueRouteRef } from "../paths/paths";
 import type { Issue } from "../types";
-import { issueDetailOptions, issueKeys } from "./queries";
+import { cachedIssueByIdentifier, issueDetailOptions, issueKeys } from "./queries";
 import { useIssueReadState } from "./read-state";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,14 +27,6 @@ export function useIssueRouteRef(wsId: string, issueId: string): IssueRouteRef {
 export function cachedIssueRouteRef(qc: QueryClient, wsId: string, issueId: string): IssueRouteRef {
   const data = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
   return issueRouteRef({ id: issueId, identifier: data?.identifier });
-}
-
-/** An issue cached under its UUID whose identifier is `identifier`. */
-function cachedIssueByIdentifier(qc: QueryClient, wsId: string, identifier: string): Issue | undefined {
-  for (const [key, data] of qc.getQueriesData<Issue>({ queryKey: [...issueKeys.all(wsId), "detail"] })) {
-    if (data?.identifier === identifier && key[key.length - 1] === data.id) return data;
-  }
-  return undefined;
 }
 
 export interface CanonicalIssue {
