@@ -271,6 +271,76 @@ describe("useIssueTextSave", () => {
     await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
   });
 
+  // Safari closes one of several tabs after `beforeunload`, without a `pagehide`.
+  it("keeps unfinished saves from beforeunload on, unless the page stays", async () => {
+    const held = holdSaves();
+    const { result } = render();
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    await flush();
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One");
+    // Text the editor flushes on the same event.
+    act(() => result.current.save({ text: "Two", base: "Saved text" }));
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("Two");
+
+    // A link to a download leaves the page where it is.
+    act(() => held[0]!.land());
+    await waitFor(() => expect(held).toHaveLength(2));
+    act(() => held[1]!.land());
+    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
+    act(() => result.current.save({ text: "Three", base: "Two" }));
+    await flush();
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
+  });
+
+  // Safari does not say how a save went that was on its way when the page stayed.
+  it("sends the latest text again when leaving the page cost a save its answer", async () => {
+    const held = holdSaves();
+    const { result } = render();
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    await flush();
+    act(() => result.current.save({ text: "One two", base: "Saved text" }));
+    act(() => held[0]!.fail(new TypeError("Load failed")));
+    await waitFor(() => expect(held).toHaveLength(2));
+    // The server may have the first one: a revision would make it refuse this.
+    expect(held[1]!.data).toEqual({ description: "One two", description_base: "Saved text" });
+    expect(result.current.status).toBe("saved");
+    // Still on this device, in case the page does go away.
+    expect(getUnsavedIssueText(DESCRIPTION)?.text).toBe("One two");
+    act(() => held[1]!.land());
+    await waitFor(() => expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined());
+  });
+
+  it("does not send a retry again over what others wrote", async () => {
+    updateIssue.mockRejectedValueOnce(new Error("boom"));
+    const { result } = render();
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    const held = holdSaves();
+    act(() => result.current.retry());
+    await flush();
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    await flush();
+    act(() => held[0]!.fail(new TypeError("Load failed")));
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    expect(held).toHaveLength(1);
+  });
+
+  it("leaves it to the reader when the page comes back with an unanswered save", async () => {
+    const held = holdSaves();
+    const { result } = render();
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    await flush();
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    await flush();
+    act(() => { window.dispatchEvent(new Event("pagehide")); window.dispatchEvent(new Event("pageshow")); });
+    // Others may have changed the text for as long as the page was away.
+    act(() => held[0]!.fail(new TypeError("Load failed")));
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    expect(held).toHaveLength(1);
+  });
+
   it("asks which version to keep only when a retry cannot be merged", async () => {
     updateIssue.mockRejectedValue(conflict("issue_description_merge_conflict"));
     const { result } = render();

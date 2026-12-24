@@ -21,6 +21,8 @@ import {
 interface SaveQueue {
   sending: UnsavedIssueText;
   next: UnsavedIssueText | null;
+  /** The page asked to close meanwhile, and then stayed. */
+  stayed?: boolean;
 }
 
 // Outside React, so an edit queued behind a running save is still sent, or
@@ -37,16 +39,25 @@ registerDraftCleanup({
 // A closing page may not live to see its saves settle, so it keeps them all.
 let pageClosing = false;
 if (typeof window !== "undefined") {
-  window.addEventListener(
-    "pagehide",
-    () => {
-      pageClosing = true;
-      for (const [key, queue] of queues) {
-        setUnsavedIssueText(key, queue.next ?? queue.sending);
-      }
-    },
-    { capture: true },
-  );
+  const keepAll = () => {
+    pageClosing = true;
+    for (const [key, queue] of queues) {
+      setUnsavedIssueText(key, queue.next ?? queue.sending);
+    }
+  };
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    keepAll();
+    setTimeout(() => {
+      pageClosing = false;
+      for (const queue of queues.values()) queue.stayed = true;
+    }, 0);
+  }, { capture: true });
+  window.addEventListener("pagehide", () => {
+    keepAll();
+    for (const queue of queues.values()) queue.stayed = false;
+  }, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
 
@@ -133,9 +144,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   // Calls itself for what is left once a save settles, which keeps that on this
   // issue however many others the page has shown since.
   const start = useCallback(
-    function start(edit: UnsavedIssueText, { asked = false }: { asked?: boolean } = {}) {
-      const late = asked || !!getUnsavedIssueText(key) || !onlineManager.isOnline();
-      if (late || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
+    function start(edit: UnsavedIssueText, { asked = false, again = false }: { asked?: boolean; again?: boolean } = {}) {
+      const late = asked || (!again && !!getUnsavedIssueText(key)) || !onlineManager.isOnline();
+      if (late || again || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
 
       let revision: number | undefined;
       if (late && field === "description") {
@@ -188,17 +199,21 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         (error: unknown) => {
           if (!settle()) return;
           const online = onlineManager.isOnline();
+          // Safari drops the answers to what is on its way when the page asks to
+          // close and stays. The server may have this one, and would then refuse
+          // the rest for naming an old revision: a first save goes out as one again.
+          const again = online && !late && !!queue.stayed && error instanceof TypeError;
           const kept: UnsavedIssueText = {
             ...(queue.next ?? edit),
             base: edit.base,
             baseRevision: edit.baseRevision,
-            failed: online,
+            failed: online && !again,
             // An autosave never opens the comparison by itself (MUL-6971).
             conflict: edit.conflict || ((asked || field === "title") && CONFLICT_CODES.has(errorCode(error) ?? "")),
           };
           setUnsavedIssueText(key, kept);
           // The connection dropped while sending: wait for it, then send.
-          if (!online && !kept.conflict) start(kept);
+          if ((!online || again) && !kept.conflict) start(kept, { again });
         },
       );
     },

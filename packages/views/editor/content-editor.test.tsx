@@ -787,7 +787,12 @@ describe("ContentEditor", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it("flushes a pending debounced update when the page closes", () => {
+  // Safari closes one of several tabs after `beforeunload`, without a `pagehide`.
+  it.each([
+    ["pagehide"],
+    ["beforeunload"],
+    ["beforeunload", "pagehide"],
+  ])("flushes a pending debounced update once when the page closes (%s %s)", (...events) => {
     vi.useFakeTimers();
     const onUpdate = vi.fn();
     editorState.markdown = "old content";
@@ -807,7 +812,7 @@ describe("ContentEditor", () => {
     expect(onUpdate).not.toHaveBeenCalled();
 
     // Closing the window or reloading never unmounts the tree.
-    window.dispatchEvent(new Event("pagehide"));
+    for (const event of events) window.dispatchEvent(new Event(event));
 
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onUpdate).toHaveBeenCalledWith("old content and the last words", "old content");

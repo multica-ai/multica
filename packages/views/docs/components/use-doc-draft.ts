@@ -16,6 +16,7 @@ import {
   type DocDraft,
 } from "@multica/core/docs";
 import type { Doc } from "@multica/core/types";
+import { isUnanswered } from "../../common/use-save-on-leave";
 const fromDoc = (doc: Doc): DocDraft => ({
   title: doc.title,
   content: doc.content,
@@ -39,6 +40,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
   /** The limit and length the server gave for a save refused as too long. */
   const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
+  /** Counts saves that got no answer: the server may have them. */
+  const [unanswered, setUnanswered] = useState(0);
   /** The last save sent. Unless `status` is "saved", it is still unconfirmed. */
   const sentRef = useRef<DocDraft["sent"]>(undefined);
   const alive = useRef(true);
@@ -90,9 +93,12 @@ export function useDocDraft(doc: Doc, enabled = true) {
     const landed = onServer(current);
     // Same, with an edit typed after that save, which now goes on top of it.
     const behind = !landed && onServer(current.sent);
+    // An undo is an edit for as long as the server may have what it undoes.
     const unchanged =
-      current.title === current.baseTitle && current.content === current.baseContent;
-    if ((landed || behind) && statusRef.current === "conflict") {
+      current.title === current.baseTitle &&
+      current.content === current.baseContent &&
+      !(current.sent && current.baseRevision >= doc.revision);
+    if ((landed || behind) && (statusRef.current === "conflict" || statusRef.current === "error")) {
       statusRef.current = "saved";
       setStatus("saved");
     }
@@ -104,7 +110,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
     }
-  }, [doc, key]);
+  }, [doc, key, unanswered]);
   const stored = draft ?? fromDoc(latestDoc);
   const dirty =
     stored.title !== stored.baseTitle || stored.content !== stored.baseContent;
@@ -163,6 +169,11 @@ export function useDocDraft(doc: Doc, enabled = true) {
       if (!inScope()) {
         updateStatus("saved");
         return;
+      }
+      const latest = useDocDraftStore.getState().draft.entries[key];
+      if (isUnanswered(error) && latest) {
+        setDocDraft(key, { ...latest, sent: sentRef.current });
+        if (alive.current) setUnanswered((n) => n + 1);
       }
       const refused = docContentTooLong(error);
       // Changed while the save was in flight, perhaps shortened: the refusal

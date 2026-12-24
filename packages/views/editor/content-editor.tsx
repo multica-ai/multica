@@ -936,7 +936,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // not flushed — see the `flushPendingOnUnmount` prop doc for why. When the
     // owner opted in, emit the markdown cached at `onUpdate` time so a long
     // debounce can't swallow the last edit when the surrounding modal closes.
-    // Closing the window or reloading never unmounts, so `pagehide` flushes too.
+    // Closing the window or reloading never unmounts, so `pagehide` flushes too,
+    // and `beforeunload`, all that Safari fires when it closes one of several tabs.
     useEffect(() => {
       const flushPending = () => {
         if (!debounceRef.current) return;
@@ -953,17 +954,20 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
       };
-      const onPageHide = () => {
+      const onClose = () => {
         if (!flushPendingOnUnmountRef.current) return;
         // Unconfirmed IME text stays local, as it does for the timer. The timer
-        // is left armed in case the back/forward cache restores the page.
+        // is left armed in case the page stays, or the back/forward cache
+        // restores it.
         const ed = pendingFlushRef.current?.editor;
         if (deferUpdateDuringCompositionRef.current && ed && !ed.isDestroyed && ed.view.composing) return;
         flushPending();
       };
-      window.addEventListener("pagehide", onPageHide);
+      window.addEventListener("beforeunload", onClose);
+      window.addEventListener("pagehide", onClose);
       return () => {
-        window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("beforeunload", onClose);
+        window.removeEventListener("pagehide", onClose);
         flushPending();
       };
     }, []);

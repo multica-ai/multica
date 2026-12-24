@@ -647,6 +647,55 @@ describe("a save sent as the page closed", () => {
     });
   });
 
+  // Safari delivers a save sent as the page asks to close, but never answers a
+  // page that then stays. The request fails after a while.
+  describe("when the page stays and the save gets no answer", () => {
+    async function unanswered(next = "Second edit") {
+      let fail = (_: unknown) => {};
+      vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      const view = open(doc);
+      act(() => view.result.current.change({ content: "First edit" }));
+      act(() => view.result.current.saveOnLeave());
+      act(() => view.result.current.change({ content: next }));
+      return { ...view, fail: () => act(async () => fail(new TypeError("No answer"))) };
+    }
+    const refreshed = { ...doc, content: "First edit", revision: 2 };
+
+    it.each([
+      ["Second edit", "before"],
+      ["Second edit", "after"],
+      [doc.content, "before"],
+      [doc.content, "after"],
+    ])("saves what came next (%s) once the doc shows it landed (%s the failure)", async (next, when) => {
+      const view = await unanswered(next);
+      if (when === "before") view.rerender({ doc: refreshed });
+      await view.fail();
+      if (when === "after") view.rerender({ doc: refreshed });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: next, baseRevision: 2,
+      });
+      expect(view.result.current.status).toBe("saved");
+    });
+
+    it("shows a change someone else made after an undo", async () => {
+      const view = await unanswered(doc.content);
+      await view.fail();
+      view.rerender({ doc: { ...doc, content: "Someone else's edit", revision: 2 } });
+      expect(view.result.current.draft.content).toBe("Someone else's edit");
+    });
+
+    it("offers a retry when the save never landed", async () => {
+      const view = await unanswered();
+      await view.fail();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      expect(view.result.current.status).toBe("error");
+    });
+  });
+
   it("settles the conflict when the page came back before the save landed", async () => {
     vi.mocked(api.updateDoc).mockRejectedValueOnce(
       new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
