@@ -1324,6 +1324,11 @@ export function InboxPage() {
           onSelect={setTab}
           onPrefetch={prefetchTab}
           unread={v1Enabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
+          needsMeCaughtUp={
+            v1LiveSplit && !hasActiveFilters && !viewError && v1LiveSplit.updates.length > 0
+              ? !v1ActivityLoading && v1LiveSplit.needsMe.length === 0
+              : undefined
+          }
           waiting={hasWaitingTab ? v1WaitingEntries.length : undefined}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
