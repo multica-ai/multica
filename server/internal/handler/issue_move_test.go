@@ -71,7 +71,7 @@ func TestMoveIssueRejectsUnsafeInputs(t *testing.T) {
 		t.Fatalf("insert moved issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, movedIssueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, movedIssueID)
 	})
 
 	var foreignWorkspaceID string

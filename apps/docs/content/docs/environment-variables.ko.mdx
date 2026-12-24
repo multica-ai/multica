@@ -194,7 +194,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 정규화된 동일 수신 이메일이 워크스페이스 전체에서 24시간 슬라이딩 윈도 내 받을 수 있는 초대 수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. `REDIS_URL` 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 웹, Desktop, 모바일 로그인 세션의 같은 한도. 토큰과 따로 집계. `0`이면 무제한 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 에이전트 실행마다의 임시 토큰이 시간당 보낼 수 있는 API 요청 수. `0`이면 무제한 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 에이전트 실행이 시간당 보낼 수 있는 API 요청 수. 에이전트 소유자마다 워크스페이스별로 집계합니다. `0`이면 무제한 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 클라이언트 IP 하나에 시간당 허용하는 인증 실패 횟수. 넘으면 API가 `401` 대신 `429`로 응답. `0`이면 무제한 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce`는 `RATE_LIMIT_API_*` 한도를 넘은 요청을 `429`로 거부, `observe`는 메트릭과 `X-RateLimit-*` 헤더로만 보고, `off`는 끔 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 비어 있음 | `X-Forwarded-For`를 제공하도록 허용할 proxy CIDR, 쉼표로 구분 |

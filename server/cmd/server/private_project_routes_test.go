@@ -466,8 +466,8 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	// The insider's control calls create rows no fixture names.
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM autopilot WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project

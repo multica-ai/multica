@@ -65,7 +65,7 @@ func TestPrivateProjectQuickCreateDispatchOmitsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTaskByID, task.ID)
 	})
 	claimed, err := tasks.ClaimTask(ctx, ppUUID(agent))
 	if err != nil || claimed == nil {

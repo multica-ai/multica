@@ -194,7 +194,7 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations qu'une même adresse e-mail destinataire normalisée peut recevoir, tous espaces de travail confondus, par fenêtre glissante de 24 heures ; `0` désactive cette limite |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite `REDIS_URL`. Voir [Limites de débit](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | La même limite pour les sessions de connexion web, Desktop et mobile, comptées à part des jetons ; `0` signifie illimité |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requêtes API par heure pour le jeton temporaire de chaque exécution d'agent ; `0` signifie illimité |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requêtes API par heure pour les exécutions d'agents, comptées par propriétaire d'agent et par espace de travail ; `0` signifie illimité |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Échecs d'authentification par heure depuis une même IP cliente avant que l'API réponde `429` au lieu de `401` ; `0` signifie illimité |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuse avec `429` les requêtes au-delà des limites `RATE_LIMIT_API_*` ; `observe` se contente de les signaler dans les métriques et les en-têtes `X-RateLimit-*` ; `off` les désactive |
 | `RATE_LIMIT_TRUSTED_PROXIES` | vide | CIDR des proxys autorisés à fournir `X-Forwarded-For`, séparés par des virgules |

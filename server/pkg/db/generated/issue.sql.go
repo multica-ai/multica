@@ -466,6 +466,9 @@ cleared_unread AS (
 cleared_notify_cursor AS (
     DELETE FROM issue_notify_cursor WHERE issue_id IN (SELECT target.id FROM target)
 ),
+cleared_pending_reports AS (
+    DELETE FROM issue_pending_report WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_environments AS (
     DELETE FROM issue_environment WHERE issue_id IN (SELECT target.id FROM target)
 ),
@@ -498,10 +501,9 @@ type DeleteIssueParams struct {
 // but a future loader bypass or a new caller skipping the loader would be
 // silently catastrophic without this guard. See incident #1661.
 //
-// Rows that name the issue through a legacy foreign key are not left to it:
-// the caller deletes the issue's tasks and runs DeleteIssueDependents first,
-// in the same transaction (deleteIssueRows). That also clears the issue's
-// wakeups.
+// No foreign key cleans up after the issue (MUL-11577): the caller deletes the
+// issue's tasks and runs DeleteIssueDependents first, in the same transaction
+// (deleteIssueRows). That also clears the issue's wakeups.
 //
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -591,8 +593,8 @@ type DeleteIssueDependentsParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-// Does what the legacy foreign keys to the issue do when it is deleted
-// (MUL-11573), so the delete no longer depends on them: every row that names
+// Does what the dropped foreign keys to the issue did when it was deleted
+// (MUL-11573, MUL-11577): every row that names
 // the issue is deleted, except autopilot runs, which keep their history with
 // issue_id cleared. The issue's comments go with what hangs off them: their
 // reactions and attachments, and the trigger_comment_id of any task they
@@ -1947,209 +1949,6 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 	items := []ListIssuesRow{}
 	for rows.Next() {
 		var i ListIssuesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Title,
-			&i.Description,
-			&i.Status,
-			&i.Priority,
-			&i.AssigneeType,
-			&i.AssigneeID,
-			&i.CreatorType,
-			&i.CreatorID,
-			&i.RequesterUserID,
-			&i.ParentIssueID,
-			&i.Position,
-			&i.StartDate,
-			&i.DueDate,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.LastActivityAt,
-			&i.Number,
-			&i.ProjectID,
-			&i.Metadata,
-			&i.Stage,
-			&i.Properties,
-			&i.Revision,
-			&i.DuplicateOfIssueID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOpenIssues = `-- name: ListOpenIssues :many
-SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
-       i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
-       i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-       i.revision, i.duplicate_of_issue_id
-FROM issue i
-WHERE i.workspace_id = $1
- AND (NOT $2::boolean OR issue_has_open_blockers(i.workspace_id,i.id))
-  -- Negate only known terminal keys so an unknown legacy key remains visible.
-  AND NOT (i.status = ANY($3::text[]))
-  AND ($4::text IS NULL OR i.priority = $4)
-  AND ($5::uuid IS NULL OR i.assignee_id = $5)
-  AND ($6::uuid[] IS NULL OR i.assignee_id = ANY($6::uuid[]))
-  AND ($7::uuid IS NULL OR i.creator_id = $7)
-  AND ($8::uuid IS NULL OR (i.creator_type = 'member' AND i.creator_id = $8) OR i.requester_user_id = $8)
-  AND ($9::uuid IS NULL OR i.project_id = $9)
-  -- MUL-8472: private projects the caller cannot see.
-  AND ($10::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($10::uuid[])))
-  AND ($11::jsonb IS NULL OR i.metadata @> $11::jsonb)
-  -- properties_filter is a jsonb array of groups, each group an array of
-  -- patterns (built by parsePropertiesFilterParam): the issue must match at
-  -- least one pattern from EVERY group (AND of ORs). Three pattern shapes:
-  --   {"__none__": "<definitionId>"}                         — "no value" marker;
-  --   {"<definitionId>": <value>, ...}                        — containment;
-  --   {"__op__": "<op>", "def": "<id>", "value": "<v>"}       — scalar operator
-  -- (contains / gt / gte / lt / lte / before / after), where the contains
-  -- value arrives already ILIKE-escaped and the op was validated in Go, so
-  -- the per-op branches below only ever see legal values. A contains pattern
-  -- additionally carries "prefilter" when its needle survives jsonb text
-  -- serialization intact; the clause it enables is redundant by construction
-  -- (prefilterableContainsNeedle in property.go) and stays here so both renderings
-  -- of the filter keep matching row for row. The correlated form skips the GIN
-  -- index, which is fine here: open_only is an unpaginated workspace scan. The
-  -- terminal-status predicate intentionally remains a filter rather than a
-  -- positive index narrowing so unknown legacy status keys stay visible.
-  AND (
-    $12::jsonb IS NULL
-    OR NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements($12::jsonb) AS pf(alternatives)
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(pf.alternatives) AS alt(pattern)
-        WHERE (alt.pattern ? '__none__' AND NOT (i.properties ? (alt.pattern ->> '__none__')))
-           OR (NOT (alt.pattern ? '__none__') AND NOT (alt.pattern ? '__op__')
-               AND i.properties @> alt.pattern)
-           OR (alt.pattern ? '__op__'
-               AND i.properties ->> (alt.pattern ->> 'def') IS NOT NULL
-               AND (
-                 (alt.pattern ->> '__op__' = 'contains'
-                  AND (NOT (alt.pattern ? 'prefilter')
-                       OR LOWER(i.properties::text) LIKE LOWER('%' || (alt.pattern ->> 'prefilter') || '%'))
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND (i.properties ->> (alt.pattern ->> 'def')) ILIKE '%' || (alt.pattern ->> 'value') || '%')
-                 OR (alt.pattern ->> '__op__' = 'gt'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END > (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'gte'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END >= (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'lt'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END < (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'lte'
-                  AND CASE WHEN jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'number'
-                    THEN (i.properties ->> (alt.pattern ->> 'def'))::numeric END <= (alt.pattern ->> 'value')::numeric)
-                 OR (alt.pattern ->> '__op__' = 'before'
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND i.properties ->> (alt.pattern ->> 'def') < (alt.pattern ->> 'value'))
-                 OR (alt.pattern ->> '__op__' = 'after'
-                  AND jsonb_typeof(i.properties -> (alt.pattern ->> 'def')) = 'string'
-                  AND i.properties ->> (alt.pattern ->> 'def') > (alt.pattern ->> 'value'))
-               ))
-      )
-    )
-  )
-  AND (
-    $13::uuid IS NULL
-    OR (i.assignee_type = 'agent' AND i.assignee_id IN (
-          SELECT a.id FROM agent a
-           WHERE a.workspace_id = $1
-             AND a.owner_id     = $13::uuid
-    ))
-    OR (i.assignee_type = 'squad' AND i.assignee_id IN (
-          SELECT s.id
-            FROM squad s
-            JOIN agent a ON a.id = s.leader_id
-           WHERE s.workspace_id = $1
-             AND a.workspace_id = $1
-             AND a.owner_id     = $13::uuid
-    ))
-  )
-ORDER BY i.position ASC, i.created_at DESC
-`
-
-type ListOpenIssuesParams struct {
-	WorkspaceID        pgtype.UUID   `json:"workspace_id"`
-	BlockedOnly        bool          `json:"blocked_only"`
-	TerminalStatusKeys []string      `json:"terminal_status_keys"`
-	Priority           pgtype.Text   `json:"priority"`
-	AssigneeID         pgtype.UUID   `json:"assignee_id"`
-	AssigneeIds        []pgtype.UUID `json:"assignee_ids"`
-	CreatorID          pgtype.UUID   `json:"creator_id"`
-	CreatedByUserID    pgtype.UUID   `json:"created_by_user_id"`
-	ProjectID          pgtype.UUID   `json:"project_id"`
-	HiddenProjectIds   []pgtype.UUID `json:"hidden_project_ids"`
-	MetadataFilter     []byte        `json:"metadata_filter"`
-	PropertiesFilter   []byte        `json:"properties_filter"`
-	InvolvesUserID     pgtype.UUID   `json:"involves_user_id"`
-}
-
-type ListOpenIssuesRow struct {
-	ID                 pgtype.UUID        `json:"id"`
-	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
-	Title              string             `json:"title"`
-	Description        pgtype.Text        `json:"description"`
-	Status             string             `json:"status"`
-	Priority           string             `json:"priority"`
-	AssigneeType       pgtype.Text        `json:"assignee_type"`
-	AssigneeID         pgtype.UUID        `json:"assignee_id"`
-	CreatorType        string             `json:"creator_type"`
-	CreatorID          pgtype.UUID        `json:"creator_id"`
-	RequesterUserID    pgtype.UUID        `json:"requester_user_id"`
-	ParentIssueID      pgtype.UUID        `json:"parent_issue_id"`
-	Position           float64            `json:"position"`
-	StartDate          pgtype.Date        `json:"start_date"`
-	DueDate            pgtype.Date        `json:"due_date"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
-	LastActivityAt     pgtype.Timestamptz `json:"last_activity_at"`
-	Number             int32              `json:"number"`
-	ProjectID          pgtype.UUID        `json:"project_id"`
-	Metadata           []byte             `json:"metadata"`
-	Stage              pgtype.Int4        `json:"stage"`
-	Properties         []byte             `json:"properties"`
-	Revision           int64              `json:"revision"`
-	DuplicateOfIssueID pgtype.UUID        `json:"duplicate_of_issue_id"`
-}
-
-// See ListIssues for the semantics of involves_user_id (mirrors the 2-branch
-// filter; member-direct assignment is intentionally excluded).
-// description is always NULL: the list does not return it, so the large
-// column is never read from storage.
-func (q *Queries) ListOpenIssues(ctx context.Context, arg ListOpenIssuesParams) ([]ListOpenIssuesRow, error) {
-	rows, err := q.db.Query(ctx, listOpenIssues,
-		arg.WorkspaceID,
-		arg.BlockedOnly,
-		arg.TerminalStatusKeys,
-		arg.Priority,
-		arg.AssigneeID,
-		arg.AssigneeIds,
-		arg.CreatorID,
-		arg.CreatedByUserID,
-		arg.ProjectID,
-		arg.HiddenProjectIds,
-		arg.MetadataFilter,
-		arg.PropertiesFilter,
-		arg.InvolvesUserID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListOpenIssuesRow{}
-	for rows.Next() {
-		var i ListOpenIssuesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,

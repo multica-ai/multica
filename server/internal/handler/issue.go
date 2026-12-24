@@ -647,45 +647,6 @@ func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[stri
 	return out
 }
 
-func openIssueRowToResponse(i db.ListOpenIssuesRow, issuePrefix string) IssueResponse {
-	// Same pure built-in resolution as issueToResponse. (MUL-6243)
-	statusCategory := ""
-	if issuestatus.IsBuiltIn(i.Status) {
-		statusCategory = i.Status
-	}
-	identifier := issuePrefix + "-" + strconv.Itoa(int(i.Number))
-	return IssueResponse{
-		ID:                 uuidToString(i.ID),
-		WorkspaceID:        uuidToString(i.WorkspaceID),
-		Number:             i.Number,
-		Identifier:         identifier,
-		Title:              i.Title,
-		Description:        textToPtr(i.Description),
-		Status:             i.Status,
-		StatusCategory:     statusCategory,
-		Priority:           i.Priority,
-		AssigneeType:       textToPtr(i.AssigneeType),
-		AssigneeID:         uuidToPtr(i.AssigneeID),
-		CreatorType:        i.CreatorType,
-		CreatorID:          uuidToString(i.CreatorID),
-		RequesterID:        uuidToPtr(i.RequesterUserID),
-		ParentIssueID:      uuidToPtr(i.ParentIssueID),
-		BlockedBy:          []IssueBlockerResponse{},
-		duplicateOfIssueID: duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
-		ProjectID:          uuidToPtr(i.ProjectID),
-		Position:           i.Position,
-		Stage:              int4ToPtr(i.Stage),
-		StartDate:          dateToPtr(i.StartDate),
-		DueDate:            dateToPtr(i.DueDate),
-		CreatedAt:          timestampToString(i.CreatedAt),
-		UpdatedAt:          timestampToString(i.UpdatedAt),
-		Revision:           i.Revision,
-		LastActivityAt:     timestampToNanoPtr(i.LastActivityAt),
-		Metadata:           parseIssueMetadata(i.Metadata),
-		Properties:         parseIssueProperties(i.Properties),
-	}
-}
-
 type IssueAssigneeGroupResponse struct {
 	ID           string          `json:"id"`
 	AssigneeType *string         `json:"assignee_type"`
@@ -1562,6 +1523,14 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// open_only=true used to return every open issue without pagination. Reject
+	// it instead of ignoring it: an ignored filter would answer 200 with
+	// finished issues mixed in.
+	if r.URL.Query().Get("open_only") == "true" {
+		writeError(w, http.StatusBadRequest, "open_only is no longer supported; use status_categories=unstarted,started and page with limit and offset")
+		return
+	}
+
 	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
@@ -1571,10 +1540,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
-	var priorityFilter pgtype.Text
-	if p := r.URL.Query().Get("priority"); p != "" {
-		priorityFilter = pgtype.Text{String: p, Valid: true}
-	}
 	var assigneeFilter pgtype.UUID
 	if a := r.URL.Query().Get("assignee_id"); a != "" {
 		id, ok := parseUUIDOrBadRequest(w, a, "assignee_id")
@@ -1643,78 +1608,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	dateFilter, ok := parseIssueDateFilter(w, r.URL.Query())
 	if !ok {
-		return
-	}
-
-	// open_only=true returns all non-done/cancelled issues (no limit).
-	if r.URL.Query().Get("open_only") == "true" {
-		// Serialize the parsed AND-of-ORs groups into the single jsonb param
-		// the static query unrolls (see properties_filter in ListOpenIssues).
-		var openPropertiesFilter []byte
-		if len(propertiesFilter) > 0 {
-			marshaled, marshalErr := json.Marshal(propertiesFilter)
-			if marshalErr != nil {
-				writeError(w, http.StatusInternalServerError, "failed to list issues")
-				return
-			}
-			openPropertiesFilter = marshaled
-		}
-		terminalStatusKeys, err := h.terminalIssueStatusKeys(ctx, wsUUID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
-			return
-		}
-		openHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
-		if !ok {
-			return
-		}
-		issues, err := h.Queries.ListOpenIssues(ctx, db.ListOpenIssuesParams{
-			BlockedOnly:        r.URL.Query().Get("blocked") == "true",
-			WorkspaceID:        wsUUID,
-			TerminalStatusKeys: terminalStatusKeys,
-			Priority:           priorityFilter,
-			AssigneeID:         assigneeFilter,
-			AssigneeIds:        assigneeIdsFilter,
-			CreatorID:          creatorFilter,
-			CreatedByUserID:    createdByUserFilter,
-			ProjectID:          projectFilter,
-			InvolvesUserID:     involvesUserFilter,
-			MetadataFilter:     metadataFilter,
-			PropertiesFilter:   openPropertiesFilter,
-			HiddenProjectIds:   openHidden.Param(),
-		})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list issues")
-			return
-		}
-
-		prefix := h.getIssuePrefix(ctx, wsUUID)
-		ids := make([]pgtype.UUID, len(issues))
-		var originals []pgtype.UUID
-		var blockerPageIDs []pgtype.UUID
-		for i, issue := range issues {
-			ids[i] = issue.ID
-			originals = appendDuplicateOriginal(originals, issue.Status, issue.DuplicateOfIssueID)
-			blockerPageIDs = append(blockerPageIDs, issue.ID)
-		}
-		labelsMap := h.labelsByIssue(ctx, wsUUID, ids)
-		fillOpen := h.newStatusCategoryFiller(ctx, wsUUID, openHidden, originals, blockerPageIDs...)
-		resp := make([]IssueResponse, len(issues))
-		for i, issue := range issues {
-			resp[i] = openIssueRowToResponse(issue, prefix)
-			fillOpen(&resp[i])
-			labels := labelsMap[resp[i].ID]
-			if labels == nil {
-				labels = []LabelResponse{}
-			}
-			resp[i].Labels = &labels
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{
-			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-			"issues":             resp,
-			"total":              len(resp),
-		})
 		return
 	}
 
@@ -2445,9 +2338,9 @@ func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
 		where = append(where, propertiesFilterPredicate(filter, addArg))
 	}
 	// Mirror the involves_user_id 2-branch predicate from sqlc's ListIssues /
-	// ListOpenIssues / CountIssues. Member-direct assignment is excluded by
-	// design: that semantics belongs to tab 1 (`assignee_id`), and tab 3 must
-	// stay disjoint from tab 1.
+	// CountIssues. Member-direct assignment is excluded by design: that
+	// semantics belongs to tab 1 (`assignee_id`), and tab 3 must stay disjoint
+	// from tab 1.
 	if raw := r.URL.Query().Get("involves_user_id"); raw != "" {
 		id, ok := parseUUIDOrBadRequest(w, raw, "involves_user_id")
 		if !ok {

@@ -12,13 +12,18 @@ import { memberLimitKeys } from "./member-limit";
 import { workspaceFeatureKeys } from "./paid-features";
 import { storageUsageKeys } from "./storage-limit";
 import {
+  useCancelScheduledWorkspacePlanChange,
   useChangeWorkspacePlan,
   useStartWorkspaceTrial,
 } from "./workspace-subscription-mutations";
 import { workspaceSubscriptionKeys } from "./workspace-subscription-queries";
 
 vi.mock("../api", () => ({
-  api: { changeWorkspacePlan: vi.fn(), startWorkspaceTrial: vi.fn() },
+  api: {
+    cancelScheduledWorkspacePlanChange: vi.fn(),
+    changeWorkspacePlan: vi.fn(),
+    startWorkspaceTrial: vi.fn(),
+  },
   ApiError: class ApiError extends Error {},
 }));
 
@@ -67,5 +72,18 @@ describe("plan-changing mutations", () => {
     await act(() => result.current.mutateAsync(undefined));
 
     expect(stale("ws-1")).toEqual(planReads("ws-1").map(() => true));
+  });
+
+  it.each([
+    ["kept", () => Promise.resolve()],
+    ["refused", () => Promise.reject(new Error("changed"))],
+  ])("re-reads only the summary after a scheduled change is %s", async (_name, answer) => {
+    vi.mocked(api.cancelScheduledWorkspacePlanChange).mockImplementation(answer);
+    const { wrapper, stale } = setup();
+    const { result } = renderHook(() => useCancelScheduledWorkspacePlanChange("ws-1"), { wrapper });
+
+    await act(() => result.current.mutateAsync().catch(() => undefined));
+
+    expect(stale("ws-1")).toEqual(planReads("ws-1").map((_key, index) => index === 0));
   });
 });

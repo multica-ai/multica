@@ -232,7 +232,7 @@ function Themes() {
           </p>
         ) : (
           <>
-            <p className="mb-2.5 text-caption text-muted-foreground">
+            <p className="mb-3 text-caption text-muted-foreground">
               {t(($) => $.appearance.store.showing, { count: shown.length })}
             </p>
             <ul className="grid gap-3 sm:grid-cols-3">
@@ -296,7 +296,7 @@ function ThemeCard({
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-lg border border-surface-border bg-surface">
       <div className="relative">{preview}</div>
-      <div className="flex flex-1 flex-col gap-0.5 px-3 pt-2 pb-2.5">
+      <div className="flex flex-1 flex-col gap-0.5 px-3 pt-2 pb-3">
         <div className="flex min-h-[var(--button-height-xs)] min-w-0 items-center gap-1.5">
           <h3 className="truncate text-label font-medium">{name}</h3>
           {badge}

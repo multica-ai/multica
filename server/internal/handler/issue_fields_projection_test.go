@@ -307,7 +307,7 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	`, testWorkspaceID, "fields list projection", strings.Repeat("desc ", 100), testUserID, number, projectID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	list := func(query string) map[string]json.RawMessage {
 		t.Helper()
@@ -329,16 +329,12 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 		return resp.Issues[0]
 	}
 
-	for _, query := range []string{"", "&open_only=true"} {
-		if got := string(list(query)["description"]); got != "null" {
-			t.Fatalf("list %q description = %s, want the key present with null", query, got)
-		}
+	if got := string(list("")["description"]); got != "null" {
+		t.Fatalf("list description = %s, want the key present with null", got)
 	}
 	// Asking for it is refused rather than answered with null in every row.
-	for _, query := range []string{"", "&open_only=true"} {
-		descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+query+"&fields=id,description", nil)
-		testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
-	}
+	descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+"&fields=id,description", nil)
+	testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))

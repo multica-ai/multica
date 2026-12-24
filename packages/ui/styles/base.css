@@ -892,7 +892,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   position: relative;
   height: 100%;
   overflow: hidden;
-  border-radius: calc(var(--radius) * 1.25);
+  border-radius: var(--radius-xl);
   background: var(--surface-raised);
   color: var(--popover-foreground);
   box-shadow:
@@ -916,8 +916,8 @@ html[data-resizing] [data-right-sidebar-panel] {
 .mc-toast-content {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px 12px 12px;
+  gap: 12px;
+  padding: 12px;
   transition: opacity var(--duration-ui-fast) ease;
 }
 .mc-toast-content[data-has-action="true"] {
@@ -1488,4 +1488,39 @@ html[data-resizing] [data-right-sidebar-panel] {
 /* Persistent selection tint while the inline Create Issue popover owns focus. */
 ::highlight(doc-create-issue) {
   background-color: color-mix(in oklch, var(--brand) 18%, transparent);
+}
+
+/* Native progressive continuous corners (Apple-like superellipse curvature) on
+ * ALL rectangular rounded product surfaces (web + desktop), including CSS-only
+ * editor/media containers that read `var(--surface-corner-shape)`. Supported
+ * natively in Chromium 139+ (including Multica Desktop's Electron 44 / Chromium
+ * 152) and silently ignored by browsers without CSS Borders 4 `corner-shape`,
+ * which fall back cleanly to standard circular `border-radius` with zero visual
+ * distortion. True circles and full pills (`rounded-full`, `rounded-avatar`,
+ * `rounded-label`, and toast close circles) are explicitly excluded so circles
+ * stay round.
+ *
+ * `corner-shape` does not inherit, so the rule also covers `::before` and
+ * `::after`: hairlines, highlights and focus rings drawn as overlays must bend
+ * exactly like the surface they trace. Overlays of excluded hosts stay round. */
+:root {
+  --surface-corner-shape: round;
+}
+@supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --surface-corner-shape: superellipse(1.5);
+  }
+  :where(
+      [class*="rounded-"],
+      .mc-toast-card,
+      .mc-toast-btn,
+      .mc-toast-btn-primary,
+      .mc-notice-card
+    ):not([class*="rounded-full"]):not([class*="rounded-avatar"]):not([class*="rounded-label"]) {
+    &,
+    &::before,
+    &::after {
+      corner-shape: var(--surface-corner-shape);
+    }
+  }
 }

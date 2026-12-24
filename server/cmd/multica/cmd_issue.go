@@ -839,7 +839,7 @@ func init() {
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
 	issueCommentListCmd.Flags().Int("recent", 0, "Return the N most recently active threads. N caps THREADS, not comments: every thread carries its root plus EVERY descendant with no per-thread cap, so on an issue with fewer than N root threads this returns the entire history (minus folded resolved threads). Prefer two bounded reads: scan with --roots-only --summary, then open selected threads with --thread <id> --tail N. Use --before/--before-id from the previous response to scroll to older threads.")
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
-	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, and empty arrays. Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
+	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
 	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
 	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr as \"Next thread cursor\" / \"Next reply cursor\"; must be paired with --before-id.")
@@ -3088,6 +3088,13 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if summary {
 		params.Set("summary", "true")
 	}
+	// compactComments cannot tell an open question card from an ordinary
+	// comment once the card is gone, so the server leaves it out and says which
+	// state the question is in.
+	compact, _ := cmd.Flags().GetBool("compact")
+	if compact {
+		params.Set("compact", "true")
+	}
 	// Resolve-aware folding is the default on the complete-thread reads (default
 	// list, --recent, --thread without --tail): a resolved thread collapses to
 	// root + conclusion so an agent does not pay tokens for settled discussion.
@@ -3142,7 +3149,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
-		if compact, _ := cmd.Flags().GetBool("compact"); compact {
+		if compact {
 			compactComments(comments)
 		}
 		return cli.PrintJSON(os.Stdout, comments)
@@ -3259,19 +3266,10 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
-	var attachmentIDs []string
-	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
-	for _, att := range pending {
-		// Comment attachments are linked by the comment request; upload them unbound first.
-		result, uploadErr := client.UploadIssueAttachment(ctx, att.data, att.path, "")
-		if uploadErr != nil {
-			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
-		}
-		attachmentIDs = append(attachmentIDs, result.ID)
-		uploaded = append(uploaded, result)
-		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	content, attachmentIDs, err := uploadCommentAttachments(ctx, client, content, "comment body", pending)
+	if err != nil {
+		return err
 	}
-	content = applyAttachmentLinks(os.Stderr, content, "comment body", pending, uploaded)
 
 	body := map[string]any{"content": content}
 	if len(steerTargets) > 0 {
@@ -3313,6 +3311,25 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("add comment: %w", err)
 	}
 	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+}
+
+// uploadCommentAttachments uploads the files a new comment carries and points
+// the links in body that name them at the uploads. It returns the rewritten
+// body and the ids for the comment request, which is what links the files:
+// they are uploaded unbound.
+func uploadCommentAttachments(ctx context.Context, client *cli.APIClient, body, field string, pending []pendingAttachment) (string, []string, error) {
+	var ids []string
+	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
+	for _, att := range pending {
+		result, err := client.UploadIssueAttachment(ctx, att.data, att.path, "")
+		if err != nil {
+			return "", nil, fmt.Errorf("upload attachment %s: %w", att.path, err)
+		}
+		ids = append(ids, result.ID)
+		uploaded = append(uploaded, result)
+		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	}
+	return applyAttachmentLinks(os.Stderr, body, field, pending, uploaded), ids, nil
 }
 
 func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets []steerTarget, result map[string]any, replayed bool) error {
@@ -3375,6 +3392,21 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 	return "The comment may have been posted. " + rerun + " is safe: the server returns the comment already posted instead of posting it twice (servers that do not support Idempotency-Key ignore it)."
 }
 
+// attachmentKeyInput is how an attached file counts toward an idempotency key.
+type attachmentKeyInput struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func attachmentKeyInputs(attachments []pendingAttachment) []attachmentKeyInput {
+	files := make([]attachmentKeyInput, 0, len(attachments))
+	for _, att := range attachments {
+		sum := sha256.Sum256(att.data)
+		files = append(files, attachmentKeyInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return files
+}
+
 // deriveCommentIdempotencyKey names one logical comment inside one agent run.
 // An agent whose comment add timed out typically reruns the same command; the
 // same run, target and input produce the same key, so the server returns the
@@ -3385,15 +3417,6 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 // uploads, so the request body itself differs between attempts. Attachments
 // count by content, so a rerun with an edited file is a different comment.
 func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment, replyActions ...[]replyaction.Action) string {
-	type attachmentInput struct {
-		Path   string `json:"path"`
-		SHA256 string `json:"sha256"`
-	}
-	files := make([]attachmentInput, 0, len(attachments))
-	for _, att := range attachments {
-		sum := sha256.Sum256(att.data)
-		files = append(files, attachmentInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
-	}
 	steerSorted := append([]string(nil), steer...)
 	sort.Strings(steerSorted)
 	var actions []replyaction.Action
@@ -3410,9 +3433,9 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 		Content      string               `json:"content"`
 		Steer        []string             `json:"steer"`
 		SteerActive  bool                 `json:"steer_active"`
-		Attachments  []attachmentInput    `json:"attachments"`
+		Attachments  []attachmentKeyInput `json:"attachments"`
 		ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
-	}{taskID, issueID, parentID, content, steerSorted, steerActive, files, actions})
+	}{taskID, issueID, parentID, content, steerSorted, steerActive, attachmentKeyInputs(attachments), actions})
 	sum := sha256.Sum256(payload)
 	return "cli-task-v1:" + hex.EncodeToString(sum[:])
 }

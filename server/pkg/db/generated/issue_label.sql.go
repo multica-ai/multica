@@ -80,8 +80,8 @@ type AttachLabelToIssueRow struct {
 	IssueRevision int64 `json:"issue_revision"`
 }
 
-// Locks the issue and then the label FOR KEY SHARE: the locks the issue_id and
-// label_id foreign keys take, in the order they take them. The issue lock
+// Locks the issue and then the label FOR KEY SHARE: the locks the dropped
+// issue_id and label_id foreign keys took, in the order they took them. The issue lock
 // fences the write against an issue delete (MUL-11573): a label attached while
 // the issue is being deleted waits for the delete and then attaches nothing.
 // The label lock fences it against DeleteLabel. The order matters to workspace
@@ -131,8 +131,8 @@ type AttachLabelToIssueOnCreateParams struct {
 // Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 // and the label belong to the given workspace. A future caller that forgets
 // handler-level prechecks still cannot attach labels across workspaces. The
-// label is locked FOR KEY SHARE, as by its foreign key, to fence the write
-// against DeleteLabel; the issue is the create transaction's own new row.
+// label is locked FOR KEY SHARE, as by its dropped foreign key, to fence the
+// write against DeleteLabel; the issue is the create transaction's own new row.
 func (q *Queries) AttachLabelToIssueOnCreate(ctx context.Context, arg AttachLabelToIssueOnCreateParams) error {
 	_, err := q.db.Exec(ctx, attachLabelToIssueOnCreate, arg.IssueID, arg.LabelID, arg.WorkspaceID)
 	return err

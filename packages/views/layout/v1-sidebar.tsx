@@ -42,7 +42,6 @@ import {
   Layers,
   Link2,
   ListTodo,
-  Loader2,
   Lock,
   MessageSquare,
   Monitor,
@@ -115,10 +114,11 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
+  buildV1WaitingEntries,
+  countV1InboxUnread,
   countV1InboxWorking,
-  countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
+import { useV1InboxPlacement } from "../inbox/components/use-v1-inbox-placement";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { useBuiltinViewLabel, useBuiltinViewNavigation } from "../issue-views/builtin-views";
@@ -641,7 +641,7 @@ function V1CustomizeSidebarPopover({
         collisionPadding={12}
         className="w-[292px] gap-0 p-3"
       >
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <span className="text-label font-semibold text-foreground">
             {t(($) => $.v1.customize_sidebar_title)}
           </span>
@@ -705,7 +705,7 @@ function V1CustomizeSidebarPopover({
         </div>
 
         {/* Group 2: Reorderable & toggleable sidebar sections */}
-        <div className="mt-2.5 border-t border-border pt-2.5">
+        <div className="mt-3 border-t border-border pt-3">
           <div className="flex items-center justify-between px-1 pb-1 text-micro font-medium text-faint-foreground">
             <span>{t(($) => $.v1.sidebar_sections_label)}</span>
             <span>{t(($) => $.v1.drag_to_reorder)}</span>
@@ -736,7 +736,7 @@ function V1CustomizeSidebarPopover({
         </div>
 
         {/* Footer sync hint */}
-        <div className="mt-2.5 flex items-center gap-1.5 border-t border-border px-1 pt-2 text-micro text-faint-foreground">
+        <div className="mt-3 flex items-center gap-1.5 border-t border-border px-1 pt-2 text-micro text-faint-foreground">
           <Cloud aria-hidden="true" className="size-3 shrink-0" />
           <span>{t(($) => $.v1.customize_sync_hint)}</span>
         </div>
@@ -761,6 +761,7 @@ function useV1InboxSidebarCounts({
   inboxWorkingScope: V1WorkspaceSidebarPrefs["inboxWorkingScope"];
   enableSnoozeWake?: boolean;
 }) {
+  const { t } = useT("layout");
   const memberWsId = !guest && wsId ? wsId : undefined;
   const inboxUnreadRaw = useInboxUnreadCount(wsId || undefined);
   useInboxSnoozeWake(enableSnoozeWake ? wsId || undefined : undefined);
@@ -780,11 +781,8 @@ function useV1InboxSidebarCounts({
     ...snoozedInboxOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const activeWorkingIssueIds = useMemo(
-    () =>
-      memberWsId && taskSnapshot
-        ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
-        : new Set<string>(),
+  const { activityByIssueId } = useMemo(
+    () => deriveIssueSurfaceActivity(memberWsId && taskSnapshot ? taskSnapshot : []),
     [memberWsId, taskSnapshot],
   );
   const subscribedIssueIds = useMemo(
@@ -799,47 +797,52 @@ function useV1InboxSidebarCounts({
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
   );
-  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
-    memberWsId,
-    rawInboxItems,
-    !!memberWsId,
+  const {
+    placement,
+    waiting: { waitingByIssueId: waitingInboxByIssueId },
+  } = useV1InboxPlacement(wsId || undefined, rawInboxItems, activityByIssueId, !!wsId);
+  // Only what is running or queued counts here: a task waiting to resume moves
+  // to the Inbox's Waiting tab, and the tooltip says how many there are.
+  const inboxWorkingCount = useMemo(
+    () =>
+      countV1InboxWorking({
+        inboxItems: deduplicatedInboxItems,
+        placement,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        scope: guest ? "mine" : inboxWorkingScope,
+      }),
+    [deduplicatedInboxItems, placement, subscribedIssueIds, snoozedIssueIds, guest, inboxWorkingScope],
   );
-  const inboxWorkingCount = useMemo(() => {
-    if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
-    return countV1InboxWorking({
-      inboxItems: deduplicatedInboxItems,
-      activeIssueIds: activeWorkingIssueIds,
-      subscribedIssueIds,
-      snoozedIssueIds,
-      actionRequiredIssueIds: actionRequiredInboxIssueIds,
-      scope: guest ? "mine" : inboxWorkingScope,
-    });
-  }, [
-    memberWsId,
-    deduplicatedInboxItems,
-    activeWorkingIssueIds,
-    subscribedIssueIds,
-    snoozedIssueIds,
-    actionRequiredInboxIssueIds,
-    guest,
-    inboxWorkingScope,
-  ]);
-  const inboxUnread = useMemo(() => {
-    if (!rawInboxItems) return inboxUnreadRaw;
-    return countV1NeedsMeUnread(
-      deduplicatedInboxItems,
-      activeWorkingIssueIds,
-      actionRequiredInboxIssueIds,
-    );
-  }, [
-    rawInboxItems,
-    deduplicatedInboxItems,
-    inboxUnreadRaw,
-    activeWorkingIssueIds,
-    actionRequiredInboxIssueIds,
-  ]);
+  const inboxWaitingCount = useMemo(
+    () =>
+      buildV1WaitingEntries({
+        waitingByIssueId: waitingInboxByIssueId,
+        inboxItems: deduplicatedInboxItems,
+        placement,
+        subscribedIssueIds,
+        snoozedIssueIds,
+      }).length,
+    [waitingInboxByIssueId, deduplicatedInboxItems, placement, subscribedIssueIds, snoozedIssueIds],
+  );
+  const inboxWorkingTooltip =
+    inboxWaitingCount > 0
+      ? t(($) => $.panels.team.running_and_waiting_tasks, {
+          running: inboxWorkingCount,
+          waiting: inboxWaitingCount,
+        })
+      : t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount });
+  const unread = useMemo(
+    () => countV1InboxUnread(deduplicatedInboxItems, placement),
+    [deduplicatedInboxItems, placement],
+  );
 
-  return { inboxUnread, inboxWorkingCount };
+  return {
+    inboxUnread: rawInboxItems ? unread.needsMe : inboxUnreadRaw,
+    inboxUpdates: rawInboxItems ? unread.updates : 0,
+    inboxWorkingCount,
+    inboxWorkingTooltip,
+  };
 }
 
 function V1WorkspaceSidebarContent({
@@ -850,6 +853,7 @@ function V1WorkspaceSidebarContent({
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
+  const { t: tInbox } = useT("inbox");
   const p = useWorkspacePaths();
   const { pathname, searchParams, push, getShareableUrl } = useNavigation();
   const shell = useAppShell();
@@ -861,7 +865,7 @@ function V1WorkspaceSidebarContent({
 
   const prefs = useV1SidebarPrefs(wsId);
   const v1Actions = useV1SidebarActions(wsId);
-  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+  const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
     inboxWorkingScope: prefs.inboxWorkingScope,
@@ -1675,19 +1679,18 @@ function V1WorkspaceSidebarContent({
                 />
               </span>
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
-              {!guest && inboxWorkingCount > 0 ? (
+              {!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0 ? (
                 <TooltipHint
-                  label={t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount })}
+                  label={inboxWorkingTooltip}
                   side="right"
                 >
                   <span
                     data-slot="v1-inbox-working-badge"
                     className="inline-flex shrink-0 items-center gap-1 text-micro font-normal tabular-nums text-muted-foreground"
                   >
-                    <Loader2
+                    <span
                       aria-hidden="true"
-                      className="size-3 shrink-0 text-faint-foreground"
-                      strokeWidth={2.2}
+                      className="size-1.5 rounded-full bg-faint-foreground"
                     />
                     {inboxWorkingCount}
                   </span>
@@ -1696,10 +1699,17 @@ function V1WorkspaceSidebarContent({
               {inboxUnread > 0 ? (
                 <span
                   data-slot="v1-inbox-unread-badge"
-                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-micro font-semibold leading-none tabular-nums text-brand-foreground"
+                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand"
                 >
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>
+              ) : inboxUpdates > 0 ? (
+                <span
+                  data-slot="v1-inbox-updates-dot"
+                  role="img"
+                  aria-label={`${tInbox(($) => $.list.updates_title)} ${inboxUpdates}`}
+                  className="mr-1.5 size-1.5 shrink-0 rounded-full bg-brand"
+                />
               ) : null}
             </AppLink>
           </li>
@@ -1767,7 +1777,7 @@ function V1WorkspaceSidebarContent({
       </nav>
 
       {/* Bottom utility anchor: dismissible anomaly pill + single-row user & quick utility dock. */}
-      <div className="mt-auto shrink-0 px-2.5 pt-3 pb-2.5">
+      <div className="mt-auto shrink-0 px-2.5 py-3">
         <div className="flex flex-col gap-1.5">
           {!guest && wsId ? (
             <div className="flex flex-col gap-1 empty:hidden">
@@ -1943,7 +1953,7 @@ function V1CollapsedRailContent({
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
   const activeWorkspaceView = useActiveIssueViewStore((s) => s.active[workspaceViewKey] ?? null);
 
-  const { inboxUnread, inboxWorkingCount } = useV1InboxSidebarCounts({
+  const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
     inboxWorkingScope: prefs.inboxWorkingScope,
@@ -1955,11 +1965,21 @@ function V1CollapsedRailContent({
         `${tInbox(($) => $.list.needs_me_title)} ${inboxUnread > 99 ? "99+" : inboxUnread}`,
       );
     }
-    if (!guest && inboxWorkingCount > 0) {
-      parts.push(t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount }));
+    if (inboxUpdates > 0) parts.push(`${tInbox(($) => $.list.updates_title)} ${inboxUpdates}`);
+    if (!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0) {
+      parts.push(inboxWorkingTooltip);
     }
     return parts.join(" · ");
-  }, [t, tInbox, inboxUnread, guest, inboxWorkingCount]);
+  }, [
+    t,
+    tInbox,
+    inboxUnread,
+    inboxUpdates,
+    guest,
+    prefs.inboxWorkingShowInSidebar,
+    inboxWorkingCount,
+    inboxWorkingTooltip,
+  ]);
   const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
   const { data: squads = EMPTY_SQUADS } = useQuery({
     ...squadListOptions(wsId),
@@ -2305,7 +2325,7 @@ function V1CollapsedRailContent({
             className={railItemClass(onInbox)}
           >
             <Inbox aria-hidden="true" className="size-[16px]" />
-            {inboxUnread > 0 ? (
+            {inboxUnread > 0 || inboxUpdates > 0 ? (
               <span
                 data-slot="v1-inbox-rail-unread-dot"
                 aria-hidden="true"
@@ -2343,7 +2363,7 @@ function V1CollapsedRailContent({
       </nav>
 
       {/* Bottom utility icons */}
-      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-2.5">
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-3">
         {(() => {
           const waitingTasks = stuck.reduce(
             (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),

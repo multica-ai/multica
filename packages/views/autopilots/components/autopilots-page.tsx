@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   Clock,
@@ -35,7 +35,7 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
-import { V1AutomationTabs } from "../../layout/v1-section-tabs";
+import { useAppShell } from "../../layout/app-shell-context";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -44,19 +44,19 @@ import {
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
-import { AutopilotDialog } from "./autopilot-dialog";
 import {
   AutopilotFilterMenu,
-  actorFilterValue,
   countActiveFilterDimensions,
+  matchesAutopilotFilters,
 } from "./autopilot-list-toolbar";
 import {
   AutopilotBatchToolbar,
   AutopilotRowActions,
 } from "./autopilot-list-actions";
-import { AUTOPILOT_TEMPLATES, type AutopilotTemplate } from "./autopilot-templates";
 import { isWakeupsTab } from "./wakeups-tab";
 import { AutopilotsIntro } from "./autopilots-intro";
+import { useAutopilotCreate } from "./use-autopilot-create";
+import { V1AutomationPage } from "./v1-automation-page";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 
 // Cells
@@ -206,6 +206,8 @@ function ModeCell({ autopilot }: { autopilot: Autopilot }) {
 export function AutopilotsPage() {
   const navigation = useNavigation();
   const wsId = useWorkspaceId();
+  const shell = useAppShell();
+  if (shell?.v1Enabled) return <V1AutomationPage key={wsId} />;
   if (isWakeupsTab(navigation.searchParams)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -217,7 +219,6 @@ export function AutopilotsPage() {
 }
 
 function AutopilotList() {
-  const navigation = useNavigation();
   const { t } = useT("autopilots");
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
@@ -233,9 +234,7 @@ function AutopilotList() {
     enabled: !!wsId,
   });
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selectedTemplate, setSelectedTemplate] =
-    useState<AutopilotTemplate | null>(null);
+  const { openCreate, dialog: createDialog } = useAutopilotCreate();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -289,37 +288,7 @@ function AutopilotList() {
 
   // Visible rows: filters, then sort.
   const rows = useMemo<Autopilot[]>(() => {
-    const filtered = scopeRows.filter((a) => {
-      if (
-        filters.assignees.length > 0 &&
-        !filters.assignees.includes(
-          actorFilterValue(a.assignee_type, a.assignee_id),
-        )
-      ) {
-        return false;
-      }
-      if (
-        filters.modes.length > 0 &&
-        !filters.modes.includes(a.execution_mode)
-      ) {
-        return false;
-      }
-      if (
-        filters.triggerKinds.length > 0 &&
-        !(a.trigger_kinds ?? []).some((k) => filters.triggerKinds.includes(k))
-      ) {
-        return false;
-      }
-      if (
-        filters.creators.length > 0 &&
-        !filters.creators.includes(
-          actorFilterValue(a.created_by_type, a.created_by_id),
-        )
-      ) {
-        return false;
-      }
-      return true;
-    });
+    const filtered = scopeRows.filter((a) => matchesAutopilotFilters(a, filters));
 
     const dir = sortDirection === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
@@ -429,25 +398,6 @@ function AutopilotList() {
     onDirectionChange: setSortDirection,
   };
 
-  const openCreate = (template?: AutopilotTemplate) => {
-    setSelectedTemplate(template ?? null);
-    setCreateOpen(true);
-  };
-
-  // The Autopilots panel links here with `?create` or `?template=<id>`.
-  const createParam = navigation.searchParams.get("create");
-  const templateParam = navigation.searchParams.get("template");
-  useEffect(() => {
-    if (createParam === null && templateParam === null) return;
-    setSelectedTemplate(AUTOPILOT_TEMPLATES.find((tpl) => tpl.id === templateParam) ?? null);
-    setCreateOpen(true);
-    const params = new URLSearchParams(navigation.searchParams);
-    params.delete("create");
-    params.delete("template");
-    navigation.replace(`${navigation.pathname}${params.size ? `?${params}` : ""}${navigation.hash}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once per URL change
-  }, [createParam, templateParam]);
-
   const selectedRows = rows.filter((a) => selectedIds.has(a.id));
 
   const totalCount = autopilots.length;
@@ -473,7 +423,6 @@ function AutopilotList() {
         }
         tools={
           <>
-            <V1AutomationTabs />
             <AutopilotFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
@@ -547,27 +496,7 @@ function AutopilotList() {
         onClear={() => setSelectedIds(new Set())}
       />
 
-      {createOpen && (
-        <AutopilotDialog
-          mode="create"
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          initial={
-            selectedTemplate
-              ? {
-                  // Template title pulls from i18n so the user-visible default
-                  // matches their locale, while the prompt body stays raw EN
-                  // since it's injected directly into the agent task.
-                  title: t(($) => $.templates[selectedTemplate.id].title),
-                  description: selectedTemplate.prompt,
-                }
-              : undefined
-          }
-          initialSchedule={
-            selectedTemplate ? selectedTemplate.schedule : undefined
-          }
-        />
-      )}
+      {createDialog}
     </div>
   );
 }

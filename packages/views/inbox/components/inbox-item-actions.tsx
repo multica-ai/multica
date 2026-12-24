@@ -47,6 +47,7 @@ export function useInboxItemActions(
   item: InboxItem,
   view: InboxView,
   actions: InboxRowActions | null,
+  options?: { settled?: boolean },
 ): RowActionItem[][] {
   const { t } = useT("inbox");
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
@@ -75,6 +76,13 @@ export function useInboxItemActions(
         onSelect: () => intentNavigate(issueHref, "foreground-tab"),
       },
     ]);
+  }
+
+  // A settled row is kept in place only while its open issue stays selected
+  // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")
+  // while hiding non-applicable live notification actions.
+  if (options?.settled) {
+    return groups;
   }
 
   // The read toggle is main-view only. Archived rows deliberately render as

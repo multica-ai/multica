@@ -1,6 +1,9 @@
 import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { ApiError } from "@multica/core/api/errors";
+import { docDetailOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
@@ -258,8 +261,11 @@ vi.mock("@multica/core/chat", () => {
     removeInputDraftUpload: vi.fn(),
     clearInputDraft: vi.fn(),
   };
+  const noRecentContexts: never[] = [];
   return {
     DRAFT_NEW_SESSION: "__draft_new__",
+    useRecentContextStore: () => noRecentContexts,
+    selectRecentContexts: () => () => noRecentContexts,
     useChatStore: Object.assign(
       (selector?: (s: typeof state) => unknown) =>
         selector ? selector(state) : state,
@@ -269,6 +275,8 @@ vi.mock("@multica/core/chat", () => {
 });
 
 import { ChatInput } from "./chat-input";
+import { useChatContextItems } from "./use-chat-context-items";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { useChatStore } from "@multica/core/chat";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
@@ -963,9 +971,82 @@ describe("ChatInput page context", () => {
     (useChatStore.getState() as unknown as { activeSessionId: string | null }).activeSessionId = "session-1";
   });
 
-  it("offers nothing off an issue or project page", () => {
+  it("hides the button when there is no page context", () => {
     renderInput({ pageContext: null });
     expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
+  });
+
+  it.each(["button", "Tab"])("sends the document attached via %s as a doc mention", async (trigger) => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Release notes", group: "current" } });
+
+    const editor = screen.getByTestId("editor");
+    if (trigger === "Tab") fireEvent.keyDown(editor, { key: "Tab" });
+    else fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Release notes");
+    fireEvent.change(editor, { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+  });
+
+  describe("with the open document read from the cache", () => {
+    const { queryKey } = docDetailOptions("ws", "doc-1");
+    const openDoc = { id: "doc-1", title: "Release notes", visibility: "workspace" };
+    const navigation: NavigationAdapter = {
+      push: vi.fn(), replace: vi.fn(), back: vi.fn(),
+      pathname: "/ws/docs/doc-1", searchParams: new URLSearchParams(), hash: "",
+      getShareableUrl: (path) => path,
+    };
+
+    function DocComposer({ onSend }: { onSend: ChatInputOnSend }) {
+      const pageContext = useChatContextItems("ws", false).find((item) => item.group === "current") ?? null;
+      return <ChatInput onSend={onSend} uploadEnabled agentName="Multica" pageContext={pageContext} />;
+    }
+
+    function renderDocComposer() {
+      const client = new QueryClient();
+      client.setQueryData<unknown>(queryKey, openDoc);
+      const onSend = vi.fn<ChatInputOnSend>(() => true);
+      render(
+        <QueryClientProvider client={client}>
+          <NavigationProvider value={navigation}>
+            <I18nProvider locale="en" resources={TEST_RESOURCES}>
+              <DocComposer onSend={onSend} />
+            </I18nProvider>
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+      expect(pageChip()).toHaveTextContent("Release notes");
+      const refresh = (queryFn: () => Promise<unknown>) =>
+        act(async () => {
+          await client.fetchQuery<unknown>({ queryKey, queryFn, retry: false }).catch(() => undefined);
+          // Observers hear about the result on the next macrotask.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      return { onSend, refresh };
+    }
+
+    it("still sends the attached document after a refresh fails and recovers", async () => {
+      const { onSend, refresh } = renderDocComposer();
+      await refresh(() => Promise.reject(new ApiError("unavailable", 503, "Service Unavailable")));
+      expect(pageChip()).toHaveTextContent("Release notes");
+      await refresh(() => Promise.resolve(openDoc));
+
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+      fireEvent.click(sendButton());
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+    });
+
+    it("drops the attached document once a refresh answers 404", async () => {
+      const { refresh } = renderDocComposer();
+      await refresh(() => Promise.reject(new ApiError("not found", 404, "Not Found")));
+      await waitFor(() => expect(pageChip()).toBeNull());
+      expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
+    });
   });
 
   it("Tab in the editor attaches the page and sends it ahead of the message, once", async () => {

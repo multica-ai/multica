@@ -89,7 +89,7 @@ export function ConversationStartersEditor({
     <div className="space-y-1.5">
       {value.map((item, index) =>
         editing === index ? (
-          <div key={index} className="rounded-lg border border-ring/60 bg-card p-2.5">
+          <div key={index} className="rounded-lg border border-ring/60 bg-card p-3">
             <Input
               value={item.label}
               maxLength={AGENT_CONVERSATION_STARTER_LABEL_MAX_LENGTH}

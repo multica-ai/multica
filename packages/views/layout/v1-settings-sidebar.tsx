@@ -410,7 +410,7 @@ export function V1SettingsSidebar({
 
   return (
     <div data-slot="v1-settings-sidebar" className="flex min-h-0 flex-1 flex-col">
-      <div className="px-2.5 pt-1 pb-2.5">
+      <div className="px-2.5 pt-1 pb-3">
         <div className="mb-2 flex h-8 items-center gap-1">
           <AppLink
             href={backHref}
@@ -555,7 +555,7 @@ export function V1SettingsSidebar({
                   <section
                     key={headingId}
                     aria-labelledby={headingId}
-                    className={cn(subgroupIndex > 0 && "mt-3.5")}
+                    className={cn(subgroupIndex > 0 && "mt-3")}
                   >
                     <div
                       className={cn(

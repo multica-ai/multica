@@ -155,7 +155,7 @@ export function ColorPickerPanel({
   const currentHex = normalizeHex(value) ?? hsvToHex(hsv);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       {/* Saturation / value area */}
       <div
         role="slider"
@@ -199,7 +199,7 @@ export function ColorPickerPanel({
       </div>
 
       {/* Eyedropper + hue slider */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         {eyedropperSupported && (
           <IconButton
             type="button"
@@ -248,7 +248,7 @@ export function ColorPickerPanel({
       </div>
 
       {/* Hex input */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <span
           className="size-6 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
           style={{ backgroundColor: currentHex }}

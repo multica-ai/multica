@@ -23,6 +23,10 @@ vi.mock("@multica/core/auth", () => ({
     selector({ user: { id: prefState.userId } }),
 }));
 
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+
 vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type, prefState.userId],
@@ -53,6 +57,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    section,
     onSelect,
     emptyLabel,
     emptyAction,
@@ -60,6 +65,7 @@ vi.mock("./inbox-list", () => ({
     virtuosoRef,
   }: {
     items: InboxItem[];
+    section?: { at: number; header: ReactNode };
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
@@ -84,10 +90,13 @@ vi.mock("./inbox-list", () => ({
     }
     return (
       <div data-testid="mock-needs-me-list">
-        {items.map((item) => (
-          <button key={item.id} type="button" onClick={() => onSelect(item)}>
-            {item.title}
-          </button>
+        {items.map((item, index) => (
+          <div key={item.id}>
+            {index === section?.at && section.header}
+            <button type="button" onClick={() => onSelect(item)}>
+              {item.title}
+            </button>
+          </div>
         ))}
       </div>
     );
@@ -473,6 +482,44 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
+  it("lists updates below Needs me under their own heading, and arrow keys run through both", () => {
+    const onSelect = vi.fn();
+    const mention = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Please merge" });
+    const news = makeItem({ id: "up-1", issue_id: "iss-2", title: "Finished answer" });
+    const readNews = makeItem({ id: "up-2", issue_id: "iss-3", title: "Read answer", read: true });
+    const list = (needsMeItems: InboxItem[]) =>
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMeItems}
+          updateItems={[news, readNews]}
+          workingEntries={[]}
+          selectedKey="iss-1"
+          onSelect={onSelect}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      );
+    const { container, rerender } = render(list([mention]));
+
+    const heading = container.querySelector('[data-slot="v1-inbox-updates"]') as HTMLElement;
+    // Only the unread one counts.
+    expect(heading.textContent).toMatch(/^Updates.*1$/);
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(screen.getByText("Please merge"), heading)).toBe(true);
+    expect(follows(heading, screen.getByText("Finished answer"))).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+
+    fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenLastCalledWith(news);
+
+    // Nothing to do: one quiet line says so, above the news.
+    rerender(list([]));
+    expect(
+      follows(screen.getByText("Nothing waiting on you"), container.querySelector('[data-slot="v1-inbox-updates"]')!),
+    ).toBe(true);
+  });
+
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
     const workingEntries: V1InboxWorkingEntry[] = [
       {
@@ -507,7 +554,7 @@ describe("V1InboxSplitList", () => {
     expect(workingPresence.className).toContain("shrink-0");
     expect(workingPresence.className).not.toContain("flex-1");
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
-    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+    expect(screen.getByText("Questions, mentions and failures show up here")).toBeTruthy();
 
     // Explicit running-only filter hides Needs me and lets Working fill the list.
     rerender(
@@ -899,6 +946,16 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
     );
     expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
+
+    // Toggle Show count in sidebar OFF -> persists preference without hiding the Working shelf itself
+    const sidebarCountSwitch = screen.getByRole("switch", { name: /Show count in sidebar/ });
+    expect(sidebarCountSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sidebarCountSwitch);
+
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingShowInSidebar).toBe(false),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
   });
 
   it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
@@ -935,6 +992,7 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
     expect(await screen.findByText("Compact view")).toBeTruthy();
     expect(screen.queryByText("Show all workspace")).toBeNull();
+    expect(screen.queryByText("Show count in sidebar")).toBeNull();
   });
 
   it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {
@@ -1241,5 +1299,84 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
     );
     expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
+  });
+  it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
+    const settledItem = makeItem({
+      id: "wk-settled-q",
+      issue_id: "iss-settled",
+      issue_identifier: "MUL-12017",
+      type: "agent_question",
+      title: "Answered question now working",
+      read: false,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-settled",
+        issueId: "iss-settled",
+        item: settledItem,
+        agentId: "agent-1",
+        status: "running",
+      },
+    ];
+
+    navAdapter.openInNewTab.mockClear();
+    render(
+      wrap(
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction: vi.fn(),
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey="iss-settled"
+            keptRow={{
+              itemId: "wk-settled-q",
+              label: "Archived · Leaves the Inbox when you move on",
+              settled: true,
+            }}
+            onSelect={vi.fn()}
+            onSelectIssue={vi.fn()}
+            onAction={vi.fn()}
+          />
+        </InboxContextMenuProvider>,
+      ),
+    );
+
+    const row = screen.getByTestId("working-row-iss-settled");
+    expect(row.querySelector('[data-mc="unread-dot"]')).toBeNull();
+    expect(row.textContent).not.toContain("Waiting for your answer");
+
+    // Right-click menu keeps Open in new tab and hides live actions.
+    fireEvent.contextMenu(row);
+    const openMenuItem = await screen.findByText("Open in new tab");
+    expect(screen.queryByText("Mark as read")).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+    fireEvent.click(openMenuItem);
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith(
+      "/acme/issues/MUL-12017",
+      undefined,
+      { activate: true },
+    );
+
+    // Compact touch menu preserves Open in new tab without live mutations.
+    const menuTrigger = row.querySelector('button[aria-label="Notification actions"]');
+    expect(menuTrigger).not.toBeNull();
+    fireEvent.click(menuTrigger!);
+    expect(await screen.findByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

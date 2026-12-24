@@ -758,7 +758,7 @@ and dark differ, both defaults are given.
 | `--input-radius` | `var(--radius)` | Inputs, textareas and select triggers. |
 | `--card-radius` | `calc(var(--radius) * 1.5)` | Cards. |
 | `--menu-radius` | `calc(var(--radius) * 1.5)` | Dropdown, context and select menus. |
-| `--menu-item-radius` | `calc(var(--radius) * 0.75)` | Items inside a menu. |
+| `--menu-item-radius` | `max(min(0.25rem, var(--menu-radius, calc(var(--radius) * 1.5))), calc(var(--menu-radius, calc(var(--radius) * 1.5)) - 0.25rem))` | Items inside a menu. |
 | `--menu-item-hover-background` | `var(--accent)` | Highlighted menu item. |
 | `--menu-item-hover-color` | `var(--accent-foreground)` | Text of the highlighted menu item. |
 | `--display-chip-pressed-background` | `var(--input)` | Fill of a pressed on/off chip in the Display and sidebar settings popovers. |
@@ -768,9 +768,9 @@ and dark differ, both defaults are given.
 | `--switch-checked-thumb` | `var(--background)` / `var(--primary-foreground)` | Thumb of a switch that is on. |
 | `--switch-unchecked-thumb` | `var(--background)` / `var(--foreground)` | Thumb of a switch that is off. |
 | `--switch-border-color` | `transparent` | Outline of a switch, on or off. |
-| `--popover-radius` | `var(--radius)` | Popovers. |
+| `--popover-radius` | `calc(var(--radius) * 1.5)` | Popovers. |
 | `--floating-border-color` | `color-mix(in oklab, var(--surface-border), var(--foreground) 6%)` | Hairline around layers that float over the page: menus, popovers, select lists, floating panels, dialogs and alert dialogs. |
-| `--dialog-radius` | `calc(var(--radius) * 1.5)` | Dialogs and alert dialogs. |
+| `--dialog-radius` | `calc(var(--radius) * 2)` | Dialogs and alert dialogs. |
 | `--tooltip-radius` | `var(--radius)` | Tooltips. |
 | `--avatar-radius` | `calc(infinity * 1px)` | Avatars. Set a length for square avatars. |
 | `--label-radius` | `calc(infinity * 1px)` | Issue label chips. |
@@ -842,7 +842,7 @@ and dark differ, both defaults are given.
 | `--issue-group-header-radius` | `var(--radius)` | Corners of a group header. |
 | `--issue-group-header-background` | `var(--muted)` | Group header fill. |
 | `--issue-group-header-hover-background` | `var(--accent)` | Group header hover. |
-| `--board-column-radius` | `calc(var(--radius) * 1.5)` | Board columns. |
+| `--board-column-radius` | `calc(var(--radius) * 2)` | Board columns. |
 | `--board-column-background` | `color-mix(in oklab, var(--muted) 40%, transparent)` | Board column fill. |
 | `--board-card-radius` | `var(--radius)` | Board cards. |
 | `--board-card-background` | `var(--surface)` | Board card fill. |
@@ -850,7 +850,7 @@ and dark differ, both defaults are given.
 | `--board-card-border-color` | `var(--surface-border)` | Board card border. |
 | `--board-card-shadow` | `var(--surface-shadow)` | Board card shadow. |
 | `--board-card-padding-y` | `var(--space-sm, 0.75rem)` | Top and bottom padding of a board card. |
-| `--board-card-padding-x` | `0.625rem` | Side padding of a board card. |
+| `--board-card-padding-x` | `var(--space-sm, 0.75rem)` | Side padding of a board card. |
 | `--board-card-gap` | `var(--space-xs, 0.5rem)` | Space between cards in a board column. |
 
 ### Editor content

@@ -31,10 +31,10 @@ var TaskDeletePageSize int32 = 1000
 const taskDeleteVerifyPasses = 3
 
 // TaskOwner is one path through which a task belongs to a parent row: its
-// agent, its issue or its runtime. Each one's cascade to agent_task_queue is a
-// legacy foreign key that MUL-11569 drops, so deleting an owner deletes its
-// tasks through DeleteOwnerTasks (inside the delete's own transaction) or
-// PurgeOwnerTasks (a committed page at a time ahead of it).
+// agent, its issue or its runtime. No foreign key cascades from any of them to
+// agent_task_queue (MUL-11577), so deleting an owner deletes its tasks through
+// DeleteOwnerTasks (inside the delete's own transaction) or PurgeOwnerTasks (a
+// committed page at a time ahead of it).
 //
 // The page queries take one owner key and a keyset cursor, and lock the rows
 // FOR UPDATE: a single-key equality is the only form the planner keeps
@@ -81,9 +81,9 @@ var (
 
 // DeleteOwnerTasks deletes every task one owner holds, with everything that
 // hangs off them (DetachTaskBatchReferences, DeleteTaskBatch), inside the
-// caller's transaction, a keyset page at a time. It is the explicit
-// replacement for the cascade from the owner to agent_task_queue and on to
-// task_message, task_usage and task_token.
+// caller's transaction, a keyset page at a time. It replaces the dropped
+// cascade from the owner to agent_task_queue and on to task_message,
+// task_usage and task_token.
 //
 // It is only complete under a fence: the caller must hold a lock that keeps
 // new tasks off the owner until it commits. Every task write calls
