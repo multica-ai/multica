@@ -47,9 +47,12 @@ const (
 
 // maxMessageUnits caps the Markdown of one outbound message, counting astral
 // characters (such as emoji) correctly. A rich message has room for more, but
-// the plain text fallback is a sendMessage, which Telegram hard-caps at 4096
-// UTF-16 code units.
-const maxMessageUnits = 3500
+// the plain text fallback is a sendMessage, which Telegram hard-caps at
+// maxPlainUnits UTF-16 code units. A repeated table header goes on top of it.
+const (
+	maxMessageUnits = 3500
+	maxPlainUnits   = 4096
+)
 
 // sender posts agent replies back to Telegram as rich messages. Outbound half
 // only; the installation identity is resolved per message by the Router.
@@ -87,27 +90,31 @@ func (s *sender) Send(ctx context.Context, out channel.OutboundMessage) (channel
 	}
 
 	var lastID string
-	for _, chunk := range chunkMessage(out.Text, maxMessageUnits) {
+	for _, part := range splitReply(out.Text, nil) {
 		var reply *replyParameters
 		if replyTo != 0 {
 			reply = &replyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 		}
-		m, err := sendWithRetryAfter(ctx, s.api.SendRichMessage, sendRichMessageParams{
-			ChatID:          chatID,
-			RichMessage:     inputRichMessage{HTML: formatHTML(chunk)},
-			MessageThreadID: threadID,
-			ReplyParameters: reply,
-		})
-		if err != nil {
-			// Format rejection fallback: send the raw markdown as plain text. Do
-			// not retry transport or unrelated API errors: the first request may
-			// already have reached Telegram, and retrying could duplicate it.
-			if !isFormatRejected(err) {
+		var m Message
+		var err error
+		if part.html != "" {
+			m, err = sendWithRetryAfter(ctx, s.api.SendRichMessage, sendRichMessageParams{
+				ChatID:          chatID,
+				RichMessage:     inputRichMessage{HTML: part.html},
+				MessageThreadID: threadID,
+				ReplyParameters: reply,
+			})
+			// Do not retry transport or unrelated API errors as plain text: the
+			// first request may already have reached Telegram, and retrying
+			// could duplicate it.
+			if err != nil && !isFormatRejected(err) {
 				return channel.SendResult{}, fmt.Errorf("telegram: sendRichMessage: %w", err)
 			}
+		}
+		if part.html == "" || err != nil {
 			m, err = sendWithRetryAfter(ctx, s.api.SendMessage, sendMessageParams{
 				ChatID:          chatID,
-				Text:            chunk,
+				Text:            part.plain,
 				MessageThreadID: threadID,
 				ReplyParameters: reply,
 			})
@@ -133,42 +140,46 @@ func parseMessageRef(ref string) int64 {
 
 // chunkMessage splits text into <=maxUnits UTF-16 code-unit pieces on rune
 // boundaries, preferring newline breaks so code blocks and paragraphs split
-// cleanly. A table that has to be split repeats its header in the next piece.
+// cleanly. A table that has to be split repeats its header in the next piece,
+// on top of maxUnits.
 func chunkMessage(text string, maxUnits int) []string {
 	spans := chunkSpans(text, maxUnits)
 	chunks := make([]string, len(spans))
 	for i, span := range spans {
-		chunks[i] = span.reopen + text[span.start:span.end]
+		chunks[i] = text[span.head.start:span.head.end] + text[span.start:span.end]
 	}
 	return chunks
 }
 
-// textSpan is a byte range of the text chunkSpans split. reopen is the header
-// of a table the split cut, to put in front of the piece.
+type textRange struct{ start, end int }
+
+// textSpan is a piece of the text chunkSpans split.
 type textSpan struct {
-	start, end int
-	reopen     string
+	textRange
+	// head is the header of the table the piece continues, to put in front of
+	// it. row then opens the row it starts in the middle of.
+	head textRange
+	row  string
 }
 
 // chunkSpans is chunkMessage as byte ranges of text, so a caller can map
 // offsets computed on the whole text into each piece.
 func chunkSpans(text string, maxUnits int) []textSpan {
 	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
-		return []textSpan{{end: len(text)}}
+		return []textSpan{{textRange: textRange{0, len(text)}}}
 	}
 	tables := tableSpans(text)
 	var spans []textSpan
-	reopen := ""
-	for offset := 0; offset < len(text); {
+	var last tableCut
+	for offset := 0; offset < len(text); offset = last.next {
 		rest := text[offset:]
-		budget := maxUnits - utf16Units(reopen)
 		n, end, lastNewline := 0, 0, -1
 		for i, r := range rest {
 			units := 1
 			if r > 0xFFFF {
 				units = 2
 			}
-			if n+units > budget {
+			if n+units > maxUnits {
 				break
 			}
 			n += units
@@ -183,15 +194,13 @@ func chunkSpans(text string, maxUnits int) []textSpan {
 		}
 		// Prefer the last newline in the window, but only when it leaves a
 		// substantial first chunk rather than producing tiny fragments.
-		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > budget/2 {
+		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > maxUnits/2 {
 			end = lastNewline + 1
 		}
-		next, head := cutTable(text, tables, offset, offset+lastNewline+1, offset+end)
-		spans = append(spans, textSpan{offset, offset + len(strings.TrimRight(text[offset:next], "\n")), reopen})
-		offset, reopen = next, head
-		if utf16Units(reopen) > maxUnits/2 {
-			reopen = ""
-		}
+		span := textSpan{head: last.head, row: last.row}
+		last = cutTable(text, tables, offset, offset+lastNewline+1, offset+end)
+		span.textRange = textRange{offset, offset + len(strings.TrimRight(text[offset:last.end], "\n"))}
+		spans = append(spans, span)
 	}
 	return spans
 }
@@ -209,16 +218,18 @@ func utf16Units(s string) int {
 }
 
 // isFormatRejected reports that Telegram refused the formatting of a message
-// (RICH_MESSAGE_HTML_INVALID, RICH_MESSAGE_BLOCKS_TOO_MANY, "rich message must
-// be non-empty", …), so the same text without it can go through.
+// (RICH_MESSAGE_HTML_INVALID, RICH_MESSAGE_BLOCKS_TOO_MANY, …), so the same text
+// without it can go through. "not enough rights to send the rich message to the
+// chat" is not that: the plain text would be refused as well.
 func isFormatRejected(err error) bool {
 	var ae *apiError
 	if !errors.As(err, &ae) || ae.Code != http.StatusBadRequest {
 		return false
 	}
 	description := strings.ToLower(ae.Description)
-	return strings.Contains(description, "rich_message") ||
-		strings.Contains(description, "rich message") ||
+	return strings.Contains(description, "rich_message_") ||
+		strings.Contains(description, "rich message must be non-empty") ||
+		strings.Contains(description, "can't parse rich message") ||
 		strings.Contains(description, "parse entities") ||
 		strings.Contains(description, "unsupported start tag") ||
 		strings.Contains(description, "can't find end tag")

@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,8 +155,8 @@ func TestChunkMessageRepeatsTableHeader(t *testing.T) {
 			}
 			var all strings.Builder
 			for i, chunk := range chunks {
-				if n := utf16Units(chunk); n > units {
-					t.Errorf("chunk %d has %d units, want at most %d", i, n, units)
+				if n := utf16Units(chunk); n > units+utf16Units("> |h1|h2|h3|\r\n> |-|-|-|\r\n") {
+					t.Errorf("chunk %d has %d units, want at most %d and the header", i, n, units)
 				}
 				got := formatHTML(chunk)
 				assertValidTelegramHTML(t, got)
@@ -210,18 +212,126 @@ func TestChunkMessageTableBoundaries(t *testing.T) {
 	}
 }
 
-// A header too long to repeat must not leave a part without room for rows.
+// A header is repeated only when the plain text of the part still fits in a
+// message with it.
 func TestChunkMessageSkipsAnOverlongTableHeader(t *testing.T) {
-	text := "| " + strings.Repeat("h", 200) + " |\n|---|\n" + strings.Repeat("| row |\n", 60)
-	chunks := chunkMessage(text, 300)
-	rows := 0
-	for i, chunk := range chunks {
-		rows += strings.Count(chunk, "| row |")
-		if i > 0 && strings.Contains(chunk, "h") {
-			t.Errorf("chunk %d repeats the header: %q", i, chunk)
+	for _, tc := range []struct {
+		units   int
+		repeats bool
+	}{{596, true}, {597, false}} {
+		header := "|" + strings.Repeat("h", tc.units-len("||\n|-|\n")) + "|\n|-|\n"
+		chunks := chunkMessage(header+strings.Repeat("|"+strings.Repeat("x", 97)+"|\n", 80), maxMessageUnits)
+		if len(chunks) != 3 {
+			t.Fatalf("chunks = %d, want 3", len(chunks))
+		}
+		for i, chunk := range chunks {
+			if n := utf16Units(chunk); n > 4096 {
+				t.Errorf("header of %d units: chunk %d has %d", tc.units, i, n)
+			}
+			if got := strings.HasPrefix(chunk, header); got != (i == 0 || tc.repeats) {
+				t.Errorf("header of %d units: chunk %d starts with it = %v", tc.units, i, got)
+			}
 		}
 	}
-	if rows != 60 {
-		t.Errorf("rows = %d, want 60", rows)
+}
+
+// startsWithoutTables is where the parts of text started before tables were
+// split on their own terms. A delivery resumes by part number, also in a
+// process of another version.
+func startsWithoutTables(text string) []int {
+	var starts []int
+	for offset := 0; offset < len(text); {
+		starts = append(starts, offset)
+		end := min(offset+maxMessageUnits, len(text))
+		if newline := strings.LastIndexByte(text[offset:end], '\n'); newline > maxMessageUnits/2 {
+			end = offset + newline + 1
+		}
+		offset = end
+	}
+	return starts
+}
+
+func TestTablePartsStartWhereTheyAlwaysDid(t *testing.T) {
+	check := func(t *testing.T, text string) {
+		t.Helper()
+		var starts []int
+		for _, span := range chunkSpans(text, maxMessageUnits) {
+			starts = append(starts, span.start)
+		}
+		if want := startsWithoutTables(text); !slices.Equal(starts, want) {
+			t.Fatalf("parts start at %v, want %v", starts, want)
+		}
+	}
+	header := "|" + strings.Repeat("h", 46) + "|" + strings.Repeat("h", 39) + "|\n|----|--|\n"
+	rows := strings.Repeat("|"+strings.Repeat("a", 48)+"|"+strings.Repeat("b", 48)+"|\n", 80)
+	t.Run("a table over several parts", func(t *testing.T) {
+		check(t, header+rows)
+		chunks := chunkMessage(header+rows, maxMessageUnits)
+		if a, b := strings.Count(chunks[0], "|a"), strings.Count(chunks[1], "|a"); utf16Units(header) != 99 || a != 34 || b != 35 {
+			t.Errorf("the first parts hold %d and %d rows, want 34 and 35", a, b)
+		}
+	})
+	t.Run("a cut anywhere in the header or the first row", func(t *testing.T) {
+		for before := 3300; before <= maxMessageUnits; before++ {
+			text := strings.Repeat("x", before-1) + "\n" + header + rows
+			check(t, text)
+			table := false
+			for i, chunk := range chunkMessage(text, maxMessageUnits) {
+				if utf16Units(chunk) > 4096 {
+					t.Fatalf("text of %d: chunk %d has %d units", before, i, utf16Units(chunk))
+				}
+				table = table || strings.Contains(chunk, "|")
+				if table && strings.Count(chunk, header) != 1 {
+					t.Fatalf("text of %d: chunk %d has the header %d times", before, i, strings.Count(chunk, header))
+				}
+			}
+		}
+	})
+}
+
+// Splitting reads only where a table is. Filling every row up to the width of
+// the header took 257 MiB for this one.
+func TestChunkSpansOfAWideTableStaySmall(t *testing.T) {
+	text := strings.Repeat("|h", 4096) + "|\n" + strings.Repeat("|-", 4096) + "|\n" + strings.Repeat("|x\n", 4096)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	chunkSpans(text, maxMessageUnits)
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
+		t.Errorf("splitting %d bytes allocated %d", len(text), used)
+	}
+}
+
+// Telegram reads the first 35,000 bytes of the HTML and drops the rest without
+// an error.
+func TestFormatHTMLTableSize(t *testing.T) {
+	long := strings.Repeat("h", 1000)
+	for _, tc := range []struct {
+		name, text, want string
+		cells            int
+	}{
+		{"a long header is shown once, not for every cell",
+			"|" + long + "|\n|-|\n" + strings.Repeat("|x|\n", 500), "<p>" + long + "<br><br>x<br><br>x", 500},
+		{"tables share the room for headers",
+			strings.Repeat(strings.Repeat("|", 20)+"|"+long[:200]+"|\n"+strings.Repeat("|-", 21)+"|\n"+strings.Repeat(strings.Repeat("|", 20)+"|x|\n", 60)+"\n", 3),
+			"<b>" + long[:200] + ":</b> x<br>", 180},
+		{"tables in quotes share it too",
+			strings.Repeat(strings.ReplaceAll("\n"+strings.Repeat("|", 20)+"|"+long[:200]+"|\n"+strings.Repeat("|-", 21)+"|\n"+strings.Repeat(strings.Repeat("|", 20)+"|x|\n", 60), "\n", "\n> ")+"\n\n", 3),
+			"<b>" + long[:200] + ":</b> x<br>", 180},
+		{"short rows of a wide table are not padded past it",
+			strings.Repeat("|h", 20) + "|\n" + strings.Repeat("|:-:", 20) + "|\n" + strings.Repeat("|x|\n", 490), "<b>h:</b> x<br><br><b>h:</b> x", 490},
+		{"a table with too many rows leaves the one before it a table",
+			"|h|\n|-|\n|x|\n\n|h|\n|-|\n" + strings.Repeat("|x|\n", 500), "<td>x</td></tr></table><p><b>h:</b> x<br>", 501},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.text)
+			assertValidTelegramHTML(t, got)
+			if len(got) > 32000 {
+				t.Errorf("%d bytes of HTML", len(got))
+			}
+			if n := strings.Count(got, "x"); n != tc.cells || !strings.Contains(got, tc.want) {
+				t.Errorf("%d cells, want %d, and %q in %.400q", n, tc.cells, tc.want, got)
+			}
+		})
 	}
 }

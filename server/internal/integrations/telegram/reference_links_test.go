@@ -206,6 +206,83 @@ func resumeWithoutWorkspace(t *testing.T, content string) (first, rest sentReque
 	return (*requests)[0], (*requests)[1]
 }
 
+// The next message of a table reads like the first: the header it repeats has
+// its links, and the rest of a row cut in two stays in its column. The plain
+// text is the agent's.
+func TestFinalReplyContinuesATable(t *testing.T) {
+	const page = `<a href="https://app.example/acme/issues/MUL-12">MUL-12</a>`
+	long := strings.Repeat("y", 3600)
+	for _, tc := range []struct {
+		name, content string
+		html, plain   string
+	}{
+		{"a reference in the header",
+			"| MUL-12 | b |\n|---|---|\n" + strings.Repeat("| 1 | "+strings.Repeat("x", 90)+" |\n", 40),
+			"<tr><th>" + page + "</th><th>b</th></tr><tr><td>1</td><td>x", "| MUL-12 | b |\n|---|---|\n| 1 | x"},
+		{"a row cut in its second column",
+			"| a | b | c |\n|---|---|---|\n| 1 | " + long + " | 3 |\n| 4 | 5 | 6 |",
+			"</tr><tr><td></td><td>" + strings.Repeat("y", 134) + "</td><td>3</td></tr><tr><td>4</td>",
+			"|---|---|---|\n" + strings.Repeat("y", 134) + " | 3 |\n| 4 |"},
+		{"a row cut in its first column",
+			"| a | b |\n|---|---|\n| " + long + " | 2 |",
+			"</tr><tr><td>" + strings.Repeat("y", 122) + "</td><td>2</td></tr></table>",
+			"|---|---|\n" + strings.Repeat("y", 122) + " | 2 |"},
+		{"a row cut in its last column, after more pipes than columns",
+			"| a | b |\n|---|---|\n| 1 | 2 | 3 " + long + " |",
+			"</tr><tr><td></td><td>" + strings.Repeat("y", 132) + "</td></tr></table>",
+			"|---|---|\n" + strings.Repeat("y", 132) + " |"},
+		{"a row cut at an escaped pipe",
+			"| a | b |\n|---|---|\n| 1 | " + strings.Repeat("y", 3473) + "\\| z |",
+			"</tr><tr><td></td><td>| z</td></tr></table>", "|---|---|\n\\| z |"},
+		{"a row cut in a quote",
+			"> | a | b |\n> |---|---|\n> | 1 | " + long + " |",
+			"</tr><tr><td></td><td>" + strings.Repeat("y", 132) + "</td></tr></table></blockquote>",
+			"> |---|---|\n" + strings.Repeat("y", 132) + " |"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := &Outbound{q: &referenceLinkQueries{}, appURL: "https://app.example"}
+			parts := o.replyParts(t.Context(), referenceWorkspaceID, tc.content)
+			if len(parts) != 2 {
+				t.Fatalf("parts = %d, want 2", len(parts))
+			}
+			assertValidTelegramHTML(t, parts[1].html)
+			if !strings.Contains(parts[1].html, tc.html) {
+				t.Errorf("html = %.600q\nwant it to have %.300q", parts[1].html, tc.html)
+			}
+			if !strings.Contains(parts[1].plain, tc.plain) || strings.Contains(parts[1].plain, "http") {
+				t.Errorf("plain = %.300q\nwant it to have %.300q", parts[1].plain, tc.plain)
+			}
+		})
+	}
+}
+
+// HTML that Telegram would cut short, here from the addresses of links, goes
+// out as the plain text instead of losing its end.
+func TestFinalReplyTooLongAsHTMLIsPlain(t *testing.T) {
+	done := referenceLinkReply(strings.TrimSpace(strings.Repeat("MUL-1 ", 580)))
+	for _, tc := range []struct{ name, streamed, method string }{
+		{"a new message", "", "sendMessage"},
+		{"the final edit", "Working", "editMessageText"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, _, requests := newReferenceLinkOutbound(t)
+			if tc.streamed != "" {
+				o.handleTaskMessage(events.Event{
+					TaskID: done.TaskID, ChatSessionID: done.ChatSessionID, WorkspaceID: done.WorkspaceID, Type: protocol.EventTaskMessage,
+					Payload: protocol.TaskMessagePayload{TaskID: done.TaskID, Type: "text", Content: tc.streamed},
+				})
+			}
+			if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, done); err != nil {
+				t.Fatal(err)
+			}
+			last := (*requests)[len(*requests)-1]
+			if last.method != tc.method || last.body["text"] != done.Payload.(protocol.ChatDonePayload).Content {
+				t.Errorf("last request = %.300v, want the text in a %s", last, tc.method)
+			}
+		})
+	}
+}
+
 // The final edit replaces the streamed text even when only the link differs.
 func TestFinalEditLinksStreamedReferences(t *testing.T) {
 	o, q, requests := newReferenceLinkOutbound(t)

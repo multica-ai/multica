@@ -14,22 +14,33 @@ var (
 	reCellBreak = regexp.MustCompile(`(?i)<code>.*?</code>|&lt;br\s*/?&gt;`)
 )
 
-// parseTable reads the table whose header is lines[0]. It returns the header
-// and the rows, each with the same number of cells, the alignment of each
-// column ("" when none is set) and how many lines the table takes, 0 when none
-// starts here.
-func parseTable(lines []string) ([][]string, []string, int) {
+// tableSize returns how many lines and columns the table whose header is
+// lines[0] has, 0 when none starts here. It builds no rows: splitting a long
+// reply only asks where its tables are.
+func tableSize(lines []string) (n, columns int) {
 	if len(lines) < 2 || !strings.Contains(lines[0], "|") {
-		return nil, nil, 0
+		return 0, 0
 	}
 	rule := strings.TrimSpace(lines[1])
 	if !strings.Contains(rule, "|") || !reTableRule.MatchString(rule) {
-		return nil, nil, 0
+		return 0, 0
 	}
-	header, align := splitRow(lines[0], 0), splitRow(rule, 0)
-	if len(header) != len(align) {
-		return nil, nil, 0
+	columns = len(splitRow(lines[0], 0))
+	if columns != len(splitRow(rule, 0)) {
+		return 0, 0
 	}
+	n = 2
+	for n < len(lines) && strings.Contains(lines[n], "|") {
+		n++
+	}
+	return n, columns
+}
+
+// parseTable reads lines tableSize found to be a table. It returns the header
+// and the rows, which can have fewer cells, and the alignment of each column
+// ("" when none is set).
+func parseTable(lines []string) ([][]string, []string) {
+	header, align := splitRow(lines[0], 0), splitRow(strings.TrimSpace(lines[1]), 0)
 	for i, cell := range align {
 		left, right := strings.HasPrefix(cell, ":"), strings.HasSuffix(cell, ":")
 		switch {
@@ -44,12 +55,10 @@ func parseTable(lines []string) ([][]string, []string, int) {
 		}
 	}
 	table := [][]string{header}
-	end := 2
-	for ; end < len(lines) && strings.Contains(lines[end], "|"); end++ {
-		row := splitRow(lines[end], len(header))
-		table = append(table, append(row, make([]string, len(header)-len(row))...))
+	for _, line := range lines[2:] {
+		table = append(table, splitRow(line, len(header)))
 	}
-	return table, align, end
+	return table, align
 }
 
 // splitRow returns the cells of a table line. With limit > 0 the last cell
@@ -85,12 +94,16 @@ func renderTable(table [][]string, align []string) string {
 			tag = "th"
 		}
 		out.WriteString("<tr>")
-		for c, cell := range row {
+		for c, side := range align {
 			out.WriteString("<" + tag)
-			if align[c] != "" {
-				out.WriteString(` align="` + align[c] + `"`)
+			if side != "" {
+				out.WriteString(` align="` + side + `"`)
 			}
-			out.WriteString(">" + formatCell(cell) + "</" + tag + ">")
+			out.WriteString(">")
+			if c < len(row) {
+				out.WriteString(formatCell(row[c]))
+			}
+			out.WriteString("</" + tag + ">")
 		}
 		out.WriteString("</tr>")
 	}
@@ -110,37 +123,49 @@ func formatCell(cell string) string {
 }
 
 // tableText is a table Telegram has no room for as lines of text: each row is
-// a group of "header: cell" lines.
-func tableText(table [][]string) []string {
-	var lines []string
-	if len(table) == 1 {
-		for _, header := range table[0] {
-			lines = append(lines, formatCell(header))
+// a group of "header: cell" lines. When repeating the headers would take more
+// than room bytes, they are shown once, as a row of their own. It also returns
+// how many bytes the repeated headers took.
+func tableText(table [][]string, room int) ([]string, int) {
+	labels := make([]string, len(table[0]))
+	for c, header := range table[0] {
+		if header = strings.Trim(header, "* "); header != "" {
+			labels[c] = "<b>" + formatCell(header) + ":</b> "
 		}
 	}
+	used := 0
 	for _, row := range table[1:] {
+		for c, cell := range row {
+			if cell != "" {
+				used += len(labels[c])
+			}
+		}
+	}
+	if len(table) == 1 || used > room {
+		clear(labels)
+		used = 0
+	} else {
+		table = table[1:]
+	}
+	var lines []string
+	for _, row := range table {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
 		for c, cell := range row {
-			if cell == "" {
-				continue
+			if cell != "" {
+				lines = append(lines, labels[c]+formatCell(cell))
 			}
-			label := ""
-			if header := strings.Trim(table[0][c], "* "); header != "" {
-				label = "<b>" + formatCell(header) + ":</b> "
-			}
-			lines = append(lines, label+formatCell(cell))
 		}
 	}
-	return lines
+	return lines, used
 }
 
 // tableSpan is where a table sits in a text: its header, the first of its rows
-// and the end of the last one. head is the header and the rule under it.
+// and the end of the last one.
 type tableSpan struct {
 	start, rows, end int
-	head             string
+	columns          int
 }
 
 // tableSpans finds the tables of text the way formatHTML reads them.
@@ -163,7 +188,7 @@ func tableSpans(text string) []tableSpan {
 			case quoteBlock:
 				scan(b.inner, starts[i:], false)
 			case tableBlock:
-				spans = append(spans, tableSpan{starts[i], starts[i+2], starts[i+b.lines], text[starts[i]:starts[i+2]]})
+				spans = append(spans, tableSpan{starts[i], starts[i+2], starts[i+b.lines], b.columns})
 			}
 			i += b.lines
 		}
@@ -172,24 +197,61 @@ func tableSpans(text string) []tableSpan {
 	return spans
 }
 
-// cutTable settles a cut inside a table: text is to be split at cut, offset is
-// where the piece before it starts and newline is the last line start up to
-// cut. The cut moves to the end of a row, or in front of the table when none
-// of its rows fits, and only a row longer than a message is cut in two. head
-// is what the next piece has to repeat to be read as a table.
-func cutTable(text string, tables []tableSpan, offset, newline, cut int) (int, string) {
+// tableCut is how a text is cut where a piece of it is full: the piece ends at
+// end and the next one starts at next.
+type tableCut struct {
+	end, next int
+	// head is the header the next piece needs to be read as a table.
+	head textRange
+	// row starts a row that was cut in two again, in the column it was cut in.
+	row string
+}
+
+// maxHeadUnits is the longest table header that is repeated. It goes on top of
+// a full piece, whose plain text still has to fit in a sendMessage.
+const maxHeadUnits = maxPlainUnits - maxMessageUnits
+
+// cutTable settles a cut that may be inside a table. offset is where the piece
+// before it starts and newline is the last line start up to cut.
+//
+// A cut between two lines stays where it is, as do the parts after it: a
+// delivery resumes by part number, also in a process of a version that split
+// before it knew tables. Only the header moves, when it would be left without
+// its rows. A cut inside a row moves to the end of the row before, or in front
+// of the table, and only a row longer than a message is cut in two.
+func cutTable(text string, tables []tableSpan, offset, newline, cut int) tableCut {
 	for _, t := range tables {
 		if cut <= t.start || cut >= t.end {
 			continue
 		}
+		head := textRange{t.start, min(cut, t.rows)}
+		if utf16Units(text[t.start:t.rows]) > maxHeadUnits {
+			head = textRange{}
+		}
+		textBefore := strings.TrimSpace(text[min(offset, t.start):t.start]) != ""
 		switch {
+		case cut == newline && cut <= t.rows && head.end > 0 && textBefore:
+			return tableCut{end: t.start, next: cut, head: head}
+		case cut == newline && cut <= t.rows:
+			return tableCut{end: cut, next: cut}
 		case newline > max(t.rows, offset):
-			return newline, t.head
-		case strings.TrimSpace(text[min(offset, t.start):t.start]) != "":
-			return t.start, ""
+			return tableCut{end: newline, next: newline, head: head}
+		case textBefore:
+			return tableCut{end: t.start, next: t.start}
 		case cut > t.rows:
-			return cut, t.head
+			if text[cut-1] == '\\' && text[cut] == '|' && cut-1 > offset {
+				cut-- // an escaped pipe stays whole
+			}
+			c := tableCut{end: cut, next: cut, head: head}
+			if head.end > 0 {
+				line := text[strings.LastIndexByte(text[:cut], '\n')+1 : cut]
+				quote := reQuote.FindString(line)
+				// With a character after it, a pipe at the cut opens a cell.
+				column := len(splitRow(line[len(quote):]+"x", t.columns)) - 1
+				c.row = quote + strings.Repeat("|", column+1)
+			}
+			return c
 		}
 	}
-	return cut, ""
+	return tableCut{end: cut, next: cut}
 }

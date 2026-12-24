@@ -2,12 +2,17 @@ package telegram
 
 import (
 	"html"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
 // This file converts the agent's standard Markdown to the HTML of Telegram's
@@ -25,19 +30,26 @@ var (
 	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
-// maxRichBlocks is Telegram's limit of 500 blocks in a message, less the quote
-// and the paragraph the list of steps takes under a streamed reply.
-const maxRichBlocks = 500 - 2
+const (
+	// maxRichBlocks is Telegram's limit of 500 blocks in a message, less the
+	// quote and the paragraph the list of steps takes under a streamed reply.
+	maxRichBlocks = 500 - 2
+	// maxRichBytes keeps the HTML, also with the list of steps, under the
+	// 35,000 bytes Telegram reads. It drops what is past them without an error.
+	maxRichBytes = 32000
+	// maxLabelBytes is what the headers repeated in tables sent as text may
+	// take of that.
+	maxLabelBytes = maxRichBytes / 2
+)
 
 // formatHTML renders markdown text as the HTML of a rich message.
 func formatHTML(md string) string {
 	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
-	var w richWriter
+	w := richWriter{labelRoom: maxLabelBytes}
 	w.write(lines, true)
-	if w.blocks > maxRichBlocks {
-		// In practice only table rows get a reply this far. One still over
-		// the limit is refused and goes out as plain text.
-		w = richWriter{tablesAsText: true}
+	if w.blocks > maxRichBlocks || w.out.Len() > maxRichBytes {
+		// In practice only tables get a reply this far.
+		w = richWriter{labelRoom: maxLabelBytes, tablesAsText: true}
 		w.write(lines, true)
 	}
 	return w.out.String()
@@ -51,6 +63,7 @@ type richWriter struct {
 	paragraph    []string
 	blocks       int
 	tablesAsText bool
+	labelRoom    int
 }
 
 // write renders lines. allowQuote is false inside a quote: an inner marker
@@ -66,8 +79,9 @@ func (w *richWriter) write(lines []string, allowQuote bool) {
 				w.block(renderCodeBlock(b.lang, code), 1)
 			}
 		case quoteBlock:
-			quote := richWriter{tablesAsText: w.tablesAsText}
+			quote := richWriter{tablesAsText: w.tablesAsText, labelRoom: w.labelRoom}
 			quote.write(b.inner, false)
+			w.labelRoom = quote.labelRoom
 			if inner := quote.out.String(); hasVisibleText(inner) {
 				w.block("<blockquote>"+inner+"</blockquote>", 1+quote.blocks)
 				continue
@@ -76,13 +90,18 @@ func (w *richWriter) write(lines []string, allowQuote bool) {
 				w.line(html.EscapeString(line))
 			}
 		case tableBlock:
-			if w.tablesAsText || len(b.table[0]) > maxTableColumns {
+			table, align := parseTable(source)
+			// The table, its header and each row are a block: as many as it has
+			// lines, with the rule under the header.
+			if w.tablesAsText || b.columns > maxTableColumns || b.lines > maxRichBlocks {
 				w.endParagraph()
-				w.paragraph = tableText(b.table)
+				var used int
+				w.paragraph, used = tableText(table, w.labelRoom)
+				w.labelRoom -= used
 				w.endParagraph()
 				continue
 			}
-			w.block(renderTable(b.table, b.align), 1+len(b.table))
+			w.block(renderTable(table, align), b.lines)
 		default:
 			w.line(formatLine(source[0]))
 		}
@@ -131,9 +150,8 @@ type markdownBlock struct {
 	// inner is the content of a code block, or of a quote without its markers.
 	inner []string
 	lang  string
-	// table is the header and the rows, all of the same length.
-	table [][]string
-	align []string
+	// columns is the width of a table.
+	columns int
 }
 
 func nextBlock(lines []string, allowQuote bool) markdownBlock {
@@ -151,8 +169,8 @@ func nextBlock(lines []string, allowQuote bool) markdownBlock {
 			return markdownBlock{kind: quoteBlock, lines: len(quoted), inner: quoted}
 		}
 	}
-	if table, align, n := parseTable(lines); n > 0 {
-		return markdownBlock{kind: tableBlock, lines: n, table: table, align: align}
+	if n, columns := tableSize(lines); n > 0 {
+		return markdownBlock{kind: tableBlock, lines: n, columns: columns}
 	}
 	return markdownBlock{kind: textLine, lines: 1}
 }
@@ -850,7 +868,10 @@ func renderLink(dest, label string) string {
 		ok = false
 	}
 	if !ok {
-		return label
+		if !startsWithDomain(dest) {
+			return label
+		}
+		dest = "http://" + dest
 	}
 	var href strings.Builder
 	for _, r := range dest {
@@ -861,6 +882,40 @@ func renderLink(dest, label string) string {
 		}
 	}
 	return `<a href="` + html.EscapeString(href.String()) + `">` + label + "</a>"
+}
+
+// fileSuffixes are top-level domains that names in a repository end with far
+// more often than an agent leaves the scheme off a site: README.md, install.sh.
+var fileSuffixes = map[string]bool{
+	"cc": true, "java": true, "md": true, "mk": true, "mov": true, "pl": true,
+	"ps": true, "py": true, "rs": true, "sh": true, "so": true, "zip": true,
+}
+
+// startsWithDomain reports whether an address without a scheme is one of a web
+// site, such as example.com or example.com:8080/docs, and not a path.
+func startsWithDomain(dest string) bool {
+	host, path := dest, ""
+	if i := strings.IndexAny(dest, "/?#"); i >= 0 {
+		host, path = dest[:i], dest[i:]
+	}
+	if name, port, ok := strings.Cut(host, ":"); ok {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+		host = name
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	host, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return false
+	}
+	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
+		return false
+	}
+	suffix, listed := publicsuffix.PublicSuffix(host)
+	return (listed || strings.Contains(suffix, ".")) && (!fileSuffixes[suffix] || strings.HasPrefix(path, "/"))
 }
 
 func (idx *inlineIndex) parseCodeSpan(start, end int) (string, int, bool) {

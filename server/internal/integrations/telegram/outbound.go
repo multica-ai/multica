@@ -1200,10 +1200,10 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	params := editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: reply.streamedMessageID,
 	}
-	if reply.plainTextEdit {
-		params.Text = reply.parts[0].plain
+	if part := reply.parts[0]; reply.plainTextEdit || part.html == "" {
+		params.Text = part.plain
 	} else {
-		params.RichMessage = &inputRichMessage{HTML: formatHTML(reply.parts[0].text)}
+		params.RichMessage = &inputRichMessage{HTML: part.html}
 	}
 	err := api.EditMessageText(ctx, params)
 	if retry, ok := retryAfter(err); ok {
@@ -1273,14 +1273,14 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 	}
 	var sent Message
 	var err error
-	if reply.plainTextFallback {
+	if reply.plainTextFallback || part.html == "" {
 		sent, err = api.SendMessage(ctx, sendMessageParams{
 			ChatID: reply.target.chatID, Text: part.plain,
 			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
 		})
 	} else {
 		sent, err = api.SendRichMessage(ctx, sendRichMessageParams{
-			ChatID: reply.target.chatID, RichMessage: inputRichMessage{HTML: formatHTML(part.text)},
+			ChatID: reply.target.chatID, RichMessage: inputRichMessage{HTML: part.html},
 			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
 		})
 	}
