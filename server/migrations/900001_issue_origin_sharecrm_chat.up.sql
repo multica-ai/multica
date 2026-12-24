@@ -50,6 +50,7 @@
 --   989_issue_origin_sharecrm_chat / 990_issue_origin_sharecrm_chat_validate
 --   993_issue_origin_sharecrm_chat / 994_issue_origin_sharecrm_chat_validate
 --   1036_issue_origin_sharecrm_chat / 1037_issue_origin_sharecrm_chat_validate
+--   1046_issue_origin_sharecrm_chat / 1047_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -426,12 +427,14 @@
 -- recorded 993_issue_origin_sharecrm_chat /
 -- 994_issue_origin_sharecrm_chat_validate, or
 -- 1036_issue_origin_sharecrm_chat /
--- 1037_issue_origin_sharecrm_chat_validate, still runs 993-1045 and this
+-- 1037_issue_origin_sharecrm_chat_validate, or
+-- 1046_issue_origin_sharecrm_chat /
+-- 1047_issue_origin_sharecrm_chat_validate, still runs 993-1045 and this
 -- file: the ledger key is the whole filename. This release ships the
--- widen as 1046_issue_origin_sharecrm_chat.
+-- widen as 900001_issue_origin_sharecrm_chat.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 1047 validates.
+-- catalog swap. Migration 900002 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the
