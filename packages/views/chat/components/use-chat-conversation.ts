@@ -54,6 +54,7 @@ import type {
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
+import { useHoldForUnread, useUnreadOnOpen } from "./use-unread-landing";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -310,6 +311,8 @@ export interface UseChatConversationCoreOptions {
   onSendAccepted?: (ctx: SendAcceptedContext) => void;
   /** Whether the active session currently has unread replies to auto-mark-read when active & foregrounded. */
   hasUnread?: boolean;
+  /** Unread replies in the session, or null while that is still loading. */
+  unreadCount?: number | null;
   /** Optional check run after the 0ms auto-mark-read defer tick to ensure the session stayed active (MUL-4360). */
   isStillActiveForRead?: (sessionId: string) => boolean;
   /** Optional filter for queued tasks shown/cleared in InlineChatQueue (e.g. Space filters out system/wakeup turns). */
@@ -336,6 +339,7 @@ export function useChatSessionMessages({
   pendingTaskLoading = false,
   optimisticMessages = [],
   optimisticBaselineById,
+  unreadOnOpen = 0,
 }: {
   sessionId: string | null;
   enabled?: boolean;
@@ -343,10 +347,13 @@ export function useChatSessionMessages({
   pendingTaskLoading?: boolean;
   optimisticMessages?: readonly ChatMessage[];
   optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
+  unreadOnOpen?: number | null;
 }) {
   const {
     data: rawMessagePages,
     isLoading: messagesLoading,
+    isFetching: messagesFetching,
+    isFetchNextPageError: olderMessagesFailed,
     fetchNextPage: fetchOlderMessages,
     hasNextPage: hasOlderMessages,
     isFetchingNextPage: isFetchingOlderMessages,
@@ -363,11 +370,20 @@ export function useChatSessionMessages({
     [messagePages],
   );
 
+  const holdForUnread = useHoldForUnread({
+    sessionId,
+    unreadOnOpen,
+    messages: allMessages,
+    isFetching: messagesFetching,
+    hasOlder: Boolean(hasOlderMessages),
+    olderFailed: olderMessagesFailed,
+    fetchOlder: fetchOlderMessages,
+  });
   const pendingTaskId = pendingTask?.task_id ?? null;
   const showSkeleton =
     Boolean(sessionId) &&
     optimisticMessages.length === 0 &&
-    (messagesLoading || pendingTaskLoading);
+    (messagesLoading || pendingTaskLoading || holdForUnread);
   const messages = useMemo(
     () =>
       mergeOptimisticMessages(
@@ -429,6 +445,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     ensureSession,
     onSendAccepted,
     hasUnread = false,
+    unreadCount = 0,
     isStillActiveForRead,
     filterQueuedTask,
     inputRef: externalInputRef,
@@ -623,6 +640,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const { data: rawWakeups } = useQuery(chatWakeupsOptions(sessionId ?? ""));
   const wakeups = sessionId ? rawWakeups ?? EMPTY_WAKEUPS : EMPTY_WAKEUPS;
 
+  const unreadOnOpen = useUnreadOnOpen(isActive ? sessionId : null, unreadCount);
   const appForeground = useAppForeground();
   const markRead = useMarkChatSessionRead();
   useEffect(() => {
@@ -1455,6 +1473,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     sessionId,
     agent,
     isActive,
+    unreadOnOpen,
     isReadOnly,
     noAgent,
     isAgentArchived,
@@ -1531,6 +1550,7 @@ export function useChatConversation(options: UseChatConversationOptions) {
     pendingTaskLoading: core.pendingTaskLoading,
     optimisticMessages: core.optimisticMessages,
     optimisticBaselineById: core.optimisticBaselineById,
+    unreadOnOpen: core.unreadOnOpen,
   });
 
   return {

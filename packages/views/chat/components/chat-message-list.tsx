@@ -89,9 +89,16 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import {
   LIVE_END_ROW_ATTR,
   REENGAGE_EDGE_PX,
+  distanceFromBottom,
   useStickToBottom,
 } from "./stick-to-bottom";
-import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
+import { CHAT_FLOATING_BUTTON, JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
+import { useUnreadLanding } from "./use-unread-landing";
+import {
+  PreviousAgentMessageButton,
+  usePreviousAgentMessage,
+  type AgentMessageSource,
+} from "../../common/previous-agent-message";
 import { formatElapsedMs, formatMessageTime } from "../lib/format";
 import {
   canonicalAnswerText,
@@ -119,6 +126,7 @@ import {
   getSavedChatScroll,
   isSteeredMessageId,
   saveChatScroll,
+  type ChatSessionScrollState,
 } from "./chat-view-memory";
 
 // ─── Public component ────────────────────────────────────────────────────
@@ -138,6 +146,8 @@ interface ChatMessageListProps {
    * (stick-to-bottom.ts). Omit to pay the settle on every mount.
    */
   revealKey?: string | null;
+  /** Unread replies when the conversation was opened: open at the first of them. Read at mount. */
+  unreadOnOpen?: number | null;
   /**
    * Subtle reveal transition played once the list has landed at the live end
    * (`hasReachedLiveEnd`): directional glide for archive-advance (`"next"` /
@@ -255,6 +265,23 @@ function messageRowKey(message: ChatMessage): string {
     : message.id;
 }
 
+/** Divider notices share the assistant role but are not something the agent said. */
+function isAgentMessage(item: ChatRenderItem): boolean {
+  return item.kind === "live" || (item.message.role === "assistant" && item.message.message_kind !== "project_notice");
+}
+
+function findChatRow(scroller: HTMLElement | null, key: string): HTMLElement | null {
+  return scroller?.querySelector<HTMLElement>(`[data-chat-row="${CSS.escape(key)}"]`) ?? null;
+}
+
+/** The server counts every assistant message after the read cursor, so count back the same way. */
+function findFirstUnreadKey(messages: readonly ChatMessage[], unreadCount: number): string | null {
+  if (unreadCount <= 0) return null;
+  const replies = messages.filter((message) => message.role === "assistant");
+  const first = replies[Math.max(0, replies.length - unreadCount)];
+  return first ? messageRowKey(first) : null;
+}
+
 function LoadingHistory() {
   const { t } = useT("chat");
   return (
@@ -267,6 +294,7 @@ function LoadingHistory() {
 export function ChatMessageList({
   active = true,
   revealKey = null,
+  unreadOnOpen = 0,
   enterTransition = null,
   onRevealed,
   messages,
@@ -298,6 +326,7 @@ export function ChatMessageList({
   scrollHandleRef,
   showMinimap = true,
 }: ChatMessageListProps) {
+  const { t } = useT("chat");
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
   // How many of the newest rows the list opens with; null when it opens with all.
@@ -311,10 +340,23 @@ export function ChatMessageList({
 
   // Restore saved non-bottom reading position when returning to a session (A2).
   const [savedScroll] = useState(() => getSavedChatScroll(revealKey));
-  const shouldRestoreSavedScroll = savedScroll?.atEnd === false;
+  // Unread replies win over a saved position: they are what the reader came for.
+  const [firstUnreadKey] = useState(() => findFirstUnreadKey(messages, unreadOnOpen ?? 0));
+  const shouldRestoreSavedScroll = firstUnreadKey === null && savedScroll?.atEnd === false;
+  const initialPosition: ChatSessionScrollState | undefined = firstUnreadKey !== null
+    ? { atEnd: false, scrollTop: 0, anchor: { key: firstUnreadKey, offset: 0, rows: [] } }
+    : shouldRestoreSavedScroll ? savedScroll : undefined;
   const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
   const pinToLiveEnd = useCallback(() => listRef.current?.scrollToEnd(), []);
+  // How far the first unread reply still is from the top, or as close as the
+  // end of the conversation lets it get. Null while its row is not rendered.
+  const unreadDistance = useCallback(() => {
+    const row = firstUnreadKey === null ? null : findChatRow(scrollContainerEl, firstUnreadKey);
+    if (!row || !scrollContainerEl) return null;
+    const distance = row.getBoundingClientRect().top - scrollContainerEl.getBoundingClientRect().top;
+    return Math.min(distance, distanceFromBottom(scrollContainerEl));
+  }, [firstUnreadKey, scrollContainerEl]);
   const isQuoting = Boolean(annotations?.isQuoting);
   const {
     canJump,
@@ -332,6 +374,10 @@ export function ChatMessageList({
     revealKey,
     {
       initialRestored: shouldRestoreSavedScroll,
+      hasLanded: firstUnreadKey === null ? undefined : () => {
+        const distance = unreadDistance();
+        return distance !== null && Math.abs(distance) <= 1;
+      },
       suppressed: isQuoting,
     },
   );
@@ -477,15 +523,60 @@ export function ChatMessageList({
     return items;
   }, [messages, showLiveTimeline, pendingTaskId]);
 
+  const agentMessages = useMemo<AgentMessageSource>(() => ({
+    mounted: () => {
+      if (!scrollContainerEl) return [];
+      const rows = scrollContainerEl.querySelectorAll<HTMLElement>("[data-agent-message]");
+      return Array.from(rows, (element) => ({ key: element.dataset.agentMessage!, element }));
+    },
+    find: (key) => findChatRow(scrollContainerEl, key),
+    earlier: () => {
+      const firstRow = scrollContainerEl?.querySelector<HTMLElement>("[data-chat-row]");
+      const firstIndex = renderItems.findIndex((item) => item.key === firstRow?.dataset.chatRow);
+      const index = renderItems.findLastIndex((item, i) => i < firstIndex && isAgentMessage(item));
+      if (index < 0) return null;
+      return {
+        keys: [renderItems[index]!.key],
+        reveal: () => runExplicitScroll(() => listRef.current?.scrollToIndex({ index, align: "start" })),
+      };
+    },
+    topOffset: () => 0,
+  }), [renderItems, runExplicitScroll, scrollContainerEl]);
+  const {
+    visible: hasPreviousAgentMessage,
+    jump: jumpToPreviousAgentMessage,
+    cancel: cancelAgentJump,
+  } = usePreviousAgentMessage(scrollContainerEl, agentMessages, {
+    enabled: active && hasReachedLiveEnd,
+    onStart: disengage,
+  });
+
   // Re-engage live-end following once per genuine user send (never re-fired
   // when optimisticId hands off to the server message_id, and with no dynamic
   // footer spacer that would collapse mid-stream or on reply completion).
   useEffect(() => {
     if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
     lastProcessedSendNonceRef.current = sendScrollNonce;
+    cancelAgentJump();
     engage();
     pinToLiveEnd();
-  }, [engage, pinToLiveEnd, sendScrollNonce]);
+  }, [cancelAgentJump, engage, pinToLiveEnd, sendScrollNonce]);
+
+  const alignFirstUnread = useCallback(() => {
+    const distance = unreadDistance();
+    if (distance !== null) {
+      if (Math.abs(distance) > 1 && scrollContainerEl) scrollContainerEl.scrollTop += distance;
+      return;
+    }
+    const index = renderItems.findIndex((item) => item.key === firstUnreadKey);
+    if (index >= 0) runExplicitScroll(() => listRef.current?.scrollToIndex({ index, align: "start" }));
+  }, [firstUnreadKey, renderItems, runExplicitScroll, scrollContainerEl, unreadDistance]);
+  useUnreadLanding(scrollContainerEl, {
+    enabled: active && firstUnreadKey !== null,
+    align: alignFirstUnread,
+    isLatched,
+    engage,
+  });
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
   // retry target lookup for FailureBubble (U4 / MUL-11898).
@@ -644,9 +735,9 @@ export function ChatMessageList({
     });
   }, [disengage, reduceMotion, runExplicitScroll]);
 
-  // A restored reading position needs every row above it from the start.
+  // A position above the live end needs every row above it from the start.
   const heldBackRows =
-    openingRows === null || shouldRestoreSavedScroll || hasReachedLiveEnd
+    openingRows === null || initialPosition || hasReachedLiveEnd
       ? 0
       : Math.max(0, renderItems.length - openingRows);
   const listItems = useMemo(
@@ -729,7 +820,7 @@ export function ChatMessageList({
         ref={listRef}
         scroller={scrollContainerEl}
         data={listItems}
-        initialPosition={shouldRestoreSavedScroll ? savedScroll : undefined}
+        initialPosition={initialPosition}
         following={following && !isFetchingOlderMessages}
         canJump={canJump}
         onHeightChange={onContentHeightChanged}
@@ -778,6 +869,8 @@ export function ChatMessageList({
                   : undefined
               }
               data-mc="chat-message"
+              data-chat-row={item.key}
+              data-agent-message={isAgentMessage(item) ? item.key : undefined}
               data-role={item.kind === "live" ? "assistant" : item.message.role}
               data-chat-message={item.kind === "message" ? item.message.id : undefined}
               data-turn-anchor={isUserRow && item.kind === "message" ? item.message.id : undefined}
@@ -854,8 +947,16 @@ export function ChatMessageList({
         onJumpToBottom={handleJumpToLiveEnd}
       />
     )}
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center gap-2">
       <AnimatePresence initial={false}>
+        {hasPreviousAgentMessage && (
+          <PreviousAgentMessageButton
+            key="previous-agent-message"
+            label={t(($) => $.message_list.previous_agent_message)}
+            onClick={jumpToPreviousAgentMessage}
+            className={CHAT_FLOATING_BUTTON}
+          />
+        )}
         {jumpToLiveEnd.visible && (
           <JumpToLiveEndButton
             key="jump-to-live-end"

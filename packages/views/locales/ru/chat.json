@@ -91,6 +91,7 @@
   },
   "message_list": {
     "jump_to_latest": "К последним сообщениям",
+    "previous_agent_message": "Предыдущее сообщение агента",
     "new_reply": "Новый ответ",
     "show_details": "Показать детали",
     "replied_in": "Ответ за {{elapsed}}",

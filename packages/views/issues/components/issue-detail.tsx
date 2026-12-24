@@ -76,7 +76,12 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { ComposerDock, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
+import { ComposerDock, ISSUE_FLOATING_BUTTON, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
+import {
+  PreviousAgentMessageButton,
+  usePreviousAgentMessage,
+  type AgentMessageSource,
+} from "../../common/previous-agent-message";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import type { IssueBarContainer } from "./issue-bar-container";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
@@ -2748,6 +2753,53 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     nearTopOnly: isMobile,
     tailPending: timelineTailPending,
   });
+  // Agent comments by timeline row, in page order. A folded row shows only its
+  // first comment, and a handoff fold shows none.
+  const agentCommentRows = useMemo(() => {
+    const collapsed = new Set(collapsedThreadIds);
+    return items.flatMap((item, index) => {
+      if (item.kind !== "comment" && item.kind !== "run" && item.kind !== "resolved-bar") return [];
+      if (!item.entry) return [];
+      const folded = item.kind === "resolved-bar" || collapsed.has(item.id) ||
+        (!!item.entry.resolved_at && !expandedResolved.has(item.id));
+      const shown = folded
+        ? [item.entry]
+        : [item.entry, ...(timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES)];
+      const ids = shown.filter((entry) => entry.actor_type === "agent" && !isDeletedComment(entry)).map((entry) => entry.id);
+      return ids.length > 0 ? [{ index, ids }] : [];
+    });
+  }, [items, collapsedThreadIds, expandedResolved, timelineView.threadReplies]);
+  const agentComments = useMemo<AgentMessageSource>(() => {
+    const ids = new Set(agentCommentRows.flatMap((row) => row.ids));
+    const find = (commentId: string) =>
+      scrollContainerEl?.querySelector<HTMLElement>(`[id="comment-${CSS.escape(commentId)}"]`) ?? null;
+    return {
+      find,
+      mounted: () => Array.from(
+        scrollContainerEl?.querySelectorAll<HTMLElement>('[id^="comment-"]') ?? [],
+        (element) => ({ key: element.id.slice("comment-".length), element }),
+      ).filter(({ key }) => ids.has(key)),
+      earlier: () => {
+        const firstRow = virtualTimelineRef.current?.querySelector<HTMLElement>("[data-item-index]");
+        const firstIndex = Number(firstRow?.dataset.itemIndex ?? 0);
+        const row = agentCommentRows.findLast(({ index }) => index < firstIndex);
+        if (!row) return null;
+        return {
+          keys: row.ids,
+          reveal: () => virtuosoRef.current?.scrollToIndex({ index: row.index, align: "start", offset: -16 }),
+        };
+      },
+      // A reply lands clear of its thread's sticky bar.
+      topOffset: (element) => {
+        const bar = element.closest("[data-item-index]")?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
+        return 16 + (bar && !element.contains(bar) ? bar.offsetHeight : 0);
+      },
+    };
+  }, [agentCommentRows, scrollContainerEl]);
+  const previousAgentComment = usePreviousAgentMessage(scrollContainerEl, agentComments, {
+    enabled: !timelineLoading && !landingChromeHeld,
+    onStart: jumpToLatest.cancel,
+  });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
   const newComments = useNewCommentsWhileAway(normalizedTimeline, {
@@ -4733,6 +4785,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
+  const previousAgentCommentButton = previousAgentComment.visible ? (
+    <PreviousAgentMessageButton
+      key="previous-agent-comment"
+      label={t(($) => $.timeline.previous_agent_comment)}
+      onClick={previousAgentComment.jump}
+      className={ISSUE_FLOATING_BUTTON}
+    />
+  ) : null;
   const openQuestionDockPill = offscreenOpenQuestion.visible && offscreenOpenQuestion.target ? (() => {
     const target = offscreenOpenQuestion.target;
     const askerName = target.actor_name || getActorName(target.actor_type, target.actor_id);
@@ -5806,7 +5866,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <div aria-hidden className="grow" />
           ) : (
             <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
-              <ComposerDock className="bottom-0" question={openQuestionDockPill} jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-0" question={openQuestionDockPill} previous={previousAgentCommentButton} jump={jumpToLatestButton} />
             </div>
           )}
           <div
@@ -5828,7 +5888,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} previous={previousAgentCommentButton} jump={jumpToLatestButton} />
             )}
             {showComposer && (
               <ReplyComposer reply={isPeek ? null : imageReply}>

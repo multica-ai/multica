@@ -11,15 +11,19 @@ import { cn } from "@multica/ui/lib/utils";
 
 /**
  * What floats over the end of the timeline, centered just above the composer:
- * an offscreen open-question jump pill and Jump to latest. Takes no layout so
+ * an offscreen open-question jump pill, the previous agent comment step, and
+ * Jump to latest. Takes no layout so
  * the reading column never shifts when either appears or leaves.
  */
 export function ComposerDock({
   question,
+  previous,
   jump,
   className,
 }: {
   question?: ReactNode;
+  /** Steps up to the previous agent comment. */
+  previous?: ReactNode;
   jump: ReactNode;
   /** Where the row sits: over the sticky composer, or pinned to the viewport bottom. */
   className: string;
@@ -34,13 +38,14 @@ export function ComposerDock({
     >
       <AnimatePresence initial={false}>
         {question}
+        {previous}
         {jump}
       </AnimatePresence>
     </div>
   );
 }
 
-const FLOATING = "rounded-full bg-background shadow-menu dark:bg-background dark:hover:bg-muted";
+export const ISSUE_FLOATING_BUTTON = "rounded-full bg-background shadow-menu dark:bg-background dark:hover:bg-muted";
 
 /**
  * Jump to latest (MUL-8324, MUL-8951, MUL-11461): centered above the composer,
@@ -102,7 +107,7 @@ export function JumpToLatestButton({
               aria-label={hasNew ? undefined : label}
               onClick={onClick}
               className={cn(
-                FLOATING,
+                ISSUE_FLOATING_BUTTON,
                 "pointer-events-auto h-8 min-w-8 gap-0 transition-[padding,border-color] duration-150 ease-ui-out motion-reduce:transition-none",
                 hasNew ? "border-brand/35 px-3" : "px-0",
               )}
@@ -200,7 +205,7 @@ export function OpenQuestionDockPill({
         data-direction={direction}
         onClick={onClick}
         className={cn(
-          FLOATING,
+          ISSUE_FLOATING_BUTTON,
           "pointer-events-auto h-8 max-w-full gap-2 px-3 text-caption font-normal text-muted-foreground",
         )}
       >

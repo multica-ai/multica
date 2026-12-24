@@ -708,6 +708,7 @@
     "loading": "Loading...",
     "load_failed": "Could not load activity.",
     "jump_to_latest": "Jump to latest",
+    "previous_agent_comment": "Previous agent comment",
     "new_comments_one": "{{count}} new comment",
     "new_comments_other": "{{count}} new comments",
     "quiet_runs_one": "ran once without commenting",

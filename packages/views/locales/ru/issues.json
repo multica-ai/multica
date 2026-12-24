@@ -739,6 +739,7 @@
     "loading": "Загрузка...",
     "load_failed": "Не удалось загрузить активность.",
     "jump_to_latest": "К последним событиям",
+    "previous_agent_comment": "Предыдущий комментарий агента",
     "new_comments_one": "{{count}} новый комментарий",
     "new_comments_few": "{{count}} новых комментария",
     "new_comments_many": "{{count}} новых комментариев",

@@ -159,7 +159,7 @@ export function useChatWorkspaceController(opts?: {
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
     memberListOptions(wsId),
   );
-  const { data: sessions = [], isSuccess: sessionsLoaded } = useQuery(
+  const { data: sessions = [], isSuccess: sessionsLoaded, isPending: sessionsPending } = useQuery(
     chatSessionsOptions(wsId),
   );
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
@@ -224,8 +224,12 @@ export function useChatWorkspaceController(opts?: {
 
   const projectContextSupport = useChatProjectContextSupport(wsId, activeAgent);
 
-  const currentHasUnread =
-    sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
+  const currentSessionRow = sessions.find((s) => s.id === activeSessionId);
+  const currentHasUnread = currentSessionRow?.has_unread ?? false;
+  // Older servers send only the flag; the newest reply is then the unread one.
+  const currentUnreadCount = sessionsPending
+    ? null
+    : currentHasUnread ? currentSessionRow?.unread_count || 1 : 0;
 
   const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(async (): Promise<string | null> => {
@@ -351,6 +355,7 @@ export function useChatWorkspaceController(opts?: {
     ensureSession,
     onSendAccepted,
     hasUnread: currentHasUnread,
+    unreadCount: currentUnreadCount,
     isStillActiveForRead,
   });
 
@@ -584,6 +589,7 @@ export function useChatController(opts?: {
     pendingTask: workspace.conversation.pendingTask,
     pendingTaskLoading: workspace.conversation.pendingTaskLoading,
     optimisticMessages: workspace.conversation.optimisticMessages,
+    unreadOnOpen: workspace.conversation.unreadOnOpen,
   });
 
   const conversation = {

@@ -82,6 +82,7 @@
   },
   "message_list": {
     "jump_to_latest": "최신으로 이동",
+    "previous_agent_message": "이전 에이전트 메시지",
     "new_reply": "새 답장",
     "show_details": "세부 정보 보기",
     "replied_in": "{{elapsed}} 만에 답변",

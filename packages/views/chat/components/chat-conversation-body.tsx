@@ -169,6 +169,7 @@ export function ChatConversationBody({
     sessionId,
     agent,
     isActive,
+    unreadOnOpen,
     canSend,
     pendingTask,
     pendingTaskLoading,
@@ -398,6 +399,7 @@ export function ChatConversationBody({
                 availability={availability}
                 optimisticMessages={optimisticMessages}
                 optimisticBaselineById={conversation.optimisticBaselineById}
+                unreadOnOpen={unreadOnOpen}
                 wakeups={wakeups}
                 onQuickAction={(action) => handleSend(action.prompt)}
                 onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
@@ -433,6 +435,7 @@ export function ChatConversationBody({
           <ChatMessageList
             key={messageListKey}
             revealKey={sessionId}
+            unreadOnOpen={unreadOnOpen}
             enterTransition={enterTransition}
             messages={messages}
             pendingTask={pendingTask}

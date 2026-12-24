@@ -82,6 +82,7 @@
   },
   "message_list": {
     "jump_to_latest": "最新に移動",
+    "previous_agent_message": "前のエージェントメッセージ",
     "new_reply": "新しい返信",
     "show_details": "詳細を表示",
     "replied_in": "{{elapsed}}で返信",
