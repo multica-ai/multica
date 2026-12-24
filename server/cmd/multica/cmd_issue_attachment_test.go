@@ -205,7 +205,8 @@ func TestIssueAttachmentLiteralArgv(t *testing.T) {
 }
 
 // `multica issue comment add ... 2>&1 | head -1` closes the output as soon as
-// the first upload is reported. The write the uploads are for must still happen.
+// the first upload is reported, and `| head -n 0` before anything is printed.
+// The write the uploads are for must still happen.
 func TestIssueAttachmentWriteSurvivesClosedOutput(t *testing.T) {
 	const issueID = "11111111-1111-4111-8111-111111111111"
 	issuePath := "/api/issues/" + issueID
@@ -214,14 +215,17 @@ func TestIssueAttachmentWriteSurvivesClosedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name  string
-		argv  []string
-		write string
+		name          string
+		argv          []string
+		write         string
+		closedAtStart bool
 	}{
-		{"create", []string{"issue", "create", "--title", "fixture"}, "POST /api/issues"},
-		{"update", []string{"issue", "update", issueID, "--title", "fixture"}, "PUT " + issuePath},
-		{"comment", []string{"issue", "comment", "add", issueID, "--content", "done"}, "POST " + issuePath + "/comments"},
-		{"question", []string{"issue", "question", "ask", issueID, "--file", "questions.json"}, "POST " + issuePath + "/comments"},
+		{name: "create", argv: []string{"issue", "create", "--title", "fixture"}, write: "POST /api/issues"},
+		{name: "update", argv: []string{"issue", "update", issueID, "--title", "fixture"}, write: "PUT " + issuePath},
+		{name: "comment", argv: []string{"issue", "comment", "add", issueID, "--content", "done"}, write: "POST " + issuePath + "/comments"},
+		{name: "question", argv: []string{"issue", "question", "ask", issueID, "--file", "questions.json"}, write: "POST " + issuePath + "/comments"},
+		// The plain @name is warned about before the attachments are read.
+		{name: "comment warning", argv: []string{"issue", "comment", "add", issueID, "--content", "done, @someone"}, write: "POST " + issuePath + "/comments", closedAtStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -252,7 +256,7 @@ func TestIssueAttachmentWriteSurvivesClosedOutput(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TEST-1", "description": "existing body", "revision": 1})
 				case tc.write:
 					writes.Add(1)
-					_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TEST-1"})
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TEST-1", "question": map[string]any{}})
 				default:
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -277,16 +281,23 @@ func TestIssueAttachmentWriteSurvivesClosedOutput(t *testing.T) {
 			child.Env = append(child.Env,
 				"MULTICA_TEST_ATTACHMENT_ARGV=1", "MULTICA_TEST_ATTACHMENT_SERVER="+server.URL)
 			child.Stdout, child.Stderr = writer, writer
+			if tc.closedAtStart {
+				reader.Close()
+				close(outputClosed)
+			}
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
 			}
 			writer.Close()
-			line, _ := bufio.NewReader(reader).ReadString('\n')
-			reader.Close()
-			close(outputClosed)
+			var line string
+			if !tc.closedAtStart {
+				line, _ = bufio.NewReader(reader).ReadString('\n')
+				reader.Close()
+				close(outputClosed)
+			}
 			waitErr := child.Wait()
 
-			if line != "Uploaded first.txt\n" {
+			if !tc.closedAtStart && line != "Uploaded first.txt\n" {
 				t.Fatalf("first output line = %q", line)
 			}
 			if uploads.Load() != 2 || writes.Load() != 1 {
