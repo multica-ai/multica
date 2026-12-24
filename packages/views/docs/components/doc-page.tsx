@@ -348,7 +348,7 @@ function DocEditor({
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
-  const { getActorName } = useActorName();
+  const { getActorName, isActorLoading } = useActorName();
   const timeAgo = useTimeAgo();
   // With live editing on, the shared document holds the body and saves
   // itself; only the title goes through the API. Until the page knows which
@@ -848,26 +848,32 @@ function DocEditor({
                   actorId={doc.updatedById}
                   size="xs"
                 />
-                <span className="truncate">{author}</span>
-                <span aria-hidden>·</span>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <AppLink
-                        href={p.docHistory(doc.id)}
-                        className="shrink-0 underline-offset-3 decoration-faint-foreground hover:text-foreground hover:underline"
-                      />
-                    }
-                  >
-                    <time dateTime={doc.updatedAt}>
-                      {t(($) => $.edited, { time: timeAgo(doc.updatedAt) })}
-                    </time>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {new Date(doc.updatedAt).toLocaleString()}
-                    <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
-                  </TooltipContent>
-                </Tooltip>
+                {isActorLoading(doc.updatedByType) ? (
+                  <Skeleton className="h-4 w-36" />
+                ) : (
+                  <>
+                    <span className="truncate">{author}</span>
+                    <span aria-hidden>·</span>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <AppLink
+                            href={p.docHistory(doc.id)}
+                            className="shrink-0 underline-offset-3 decoration-faint-foreground hover:text-foreground hover:underline"
+                          />
+                        }
+                      >
+                        <time dateTime={doc.updatedAt}>
+                          {t(($) => $.edited, { time: timeAgo(doc.updatedAt) })}
+                        </time>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {new Date(doc.updatedAt).toLocaleString()}
+                        <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  </>
+                )}
               </div>
               <motion.div
                 key={doc.id}

@@ -3,6 +3,7 @@
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -51,11 +52,13 @@ import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 export function ChatSessionHeader({
   session,
   agent,
+  agentLoading,
   onArchive,
   leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
+  agentLoading?: boolean;
   // Archiving the open conversation must move the pane off it (advance to the
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
@@ -306,7 +309,7 @@ export function ChatSessionHeader({
               ]
             : []
         }
-        leaf={leaf}
+        leaf={agentLoading && !agent ? <Skeleton className="h-5 w-40" /> : leaf}
         actions={
           <div className="flex items-center gap-0.5">
           {v1Enabled ? (

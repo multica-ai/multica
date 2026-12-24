@@ -91,7 +91,9 @@ export function AgentWorkSections({
   agent,
   onViewAll,
   scrollParent,
+  children,
 }: {
+  children?: ReactNode;
   agent: Agent;
   scrollParent: HTMLElement | null;
   /** Opens every issue assigned to this agent. */
@@ -99,7 +101,7 @@ export function AgentWorkSections({
 }) {
   const wsId = useWorkspaceId();
 
-  const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
+  const { data: snapshot = [], isLoading: snapshotLoading } = useQuery(agentTaskSnapshotOptions(wsId));
   // `isLoading` (pending + fetching, no cached data) is true only on the
   // very first fetch. Once this cache is hydrated the section opens
   // straight into data with no skeleton flash.
@@ -182,12 +184,16 @@ export function AgentWorkSections({
 
   return (
     <>
-      <NowSection tasks={activeTasks} agent={agent} />
+      {snapshotLoading ? (
+        <Skeleton className="h-14 w-full rounded-lg" />
+      ) : (
+        <NowSection tasks={activeTasks} agent={agent} />
+      )}
       <RecentWorkSection
         tasks={recentTasks}
         weekRuns={activityLoading ? null : weekRuns}
         hasMore={hasMoreRecent}
-        loading={isLoadingRecent}
+        loading={isLoadingRecent || snapshotLoading}
         fetchingMore={isFetchingNextPage}
         fetchMoreFailed={isFetchNextPageError}
         onShowMore={() => {
@@ -205,6 +211,7 @@ export function AgentWorkSections({
         scrollParent={scrollParent}
         agent={agent}
       />
+      {!snapshotLoading && !isLoadingRecent && children}
     </>
   );
 }
