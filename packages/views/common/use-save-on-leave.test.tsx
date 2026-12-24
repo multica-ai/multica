@@ -4,7 +4,10 @@ import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSaveOnLeave } from "./use-save-on-leave";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 /** Saves on blur, the way the fields that use the hook do. */
 function Field({ onSave }: { onSave: (value: string) => void }) {
@@ -58,6 +61,42 @@ describe("useSaveOnLeave", () => {
 
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(onSave).toHaveBeenCalledExactlyOnceWith("2");
+  });
+
+  describe("where the browser announces a navigation before it happens", () => {
+    /** Going back, as `window.navigation` reports it ahead of `popstate`. */
+    function announceBack(sameDocument: boolean) {
+      const event = Object.assign(new Event("navigate"), {
+        navigationType: "traverse",
+        destination: { sameDocument },
+      });
+      act(() => { window.navigation.dispatchEvent(event); });
+    }
+
+    // Chromium calls the window's `popstate` listeners in the order they were
+    // added, captured or not, and React takes the field away between two of
+    // them. jsdom does not, so here the field is gone before `popstate`.
+    it("saves before the field can be taken away", () => {
+      vi.stubGlobal("navigation", new EventTarget());
+      const onSave = vi.fn();
+      const page = render(<Field onSave={onSave} />);
+      type("2");
+      announceBack(true);
+      page.unmount();
+      leave(new PopStateEvent("popstate"));
+      expect(onSave).toHaveBeenCalledExactlyOnceWith("2");
+    });
+
+    it("waits for pagehide when the whole page is left", () => {
+      vi.stubGlobal("navigation", new EventTarget());
+      const onSave = vi.fn();
+      render(<Field onSave={onSave} />);
+      type("2");
+      announceBack(false);
+      expect(onSave).not.toHaveBeenCalled();
+      leave(new Event("pagehide"));
+      expect(onSave).toHaveBeenCalledExactlyOnceWith("2");
+    });
   });
 
   it("does not save text an input method has not confirmed", () => {

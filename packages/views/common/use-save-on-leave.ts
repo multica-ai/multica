@@ -28,18 +28,27 @@ export function useSaveOnLeave(save: (event: Event) => void) {
       if (composing && composing === document.activeElement) return;
       saveRef.current(event);
     };
-    // Captured, to run before the web router's own `popstate` listener takes the
-    // field off the page, whichever of the two was added first.
+    // The web router takes the field off the page in its own `popstate` listener.
+    // Capture puts this one first in Firefox and Safari. Chromium goes by which
+    // was added first, so there it is `navigate`, which comes before `popstate`.
+    // A back that leaves the whole page is left to `pagehide`: only requests
+    // started from then on outlive the page.
+    const onNavigate = (event: NavigateEvent) => {
+      if (event.navigationType === "traverse" && event.destination.sameDocument) onLeave(event);
+    };
+    const navigation: Navigation | undefined = window.navigation;
     const capture = { capture: true };
     window.addEventListener("compositionstart", onCompositionStart, capture);
     window.addEventListener("compositionend", onCompositionEnd, capture);
     window.addEventListener("pagehide", onLeave, capture);
     window.addEventListener("popstate", onLeave, capture);
+    navigation?.addEventListener("navigate", onNavigate);
     return () => {
       window.removeEventListener("compositionstart", onCompositionStart, capture);
       window.removeEventListener("compositionend", onCompositionEnd, capture);
       window.removeEventListener("pagehide", onLeave, capture);
       window.removeEventListener("popstate", onLeave, capture);
+      navigation?.removeEventListener("navigate", onNavigate);
     };
   }, []);
 }
