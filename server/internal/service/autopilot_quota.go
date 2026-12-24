@@ -149,10 +149,11 @@ const (
 // createUnmeteredAutopilotRun inserts a run that never counts toward the quota,
 // whatever the policy, and never writes the quota tables. Request dedupe stays:
 // the idempotency key is stored on the run, so a retried request reuses its run
-// instead of executing twice. A key the metered path already admitted, such as
-// one a server from before unmetered runs reserved, lives only on its quota
-// reservation, so that is checked too. It shares createAutopilotRunWithQuota's
-// signature so dispatch can pick either one.
+// instead of executing twice, unless that run was refused or failed before it
+// started anything: then the request is tried again. A key the metered path
+// already admitted, such as one a server from before unmetered runs reserved,
+// lives only on its quota reservation, so that is checked too. It shares
+// createAutopilotRunWithQuota's signature so dispatch can pick either one.
 func (s *AutopilotService) createUnmeteredAutopilotRun(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
@@ -170,9 +171,16 @@ func (s *AutopilotService) createUnmeteredAutopilotRun(
 	if key.IdempotencyKey.Valid {
 		existing, err := s.Queries.GetAutopilotRunByIdempotencyKey(ctx, key)
 		if err == nil {
-			return existing, true, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+			// Only this request's own attempt can free its key, and only when it
+			// started nothing. Concurrent retries then meet at the unique index.
+			released, err := s.Queries.ReleaseUnstartedAutopilotRunKey(ctx, existing.ID)
+			if err != nil {
+				return db.AutopilotRun{}, false, fmt.Errorf("release unstarted run key: %w", err)
+			}
+			if released == 0 {
+				return existing, true, nil
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return db.AutopilotRun{}, false, fmt.Errorf("lookup idempotent run: %w", err)
 		}
 		if quotaEnabled {

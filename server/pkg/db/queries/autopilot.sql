@@ -457,6 +457,20 @@ SELECT * FROM autopilot_run
 WHERE autopilot_id = $1
   AND idempotency_key = $2;
 
+-- name: ReleaseUnstartedAutopilotRunKey :execrows
+-- Frees the request key of a run that was refused, or failed, before it created
+-- anything, so the same request can be tried again. A task can exist without
+-- being linked on the run, so the queue is checked too.
+UPDATE autopilot_run
+SET idempotency_key = NULL
+WHERE autopilot_run.id = $1
+  AND autopilot_run.status IN ('skipped', 'failed')
+  AND autopilot_run.issue_id IS NULL
+  AND autopilot_run.task_id IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = autopilot_run.id
+  );
+
 -- name: GetAutopilotRunByTriggerAndPlanned :one
 -- Idempotent lookup used by DispatchAutopilotForPlan to detect a
 -- crash-during-dispatch retry: if a row already exists for this

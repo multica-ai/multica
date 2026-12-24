@@ -291,6 +291,12 @@ export interface WorkspaceSubscriptionSummary {
    */
   autopilotTrialRuns?: number | null;
   /**
+   * When the autopilot usage being counted now began: the month's start, or the
+   * workspace's first payment in the month it first pays, which restarts the
+   * count. Null on a cloud that predates the field.
+   */
+  autopilotPeriodStart?: string | null;
+  /**
    * A plan change that still holds the subscription. While present, seat
    * purchases and other plan changes are unavailable.
    */

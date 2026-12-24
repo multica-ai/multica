@@ -94,6 +94,29 @@ describe("a usage that still carries the previous limit", () => {
   });
 });
 
+describe("a usage from before the workspace's first payment", () => {
+  // Paid mid-month at the limit it already had, which restarts the count.
+  const paid = (autopilotPeriodStart: string | null) =>
+    ({
+      entitlement: {
+        plan: "business",
+        limits: { autopilotRuns: { mode: "limited", limit: 10 } },
+      },
+      trial: null,
+      autopilotPeriodStart,
+    }) as unknown as WorkspaceSubscriptionSummary;
+
+  it.each([
+    ["began before the payment", "2026-09-01T00:00:00Z", "2026-09-10T12:30:00.5Z", "available"],
+    ["began at the payment, in whole seconds", "2026-09-10T12:30:00Z", "2026-09-10T12:30:00.5Z", "reached"],
+    ["is newer than the summary", "2026-09-10T12:30:00Z", "2026-09-01T00:00:00Z", "reached"],
+    ["cannot be compared on an older cloud", "2026-09-01T00:00:00Z", null, "reached"],
+    ["does not say when it began", null, "2026-09-10T12:30:00Z", "reached"],
+  ])("when it %s", (_name, period_start, planStart, expected) => {
+    expect(autopilotLimitStatus(usage({ period_start }), paid(planStart))).toBe(expected);
+  });
+});
+
 describe("resolveAutopilotLimitOffer", () => {
   it.each([
     [

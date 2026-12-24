@@ -248,6 +248,110 @@ func TestAutopilotQuotaUnmeteredConcurrentRetriesShareOneRun(t *testing.T) {
 	}
 }
 
+// A request can be tried again only when its own run was refused or failed
+// before it created anything.
+func TestUnmeteredRunKeyIsFreedOnlyWhenItsRunStartedNothing(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 0)
+	ctx := context.Background()
+	params := fixture.createRunArgs
+	params.Source = "manual"
+	press := func(key string) (db.AutopilotRun, bool) {
+		t.Helper()
+		run, reused, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", key, params)
+		if err != nil {
+			t.Fatalf("press %s: %v", key, err)
+		}
+		return run, reused
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := fixture.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	task := func(run db.AutopilotRun) pgtype.UUID {
+		t.Helper()
+		agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+		if err != nil {
+			t.Fatalf("load agent: %v", err)
+		}
+		created, err := fixture.queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
+			AgentID: fixture.agentID, RuntimeID: agent.RuntimeID, AutopilotRunID: run.ID,
+			OriginatorUserID: fixture.publisherID, AccountableUserID: fixture.publisherID,
+			OriginatorSource:     pgtype.Text{String: "direct_human", Valid: true},
+			TriggerEvidenceKind:  pgtype.Text{String: "autopilot_run", Valid: true},
+			TriggerEvidenceRefID: run.ID,
+		})
+		if err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		return created.ID
+	}
+	const end = `UPDATE autopilot_run SET status = $2, completed_at = now() WHERE id = $1`
+
+	for _, tc := range []struct {
+		name  string
+		after func(run db.AutopilotRun)
+		freed bool
+	}{
+		{"still starting", func(db.AutopilotRun) {}, false},
+		{"refused", func(run db.AutopilotRun) { exec(end, run.ID, "skipped") }, true},
+		{"failed before it started", func(run db.AutopilotRun) { exec(end, run.ID, "failed") }, true},
+		{"failed after it created an issue", func(run db.AutopilotRun) {
+			exec(end, run.ID, "failed")
+			exec(`UPDATE autopilot_run SET issue_id = $2 WHERE id = $1`, run.ID, fixture.issueID)
+		}, false},
+		{"failed after it ran", func(run db.AutopilotRun) {
+			exec(end, run.ID, "failed")
+			exec(`UPDATE autopilot_run SET task_id = $2 WHERE id = $1`, run.ID, task(run))
+		}, false},
+		{"failed with a task it never linked", func(run db.AutopilotRun) {
+			task(run)
+			exec(end, run.ID, "failed")
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, _ := press(tc.name)
+			tc.after(first)
+			again, reused := press(tc.name)
+			if freed := !reused && again.ID != first.ID; freed != tc.freed {
+				t.Fatalf("second press = %s reused %v after %s; want freed %v",
+					util.UUIDToString(again.ID), reused, util.UUIDToString(first.ID), tc.freed)
+			}
+		})
+	}
+
+	t.Run("another manual run failing changes nothing", func(t *testing.T) {
+		caughtUp, _ := press("missed-run")
+		other, _ := press("someone else's run now")
+		exec(end, other.ID, "failed")
+		if again, reused := press("missed-run"); !reused || again.ID != caughtUp.ID {
+			t.Fatalf("catch-up = %s reused %v, want %s", util.UUIDToString(again.ID), reused, util.UUIDToString(caughtUp.ID))
+		}
+	})
+
+	t.Run("concurrent retries share the new run", func(t *testing.T) {
+		refused, _ := press("refused-then-raced")
+		exec(end, refused.ID, "skipped")
+		const attempts = 8
+		ids := make([]pgtype.UUID, attempts)
+		errs := make([]error, attempts)
+		var wg sync.WaitGroup
+		for i := range attempts {
+			wg.Go(func() {
+				run, _, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "refused-then-raced", params)
+				ids[i], errs[i] = run.ID, err
+			})
+		}
+		wg.Wait()
+		for i := range attempts {
+			if errs[i] != nil || ids[i] != ids[0] || ids[i] == refused.ID {
+				t.Fatalf("attempt %d = %s, %v; want one new run for all", i, util.UUIDToString(ids[i]), errs[i])
+			}
+		}
+	})
+}
+
 func TestAutopilotQuotaEnforcesBoundaryAndFinalizesIdempotently(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()

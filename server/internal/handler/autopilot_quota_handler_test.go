@@ -952,3 +952,98 @@ func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
 		t.Fatalf("quota period used=%d reserved=%d, want 0/0", usedCount, reservedCount)
 	}
 }
+
+// One refused run is announced to the admins and to the autopilot's creator.
+// Whoever catches it up, however many of them do, it runs once.
+func TestAutopilotQuotaMissedRunIsCaughtUpOnceAcrossRecipients(t *testing.T) {
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(17 * time.Hour)
+	limit := 0
+	stub := entitlementtest.New()
+	stub.Set(uuid.MustParse(testWorkspaceID), entitlement.GateAutopilotRuns, entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action: entitlement.ActionEnforce, Limit: &limit,
+			PeriodStart: &start, PeriodEnd: &end, ResetAt: &end,
+			Notifications: &entitlement.NotificationPolicy{OnRejection: entitlement.NotificationFirstRejectionPerLimit},
+		},
+		PolicyRevision: 3, SubscriptionVersion: 5,
+	})
+	priorProvider := testHandler.AutopilotService.Entitlements
+	testHandler.AutopilotService.Entitlements = stub
+	t.Cleanup(func() {
+		testHandler.AutopilotService.Entitlements = priorProvider
+		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type = 'autopilot_quota_exceeded'`, testWorkspaceID)
+		testPool.Exec(ctx, `DELETE FROM autopilot_quota_period WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	agentID := createWebhookTestAgent(t, "Quota Catch-up Agent")
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET visibility = 'workspace', permission_mode = 'public_to' WHERE id = $1`, agentID); err != nil {
+		t.Fatalf("share agent: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)`, agentID, testWorkspaceID); err != nil {
+		t.Fatalf("let the workspace run the agent: %v", err)
+	}
+	autopilotID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	creatorID, _ := createEphemeralMember(t, testWorkspaceID, "quota-creator", "member")
+	if _, err := testPool.Exec(ctx, `UPDATE autopilot SET created_by_id = $2 WHERE id = $1`, autopilotID, creatorID); err != nil {
+		t.Fatalf("set creator: %v", err)
+	}
+	triggerID := dbfx.Insert(t, "autopilot_trigger", testutil.Cols{
+		"autopilot_id": autopilotID, "kind": "schedule", "enabled": true, "cron_expression": "0 9 * * *",
+		"created_by_type": "member", "created_by_id": creatorID,
+	})
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), autopilotID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
+
+	autopilot, err := testHandler.Queries.GetAutopilot(ctx, parseUUID(autopilotID))
+	if err != nil {
+		t.Fatalf("load autopilot: %v", err)
+	}
+	missed, err := testHandler.AutopilotService.DispatchAutopilot(ctx, autopilot, parseUUID(triggerID), "schedule", nil)
+	if err != nil || missed.ReasonCode.String != "quota_exceeded" {
+		t.Fatalf("scheduled run = %+v, %v; want it refused by the quota", missed, err)
+	}
+
+	rejectionID := func(userID string) string {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `
+			SELECT COALESCE(details->>'rejection_id', '') FROM inbox_item
+			WHERE recipient_id = $1 AND type = 'autopilot_quota_exceeded' AND details->>'autopilot_id' = $2`,
+			userID, autopilotID).Scan(&id); err != nil {
+			t.Fatalf("load notice of %s: %v", userID, err)
+		}
+		return id
+	}
+	runNow := func(userID, rejection string) AutopilotRunResponse {
+		t.Helper()
+		r := newRequestAs(userID, "POST", "/api/autopilots/"+autopilotID+"/trigger", nil)
+		r.Header.Set("Idempotency-Key", "missed-run:"+rejection)
+		r = withURLParam(r, "id", autopilotID)
+		var run AutopilotRunResponse
+		testutil.Call(t, testHandler.TriggerAutopilot, r).Want(http.StatusOK).JSON(&run)
+		return run
+	}
+
+	adminNotice, creatorNotice := rejectionID(testUserID), rejectionID(creatorID)
+	if adminNotice == "" || adminNotice != creatorNotice {
+		t.Fatalf("rejection IDs = %q and %q, want one shared by every recipient", adminNotice, creatorNotice)
+	}
+	first := runNow(testUserID, adminNotice)
+	if first.Status != "running" {
+		t.Fatalf("catch-up = %s (%s), want running", first.Status, derefStr(first.ReasonCode))
+	}
+	if second := runNow(creatorID, creatorNotice); second.ID != first.ID {
+		t.Fatalf("second recipient started run %s, want %s reused", second.ID, first.ID)
+	}
+	var tasks int
+	if err := testPool.QueryRow(ctx, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, autopilotID).Scan(&tasks); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if tasks != 1 {
+		t.Fatalf("missed run created %d tasks, want 1", tasks)
+	}
+}

@@ -82,8 +82,6 @@ export function AutopilotQuotaNotice({ item }: { item: InboxItem }) {
 
 const STARTED_RUN_STATUSES = new Set(["issue_created", "running", "completed"]);
 
-const isSettled = (run: AutopilotRun) => run.status === "skipped" || run.status === "failed";
-
 /** Whether the run got to work, even if it failed later; a refused one did not. */
 function runStarted(run: AutopilotRun): boolean {
   return (
@@ -113,12 +111,14 @@ function MissedAutopilotRun({ item }: { item: InboxItem }) {
   if (!enabled || !autopilot || runs.isPending) return null;
 
   const missedAt = Date.parse(item.created_at);
-  const since = (runs.data ?? []).filter((run) => Date.parse(run.triggered_at) > missedAt);
-  const ranSince = since.some(runStarted);
-  // One key per missed run, so a second click, window or lost answer cannot run
-  // it twice. Only an attempt that was refused makes way for another.
-  const refused = since.find((run) => run.source === "manual" && !runStarted(run) && isSettled(run));
-  const requestKey = ["missed-run", item.id, refused?.id].filter(Boolean).join(":");
+  const ranSince = (runs.data ?? []).some(
+    (run) => Date.parse(run.triggered_at) > missedAt && runStarted(run),
+  );
+  // One key per missed run, the same for everyone notified, so a second click,
+  // window, recipient or lost answer cannot run it twice. The server frees it
+  // if the attempt is refused. A notice from before the ID shares its creation
+  // time instead: all recipients of a refusal are written together.
+  const requestKey = `missed-run:${details.rejection_id || item.created_at}`;
   const canRunNow =
     !ranSince &&
     // Without the history, it may have run already: leave it to the autopilot's page.

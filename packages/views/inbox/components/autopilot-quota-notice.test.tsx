@@ -1,7 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
 import { configStore } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
@@ -225,7 +225,7 @@ describe("starting the trial", () => {
       apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(started);
       return started;
     });
-    renderNotice();
+    renderNotice(item({ rejection_id: "rejection-1" }));
 
     await userEvent.click(await button("Try Business free for 14 days"));
 
@@ -234,7 +234,7 @@ describe("starting the trial", () => {
     expect(apiMock.startWorkspaceTrial).toHaveBeenCalledTimes(1);
 
     await userEvent.click(await button("Run it now"));
-    expect(apiMock.triggerAutopilot).toHaveBeenCalledWith("ap-1", "missed-run:inbox-1");
+    expect(apiMock.triggerAutopilot).toHaveBeenCalledWith("ap-1", "missed-run:rejection-1");
   });
 
   it("stays recovered when the notice is opened again before the usage catches up", async () => {
@@ -387,7 +387,9 @@ describe("once runs are admitted again", () => {
     expect(screen.queryByRole("button", { name: "Run it now" })).toBeNull();
   });
 
-  it("repeats a lost request with the same key, and a refused one with a new key", async () => {
+  it("asks for the same run whoever was notified, and however often it was tried", async () => {
+    // The key is the refusal's, so neither a lost answer, a refused attempt nor
+    // someone else's failed run in the history makes it a different request.
     const refused = { ...started(), id: "run-9", status: "skipped", issue_id: null, task_id: null };
     apiMock.triggerAutopilot
       .mockRejectedValueOnce(new Error("offline"))
@@ -396,17 +398,78 @@ describe("once runs are admitted again", () => {
         return refused;
       })
       .mockResolvedValue(started());
-    renderNotice();
-
-    for (const calls of [1, 2, 3]) {
+    const press = async (calls: number) => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Run it now" })).toBeEnabled());
       await userEvent.click(screen.getByRole("button", { name: "Run it now" }));
       await waitFor(() => expect(apiMock.triggerAutopilot).toHaveBeenCalledTimes(calls));
-    }
-    expect(apiMock.triggerAutopilot.mock.calls.map(([, key]) => key)).toEqual([
-      "missed-run:inbox-1",
-      "missed-run:inbox-1",
-      "missed-run:inbox-1:run-9",
-    ]);
+    };
+    const admin = renderNotice(item({ rejection_id: "rejection-1" }));
+    await press(1);
+    await press(2);
+    admin.unmount();
+    renderNotice({ ...item({ rejection_id: "rejection-1" }), id: "inbox-2", recipient_id: "member-2" });
+    await press(3);
+
+    expect(apiMock.triggerAutopilot.mock.calls.map(([, key]) => key)).toEqual(
+      Array(3).fill("missed-run:rejection-1"),
+    );
+  });
+
+  it("shares the key of a notice sent before refusals had an ID", async () => {
+    const notice = item();
+    const admin = renderNotice(notice);
+    await userEvent.click(await button("Run it now"));
+    admin.unmount();
+    renderNotice({ ...notice, id: "inbox-2", recipient_id: "member-2" });
+    await userEvent.click(await button("Run it now"));
+
+    expect(apiMock.triggerAutopilot.mock.calls.map(([, key]) => key)).toEqual(
+      Array(2).fill(`missed-run:${notice.created_at}`),
+    );
+  });
+});
+
+describe("after a first payment that keeps the limit", () => {
+  const paidAt = at(-60_000);
+  const paid = () => ({
+    ...summary({ plan: "business", runLimit: 50, portal: true, changePlan: true, purchaseAutopilotRuns: true }),
+    autopilotPeriodStart: paidAt,
+  });
+  const usageReads = () => apiMock.getAutopilotQuotaUsage.mock.calls.length;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    apiMock.getWorkspaceSubscriptionSummary.mockResolvedValue(paid());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("reads the usage again instead of selling more runs, until the new count arrives", async () => {
+    apiMock.getAutopilotQuotaUsage.mockResolvedValue(usage(50, 50));
+    renderNotice();
+
+    expect(await screen.findByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Buy more runs" })).toBeNull();
+
+    const before = usageReads();
+    await pass(15_500);
+    expect(usageReads()).toBeGreaterThan(before);
+
+    apiMock.getAutopilotQuotaUsage.mockResolvedValue({ ...usage(0, 50), period_start: paidAt });
+    await pass(15_500);
+    const settled = usageReads();
+    await pass(60_000);
+    expect(usageReads()).toBe(settled);
+    expect(screen.getByRole("heading", { name: "Autopilots are running again" })).toBeVisible();
+  });
+
+  it("sells more runs once the new count is used up too", async () => {
+    apiMock.getAutopilotQuotaUsage.mockResolvedValue({ ...usage(50, 50), period_start: paidAt });
+    renderNotice();
+
+    expect(await button("Buy more runs")).toBeVisible();
+    const before = usageReads();
+    await pass(60_000);
+    expect(usageReads()).toBe(before);
   });
 });

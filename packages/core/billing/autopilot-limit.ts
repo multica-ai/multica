@@ -23,11 +23,16 @@ export function autopilotLimitStatus(
   return autopilotUsageLagsPlan(usage, summary) ? "available" : "reached";
 }
 
+/** Whole seconds, which is all the usage's timestamps carry. */
+const toSeconds = (value: string | null | undefined) => Math.floor(Date.parse(value ?? "") / 1000);
+
 /**
- * Whether the usage still carries the limit from before a trial, upgrade or
- * purchase: it says the runs are used up while the plan allows more. The usage
- * catches up within a minute, and runs are admitted in the meantime because
- * the server re-reads the plan before it refuses one.
+ * Whether the usage is from before a trial, upgrade, purchase or first payment:
+ * it says the runs are used up while the plan allows more, or counts a period
+ * that has ended since. A first payment restarts the count, so the limit alone
+ * would not show it. The usage catches up within a minute, and runs are
+ * admitted in the meantime because the server re-reads the plan before it
+ * refuses one.
  */
 export function autopilotUsageLagsPlan(
   usage: AutopilotQuotaUsage | null | undefined,
@@ -35,6 +40,7 @@ export function autopilotUsageLagsPlan(
   now = Date.now(),
 ): boolean {
   if (usage?.action !== "enforce" || !usage.reached || usage.total === null || !summary) return false;
+  if (toSeconds(usage.period_start) < toSeconds(summary.autopilotPeriodStart)) return true;
   // A summary read before the trial ended still promises the trial's limit.
   if (summary.trial?.state === "active" && !(Date.parse(summary.trial.endsAt) > now)) return false;
   const limit = summary.entitlement.limits.autopilotRuns;
