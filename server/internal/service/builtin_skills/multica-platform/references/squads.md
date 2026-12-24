@@ -395,7 +395,7 @@ or a GitHub URL (with optional user customization):
    - **Skills first**:
      - External URLs (`github.com`, `skills.sh`, `clawhub.ai`):
        `multica skill import --url <url> --on-conflict skip|rename --output json`
-       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into `<import-dir>` and import the skill directory with `--dir`.)
+       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into a new subdirectory such as `<import-dir>/skill-<slug>` and import the skill directory inside it with `--dir`.)
      - Bundled local directories (`skills/<slug>` in the blueprint):
        `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
      - Record the resolved skill UUIDs (new or reused).
