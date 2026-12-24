@@ -39,6 +39,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
   /** The limit and length the server gave for a save refused as too long. */
   const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
+  const sentRef = useRef<DocDraft["sent"]>(undefined);
   const alive = useRef(true);
   const ownerId = useRef(useAuthStore.getState().user?.id).current;
   const statusRef = useRef(status);
@@ -62,9 +63,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
     statusRef.current = next;
     if (alive.current) setStatus(next);
   };
-  const saveOnLeave = useCallback(() => {
-    if (enabledRef.current && statusRef.current === "saved") void saveRef.current();
-  }, []);
+  const leaveRef = useRef(() => {});
+  const saveOnLeave = useCallback(() => leaveRef.current(), []);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -79,19 +79,26 @@ export function useDocDraft(doc: Doc, enabled = true) {
   useEffect(() => {
     const current = useDocDraftStore.getState().draft.entries[key];
     if (!current || saving.current) return;
-    const unchanged =
-      current.title === current.baseTitle && current.content === current.baseContent;
     // A save sent as the page closed reached the server, but its answer had no
     // page to come back to: the draft is still here, against the old revision.
-    const landed =
+    const onServer = (text: DocDraft["sent"]) =>
+      !!text &&
       current.baseRevision < doc.revision &&
-      current.title.trim() === doc.title &&
-      current.content === doc.content;
-    if (unchanged || landed) {
-      if (landed && statusRef.current === "conflict") {
-        statusRef.current = "saved";
-        setStatus("saved");
-      }
+      text.title.trim() === doc.title &&
+      text.content === doc.content;
+    const landed = onServer(current);
+    // Same, with an edit typed after that save, which now goes on top of it.
+    const behind = !landed && onServer(current.sent);
+    const unchanged =
+      current.title === current.baseTitle && current.content === current.baseContent;
+    if ((landed || behind) && statusRef.current === "conflict") {
+      statusRef.current = "saved";
+      setStatus("saved");
+    }
+    if (behind) {
+      const { title, content, backup } = current;
+      setDocDraft(key, { ...fromDoc(doc), title, content, backup });
+    } else if (unchanged || landed) {
       if (!current.backup) removeDocDraft(key);
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
@@ -114,6 +121,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
     )
       return;
     saving.current = true;
+    sentRef.current = { title: sent.title, content: sent.content };
     updateStatus("saving");
     let saved = false;
     try {
@@ -138,6 +146,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
         baseRevision: updated.revision,
         baseTitle: updated.title,
         baseContent: updated.content,
+        sent: undefined,
       };
       if (
         next.title === next.baseTitle &&
@@ -180,6 +189,19 @@ export function useDocDraft(doc: Doc, enabled = true) {
     }
   };
   saveRef.current = save;
+  leaveRef.current = () => {
+    if (!enabledRef.current) return;
+    if (statusRef.current === "saved") {
+      void save();
+      return;
+    }
+    // An edit behind a save in flight needs the revision that save returns, and
+    // a closing page never gets it. Keep what was sent with the draft, so the
+    // next open can tell it from a change by someone else.
+    const current = useDocDraftStore.getState().draft.entries[key];
+    if (saving.current && current && inScope())
+      setDocDraft(key, { ...current, sent: sentRef.current });
+  };
   useEffect(() => {
     if (!enabled || !draft || !dirty || status !== "saved") return;
     const timer = setTimeout(() => {

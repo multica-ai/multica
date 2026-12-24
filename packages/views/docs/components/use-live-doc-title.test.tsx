@@ -83,6 +83,16 @@ it("saves a title typed just before the page is reloaded, once", async () => {
   expect(api.updateDoc).toHaveBeenCalledOnce();
 });
 
+it("undoes a save in flight when the page is reloaded right after a revert", async () => {
+  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  act(() => view.result.current.change(doc.title));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(["Renamed", doc.title]);
+});
+
 it("saves at once when the field loses focus", async () => {
   const view = mount({ doc, enabled: true });
   act(() => view.result.current.change("Renamed"));

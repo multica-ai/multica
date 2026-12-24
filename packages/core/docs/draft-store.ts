@@ -6,6 +6,8 @@ export interface DocDraft {
   baseTitle: string;
   baseContent: string;
   backup?: { title: string; content: string };
+  /** The save still in flight when the page went away, if there was one. */
+  sent?: { title: string; content: string };
 }
 export const useDocDraftStore = createDraftStore<{
   entries: Record<string, DocDraft>;

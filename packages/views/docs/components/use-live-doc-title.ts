@@ -5,6 +5,7 @@ import { api } from "@multica/core/api";
 import { docKeys } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { Doc } from "@multica/core/types";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 
 const SAVE_DELAY_MS = 800;
 
@@ -22,6 +23,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   const [typed, setTyped] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const saved = useRef<string | null>(null);
+  // The title of the save in flight: undoing it has to be saved too.
+  const sending = useRef<string | null>(null);
   // Read when sending, not watched: live body edits bump the revision every
   // few seconds and must not keep restarting the title's debounce.
   const latest = useRef({ doc, enabled, typed });
@@ -31,7 +34,9 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
 
   const pending = () => {
     const { doc: current, typed: title } = latest.current;
-    return title !== null && title.trim() !== (saved.current ?? current.title) ? title : null;
+    return title !== null && title.trim() !== (sending.current ?? saved.current ?? current.title)
+      ? title
+      : null;
   };
   const send = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -40,16 +45,20 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     if (!latest.current.enabled || title === null) return;
     const { doc: current } = latest.current;
     const attempt = ++sequence.current;
+    sending.current = title.trim();
     api
       .updateDoc(current.id, { baseRevision: current.revision, title })
       .then((updated) => {
         if (attempt !== sequence.current) return;
+        sending.current = null;
         saved.current = updated.title;
         setFailed(false);
         qc.setQueryData(docKeys.detail(wsId, current.id), updated);
       })
       .catch(() => {
-        if (attempt === sequence.current) setFailed(true);
+        if (attempt !== sequence.current) return;
+        sending.current = null;
+        setFailed(true);
       });
   };
 
@@ -65,17 +74,11 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   }, [enabled, typed, doc.title]);
 
   // Leaving the page within the debounce still saves the title. A reload
-  // neither unmounts nor takes the focus away, so it is caught by `pagehide`.
-  useEffect(() => {
-    const onPageHide = () => {
-      if (timer.current) send();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      send();
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // neither unmounts nor takes the focus away.
+  useEffect(() => () => send(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useSaveOnLeave(() => {
+    if (timer.current) send();
+  });
 
   return {
     value: typed ?? doc.title,

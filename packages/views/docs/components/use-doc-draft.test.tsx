@@ -575,6 +575,71 @@ describe("a save sent as the page closed", () => {
     expect(view.result.current.draft.content).toBe("Last words");
   });
 
+  describe("with another edit typed while it was in flight", () => {
+    // Types `content` while "First edit" is being saved, then loses the page
+    // without ever seeing the answer.
+    async function leave(content: string) {
+      vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+      const view = open(doc);
+      act(() => view.result.current.change({ content: "First edit" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      act(() => view.result.current.change({ content }));
+      act(() => view.result.current.saveOnLeave());
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      view.unmount();
+      vi.mocked(api.updateDoc).mockClear();
+    }
+
+    it.each(["Second edit", doc.content])("saves it (%s) on the next open, without a conflict", async (content) => {
+      await leave(content);
+      const view = open({ ...doc, content: "First edit", revision: 2 });
+      expect(view.result.current.draft.content).toBe(content);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+
+      expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, {
+        title: doc.title, content, baseRevision: 2,
+      });
+      expect(view.result.current.status).toBe("saved");
+    });
+
+    it("settles the conflict when the page came back before that save landed", async () => {
+      await leave("Second edit");
+      vi.mocked(api.updateDoc).mockRejectedValueOnce(
+        new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+      );
+      const view = open(doc);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(view.result.current.status).toBe("conflict");
+
+      view.rerender({ doc: { ...doc, content: "First edit", revision: 2 } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: "Second edit", baseRevision: 2,
+      });
+      expect(view.result.current.status).toBe("saved");
+    });
+
+    it("still builds on the old revision when that save never landed", async () => {
+      await leave("Second edit");
+      open(doc);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, {
+        title: doc.title, content: "Second edit", baseRevision: 1,
+      });
+    });
+
+    it("still conflicts with a change someone else made", async () => {
+      await leave("Second edit");
+      vi.mocked(api.updateDoc).mockRejectedValueOnce(
+        new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+      );
+      const view = open({ ...doc, content: "Someone else's edit", revision: 2 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, expect.objectContaining({ baseRevision: 1 }));
+      expect(view.result.current.status).toBe("conflict");
+    });
+  });
+
   it("settles the conflict when the page came back before the save landed", async () => {
     vi.mocked(api.updateDoc).mockRejectedValueOnce(
       new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
