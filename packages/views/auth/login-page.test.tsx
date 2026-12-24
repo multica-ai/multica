@@ -979,6 +979,11 @@ describe("LoginPage", () => {
       expect(screen.getByText(/enter one of your recovery codes/i)).toBeInTheDocument();
       const verify = screen.getByRole("button", { name: /^verify$/i });
       expect(verify).toBeDisabled();
+      // Verify belongs to the code, so it comes before the other methods.
+      const otherMethod = screen.getByRole("button", { name: /use your authenticator app/i });
+      expect(
+        verify.compareDocumentPosition(otherMethod) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
 
       await user.type(screen.getByLabelText(/recovery code/i), "abcd-efgh-jkmn-pqrs");
       await user.click(verify);
@@ -1087,7 +1092,13 @@ describe("LoginPage", () => {
       const user = userEvent.setup();
       await reachSecondStep(user);
 
-      await user.click(screen.getByRole("button", { name: /^back$/i }));
+      // The way out sits in the card's footer, apart from the ways to verify.
+      const back = screen.getByRole("button", { name: /^back$/i });
+      expect(back.closest("[data-slot='card-footer']")).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: /use a recovery code/i }).closest("[data-slot='card-footer']"),
+      ).toBeNull();
+      await user.click(back);
 
       expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1156,6 +1167,34 @@ describe("LoginPage", () => {
         });
         expect(mockApiBeginTwoFactorLoginPasskey).toHaveBeenCalledWith("challenge-1");
         expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
+      });
+
+      it("hands the keyboard to the passkey button when it is picked again", async () => {
+        mockVerifyCode.mockRejectedValueOnce(twoFactorRequired(allMethods));
+
+        renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+        const user = userEvent.setup();
+        await reachSecondStep(user);
+
+        // Arriving leaves the button alone.
+        expect(screen.getByRole("button", { name: "Continue with passkey" })).not.toHaveFocus();
+
+        // Over to the authenticator app and back, with the keyboard only.
+        screen.getByRole("button", { name: "Use your authenticator app" }).focus();
+        await user.keyboard("{Enter}");
+        await waitFor(() => expect(getOTPInput()).toHaveFocus());
+        await user.tab();
+        expect(screen.getByRole("button", { name: "Use a passkey" })).toHaveFocus();
+        await user.keyboard("{Enter}");
+
+        await waitFor(() => {
+          expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
+        });
+        // Picking it is not pressing it.
+        expect(mockApiBeginTwoFactorLoginPasskey).not.toHaveBeenCalled();
+        // And the next stop is the first other method, as the page reads.
+        await user.tab();
+        expect(screen.getByRole("button", { name: "Use your authenticator app" })).toHaveFocus();
       });
 
       it("stays on the step when the browser's prompt is dismissed", async () => {
