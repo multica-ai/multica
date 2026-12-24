@@ -431,6 +431,17 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.ChatSession{}, false
 	}
+	if session.IsProjectMain {
+		if !h.requireProjectWorkbenchEnabled(w, r) {
+			return db.ChatSession{}, false
+		}
+		// Project access only: a session whose project changed leads is not a
+		// notification target, but its owner still reads it and confirms the
+		// new lead from it.
+		if !h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
+			return db.ChatSession{}, false
+		}
+	}
 	return session, true
 }
 
@@ -1468,6 +1479,38 @@ type UpdateQueuedChatTaskRequest struct {
 	Content string `json:"content"`
 }
 
+// ProjectChatActivity never creates or rebinds a session. An explicit target
+// may still resolve after being read or archived, for a delayed banner click.
+func (h *Handler) ProjectChatActivity(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	workspaceID := ctxWorkspaceID(r.Context())
+	if !ok || !h.requireProjectWorkbenchEnabled(w, r) || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
+	workspace, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	owner, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	params := db.ListProjectChatActivityParams{WorkspaceID: workspace, CreatorID: owner}
+	if sid := r.URL.Query().Get("session"); sid != "" {
+		params.TargetSession, ok = parseUUIDOrBadRequest(w, sid, "session")
+		if !ok {
+			return
+		}
+	}
+	rows, err := h.Queries.ListProjectChatActivity(r.Context(), params)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project activity")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, rows)
+}
+
 // MarkChatSessionRead clears the session's unread_since (→ has_unread=false)
 // and broadcasts chat:session_read so other devices of the same user drop
 // their badges.
@@ -1484,7 +1527,21 @@ func (h *Handler) MarkChatSessionRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Queries.MarkChatSessionRead(r.Context(), session.ID); err != nil {
+	if session.IsProjectMain && r.URL.Query().Has("through") {
+		message, ok := parseUUIDOrBadRequest(w, r.URL.Query().Get("through"), "message")
+		if !ok {
+			return
+		}
+		n, err := h.Queries.MarkProjectChatReadThrough(r.Context(), db.MarkProjectChatReadThroughParams{WorkspaceID: session.WorkspaceID, CreatorID: session.CreatorID, SessionID: session.ID, MessageID: message})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to mark project reply read")
+			return
+		}
+		if n == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	} else if err := h.Queries.MarkChatSessionRead(r.Context(), session.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark session read")
 		return
 	}

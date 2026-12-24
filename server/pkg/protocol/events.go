@@ -44,11 +44,11 @@ const (
 	// Member-private: delivered only to an authorized issue owner (creator or
 	// requester who can read the issue) when an issue task completes cleanly.
 	// Keeps workspace-wide task:completed free of user ownership metadata.
-	EventTaskOwnerCompleted        = "task:owner_completed"
-	EventTaskFailed                = "task:failed"    // running → failed
-	EventTaskMessage               = "task:message"
-	EventTaskCancelled             = "task:cancelled" // * → cancelled
-	EventTaskStopChanged           = "task:stop_changed"
+	EventTaskOwnerCompleted = "task:owner_completed"
+	EventTaskFailed         = "task:failed" // running → failed
+	EventTaskMessage        = "task:message"
+	EventTaskCancelled      = "task:cancelled" // * → cancelled
+	EventTaskStopChanged    = "task:stop_changed"
 
 	// Inbox events
 	EventInboxNew           = "inbox:new"
@@ -93,8 +93,9 @@ const (
 	EventSkillDeleted = "skill:deleted"
 
 	// Chat events
-	EventChatMessage = "chat:message"
-	EventChatDone    = "chat:done"
+	EventChatMessage         = "chat:message"
+	EventProjectChatActivity = "chat:project_activity"
+	EventChatDone            = "chat:done"
 	// Bounded owner-only alert; unlike chat content, delivered across workspaces.
 	EventChatReplyNotification = "chat:reply_notification"
 	// EventChatQuickActions supplements a finished turn with follow-up

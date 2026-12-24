@@ -1,4 +1,6 @@
 {
+  "lead_reply": "Новый ответ руководителя",
+  "lead_failed": "Ошибка выполнения у руководителя",
   "wakeup": {
     "followups_one": "{{count}} запрос",
     "followups_few": "{{count}} запроса",

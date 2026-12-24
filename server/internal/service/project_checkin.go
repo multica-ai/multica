@@ -109,20 +109,21 @@ func (s *ProjectCheckinService) Tick(ctx context.Context) error {
 }
 
 type projectCheckinChangeSummary struct {
-	Manual             bool
-	ChangedIssues      []string
-	NewComments        int64
-	ResourcesMoved     bool
-	OverviewMoved      bool
-	StalledIssues      []string
-	RelevantIssueIDs   []pgtype.UUID
-	InboxNeedsMeIssues []string
-	HasAnyChange       bool
-	OverviewHash       string
-	ResourcesHash      string
-	Instructions       string
-	PreviousBrief      string
-	PreviousBriefAt    time.Time
+	Manual              bool
+	ChangedIssues       []string
+	NewComments         int64
+	ResourcesMoved      bool
+	OverviewMoved       bool
+	StalledIssues       []string
+	RelevantIssueIDs    []pgtype.UUID
+	InboxNeedsMeIssues  []string
+	SilentOnSelfHandled bool
+	HasAnyChange        bool
+	OverviewHash        string
+	ResourcesHash       string
+	Instructions        string
+	PreviousBrief       string
+	PreviousBriefAt     time.Time
 }
 
 // A check-in is a single chat turn, including any runtime retries. Only the
@@ -510,6 +511,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			changes.PreviousBrief = truncateRunes(brief.Content, projectCheckinBriefMax)
 			changes.PreviousBriefAt = brief.CreatedAt.Time
 		}
+		changes.SilentOnSelfHandled = wsSettings.SilentOnSelfHandled && !manual
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
 			ProjectCheckin:  true,
@@ -818,6 +820,9 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	b.WriteString("- Link every issue in the brief as `[IDENTIFIER](mention://issue/<issue-id>)`. Send at most one brief.\n")
 	if len(changes.InboxNeedsMeIssues) > 0 {
 		b.WriteString("- Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
+	}
+	if changes.SilentOnSelfHandled {
+		b.WriteString("- Skip a single-issue echo only if the recipient personally answered the decision or closed the issue and nothing new needs attention. A view, ordinary comment, or another person's action does not count. Always report new questions, failures and cross-issue summaries.\n")
 	}
 	fmt.Fprintf(&b, "- If there is nothing to send, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
 	return b.String()

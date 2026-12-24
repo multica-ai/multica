@@ -357,7 +357,8 @@ function DocEditor({
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
-  const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
+  const { draft, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside } =
+    useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   const queryClient = useQueryClient();
   const lastSynced = useRef<Doc | null>(null);
@@ -404,9 +405,18 @@ function DocEditor({
   }, []);
   useEffect(() => {
     if (!solo) return;
-    window.addEventListener("pagehide", flushSoloEditor);
-    return () => window.removeEventListener("pagehide", flushSoloEditor);
-  }, [solo, flushSoloEditor]);
+    const onClose = () => {
+      flushSoloEditor();
+      saveOnLeave();
+    };
+    // Safari closes one of several tabs without a `pagehide`.
+    window.addEventListener("beforeunload", onClose);
+    window.addEventListener("pagehide", onClose);
+    return () => {
+      window.removeEventListener("beforeunload", onClose);
+      window.removeEventListener("pagehide", onClose);
+    };
+  }, [solo, flushSoloEditor, saveOnLeave]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);

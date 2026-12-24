@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "./project-chat-activity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
@@ -161,6 +162,7 @@ interface ProjectWorkbenchProps {
   initialRightTab?: WorkbenchRightTab;
   /** Open the right pane immediately in compact/mobile mode when an explicit right-pane tab was selected. */
   initialCompactRightOpen?: boolean;
+  openConversation?: boolean;
 }
 
 /**
@@ -277,6 +279,7 @@ export function ProjectWorkbench({
   isMobile = false,
   initialRightTab,
   initialCompactRightOpen = false,
+  openConversation = false,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -289,7 +292,7 @@ export function ProjectWorkbench({
     () => initialRightTab ?? readSavedWorkbenchTab(project.id),
   );
   const [expanded, setExpanded] = useState<boolean>(() =>
-    readSavedWorkbenchExpanded(project.id),
+    !openConversation && readSavedWorkbenchExpanded(project.id),
   );
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
   const selectedIssueId = peek?.issueId ?? null;
@@ -557,6 +560,7 @@ export function ProjectWorkbench({
             >
               <Minimize2 className="size-3.5 text-muted-foreground" />
               <span>{openChatHint ? t(($) => $.workbench.open_adopted_chat) : t(($) => $.workbench.restore_split)}</span>
+              <ProjectReplyMark projectId={project.id} />
             </Button>
           }
         />
@@ -666,12 +670,14 @@ export function ProjectWorkbench({
             <Button
               variant="ghost"
               size="icon-sm"
+              className="relative"
               ref={backChatRef}
               data-testid="project-workbench-back-chat"
               aria-label={t(($) => $.workbench.lead_picker_back)}
               onClick={() => toggleNarrow(false)}
             >
               <ArrowLeft />
+              <ProjectReplyMark projectId={project.id} overlay />
             </Button>
           )}
           <Tabs
