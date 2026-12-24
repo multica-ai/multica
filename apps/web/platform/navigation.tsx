@@ -61,6 +61,29 @@ function subscribeToHash(onStoreChange: () => void): () => void {
   };
 }
 
+/**
+ * Whether `path` is the page on screen, whatever its query or fragment.
+ * Compared with the live location, which a render's `pathname` can trail.
+ */
+function isCurrentPage(path: string): boolean {
+  const { href, origin, pathname } = window.location;
+  const target = new URL(path, href);
+  return target.origin === origin && target.pathname === pathname;
+}
+
+/**
+ * Whether `path` is the page on screen with a different query. Workspace pages
+ * are client components that read the query through `useSearchParams`, so the
+ * server has nothing new to send for one: the History API moves the URL without
+ * a route payload request, and Next.js syncs it into its own router state.
+ * A target with a fragment stays with the router, which scrolls to it.
+ */
+function changesOnlyQuery(path: string): boolean {
+  const { href, search } = window.location;
+  const target = new URL(path, href);
+  return isCurrentPage(path) && target.search !== search && !target.hash;
+}
+
 function NavigationProviderInner({
   children,
 }: {
@@ -77,8 +100,14 @@ function NavigationProviderInner({
   useInternalLinkHandler(router);
 
   const adapter: NavigationAdapter = {
-    push: router.push,
-    replace: router.replace,
+    push: (path: string) => {
+      if (changesOnlyQuery(path)) window.history.pushState(null, "", path);
+      else router.push(path);
+    },
+    replace: (path: string) => {
+      if (changesOnlyQuery(path)) window.history.replaceState(null, "", path);
+      else router.replace(path);
+    },
     back: router.back,
     forward: router.forward,
     canGoBack: canGoBackInApp,
@@ -97,7 +126,10 @@ function NavigationProviderInner({
     // FULL: workspace routes are dynamic, and the default prefetch stops at
     // their loading boundary, leaving the click to fetch the rest. Their
     // payload is a small client-component shell, so take all of it (MUL-9538).
+    // The page on screen has nothing left to warm: its payload does not depend
+    // on the query, so hovering the open Inbox row must not fetch it.
     prefetch: (path: string) => {
+      if (isCurrentPage(path)) return;
       router.prefetch(path, { kind: PrefetchKind.FULL });
     },
   };

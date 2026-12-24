@@ -114,23 +114,19 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => false,
   useIsCompact: () => false,
 }));
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
-    firstItemIndex = 0,
     itemContent,
-    computeItemKey,
-    followOutput,
+    following,
   }: {
-    data: unknown[];
-    firstItemIndex?: number;
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    followOutput?: unknown;
+    following: boolean;
   }) => (
-    <div data-testid="virtuoso-list" ref={() => void mocks.listCommits.push({ rows: data.length, follows: Boolean(followOutput) })}>
+    <div ref={() => void mocks.listCommits.push({ rows: data.length, follows: following })}>
       {data.map((item, i) => (
-        <div key={computeItemKey(firstItemIndex + i, item)}>{itemContent(firstItemIndex + i, item)}</div>
+        <div key={item.key}>{itemContent(i, item)}</div>
       ))}
     </div>
   ),

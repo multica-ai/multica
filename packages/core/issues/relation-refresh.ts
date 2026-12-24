@@ -13,10 +13,10 @@ import { issueKeys } from "./queries";
 
 /**
  * Blocker and stage relations are computed by the server from other issues:
- * `blocked_by`, `blocked_count` and `blocking` carry the status of the issues
- * at the other end of each edge, and a staged sub-issue waits on its siblings
- * in earlier stages. A write to one issue therefore changes how a few other
- * issues read. The written issue itself is patched from its event
+ * `blocked_by`, `blocked_count` and `blocking` carry the status and title of
+ * the issues at the other end of each edge, and a staged sub-issue waits on
+ * its siblings in earlier stages. A write to one issue therefore changes how a
+ * few other issues read. The written issue itself is patched from its event
  * (`ws-updaters.ts`); these helpers refetch only the loaded snapshots whose
  * relations moved, through the coalesced window, so a hidden page waits until
  * it is shown. Invalidating every issue query of the workspace instead made
@@ -28,8 +28,8 @@ interface RelationChange {
   issueIds?: readonly (string | null | undefined)[];
   /** Issues whose `blocking` list changed. Only the detail read carries it. */
   blockingIds?: readonly (string | null | undefined)[];
-  /** Issues whose status changed or that are gone: snapshots that list them
-   *  under `blocked_by` or `blocking` are out of date. */
+  /** Issues whose status or title changed or that are gone: snapshots that list
+   *  them under `blocked_by` or `blocking` are out of date. */
   citedIds?: readonly (string | null | undefined)[];
   /** Parents whose staged sub-issues gained, lost or reordered a stage. */
   stageParentIds?: readonly (string | null | undefined)[];
@@ -132,7 +132,7 @@ export function refreshRelationsAfterIssueUpdated(
   if (!issue?.id) return;
   const hierarchyChanged = !!(payload.parent_changed || payload.stage_changed);
   const blockersChanged = !!payload.blockers_changed;
-  if (!payload.status_changed && !hierarchyChanged && !blockersChanged) return;
+  if (!payload.status_changed && !payload.title_changed && !hierarchyChanged && !blockersChanged) return;
   refreshIssueRelations(qc, wsId, {
     // The event's blocked_by is not applied (it is the writer's view), so the
     // issue's own snapshots refetch when its blockers or stage moved.

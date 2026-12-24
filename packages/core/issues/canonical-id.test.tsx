@@ -141,6 +141,21 @@ describe("useCanonicalIssue", () => {
     expect(getIssue).not.toHaveBeenCalled();
   });
 
+  // Realtime events never patch the identifier-keyed entry, so one that
+  // outlived the UUID entry may hold a title from before the last change.
+  it("reads the issue again when only its identifier-keyed entry is cached", async () => {
+    qc.setQueryData(issueKeys.detail("ws-1", "TRS-134"), { ...issue, title: "Outdated" });
+
+    const { result } = renderHook(() => useCanonicalIssue("ws-1", "TRS-134"), {
+      wrapper: createWrapper(qc),
+    });
+
+    expect(result.current.canonicalId).toBe(ISSUE_UUID);
+    await waitFor(() => expect(result.current.issue).toEqual(issue));
+    expect(qc.getQueryData(issueKeys.detail("ws-1", ISSUE_UUID))).toEqual(issue);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+
   // The realtime updaters patch `issueKeys.detail(wsId, issue.id)` with the
   // UUID from the websocket payload; the resolution response is older and must
   // never overwrite it.

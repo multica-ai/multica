@@ -12,7 +12,7 @@ import type { ProjectResource } from "../types/project";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
-import { issueKeys } from "../issues/queries";
+import { childIssuesOptions, issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { docKeys } from "../docs/queries";
@@ -32,7 +32,8 @@ import {
 } from "../workspace/pending-delete";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { AgentTask, Invitation, IssueTableQuerySpec } from "../types";
+import type { AgentTask, Invitation, Issue, IssueTableQuerySpec } from "../types";
+import { createQueryClient } from "../query-client";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { forgetLocalSearchIndex } from "../search-index/instance";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -169,6 +170,40 @@ describe("useRealtimeSync — ws instance change", () => {
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(22));
+  });
+
+  it("shows a sub-issue created while another workspace was active when its parent is opened again", async () => {
+    const listed = { id: "c1", parent_issue_id: "parent", title: "Listed", revision: 1 } as Issue;
+    const missed = { id: "c2", parent_issue_id: "parent", title: "Missed", revision: 1 } as Issue;
+    const listChildIssues = vi.fn(async () => ({ issues: [listed] }));
+    setApiInstance({ listChildIssues } as unknown as ApiClient);
+    qc = createQueryClient();
+    const wrapper = createWrapper(qc);
+    const openParent = () => renderHook(() => useQuery(childIssuesOptions("ws-1", "parent")), { wrapper });
+    const { rerender } = renderHook(({ ws }) => useRealtimeSync(ws, stores), {
+      initialProps: { ws: createMockWs() as WSClient | null },
+      wrapper,
+    });
+    const before = openParent();
+    await waitFor(() => expect(before.result.current.data).toEqual([listed]));
+    before.unmount();
+
+    // No event reaches this client for the sub-issue created meanwhile.
+    rerender({ ws: null });
+    listChildIssues.mockResolvedValue({ issues: [listed, missed] });
+    const ws = createMockWs();
+    rerender({ ws });
+    // Back in the workspace, an edit of the listed sub-issue patches the list.
+    const onUpdated = vi.mocked(ws.on).mock.calls.find(([name]) => name === "issue:updated")![1];
+    act(() => onUpdated({
+      issue: { ...listed, title: "Renamed", revision: 2 },
+      parent_changed: false,
+      prev_parent_issue_id: "parent",
+    }));
+
+    const after = openParent();
+    await waitFor(() => expect(after.result.current.data).toEqual([listed, missed]));
+    expect(listChildIssues).toHaveBeenCalledTimes(2);
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {

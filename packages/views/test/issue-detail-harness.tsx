@@ -19,6 +19,7 @@ import { useIssueSidebarSectionsStore } from "@multica/core/issues/stores/issue-
 export const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
 const mockViewport = vi.hoisted(() => ({ isMobile: false }));
+const mockSidebarPanel = vi.hoisted(() => ({ collapsed: false }));
 const mockLocalDirectoryHint: Mock = vi.hoisted(() => vi.fn());
 vi.mock("../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -42,6 +43,7 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
   useIsCompact: () => mockViewport.isMobile,
+  useMobileBreakpoint: () => mockViewport.isMobile,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -751,7 +753,7 @@ vi.mock("react-resizable-panels", () => ({
   Panel: ({ children, ...props }: any) => <div data-testid="panel" {...props}>{children}</div>,
   Separator: ({ children, ...props }: any) => <div data-testid="panel-handle" {...props}>{children}</div>,
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
-  usePanelRef: () => ({ current: { isCollapsed: () => false, expand: vi.fn(), collapse: vi.fn() } }),
+  usePanelRef: () => ({ current: { isCollapsed: () => mockSidebarPanel.collapsed, expand: vi.fn(), collapse: vi.fn() } }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -908,7 +910,7 @@ export function hasHighlightedComment(root: ParentNode | null): boolean {
 export function threadRow(el: Element): Element {
   return el.closest("[data-thread-row]") ?? el;
 }
-export { mockViewport, mockLocalDirectoryHint, contentEditorMounts, readonlyContentRenders, descriptionSelectionAction, emptyDraftAttachments, settingsPush, mockApiObj, scrollIntoViewSpy, scrollToIndexSpy, scrollIntoViewIndexSpy, mockVirtualWindow, mockOpenModal };
+export { mockViewport, mockSidebarPanel, mockLocalDirectoryHint, contentEditorMounts, readonlyContentRenders, descriptionSelectionAction, emptyDraftAttachments, settingsPush, mockApiObj, scrollIntoViewSpy, scrollToIndexSpy, scrollIntoViewIndexSpy, mockVirtualWindow, mockOpenModal };
 
 export function resetIssueDetailTestState(): void {
   vi.clearAllMocks();
@@ -916,6 +918,7 @@ export function resetIssueDetailTestState(): void {
   readonlyContentRenders.length = 0;
   descriptionSelectionAction.current = undefined;
   mockViewport.isMobile = false;
+  mockSidebarPanel.collapsed = false;
   // Default: issue loads successfully
   mockApiObj.getIssue.mockResolvedValue(mockIssue);
   mockApiObj.listPins.mockResolvedValue([]);

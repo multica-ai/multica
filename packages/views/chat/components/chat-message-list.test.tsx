@@ -21,42 +21,28 @@ vi.mock("@multica/core/chat/mutations", async (importOriginal) => {
   };
 });
 
-// The live timeline is a real list row rather than Virtuoso chrome (MUL-4922),
-// so it shares one identity with the persisted assistant row and keeps its
-// Mermaid/HTML blocks mounted across task completion. Real react-virtuoso
-// renders its Footer but NO data rows under jsdom's zero-height viewport, so
-// these tests must stub it to see rows at all. computeItemKey is still applied
-// here — it is what expresses the live -> persisted identity.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+// A zero-height jsdom viewport needs an eager list. Use the real row keys
+// so the live-to-persisted handoff still exercises React reconciliation.
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
-    computeItemKey,
-    components,
-    context,
-    followOutput,
+    footer,
+    following,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    components?: { Footer?: (p: { context?: unknown }) => ReactElement | null };
-    context?: unknown;
-    followOutput?: boolean | "smooth" | "auto" | ((atBottom: boolean) => "smooth" | "auto" | false);
+    footer: ReactElement;
+    following: boolean;
   }) => {
-    const Footer = components?.Footer;
-    const evalFollow = (atBottom: boolean) =>
-      typeof followOutput === "function" ? followOutput(atBottom) : followOutput;
     return (
-      <div
-        data-follow-at-bottom={String(evalFollow(true))}
-        data-follow-away-from-bottom={String(evalFollow(false))}
-      >
+      <div data-follow-at-bottom={String(following)}>
         {data.map((item, i) => (
-          <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>
+          <div key={item.key} data-row-key={item.key}>
             {itemContent(i, item)}
           </div>
         ))}
-        {Footer ? <Footer context={context} /> : null}
+        {footer}
       </div>
     );
   },
@@ -146,7 +132,7 @@ function pushTaskMessage(qc: QueryClient, msg: TaskMessagePayload) {
 }
 
 describe("ChatMessageList live follow (#6697)", () => {
-  it("follows appended output immediately only while Virtuoso is at the live end", () => {
+  it("starts following on a fresh visit", () => {
     const { container } = render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -160,8 +146,7 @@ describe("ChatMessageList live follow (#6697)", () => {
     );
 
     const list = container.querySelector("[data-follow-at-bottom]");
-    expect(list).toHaveAttribute("data-follow-at-bottom", "auto");
-    expect(list).toHaveAttribute("data-follow-away-from-bottom", "false");
+    expect(list).toHaveAttribute("data-follow-at-bottom", "true");
   });
 
   it("does not follow while older history is being prepended", () => {
@@ -186,10 +171,6 @@ describe("ChatMessageList live follow (#6697)", () => {
 });
 
 describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
-  // The live footer is passed to Virtuoso through `components`. If that prop
-  // is rebuilt inline on render, every streamed task:message unmounts and
-  // remounts the whole footer subtree — re-parsing all Markdown and rebuilding
-  // thousands of DOM rows, which froze the renderer during long agent runs.
   it("does not remount the live timeline when a streamed message arrives", async () => {
     const qc = new QueryClient();
     renderList(qc);
