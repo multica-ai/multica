@@ -4919,6 +4919,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if afterUnclaimedRunsReconciledHook != nil {
 		afterUnclaimedRunsReconciledHook(r.Context())
 	}
+	runActor := h.issueRunActor(r, actorType, actorID)
 	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
@@ -4927,7 +4928,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			StatusChanged:      statusChanged,
 			EnteredHandoffStep: handoff != nil,
 		},
-		h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+		h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 	)
 	logDeclinedIssueRun(r.Context(), issue, trigger)
 	runDecided := willRun
@@ -5010,7 +5011,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, runActor, workspaceID, handoffNote)
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
@@ -5939,6 +5940,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if assigneeChanged || statusChanged {
 				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 			}
+			runActor := h.issueRunActor(r, actorType, actorID)
 			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
@@ -5947,7 +5949,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					StatusChanged:      statusChanged,
 					EnteredHandoffStep: handoff != nil,
 				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 			)
 			logDeclinedIssueRun(r.Context(), issue, trigger)
 			runDecided := willRun
@@ -5999,7 +6001,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
 			if handoff != nil {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}
