@@ -39,7 +39,13 @@ vi.mock("../permissions/use-current-member", () => ({
   useIsGuest: () => false,
 }));
 
-const searchIndex = vi.hoisted(() => ({ attach: vi.fn(), detach: vi.fn(), prune: vi.fn(), poke: vi.fn() }));
+const searchIndex = vi.hoisted(() => ({
+  attach: vi.fn(),
+  detach: vi.fn(),
+  prune: vi.fn(),
+  poke: vi.fn(),
+  setPageState: vi.fn(),
+}));
 vi.mock("../search-index/instance", () => ({ getLocalSearchIndex: () => searchIndex }));
 
 const listWorkspaces = vi.fn();
