@@ -3388,8 +3388,19 @@ WITH updated_run AS (
         reason_code = CASE
             WHEN $1::text IN ('failed', 'skipped') THEN $4::text
             ELSE ar.reason_code
+        END,
+        idempotency_key = CASE
+            WHEN $5::boolean
+                AND ar.status NOT IN ('completed', 'failed', 'skipped')
+                AND ar.issue_id IS NULL
+                AND ar.task_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = ar.id
+                )
+            THEN NULL
+            ELSE ar.idempotency_key
         END
-    WHERE ar.id = $5
+    WHERE ar.id = $6
     RETURNING ar.id, ar.autopilot_id, ar.trigger_id, ar.source, ar.status, ar.issue_id, ar.task_id, ar.triggered_at, ar.completed_at, ar.failure_reason, ar.trigger_payload, ar.result, ar.created_at, ar.squad_id, ar.planned_at, ar.webhook_delivery_id, ar.quota_reservation_id, ar.reason_code, ar.idempotency_key
 ), locked_reservation AS MATERIALIZED (
     SELECT qr.id, qr.workspace_id, qr.period_start, qr.period_end, qr.policy_revision, qr.subscription_version, qr.source, qr.idempotency_key, qr.state, qr.created_at, qr.finalized_at
@@ -3399,7 +3410,7 @@ WITH updated_run AS (
     FOR UPDATE
 ), finalized_reservation AS (
     UPDATE autopilot_quota_reservation AS qr
-    SET state = CASE WHEN $6::boolean THEN 'consumed' ELSE 'released' END,
+    SET state = CASE WHEN $7::boolean THEN 'consumed' ELSE 'released' END,
         finalized_at = now()
     FROM locked_reservation AS locked
     WHERE qr.id = locked.id
@@ -3413,7 +3424,7 @@ WITH updated_run AS (
 ), settled_period AS (
     UPDATE autopilot_quota_period AS p
     SET reserved_count = reserved_count - 1,
-        used_count = used_count + CASE WHEN $6::boolean THEN 1 ELSE 0 END,
+        used_count = used_count + CASE WHEN $7::boolean THEN 1 ELSE 0 END,
         updated_at = now()
     FROM finalized_reservation AS finalized
     WHERE p.workspace_id = finalized.workspace_id
@@ -3429,6 +3440,7 @@ type UpdateAutopilotRunTerminalWithQuotaParams struct {
 	Result         []byte      `json:"result"`
 	FailureReason  pgtype.Text `json:"failure_reason"`
 	ReasonCode     pgtype.Text `json:"reason_code"`
+	FreeRequestKey bool        `json:"free_request_key"`
 	RunID          pgtype.UUID `json:"run_id"`
 	Consume        bool        `json:"consume"`
 }
@@ -3463,12 +3475,17 @@ type UpdateAutopilotRunTerminalWithQuotaRow struct {
 // The CTE sequence is: update the run, lock a still-reserved slot, finalize
 // that slot exactly once, then move one unit from reserved_count to either
 // used_count (consume) or nowhere (release). used_count never decreases.
+// free_request_key is only for the dispatch that is ending its own run: it lets
+// the same request be tried again, provided the run has created nothing. That is
+// decided here, once: later the links prove nothing, because deleting the issue
+// clears them and removes its tasks.
 func (q *Queries) UpdateAutopilotRunTerminalWithQuota(ctx context.Context, arg UpdateAutopilotRunTerminalWithQuotaParams) (UpdateAutopilotRunTerminalWithQuotaRow, error) {
 	row := q.db.QueryRow(ctx, updateAutopilotRunTerminalWithQuota,
 		arg.TerminalStatus,
 		arg.Result,
 		arg.FailureReason,
 		arg.ReasonCode,
+		arg.FreeRequestKey,
 		arg.RunID,
 		arg.Consume,
 	)

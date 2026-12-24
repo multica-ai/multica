@@ -656,6 +656,10 @@ RETURNING *;
 -- The CTE sequence is: update the run, lock a still-reserved slot, finalize
 -- that slot exactly once, then move one unit from reserved_count to either
 -- used_count (consume) or nowhere (release). used_count never decreases.
+-- free_request_key is only for the dispatch that is ending its own run: it lets
+-- the same request be tried again, provided the run has created nothing. That is
+-- decided here, once: later the links prove nothing, because deleting the issue
+-- clears them and removes its tasks.
 WITH updated_run AS (
     UPDATE autopilot_run AS ar
     SET status = @terminal_status::text,
@@ -671,6 +675,17 @@ WITH updated_run AS (
         reason_code = CASE
             WHEN @terminal_status::text IN ('failed', 'skipped') THEN sqlc.narg('reason_code')::text
             ELSE ar.reason_code
+        END,
+        idempotency_key = CASE
+            WHEN @free_request_key::boolean
+                AND ar.status NOT IN ('completed', 'failed', 'skipped')
+                AND ar.issue_id IS NULL
+                AND ar.task_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = ar.id
+                )
+            THEN NULL
+            ELSE ar.idempotency_key
         END
     WHERE ar.id = @run_id
     RETURNING ar.*

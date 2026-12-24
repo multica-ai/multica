@@ -14,7 +14,8 @@
       "created": "建立時間"
     },
     "no_matches": "沒有匹配的自動化",
-    "retry": "重試"
+    "retry": "重試",
+    "next_run_after": "{{date}}後"
   },
   "status": {
     "active": "啟用",

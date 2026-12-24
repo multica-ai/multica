@@ -530,5 +530,26 @@
     "success": "{{size}} を解放しました",
     "partial": "{{size}} を解放しました。一部の添付ファイルが残っています。もう一度実行すると残りも解放されます。",
     "error": "容量を空けられませんでした。もう一度お試しください。"
+  },
+  "autopilot_limit": {
+    "stopped": "今月の自動化の実行枠 {{limit}} 回を使い切ったため、スケジュールと Webhook による実行は停止しています。",
+    "stopped_no_figures": "今月の自動化の実行枠を使い切ったため、スケジュールと Webhook による実行は停止しています。",
+    "resumes": "{{date}}に再開します。手動での実行は引き続き可能です。",
+    "stopped_until": "今月の自動化の実行枠 {{limit}} 回を使い切ったため、スケジュールと Webhook による実行は{{date}}まで停止しています。",
+    "manual_runs": "手動での実行は引き続き可能です。",
+    "subscribe_business": "Business に登録",
+    "buy_runs": "実行回数を追加購入",
+    "trial_note": "カード登録は不要です。トライアルを開始するとすぐに再開します。",
+    "subscribe_note": "登録すると今月の実行枠がリセットされ、すぐに再開します。",
+    "admins_notified": "管理者に通知済みです。",
+    "ask_admin": "実行回数の追加はワークスペースの管理者に依頼してください。",
+    "check_failed": "アップグレードの選択肢を読み込めませんでした。",
+    "recovered_title": "自動化が再開しました",
+    "recovered_trial": "Business トライアルを開始しました。{{date}}に終了します。今後のスケジュールと Webhook による実行は通常どおり開始されます。",
+    "recovered_body": "今後のスケジュールと Webhook による実行は通常どおり開始されます。",
+    "missed": "上限に達したため実行されませんでした",
+    "ran_since": "その後すでに実行されています",
+    "run_missed": "今すぐ実行",
+    "view_autopilot": "自動化を表示"
   }
 }

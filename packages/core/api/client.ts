@@ -6805,13 +6805,14 @@ export class ApiClient {
     });
   }
 
-  async triggerAutopilot(id: string): Promise<AutopilotRun> {
+  /** Requests with the same key start one run; the later ones get that run back. */
+  async triggerAutopilot(id: string, idempotencyKey = createSafeId()): Promise<AutopilotRun> {
     // Manual "run now" usually returns a run, including downstream admission
     // failures. Quota rejection is the exception and returns 429. The UI
     // handles both paths without presenting a false-success toast.
     const raw = await this.fetch<unknown>(`/api/autopilots/${id}/trigger`, {
       method: "POST",
-      headers: { "Idempotency-Key": createSafeId() },
+      headers: { "Idempotency-Key": idempotencyKey },
     });
     return parseWithFallback(raw, AutopilotRunSchema, FALLBACK_AUTOPILOT_RUN, {
       endpoint: "POST /api/autopilots/:id/trigger",

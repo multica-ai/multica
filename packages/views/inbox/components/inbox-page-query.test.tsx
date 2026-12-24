@@ -25,9 +25,6 @@ vi.mock("@multica/core/paths", () => ({
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
 }));
-vi.mock("../../modals/use-limit-recovery-prompt", () => ({
-  useLimitRecoveryPrompt: () => vi.fn(),
-}));
 
 const detailUnmounted = vi.hoisted(() => vi.fn());
 vi.mock("../../issues/components/issue-detail", () => ({
