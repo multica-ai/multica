@@ -750,6 +750,8 @@ func TestCreateWorktreeRecoversFromCorruptedAdminMetadata(t *testing.T) {
 		t.Fatalf("worktree path does not exist: %s: %v", first.Path, err)
 	}
 
+	writeRecoveryTestFile(t, first.Path)
+
 	// Simulate the canceled-checkout corruption: the .git file marker still
 	// exists, but the admin directory it points at is gone (as if `git
 	// worktree add` was killed partway through writing its bookkeeping
@@ -777,6 +779,8 @@ func TestCreateWorktreeRecoversFromCorruptedAdminMetadata(t *testing.T) {
 	if !gitWorktreeAdminIntact(second.Path) {
 		t.Fatalf("expected recovered worktree to have intact admin metadata")
 	}
+
+	assertRecoveryTestFilePreserved(t, first.Path, true)
 
 	// The recovered worktree must be usable by ordinary git commands.
 	cmd := exec.Command("git", "-C", second.Path, "status", "--short")
@@ -818,6 +822,8 @@ func TestCreateWorktreeRecoversFromStaleIndexLock(t *testing.T) {
 		t.Fatalf("first CreateWorktree failed: %v", err)
 	}
 
+	writeRecoveryTestFile(t, first.Path)
+
 	// Simulate a checkout killed mid `git reset`/`git checkout`: admin
 	// metadata is fine, but a stale index.lock is left behind.
 	adminDir := readWorktreeAdminDir(t, first.Path)
@@ -842,10 +848,82 @@ func TestCreateWorktreeRecoversFromStaleIndexLock(t *testing.T) {
 		t.Fatalf("expected stale index.lock to be gone after recovery, stat err: %v", err)
 	}
 
+	assertRecoveryTestFilePreserved(t, first.Path, true)
+
 	cmd := exec.Command("git", "-C", second.Path, "status", "--short")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git status on recovered worktree failed: %s: %v", out, err)
 	}
+}
+
+func TestIsolatedCheckoutRecoveryPreservesUserFiles(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createTestRepo(t)
+	cache := New(t.TempDir(), testLogger(), 0)
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	params := WorktreeParams{
+		WorkspaceID: "ws-1", RepoURL: sourceRepo, WorkDir: t.TempDir(),
+		AgentName: "Code Reviewer", TaskID: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+		IsolatedGitMetadata: true,
+	}
+	first, err := cache.CreateWorktree(params)
+	if err != nil {
+		t.Fatalf("first CreateWorktree failed: %v", err)
+	}
+	writeRecoveryTestFile(t, first.Path)
+	addEmptyCommit(t, first.Path, "unpublished work")
+	userCommit := gitHead(t, first.Path)
+	if err := os.WriteFile(filepath.Join(first.Path, ".git", "index.lock"), nil, 0o644); err != nil {
+		t.Fatalf("create stale index.lock: %v", err)
+	}
+	second, err := cache.CreateWorktree(params)
+	if err != nil {
+		t.Fatalf("recover isolated checkout: %v", err)
+	}
+	if second.Path != first.Path || !isIsolatedCheckout(second.Path) {
+		t.Fatalf("replacement is not an isolated checkout at %q: %+v", first.Path, second)
+	}
+	preserved := assertRecoveryTestFilePreserved(t, first.Path, false)
+	if got := gitHead(t, preserved); got != userCommit {
+		t.Fatalf("preserved isolated checkout HEAD = %s, want %s", got, userCommit)
+	}
+}
+
+func writeRecoveryTestFile(t *testing.T, path string) {
+	t.Helper()
+	for _, name := range []string{"untracked-user-work.txt", ".git.orphaned"} {
+		if err := os.WriteFile(filepath.Join(path, name), []byte("keep this work\n"), 0o644); err != nil {
+			t.Fatalf("write user work: %v", err)
+		}
+	}
+}
+
+func assertRecoveryTestFilePreserved(t *testing.T, path string, linked bool) string {
+	t.Helper()
+	backups, err := filepath.Glob(path + ".orphaned-*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected one preserved checkout for %s, got %v (err %v)", path, backups, err)
+	}
+	preserved := filepath.Join(backups[0], filepath.Base(path))
+	for _, name := range []string{"untracked-user-work.txt", ".git.orphaned"} {
+		data, err := os.ReadFile(filepath.Join(preserved, name))
+		if err != nil || string(data) != "keep this work\n" {
+			t.Fatalf("user work %s not preserved: %q, %v", name, data, err)
+		}
+	}
+	if linked {
+		if _, err := os.Stat(filepath.Join(preserved, ".git")); !os.IsNotExist(err) {
+			t.Fatalf("preserved linked checkout still has active .git: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(backups[0], "git-metadata")); err != nil {
+			t.Fatalf("preserved linked checkout is missing git metadata: %v", err)
+		}
+	} else if _, err := os.Stat(filepath.Join(preserved, ".git")); err != nil {
+		t.Fatalf("preserved isolated checkout is missing its git metadata: %v", err)
+	}
+	return preserved
 }
 
 // readWorktreeAdminDir reads a linked worktree's .git file and resolves the

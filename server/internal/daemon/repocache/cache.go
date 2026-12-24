@@ -955,9 +955,8 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		// Corrupted admin metadata, or a reuse attempt that failed outright
 		// (e.g. a stale index.lock left behind by a canceled checkout mid
 		// `git reset`/`git checkout` — see multica-ai/multica#6879). Recover
-		// instead of failing every retry with an opaque git error. Remove the
-		// broken checkout and the bare repo's dangling worktree registration,
-		// then fall through to the normal fresh-create path below.
+		// instead of failing every retry with an opaque git error. Preserve the
+		// checkout, prune its stale registration, then create a replacement.
 		if reuseErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, context.Cause(ctx)
@@ -968,9 +967,11 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 			c.logger.Warn("repo checkout: existing worktree has corrupted admin metadata, recreating",
 				"url", params.RepoURL, "path", worktreePath)
 		}
-		if err := os.RemoveAll(worktreePath); err != nil {
-			return nil, fmt.Errorf("remove corrupted worktree: %w", err)
+		movedTo, err := preserveCheckout(worktreePath, true)
+		if err != nil {
+			return nil, fmt.Errorf("preserve existing worktree: %w", err)
 		}
+		c.logger.Warn("repo checkout: preserved existing worktree", "path", worktreePath, "moved_to", movedTo)
 		if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "worktree", "prune"); err != nil {
 			c.logger.Warn("repo checkout: prune stale worktree registration failed (non-fatal)",
 				"path", worktreePath, "error", err, "output", strings.TrimSpace(string(out)))
@@ -1071,13 +1072,15 @@ func (c *Cache) createOrUpdateIsolatedCheckoutContext(ctx context.Context, bareP
 		}
 		// The reuse attempt itself failed (e.g. a stale index.lock left behind
 		// by a canceled checkout — see multica-ai/multica#6879). Recover
-		// instead of failing every retry: remove the broken checkout and fall
-		// through to the normal fresh-create path below.
+		// instead of failing every retry: preserve the existing checkout and
+		// fall through to the normal fresh-create path below.
 		c.logger.Warn("repo checkout: existing isolated checkout failed to update cleanly, recreating",
 			"url", repoURL, "path", checkoutPath, "error", err)
-		if err := os.RemoveAll(checkoutPath); err != nil {
-			return "", fmt.Errorf("remove corrupted isolated checkout: %w", err)
+		movedTo, err := preserveCheckout(checkoutPath, false)
+		if err != nil {
+			return "", fmt.Errorf("preserve existing isolated checkout: %w", err)
 		}
+		c.logger.Warn("repo checkout: preserved existing isolated checkout", "path", checkoutPath, "moved_to", movedTo)
 	}
 	// A daemon upgrade can resume a pre-fix Codex workdir that still has a
 	// linked worktree. Remove it through Git (so the shared admin record is
@@ -1094,6 +1097,27 @@ func (c *Cache) createOrUpdateIsolatedCheckoutContext(ctx context.Context, bareP
 	}
 
 	return createIsolatedCheckoutContext(ctx, barePath, repoURL, checkoutPath, branchName, baseRef, baseCommit)
+}
+
+// preserveCheckout moves an existing checkout into a unique sibling directory.
+// Disable a linked worktree's .git file so it cannot access a registration that
+// Git may reuse for the replacement. Isolated checkouts keep their own metadata.
+func preserveCheckout(path string, linked bool) (string, error) {
+	backupDir, err := os.MkdirTemp(filepath.Dir(path), filepath.Base(path)+".orphaned-")
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(backupDir, filepath.Base(path))
+	if err := os.Rename(path, dest); err != nil {
+		_ = os.Remove(backupDir)
+		return "", err
+	}
+	if linked {
+		if err := os.Rename(filepath.Join(dest, ".git"), filepath.Join(backupDir, "git-metadata")); err != nil {
+			return "", fmt.Errorf("moved to %s but could not disable its .git file: %w", dest, err)
+		}
+	}
+	return dest, nil
 }
 
 func removeLinkedWorktree(barePath, checkoutPath string) error {
