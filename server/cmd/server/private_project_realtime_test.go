@@ -46,6 +46,12 @@ const (
 	ppPlain         = "00000000-0000-0000-0000-0000000000c4"
 	ppGuest         = "00000000-0000-0000-0000-0000000000c5"
 	ppSecretSibling = "00000000-0000-0000-0000-0000000000d4"
+
+	ppProjectChat       = "00000000-0000-0000-0000-000000000101"
+	ppPublicProjectChat = "00000000-0000-0000-0000-000000000102"
+	ppOrdinaryChat      = "00000000-0000-0000-0000-000000000103"
+	ppBrokenChat        = "00000000-0000-0000-0000-000000000104"
+	ppDeletedChat       = "00000000-0000-0000-0000-000000000105"
 )
 
 type fakeAudienceQuerier struct {
@@ -133,6 +139,20 @@ func (fakeAudienceQuerier) GetAutopilot(_ context.Context, id pgtype.UUID) (db.A
 		return db.Autopilot{ID: id, ProjectID: ppUUID(ppPrivate)}, nil
 	}
 	return db.Autopilot{}, pgx.ErrNoRows
+}
+
+func (f fakeAudienceQuerier) GetChatSession(_ context.Context, id pgtype.UUID) (db.ChatSession, error) {
+	switch util.UUIDToString(id) {
+	case ppProjectChat:
+		return db.ChatSession{ID: id, ProjectID: ppUUID(ppPrivate), IsProjectMain: true}, nil
+	case ppPublicProjectChat:
+		return db.ChatSession{ID: id, ProjectID: ppUUID(ppPublic), IsProjectMain: true}, nil
+	case ppOrdinaryChat:
+		return db.ChatSession{ID: id}, nil
+	case ppBrokenChat:
+		return db.ChatSession{}, errors.New("db down")
+	}
+	return db.ChatSession{}, pgx.ErrNoRows
 }
 
 func (f fakeAudienceQuerier) ListIssueProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListIssueProjectIDsRow, error) {

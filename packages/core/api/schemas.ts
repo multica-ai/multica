@@ -2161,6 +2161,17 @@ export const EMPTY_PROJECT: Project = {
   created_at: "", updated_at: "", issue_count: 0, done_count: 0, resource_count: 0,
 };
 
+export const ProjectChatActivitySchema = z.array(z.object({
+  project_id: z.string().min(1),
+  title: z.string().min(1),
+  session_id: z.string().min(1),
+  message_id: z.string().nullable(),
+  failed: z.boolean(),
+  unread_failure: z.boolean(),
+  archived: z.boolean(),
+}));
+export type ProjectChatActivity = z.infer<typeof ProjectChatActivitySchema>[number];
+
 export const ListProjectsResponseSchema = z.object({
   projects: z.array(ProjectSchema).default([]),
   total: z.number().default(0),

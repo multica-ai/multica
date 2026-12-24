@@ -1,4 +1,6 @@
 {
+  "lead_reply": "New reply from lead",
+  "lead_failed": "Lead run failed",
   "wakeup": {
     "followups_one": "{{count}} follow-up",
     "followups_other": "{{count}} follow-ups",

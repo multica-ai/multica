@@ -39,6 +39,7 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { ChatAutomationButton } from "./chat-automation-button";
@@ -92,6 +93,7 @@ export function ChatSessionHeader({
   // that intent so the final composed value is committed, not the draft.
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
 

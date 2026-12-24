@@ -495,3 +495,110 @@ func TestProjectMemberChat_CannotLeaveItsProject(t *testing.T) {
 		}
 	}
 }
+
+// Reply and failure marks, the banner signal and the read cursor belong to the
+// member whose chat they are in, whichever row holds that chat, and stop for a
+// member removed while their lead is still answering.
+func TestProjectMemberChat_ActivityFollowsEachOwner(t *testing.T) {
+	p := newProjectPair(t)
+	mine, theirs := *p.project.ChatSessionID, *p.join(t).ChatSessionID
+	outsider := createWorkspaceMemberUser(t, "No chat here", fmt.Sprintf("none-%d@example.test", time.Now().UnixNano()))
+	dbfx.Exec(t, `UPDATE chat_session SET last_read_at=now() WHERE id=ANY($1::uuid[])`, []string{mine, theirs})
+	signals := map[string]string{}
+	p.bus.Subscribe(protocol.EventProjectChatActivity, func(e events.Event) { signals[e.ChatSessionID] = e.ChatSessionOwnerID })
+	type row struct {
+		SessionID string `json:"session_id"`
+		MessageID string `json:"message_id"`
+		Failed    bool   `json:"failed"`
+	}
+	activity := func(userID, session string) []row {
+		t.Helper()
+		var out []row
+		testutil.Call(t, p.h.ProjectChatActivity, withMemberEvalCtx(t, newRequestAs(userID, http.MethodGet, "/api/chat/project-activity?session="+session, nil), userID)).Want(http.StatusOK).JSON(&out)
+		return out
+	}
+	start := func(userID, session string) pgtype.UUID {
+		t.Helper()
+		if got := p.send(t, userID, session); got != http.StatusCreated {
+			t.Fatalf("send = %d", got)
+		}
+		var id string
+		if err := testPool.QueryRow(t.Context(), `UPDATE agent_task_queue SET status='running', started_at=now() WHERE chat_session_id=$1 AND status='queued' RETURNING id`, session).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return parseUUID(id)
+	}
+	reply := func(task pgtype.UUID) {
+		t.Helper()
+		if _, err := p.h.TaskService.CompleteTask(t.Context(), task, []byte(`{"output":"Private result"}`), "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transcript := func(userID string, task pgtype.UUID) int {
+		w := httptest.NewRecorder()
+		id := uuidToString(task)
+		p.h.ListTaskMessagesByUser(w, withURLParam(withMemberEvalCtx(t, newRequestAs(userID, http.MethodGet, "/api/tasks/"+id+"/messages", nil), userID), "taskId", id))
+		return w.Code
+	}
+
+	reply(start(testUserID, mine))
+	failing := start(p.other, theirs)
+	if _, err := p.h.TaskService.FailTask(t.Context(), failing, "private diagnostic", "", "", "", "agent_error.model", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if signals[mine] != testUserID || signals[theirs] != p.other || len(signals) != 2 {
+		t.Fatalf("signals = %v", signals)
+	}
+	a, b := activity(testUserID, ""), activity(p.other, "")
+	if len(a) != 1 || a[0].SessionID != mine || a[0].Failed {
+		t.Fatalf("first member's marks = %+v", a)
+	}
+	if len(b) != 1 || b[0].SessionID != theirs || !b[0].Failed {
+		t.Fatalf("second member's marks = %+v", b)
+	}
+	if got := activity(outsider, ""); len(got) != 0 {
+		t.Fatalf("somebody without a chat sees %+v", got)
+	}
+	// A notification opens its owner's chat only.
+	if len(activity(p.other, theirs)) != 1 || len(activity(p.other, mine)) != 0 || len(activity(testUserID, theirs)) != 0 {
+		t.Fatal("a notification target resolves for the wrong member")
+	}
+
+	testutil.Call(t, p.h.MarkChatSessionRead, withURLParam(withMemberEvalCtx(t, newRequestAs(p.other, http.MethodPost, "/api/chat/sessions/"+theirs+"/read?through="+b[0].MessageID, nil), p.other), "sessionId", theirs)).Want(http.StatusNoContent)
+	if len(activity(p.other, "")) != 0 || len(activity(testUserID, "")) != 1 {
+		t.Fatal("reading one chat did not clear exactly its own mark")
+	}
+
+	// Clearing the lead ends the chat, so it no longer notifies.
+	reply(start(p.other, theirs))
+	if len(activity(p.other, "")) != 1 {
+		t.Fatal("no mark for the second member's next reply")
+	}
+	p.put(t, p.other, map[string]any{"lead_agent_id": nil}, http.StatusOK)
+	if len(activity(p.other, "")) != 0 {
+		t.Fatal("a chat without a lead still shows a mark")
+	}
+	p.put(t, p.other, map[string]any{"lead_agent_id": p.leadTwo}, http.StatusOK)
+
+	p.put(t, testUserID, map[string]any{"visibility": projectaccess.VisibilityPrivate, "member_ids": []string{testUserID, p.other}}, http.StatusOK)
+	leaving, staying := start(p.other, theirs), start(testUserID, mine)
+	if got := transcript(p.other, leaving); got != http.StatusOK {
+		t.Fatalf("own run before removal = %d", got)
+	}
+	if got := transcript(testUserID, leaving); got == http.StatusOK {
+		t.Fatal("another member reads the run")
+	}
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id=$1 AND user_id=$2`, p.project.ID, p.other)
+	clear(signals)
+	reply(leaving)
+	reply(staying)
+	if len(signals) != 1 || signals[mine] != testUserID {
+		t.Errorf("signals after the removal = %v", signals)
+	}
+	if len(activity(p.other, "")) != 0 || len(activity(p.other, theirs)) != 0 || transcript(p.other, leaving) != http.StatusNotFound {
+		t.Error("a removed member still reaches their project chat")
+	}
+	if len(activity(testUserID, "")) != 1 || transcript(testUserID, staying) != http.StatusOK {
+		t.Error("the removal touched the remaining member")
+	}
+}

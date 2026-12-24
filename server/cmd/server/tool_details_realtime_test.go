@@ -21,7 +21,8 @@ func (s stubAudience) Audience(context.Context, *outboundEvent) ([]string, bool,
 func (stubAudience) IssueRefReaders(context.Context, *outboundEvent) (map[string]map[string]bool, error) {
 	return nil, nil
 }
-func (stubAudience) Members(context.Context, string) ([]string, error) { return nil, nil }
+func (stubAudience) ChatOwnerMayRead(context.Context, events.Event) (bool, error) { return true, nil }
+func (stubAudience) Members(context.Context, string) ([]string, error)            { return nil, nil }
 
 const toolDetailsWS = "ws-1"
 

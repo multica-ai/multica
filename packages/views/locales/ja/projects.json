@@ -1,4 +1,6 @@
 {
+  "lead_reply": "リードから新しい返信",
+  "lead_failed": "リードの実行に失敗しました",
   "wakeup": {
     "followups_other": "フォロー {{count}} 件",
     "short_checkin": "巡回",

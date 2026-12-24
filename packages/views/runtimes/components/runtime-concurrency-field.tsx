@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { AgentRuntime } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -11,6 +11,7 @@ import {
 import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { useT } from "../../i18n";
 
 /**
@@ -50,6 +51,8 @@ export function RuntimeConcurrencyField({
   const value = runtime.max_concurrent_tasks ?? null;
   const toDraft = (v: number | null) => (v === null ? "" : String(v));
   const [draft, setDraft] = useState(toDraft(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   useEffect(() => setDraft(toDraft(value)), [value]);
 
@@ -83,6 +86,7 @@ export function RuntimeConcurrencyField({
   return (
     <div>
       <Input
+        ref={inputRef}
         id="runtime-concurrency"
         type="number"
         name="runtime-concurrency"

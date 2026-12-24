@@ -46,6 +46,7 @@ import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-vis
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
+import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
 import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import {
@@ -673,6 +674,7 @@ export function DesktopShell() {
           window-level overlay (new-workspace flow) triggered by
           IndexRedirect, not a route. */}
       <WorkspaceSlugProvider slug={slug}>
+        <ProjectActivityProvider>
         <DesktopInboxBridge />
         <div className="flex h-screen">
           {/* The wrapper alone paints the frame: a second fill under it would
@@ -790,6 +792,7 @@ export function DesktopShell() {
           onOpenChange={setDaemonLogsOpen}
         />
         <WindowOverlay />
+        </ProjectActivityProvider>
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>
   );
