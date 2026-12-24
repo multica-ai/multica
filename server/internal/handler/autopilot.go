@@ -50,34 +50,37 @@ func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
 
-// quietHoursRefreshBatch bounds how many autopilots one statement of
-// refreshAutopilotsNextRun covers.
-const quietHoursRefreshBatch = 500
+// quietHoursRefreshBatch bounds how many autopilots refreshAutopilotsNextRun
+// reads, and how many triggers it writes, in one statement.
+const quietHoursRefreshBatch = 100
 
 // refreshAutopilotsNextRun recomputes the display-only next_run_at of the
 // autopilots' schedule triggers after the quiet hours that apply to them
 // changed. All of them must resolve to the same quietHours.
 func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs []pgtype.UUID, quietHours service.CheckinQuietHours) error {
 	now := time.Now()
-	for batch := range slices.Chunk(autopilotIDs, quietHoursRefreshBatch) {
-		triggers, err := q.ListScheduleTriggersForAutopilots(ctx, batch)
+	for ids := range slices.Chunk(autopilotIDs, quietHoursRefreshBatch) {
+		triggers, err := q.ListScheduleTriggersForAutopilots(ctx, ids)
 		if err != nil {
 			return fmt.Errorf("list schedule triggers: %w", err)
 		}
-		var params db.RefreshTriggersNextRunParams
-		for _, trig := range triggers {
-			next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
-			if err != nil {
-				continue // An unreadable schedule keeps the time it shows.
+		// One autopilot can have any number of triggers.
+		for batch := range slices.Chunk(triggers, quietHoursRefreshBatch) {
+			var params db.RefreshTriggersNextRunParams
+			for _, trig := range batch {
+				next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				if err != nil {
+					continue // An unreadable schedule keeps the time it shows.
+				}
+				params.TriggerIds = append(params.TriggerIds, trig.ID)
+				params.NextRunAts = append(params.NextRunAts, nextRunTimestamp(next))
 			}
-			params.TriggerIds = append(params.TriggerIds, trig.ID)
-			params.NextRunAts = append(params.NextRunAts, nextRunTimestamp(next))
-		}
-		if len(params.TriggerIds) == 0 {
-			continue
-		}
-		if err := q.RefreshTriggersNextRun(ctx, params); err != nil {
-			return fmt.Errorf("refresh next runs: %w", err)
+			if len(params.TriggerIds) == 0 {
+				continue
+			}
+			if err := q.RefreshTriggersNextRun(ctx, params); err != nil {
+				return fmt.Errorf("refresh next runs: %w", err)
+			}
 		}
 	}
 	return nil

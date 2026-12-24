@@ -2097,6 +2097,7 @@ FROM autopilot_trigger
 WHERE autopilot_id = ANY($1::uuid[])
   AND kind = 'schedule'
   AND cron_expression <> ''
+ORDER BY id
 `
 
 type ListScheduleTriggersForAutopilotsRow struct {
@@ -2106,7 +2107,8 @@ type ListScheduleTriggersForAutopilotsRow struct {
 }
 
 // Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
-// idx_autopilot_trigger_autopilot supports ANY($1).
+// idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
+// RefreshTriggersNextRun needs across batches.
 func (q *Queries) ListScheduleTriggersForAutopilots(ctx context.Context, autopilotIds []pgtype.UUID) ([]ListScheduleTriggersForAutopilotsRow, error) {
 	rows, err := q.db.Query(ctx, listScheduleTriggersForAutopilots, autopilotIds)
 	if err != nil {
@@ -2524,7 +2526,8 @@ SET next_run_at = refreshed.next_run_at,
     updated_at = now()
 FROM locked
 JOIN refreshed ON refreshed.id = locked.id
-WHERE t.id = locked.id
+WHERE t.id = ANY($1::uuid[])
+  AND t.id = locked.id
   AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at
 `
 
@@ -2535,8 +2538,10 @@ type RefreshTriggersNextRunParams struct {
 
 // Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
 // trigger_ids[i]. A row that already holds its value is not written again.
-// Rows are locked in id order, so two callers refreshing overlapping sets
-// cannot deadlock.
+// Rows are locked in id order, so statements covering the same triggers cannot
+// deadlock; a transaction that runs several batches must pass ascending ids.
+// The UPDATE repeats the id filter because, with the join alone, the planner can
+// read the whole table to find the locked rows.
 func (q *Queries) RefreshTriggersNextRun(ctx context.Context, arg RefreshTriggersNextRunParams) error {
 	_, err := q.db.Exec(ctx, refreshTriggersNextRun, arg.TriggerIds, arg.NextRunAts)
 	return err
@@ -2781,9 +2786,17 @@ func (q *Queries) SetAutopilotTriggerPublisher(ctx context.Context, arg SetAutop
 }
 
 const setAutopilotTriggerPublishersByAutopilot = `-- name: SetAutopilotTriggerPublishersByAutopilot :exec
-UPDATE autopilot_trigger
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE autopilot_id = $1
+    ORDER BY id
+    FOR NO KEY UPDATE
+)
+UPDATE autopilot_trigger t
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
-WHERE autopilot_id = $1
+FROM locked
+WHERE t.autopilot_id = $1
+  AND t.id = locked.id
 `
 
 type SetAutopilotTriggerPublishersByAutopilotParams struct {
@@ -2797,6 +2810,9 @@ type SetAutopilotTriggerPublishersByAutopilotParams struct {
 // Such a change governs every trigger's future runs, so responsibility transfers to
 // the editing member for all of them; a per-trigger edit uses the single-trigger
 // variant so it never reassigns another trigger (MUL-4302).
+//
+// Rows are locked in id order, as in RefreshTriggersNextRun: the two can cover
+// the same triggers at once, and opposite orders deadlock.
 func (q *Queries) SetAutopilotTriggerPublishersByAutopilot(ctx context.Context, arg SetAutopilotTriggerPublishersByAutopilotParams) error {
 	_, err := q.db.Exec(ctx, setAutopilotTriggerPublishersByAutopilot, arg.AutopilotID, arg.PublishedByType, arg.PublishedByID)
 	return err
