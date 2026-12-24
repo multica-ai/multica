@@ -1002,6 +1002,11 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	if err != nil {
 		return err
 	}
+	chat, err := ProjectChatForSession(ctx, q, project, session.ID)
+	if err != nil {
+		return err
+	}
+	project = chat.Project
 	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || project.ChatSessionID != session.ID {
 		return ErrChatSessionArchived
 	}

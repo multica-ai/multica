@@ -205,6 +205,8 @@ WITH removed_channel_posts AS (
     DELETE FROM project_channel_post WHERE project_id = $1 AND workspace_id = $2
 ), removed_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_id = $1 AND workspace_id = $2
+), removed_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_id = $1 AND workspace_id = $2
 ), detached_issues AS (
     UPDATE issue SET project_id = NULL
     WHERE issue.project_id = $1 AND issue.workspace_id = $2
@@ -252,66 +254,6 @@ func (q *Queries) GetLastProjectCheckinBrief(ctx context.Context, chatSessionID 
 	row := q.db.QueryRow(ctx, getLastProjectCheckinBrief, chatSessionID)
 	var i GetLastProjectCheckinBriefRow
 	err := row.Scan(&i.Content, &i.CreatedAt)
-	return i, err
-}
-
-const getProjectByChatSessionID = `-- name: GetProjectByChatSessionID :one
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
-WHERE workspace_id = $1 AND chat_session_id = $2
-`
-
-type GetProjectByChatSessionIDParams struct {
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-}
-
-func (q *Queries) GetProjectByChatSessionID(ctx context.Context, arg GetProjectByChatSessionIDParams) (Project, error) {
-	row := q.db.QueryRow(ctx, getProjectByChatSessionID, arg.WorkspaceID, arg.ChatSessionID)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Title,
-		&i.Description,
-		&i.Icon,
-		&i.Status,
-		&i.LeadType,
-		&i.LeadID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Priority,
-		&i.StartDate,
-		&i.DueDate,
-		&i.WorkflowID,
-		&i.CreatorType,
-		&i.CreatorID,
-		&i.Visibility,
-		&i.ArchivedAt,
-		&i.ArchivedByType,
-		&i.ArchivedByID,
-		&i.FolderID,
-		&i.LeadAgentID,
-		&i.ChatSessionID,
-		&i.DescriptionRevision,
-		&i.OverviewUpdatedAt,
-		&i.ResourcesUpdatedAt,
-		&i.CheckinEnabled,
-		&i.CheckinIntervalSeconds,
-		&i.CheckinPausedReason,
-		&i.CheckinLastCheckedAt,
-		&i.CheckinLastOutcome,
-		&i.CheckinLastNote,
-		&i.CheckinLastTaskID,
-		&i.CheckinLastSilentTaskID,
-		&i.CheckinNextAt,
-		&i.CheckinLastActivityAt,
-		&i.CheckinLastOverviewHash,
-		&i.CheckinLastResourcesHash,
-		&i.CheckinQuietHours,
-		&i.CheckinInstructions,
-		&i.CheckinDailyTime,
-		&i.ChannelCheckinUserID,
-	)
 	return i, err
 }
 
@@ -1304,6 +1246,9 @@ const shouldSilenceProjectCheckin = `-- name: ShouldSilenceProjectCheckin :one
 SELECT (($1::boolean OR EXISTS (
     SELECT 1 FROM project p
     WHERE p.chat_session_id = $2 AND p.checkin_last_silent_task_id = $3
+) OR EXISTS (
+    SELECT 1 FROM project_member_chat mc
+    WHERE mc.chat_session_id = $2 AND mc.checkin_last_silent_task_id = $3
 )) AND NOT EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN ($4, $3) AND u.role = 'user' AND u.message_kind = 'message'

@@ -152,6 +152,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"project_channel_reader":             workspaceDelete,
 	"project_folder":                     workspaceDelete,
 	"project_member":                     workspaceDelete,
+	"project_member_chat":                workspaceDelete,
 	"project_subscriber":                 workspaceDelete,
 	"project_resource":                   workspaceDelete,
 	"qoder_session_cleanup":              workspaceDelete,

@@ -321,6 +321,12 @@ func (h *Handler) requireActiveProjectMainChat(
 		writeProjectArchived(w)
 		return false
 	}
+	chat, chatErr := service.ProjectChatForSession(r.Context(), h.Queries, proj, session.ID)
+	if chatErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project chat")
+		return false
+	}
+	proj = chat.Project
 	if !proj.ChatSessionID.Valid || proj.ChatSessionID != session.ID ||
 		!proj.LeadAgentID.Valid || proj.LeadAgentID != session.AgentID {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
@@ -384,6 +390,12 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 	}
 	if uuidToString(session.CreatorID) != userID {
 		writeError(w, http.StatusForbidden, "not your chat session")
+		return db.ChatSession{}, false
+	}
+	// A project chat is part of the project: whoever loses the project loses
+	// the transcript too, and gets it back with the project (MUL-12129).
+	if session.IsProjectMain && session.ProjectID.Valid &&
+		!h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
 		return db.ChatSession{}, false
 	}
 	return session, true
@@ -1117,12 +1129,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
-			WorkspaceID:   session.WorkspaceID,
-			ChatSessionID: session.ID,
-		}); touchErr == nil {
-			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
-				"project_id": uuidToString(resumed.ID),
+		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
+			h.Bus.Publish(events.Event{
+				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
+				MemberPrivateUserID: userID,
+				Payload:             map[string]any{"project_id": uuidToString(session.ProjectID)},
 			})
 		}
 	}
@@ -2776,29 +2787,39 @@ func normalizeMessageKind(kind string) string {
 	}
 }
 
-// The activity update locks the project. Resume under that same lock so the
-// scheduler never sees an unadjusted due time or stale quiet hours.
-func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+// Lock the project for the activity update, and resume under that same lock so
+// the scheduler never sees an unadjusted due time or stale quiet hours.
+func (h *Handler) touchProjectCheckin(ctx context.Context, session db.ChatSession) (db.Project, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Project{}, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
-	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	project, err := q.LockProjectForCheckin(ctx, session.ProjectID)
 	if err != nil {
 		return db.Project{}, err
 	}
+	chat, err := service.ProjectChatForSession(ctx, q, project, session.ID)
+	if err != nil {
+		return db.Project{}, err
+	}
+	if chat.Project.ChatSessionID != session.ID || project.ChannelCheckinUserID.Valid && chat.IsOriginal() {
+		return db.Project{}, pgx.ErrNoRows
+	}
+	if err := chat.TouchCheckinActivity(ctx, q); err != nil {
+		return db.Project{}, err
+	}
+	p := chat.Project
 	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
 		enabled := true
 		var wsQuiet *service.CheckinQuietHours
 		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
 			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 		}
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet))
-		if err != nil {
+		if err := chat.UpdateCheckinConfig(ctx, q, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet)); err != nil {
 			return db.Project{}, err
 		}
 	}
-	return p, tx.Commit(ctx)
+	return chat.Project, tx.Commit(ctx)
 }

@@ -899,6 +899,9 @@ deleted_channel_posts AS (
 deleted_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_channel_reader.workspace_id = $1
 ),
+deleted_project_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_member_chat.workspace_id = $1
+),
 deleted_project_members AS (
     DELETE FROM project_member WHERE project_member.workspace_id = $1
 ),

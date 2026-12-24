@@ -314,6 +314,13 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 // issue) in a project the caller cannot see.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
 	if !att.IssueID.Valid && !att.CommentID.Valid {
+		if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+			return false
+		} else if !ok {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return false
+		}
 		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
 		// outside its projects, except what it uploaded itself, such as an
 		// image in a comment it has not posted yet.
@@ -339,6 +346,50 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 		return false
 	}
 	return true
+}
+
+// canReadProjectChatAttachment keeps a file in a project chat as private as the
+// chat (MUL-12129): its owner reads it while they can see the project, and so
+// does a run that works for that owner. Other attachments pass.
+func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachment) (bool, error) {
+	if !att.ChatSessionID.Valid {
+		return true, nil
+	}
+	session, err := h.Queries.GetChatSession(r.Context(), att.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !session.IsProjectMain {
+		return true, nil
+	}
+	readerID := parseUUIDOrInvalid(requestUserID(r))
+	if isTaskTokenRequest(r) {
+		task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if task.ChatSessionID != session.ID && task.OriginatorUserID != session.CreatorID {
+			return false, nil
+		}
+		readerID = session.CreatorID
+	}
+	if readerID != session.CreatorID {
+		return false, nil
+	}
+	if !session.ProjectID.Valid {
+		return true, nil
+	}
+	hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, readerID)
+	if err != nil {
+		return false, err
+	}
+	return hidden.CanSeeProject(session.ProjectID), nil
 }
 
 // visibleAttachmentIDs drops, from ids a write is about to adopt, every
