@@ -627,6 +627,54 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
   });
 
+  it("does not request the issue list when nothing has loaded it (MUL-12118)", async () => {
+    const parent: Issue = { ...mockIssue, id: "parent-1", identifier: "TES-7", number: 7, title: "Parent issue" };
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(issueId === "parent-1" ? parent : { ...mockIssue, parent_issue_id: "parent-1" }),
+    );
+    renderIssueDetail();
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Parent issue/ })).length).toBeGreaterThan(0);
+    expect(mockApiObj.listIssues).not.toHaveBeenCalled();
+  });
+
+  it("follows a parent named from a loaded list once a reconnect invalidated it", async () => {
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Old parent title",
+      description: null,
+    };
+    // staleTime matches the app's client.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    });
+    onTestFinished(() => queryClient.clear());
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [{ ...parentRow, title: "New parent title" }], total: 1 });
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-1" });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+    });
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*New parent title/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
+  });
+
   it("opts the description editor into the unmount flush", async () => {
     // Closing the issue modal must save the description the user last saw —
     // ContentEditor drops pending debounced updates on unmount by default

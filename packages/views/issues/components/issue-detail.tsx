@@ -1442,7 +1442,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     members.find((m) => m.user_id === user?.id)?.role ?? null;
   const canModerateComments =
     currentUserRole === "owner" || currentUserRole === "admin";
-  const { data: allIssues = [] } = useQuery(issueListOptions(wsId));
+  // Reused when something else loaded it, never requested for this page. A
+  // loaded list stays observed, so an invalidation still refetches the rows
+  // shown here.
+  const { data: allIssues = [] } = useQuery({
+    ...issueListOptions(wsId),
+    enabled: (query) => query.state.data !== undefined,
+  });
   const { getActorName } = useActorName();
   const resolveStatusLabel = useStatusLabel(wsId);
   // Activity and issue visuals share the catalog's custom geometry and color;
