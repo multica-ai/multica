@@ -200,8 +200,12 @@ describe("WebNavigationProvider query-only navigation", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it("does not prefetch the page already on screen", () => {
-    renderAdapter()().prefetch?.("/acme/inbox?issue=b");
+  it.each([
+    ["with another query", "/acme/inbox?issue=b"],
+    ["at the URL already shown", "/acme/inbox?issue=a"],
+    ["with a fragment", "/acme/inbox?issue=a#comment-c1"],
+  ])("does not prefetch the page on screen %s", (_, path) => {
+    renderAdapter()().prefetch?.(path);
 
     expect(router.prefetch).not.toHaveBeenCalled();
   });
