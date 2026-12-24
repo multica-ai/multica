@@ -126,6 +126,32 @@ func TestPatternsFromEnv_DefaultsWhenUnset(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_RepoGitTimeout(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	base := Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()}
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{env: "", want: 10 * time.Minute},
+		{env: "25m", want: 25 * time.Minute},
+		{env: "0s", want: 10 * time.Minute},
+		{env: "-1s", want: 10 * time.Minute},
+	} {
+		t.Setenv("MULTICA_REPO_GIT_TIMEOUT", tc.env)
+		cfg, err := LoadConfig(base)
+		if err != nil || cfg.RepoGitTimeout != tc.want {
+			t.Fatalf("RepoGitTimeout for %q = %s, err = %v, want %s", tc.env, cfg.RepoGitTimeout, err, tc.want)
+		}
+	}
+	t.Setenv("MULTICA_REPO_GIT_TIMEOUT", "invalid")
+	if _, err := LoadConfig(base); err == nil {
+		t.Fatal("expected invalid timeout to fail configuration")
+	}
+}
+
 func TestLoadConfig_WSClaimPollIntervalPrecedence(t *testing.T) {
 	stageFakeAgent(t)
 	redirectTestHome(t, t.TempDir())
@@ -1924,34 +1950,6 @@ func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
 		}
 		if cfg.CodexInheritUserHooks != tc.want || cfg.CodexHooksEnvOverride != (tc.env != "") {
 			t.Errorf("profile=%v env=%q: got %v", tc.profile, tc.env, cfg.CodexInheritUserHooks)
-		}
-	}
-}
-
-func TestLoadConfigRepoGitTimeout(t *testing.T) {
-	stageFakeAgent(t)
-	redirectTestHome(t, t.TempDir())
-	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
-	overrides := Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()}
-	for _, tc := range []struct {
-		value   string
-		want    time.Duration
-		invalid bool
-	}{
-		{"", 10 * time.Minute, false},
-		{"25m", 25 * time.Minute, false},
-		{"0s", 0, true},
-		{"-1s", 0, true},
-		{"invalid", 0, true},
-	} {
-		t.Setenv("MULTICA_REPO_GIT_TIMEOUT", tc.value)
-		cfg, err := LoadConfig(overrides)
-		if tc.invalid {
-			if err == nil {
-				t.Errorf("%q: expected invalid timeout error", tc.value)
-			}
-		} else if err != nil || cfg.RepoGitTimeout != tc.want {
-			t.Errorf("%q: timeout = %s, err = %v, want %s", tc.value, cfg.RepoGitTimeout, err, tc.want)
 		}
 	}
 }

@@ -71,6 +71,19 @@ var (
 	repoCheckoutNoSparse    bool
 )
 
+// repoCheckoutTimeout is an optional total deadline supplied by the caller.
+// Invalid or non-positive values leave the checkout without a CLI deadline.
+func repoCheckoutTimeout() time.Duration {
+	value := strings.TrimSpace(os.Getenv("MULTICA_REPO_CHECKOUT_TIMEOUT"))
+	if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+		return duration
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 && seconds <= (1<<63-1)/int64(time.Second) {
+		return time.Duration(seconds) * time.Second
+	}
+	return 0
+}
+
 func init() {
 	repoListCmd.Flags().String("output", "table", "Output format: table or json")
 
@@ -459,7 +472,16 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("encode request: %w", err)
 	}
 
-	body, err := requestRepoCheckout(cmd.Context(), &http.Client{}, fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort), taskToken, data, 5*time.Minute)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout := repoCheckoutTimeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	body, err := requestRepoCheckout(ctx, &http.Client{}, fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort), taskToken, data, 5*time.Minute)
 	if err != nil {
 		return err
 	}

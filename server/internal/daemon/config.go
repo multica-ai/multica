@@ -611,7 +611,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 	if repoGitTimeout <= 0 {
-		return Config{}, fmt.Errorf("MULTICA_REPO_GIT_TIMEOUT must be positive")
+		repoGitTimeout = repocache.DefaultGitTimeout
 	}
 	gcInterval, err := durationFromEnv("MULTICA_GC_INTERVAL", DefaultGCInterval)
 	if err != nil {

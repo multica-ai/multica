@@ -547,6 +547,7 @@ func TestRepoCheckoutSparseNotice(t *testing.T) {
 }
 
 func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
+	t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "")
 	tests := []struct {
 		name string
 		// handle answers the n-th (1-based) checkout request; cancel ends the
@@ -663,4 +664,50 @@ func TestRequestRepoCheckoutBusyBudget(t *testing.T) {
 			t.Fatalf("error = %v, want busy timeout", err)
 		}
 	})
+}
+
+func TestRepoCheckoutTimeout(t *testing.T) {
+	// Cannot run t.Parallel(): t.Setenv forbids it.
+	cases := []struct {
+		name string
+		env  string
+		want time.Duration
+	}{
+		{name: "unset", env: "", want: 0},
+		{name: "duration string", env: "20m", want: 20 * time.Minute},
+		{name: "plain seconds", env: "90", want: 90 * time.Second},
+		{name: "invalid", env: "bogus", want: 0},
+		{name: "negative seconds", env: "-5", want: 0},
+		{name: "zero seconds", env: "0", want: 0},
+		{name: "overflow seconds", env: "999999999999999999", want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env == "" {
+				t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "")
+			} else {
+				t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", tc.env)
+			}
+			if got := repoCheckoutTimeout(); got != tc.want {
+				t.Fatalf("repoCheckoutTimeout() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunRepoCheckoutHonorsOptionalDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_AGENT_NAME", "Test Agent")
+	t.Setenv("MULTICA_TASK_ID", "task-1")
+	t.Setenv("MULTICA_TOKEN", "mat_repo_checkout_test")
+	t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "100ms")
+	if err := runRepoCheckout(&cobra.Command{}, []string{"https://example.com/repo.git"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want configured deadline", err)
+	}
 }
