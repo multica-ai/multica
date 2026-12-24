@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Choisir l'agent", "Confirmer", "En cours", "Livré"],
     caption: "Assigner un agent ouvre une confirmation, passe la tâche à En cours pendant l'exécution, puis à En relecture.",
   },
+  "pt-BR": {
+    title: "Atribuir uma tarefa a um agente",
+    chapters: ["Escolher agente", "Confirmar início", "Execução ao vivo", "Entregue"],
+    caption: "Atribuir um agente abre uma caixa de confirmação, move a tarefa para Em andamento durante a execução e a coloca em Em revisão com a resposta.",
+  },
 };
 
 export function AssignDemo() {

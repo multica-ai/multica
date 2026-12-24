@@ -20,21 +20,21 @@ export function RuntimeRequiredBanner({
   const name = agentName?.trim() || t(($) => $.runtime_required_banner.fallback_name);
 
   return (
-    <div className={cn(CHAT_GUTTER, "mb-1.5")}>
+    <div className={cn(CHAT_GUTTER, "mb-2")}>
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex items-center gap-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-caption text-amber-900 ring-1 ring-amber-200/60 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900/40",
+          "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-warning/25",
         )}
       >
-        <Server className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">
+        <Server className="size-3.5 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1 leading-snug">
           {t(($) => $.runtime_required_banner.message, { name })}
         </span>
         <Button
           variant="outline"
-          size="sm"
-          className="h-6 shrink-0 bg-background/70 text-caption"
+          size="xs"
+          className="h-6 shrink-0 bg-surface px-2 text-caption"
           render={
             <AppLink href={`${paths.agentDetail(agentId)}?view=general`} />
           }

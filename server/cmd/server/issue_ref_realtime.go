@@ -4,16 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -27,9 +29,25 @@ import (
 
 // issueRefEvents may name issues other than the one they are about.
 var issueRefEvents = map[string]bool{
-	protocol.EventIssueCreated:    true,
-	protocol.EventIssueUpdated:    true,
-	protocol.EventActivityCreated: true,
+	protocol.EventIssueCreated:      true,
+	protocol.EventIssueUpdated:      true,
+	protocol.EventActivityCreated:   true,
+	protocol.EventCommentCreated:    true,
+	protocol.EventCommentUpdated:    true,
+	protocol.EventCommentResolved:   true,
+	protocol.EventCommentUnresolved: true,
+}
+
+func isCommentRefEvent(eventType string) bool {
+	switch eventType {
+	case protocol.EventCommentCreated,
+		protocol.EventCommentUpdated,
+		protocol.EventCommentResolved,
+		protocol.EventCommentUnresolved:
+		return true
+	default:
+		return false
+	}
 }
 
 // duplicateMarkKeys are an issue event's top-level ids of both ends of a
@@ -44,12 +62,64 @@ var duplicateMarkKeys = []string{"duplicate_of_issue_id", "prev_duplicate_of_iss
 // becomes null, its original null (or, with omitOriginal, absent, which
 // clients merging the issue into their cache read as unchanged), and an
 // activity's details lose the id and identifier.
-func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOriginal bool, strip func(id string) bool) {
+// projectRefPrefix namespaces project reference keys inside IssueRefReaders so
+// issue and project UUIDs never collide in the same visibility map.
+const projectRefPrefix = "project:"
+
+func visitIssueRefs(eventType string, top, issue map[string]json.RawMessage, omitOriginal bool, strip func(id string) bool) {
+	if isCommentRefEvent(eventType) {
+		comment := jsonObject(top["comment"])
+		if len(comment["reply_actions"]) == 0 {
+			return
+		}
+		visible, encoded, changed := replyaction.FilterActions(comment["reply_actions"], func(id string) bool {
+			return !strip(id)
+		})
+		if !changed {
+			return
+		}
+		comment = maps.Clone(comment)
+		hasQuestion := len(comment["question"]) > 0 && string(comment["question"]) != "null"
+		baseText := jsonString(comment["reply_actions_text"])
+		if _, hasText := comment["reply_actions_text"]; !hasText {
+			baseText = jsonString(comment["content"])
+		}
+		if len(visible) == 0 {
+			delete(comment, "reply_actions")
+			delete(comment, "reply_actions_text")
+			if !hasQuestion {
+				comment["content"], _ = json.Marshal(baseText)
+			}
+		} else {
+			comment["reply_actions"] = encoded
+			if !hasQuestion {
+				comment["content"], _ = json.Marshal(replyaction.RenderFallback(baseText, visible))
+			}
+		}
+		top["comment"], _ = json.Marshal(comment)
+		return
+	}
 	if eventType == protocol.EventActivityCreated {
 		entry := jsonObject(top["entry"])
 		action := jsonString(entry["action"])
-		if id, named := handler.ActivityIssueRef(action, entry["details"]); named && strip(util.UUIDToString(id)) {
-			entry["details"] = handler.StripActivityIssueRef(action, entry["details"])
+		changed := false
+		if _, named := handler.ActivityIssueRefs(action, entry["details"]); named {
+			next := handler.StripActivityIssueRefs(action, entry["details"], strip)
+			if string(next) != string(entry["details"]) {
+				entry["details"] = next
+				changed = true
+			}
+		}
+		if _, named := handler.ActivityProjectRefs(action, entry["details"]); named {
+			next := handler.StripActivityProjectRefs(action, entry["details"], func(id string) bool {
+				return strip(projectRefPrefix + id)
+			})
+			if string(next) != string(entry["details"]) {
+				entry["details"] = next
+				changed = true
+			}
+		}
+		if changed {
 			top["entry"], _ = json.Marshal(entry)
 		}
 		return
@@ -60,8 +130,8 @@ func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOrigin
 			top[key] = null
 		}
 	}
-	issue := jsonObject(top["issue"])
 	if id := jsonString(jsonObject(issue["duplicate_of"])["id"]); id != "" && strip(id) {
+		issue = maps.Clone(issue)
 		if omitOriginal {
 			delete(issue, "duplicate_of")
 		} else {
@@ -73,12 +143,17 @@ func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOrigin
 
 // duplicateMarkMoved reports whether e changes what an issue is a duplicate
 // of: a duplicate activity, or an issue event whose two ends differ.
-func duplicateMarkMoved(e events.Event) bool {
-	if e.Type == protocol.EventActivityCreated {
+func duplicateMarkMoved(e *outboundEvent) bool {
+	if e.Type == protocol.EventActivityCreated || isCommentRefEvent(e.Type) {
 		return true
 	}
-	top := jsonObject(e.Payload)
-	return jsonString(top[duplicateMarkKeys[0]]) != jsonString(top[duplicateMarkKeys[1]])
+	// Usually cached by IssueRefReaders. An unreadable frame reports no move;
+	// strippedFrame then fails on the same frame and the event is dropped.
+	p, err := e.payload()
+	if err != nil {
+		return false
+	}
+	return jsonString(p.top[duplicateMarkKeys[0]]) != jsonString(p.top[duplicateMarkKeys[1]])
 }
 
 // anyRefReader reports whether anyone may read one of the references
@@ -95,21 +170,20 @@ func anyRefReader(refReaders map[string]map[string]bool) bool {
 
 // strippedFrame marshals e for the wire with the references strip selects
 // removed (see visitIssueRefs).
-func strippedFrame(e events.Event, omitOriginal bool, strip func(id string) bool) ([]byte, error) {
-	payload := jsonObject(projectOutbound(e.Type, e.Payload))
-	visitIssueRefs(e.Type, payload, omitOriginal, strip)
+func strippedFrame(e *outboundEvent, omitOriginal bool, strip func(id string) bool) ([]byte, error) {
+	// Each visibility group gets its own edits. Raw values stay immutable.
+	p, err := e.payload()
+	if err != nil {
+		return nil, err
+	}
+	payload := maps.Clone(p.top)
+	visitIssueRefs(e.Type, payload, p.issue, omitOriginal, strip)
 	return json.Marshal(map[string]any{"type": e.Type, "payload": payload, "actor_id": e.ActorID, "actor_type": e.ActorType})
 }
 
-// jsonObject reads v, a payload value or its raw JSON, as a JSON object; nil
-// when it is not one.
-func jsonObject(v any) map[string]json.RawMessage {
-	raw, ok := v.(json.RawMessage)
-	if !ok {
-		var err error
-		if raw, err = json.Marshal(v); err != nil {
-			return nil
-		}
+func jsonObject(raw json.RawMessage) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {
@@ -130,45 +204,33 @@ func jsonString(raw json.RawMessage) string {
 // nobody, as in the HTTP reads, even in a workspace without private projects:
 // the original may have sat in one deleted since. nil means every recipient
 // may read every reference.
-func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e events.Event) (map[string]map[string]bool, error) {
+func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e *outboundEvent) (map[string]map[string]bool, error) {
 	if !issueRefEvents[e.Type] || e.WorkspaceID == "" {
 		return nil, nil
 	}
-	var refs []string
-	visitIssueRefs(e.Type, jsonObject(e.Payload), false, func(id string) bool {
-		refs = append(refs, id)
+	var issueRefs []string
+	var projectRefs []string
+	p, err := e.payload()
+	if err != nil {
+		return nil, err
+	}
+	visitIssueRefs(e.Type, p.top, p.issue, false, func(id string) bool {
+		if strings.HasPrefix(id, projectRefPrefix) {
+			projectRefs = append(projectRefs, id)
+		} else {
+			issueRefs = append(issueRefs, id)
+		}
 		return false
 	})
-	if len(refs) == 0 {
+	if len(issueRefs) == 0 && len(projectRefs) == 0 {
 		return nil, nil
 	}
 	ws, err := a.workspace(ctx, e.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	var ids []pgtype.UUID
-	for _, ref := range refs {
-		if id, err := util.ParseUUID(ref); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	projects := map[string]string{}
-	if len(ids) > 0 {
-		rows, err := a.q.ListIssueProjectIDs(ctx, ids)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			projects[util.UUIDToString(row.ID)] = util.UUIDToString(row.ProjectID)
-		}
-	}
 	var out map[string]map[string]bool
-	for _, ref := range refs {
-		projectID, found := projects[ref]
-		members, private := ws.projects[projectID]
-		if found && !private {
-			continue
-		}
+	addRestricted := func(key string, members []string) {
 		set := make(map[string]bool, len(members))
 		for _, userID := range members {
 			set[userID] = true
@@ -176,7 +238,56 @@ func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e events
 		if out == nil {
 			out = map[string]map[string]bool{}
 		}
-		out[ref] = set
+		out[key] = set
+	}
+	if len(issueRefs) > 0 {
+		var ids []pgtype.UUID
+		for _, ref := range issueRefs {
+			if id, err := util.ParseUUID(ref); err == nil {
+				ids = append(ids, id)
+			}
+		}
+		projects := map[string]string{}
+		if len(ids) > 0 {
+			rows, err := a.q.ListIssueProjectIDs(ctx, ids)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				projects[util.UUIDToString(row.ID)] = util.UUIDToString(row.ProjectID)
+			}
+		}
+		for _, ref := range issueRefs {
+			projectID, found := projects[ref]
+			members, private := ws.projects[projectID]
+			if found && !private {
+				continue
+			}
+			addRestricted(ref, members)
+		}
+	}
+	if len(projectRefs) > 0 {
+		existing := map[string]bool{}
+		if wsUUID, err := util.ParseUUID(e.WorkspaceID); err == nil {
+			rows, err := a.q.ListProjects(ctx, db.ListProjectsParams{
+				WorkspaceID:     wsUUID,
+				IncludeArchived: true,
+			})
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				existing[util.UUIDToString(row.ID)] = true
+			}
+		}
+		for _, key := range projectRefs {
+			projectID := strings.TrimPrefix(key, projectRefPrefix)
+			members, private := ws.projects[projectID]
+			if existing[projectID] && !private {
+				continue
+			}
+			addRestricted(key, members)
+		}
 	}
 	return out, nil
 }
@@ -202,9 +313,8 @@ func (a *dbPrivateProjectAudience) Members(ctx context.Context, workspaceID stri
 }
 
 // sendPerReader delivers e to each recipient, stripped of the references
-// refReaders says it may not read. full is the frame for a reader of all of
-// them.
-func sendPerReader(b realtime.Broadcaster, e events.Event, full []byte, recipients []string, refReaders map[string]map[string]bool) {
+// refReaders says it may not read. e.frame contains all references.
+func sendPerReader(b realtime.Broadcaster, e *outboundEvent, recipients []string, refReaders map[string]map[string]bool) {
 	frames := map[string][]byte{}
 	for _, userID := range recipients {
 		var hide []string
@@ -213,7 +323,7 @@ func sendPerReader(b realtime.Broadcaster, e events.Event, full []byte, recipien
 				hide = append(hide, ref)
 			}
 		}
-		frame := full
+		frame := e.frame
 		if len(hide) > 0 {
 			sort.Strings(hide)
 			key := strings.Join(hide, ",")

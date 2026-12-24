@@ -19,6 +19,11 @@ const (
 	ReasonQueued    ReasonCode = "queued"
 	ReasonCoalesced ReasonCode = "coalesced"
 	ReasonDeferred  ReasonCode = "deferred"
+	// ReasonRunSuppressed: an issue write would have started a run, and the
+	// caller's suppress_run (the CLI's --no-start) held it back. Kept apart from
+	// deferred, which backlog parking also reports, so a client can tell a run
+	// the caller declined from one that was never on the table.
+	ReasonRunSuppressed ReasonCode = "run_suppressed"
 	// ReasonSteered: the comment went into the target's running turn.
 	ReasonSteered ReasonCode = "steered"
 
@@ -89,9 +94,10 @@ const (
 	// nothing is pending — the trigger is answered by accepting the issue out of
 	// Triage, not by waiting.
 	ReasonIssueInTriage ReasonCode = "issue_in_triage"
-	// ReasonProjectAccessBlocked: the issue is in a private project that the
-	// run's member or the agent's owner cannot access (MUL-8472). The caller
-	// already sees the issue, so the code reveals nothing new about it.
+	// ReasonProjectAccessBlocked: the run's member or the agent's owner cannot
+	// access the issue's project: a private one without them (MUL-8472), or for
+	// a guest anything outside its projects. The caller already sees the issue,
+	// so the code reveals nothing new about it.
 	ReasonProjectAccessBlocked ReasonCode = "project_access_blocked"
 	// ReasonQuotaExceeded is a policy-neutral refusal for an exhausted
 	// Cloud-provided autopilot interval.

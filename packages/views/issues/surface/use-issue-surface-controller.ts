@@ -19,8 +19,8 @@ import { deriveIssueSurfaceActivity } from "./activity";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
-import { statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
-import { dateOnlyToLocalDate, todayDateOnly } from "@multica/core/issues/date";
+import { orderStatusesForList, statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
+import { todayDateOnly } from "@multica/core/issues/date";
 import { useIssueUnreadIds } from "@multica/core/issues/unread";
 import {
   advancedFilterToTableQuery,
@@ -40,6 +40,7 @@ import {
 import {
   assigneeTypesForActorKind,
   type IssueScope,
+  type WorkspaceIssueActorKind,
 } from "@multica/core/issues/surface/scope";
 import {
   combineFilterDependencies,
@@ -57,6 +58,7 @@ import {
   effectiveNegatedFilters,
   propertyIdFromViewKey,
 } from "@multica/core/issues/stores/view-store";
+import { issueDateFilterRange } from "@multica/core/issues/stores/date-filter";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useAuthStore } from "@multica/core/auth";
 import { agentListOptions, involvedSquadIdsOptions } from "@multica/core/workspace/queries";
@@ -79,8 +81,10 @@ import {
 import { useIssueSurfaceData } from "./use-issue-surface-data";
 import {
   useIssueStatusBranches,
+  type IssueStatusPageState,
   type IssueStatusPagination,
 } from "./use-issue-status-branches";
+import { useIssueFlatList } from "./use-issue-flat-list";
 import {
   useIssueGroupBranches,
   type IssueGroupBranches,
@@ -125,6 +129,8 @@ export interface IssueSurfaceController {
   columnStatuses: IssueStatus[];
   /** Exact server counts plus cursor controls for List/status Board. */
   statusPagination?: IssueStatusPagination;
+  /** Cursor controls for ungrouped List view (`listGrouping === "none"`). */
+  flatPagination?: IssueStatusPageState;
   /** Exact group catalog plus independent row cursors for Assignee/Property
    * Board and compound Swimlane cells. */
   groupBranches?: IssueGroupBranches;
@@ -135,7 +141,7 @@ export interface IssueSurfaceController {
   actions: IssueSurfaceActions;
   selection: IssueSurfaceSelection;
   childProgressMap: Map<string, ChildProgress>;
-  projectMap: Map<string, Project>;
+  projectMap: Map<string, Project> | undefined;
   resolveTableExportLookups: (needs: {
     projects: boolean;
     childProgress: boolean;
@@ -169,22 +175,13 @@ export interface IssueSurfaceController {
   ) => void;
 }
 
-function issueDateFilterToApiParams(filter: IssueDateFilter | null) {
-  if (!filter) return {};
-
-  const from = dateOnlyToLocalDate(filter.from);
-  const to = dateOnlyToLocalDate(filter.to);
-  if (!from || !to) return {};
-
-  const start = from <= to ? from : to;
-  const endSource = from <= to ? to : from;
-  const end = new Date(endSource);
-  end.setDate(end.getDate() + 1);
-
+function issueDateFilterToApiParams(filter: IssueDateFilter | null, today: string) {
+  const range = filter ? issueDateFilterRange(filter, today) : null;
+  if (!range) return {};
   return {
-    date_field: filter.field,
-    date_start: start.toISOString(),
-    date_end: end.toISOString(),
+    date_field: range.field,
+    date_start: range.start,
+    date_end: range.end,
   };
 }
 
@@ -241,16 +238,32 @@ export function useIssueSurfaceController({
   search = "",
 }: UseIssueSurfaceControllerInput): IssueSurfaceController {
   const wsId = useWorkspaceId();
-  const queryPlan = useMemo<IssueSurfaceQueryPlan>(
-    () => buildIssueSurfaceQueryPlan(scope),
-    [scope],
-  );
+  const storedAssigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
+  const canFilterAssigneeType = scope.type === "workspace" || scope.type === "project";
+  const assigneeTypeFilter: WorkspaceIssueActorKind = canFilterAssigneeType
+    ? storedAssigneeTypeFilter
+    : "all";
+  const effectiveActorKind: WorkspaceIssueActorKind = canFilterAssigneeType
+    ? scope.actorKind && scope.actorKind !== "all"
+      ? scope.actorKind
+      : assigneeTypeFilter
+    : "all";
+  const queryPlan = useMemo<IssueSurfaceQueryPlan>(() => {
+    const base = buildIssueSurfaceQueryPlan(scope);
+    const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
+    if (!assigneeTypes || base.queryFilter.assignee_types) return base;
+    return {
+      ...base,
+      queryFilter: { ...base.queryFilter, assignee_types: assigneeTypes },
+    };
+  }, [effectiveActorKind, scope]);
   const scopeKey = queryPlan.scopeKey;
   const projectId = scope.type === "project" ? scope.projectId : undefined;
 
   const viewMode = useViewStore((s) => s.viewMode);
   const setViewMode = useViewStore((s) => s.setViewMode);
   const grouping = useViewStore((s) => s.grouping);
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const dateFilter = useViewStore((s) => s.dateFilter);
@@ -392,9 +405,12 @@ export function useIssueSurfaceController({
     [createDefaults, queryPlan.createDefaults],
   );
 
+  // A preset resolves against the viewer's current day, so its range moves
+  // with the calendar; a custom range never does.
+  const dateToday = todayDateOnly();
   const dateParams = useMemo(
-    () => issueDateFilterToApiParams(dateFilter),
-    [dateFilter],
+    () => issueDateFilterToApiParams(dateFilter, dateToday),
+    [dateFilter, dateToday],
   );
   const effectivePropertyFilters = useMemo(() => {
     // While the catalog is still loading (or errored), persisted filters are
@@ -449,16 +465,17 @@ export function useIssueSurfaceController({
       : grouping;
   const usesGantt = effectiveViewMode === "gantt" && !!projectId;
   const usesTable = effectiveViewMode === "table";
+  const usesFlatList = effectiveViewMode === "list" && listGrouping === "none";
   const activeSearch = usesTable ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
   const usesServerStatusSurface =
-    effectiveViewMode === "list" ||
+    (effectiveViewMode === "list" && !usesFlatList) ||
     (effectiveViewMode === "board" && effectiveGrouping === "status");
   const usesServerGroupSurface =
     (effectiveViewMode === "board" && effectiveGrouping !== "status") ||
     effectiveViewMode === "swimlane";
   const usesServerFacets =
-    usesTable || usesServerStatusSurface || usesServerGroupSurface;
+    usesTable || usesServerStatusSurface || usesServerGroupSurface || usesFlatList;
   const statusColumnsForFilters = useMemo(
     // Exclusion needs no category: it only removes the listed keys.
     () =>
@@ -477,16 +494,18 @@ export function useIssueSurfaceController({
   const statusDependency = filterDependencyState(
     statusColumnsForFilters.state !== "resolved" ||
       usesServerStatusSurface ||
+      usesFlatList ||
       effectiveViewMode === "swimlane",
     [statusCatalogSource(catalog)],
   );
   const statusFilterUnresolved = statusDependency.unresolved;
 
-  // Display preferences hide individual columns; status filters independently
-  // select exact keys. Selecting a key explicitly restores its hidden column.
-  const serverStatuses = useMemo<IssueStatus[]>(
-    () => {
-      const visible = workflowColumns(
+  // Display preferences hide individual columns and workflows scope which
+  // statuses belong to the surface; explicit positive status filters override
+  // both. Grouped and ungrouped List share this pre-collapse visible set.
+  const uncollapsedVisibleStatuses = useMemo<IssueStatus[]>(
+    () =>
+      workflowColumns(
         visibleStatusKeys(
           columnStatus.statuses,
           columnStatus.hiddenStatuses,
@@ -494,17 +513,22 @@ export function useIssueSurfaceController({
           columnStatus.negated,
         ),
         projectWorkflow,
-      );
-      return effectiveViewMode === "list"
-        ? visible.filter((status) => !listCollapsedStatuses.includes(status))
-        : visible;
-    },
+      ),
+    [catalog, columnStatus, projectWorkflow],
+  );
+
+  const serverStatuses = useMemo<IssueStatus[]>(
+    () =>
+      effectiveViewMode === "list"
+        ? orderStatusesForList(uncollapsedVisibleStatuses, catalog.categoryOf).filter(
+            (status) => !listCollapsedStatuses.includes(status),
+          )
+        : uncollapsedVisibleStatuses,
     [
+      catalog.categoryOf,
       effectiveViewMode,
       listCollapsedStatuses,
-      catalog,
-      columnStatus,
-      projectWorkflow,
+      uncollapsedVisibleStatuses,
     ],
   );
 
@@ -524,6 +548,7 @@ export function useIssueSurfaceController({
   // out: they have their own affordances and clearing filters would not undo
   // them.
   const hasActiveFilters =
+    assigneeTypeFilter !== "all" ||
     statusFilters.length > 0 ||
     priorityFilters.length > 0 ||
     assigneeFilters.length > 0 ||
@@ -602,7 +627,7 @@ export function useIssueSurfaceController({
     let queryScope: IssueTableQuerySpec["scope"];
     switch (scope.type) {
       case "workspace": {
-        const assigneeTypes = assigneeTypesForActorKind(scope.actorKind);
+        const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
         queryScope = {
           kind: "workspace",
           ...(assigneeTypes ? { assignee_types: assigneeTypes } : {}),
@@ -610,7 +635,7 @@ export function useIssueSurfaceController({
         break;
       }
       case "project": {
-        const assigneeTypes = assigneeTypesForActorKind(scope.actorKind);
+        const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
         queryScope = {
           kind: "project",
           project_id: scope.projectId,
@@ -704,6 +729,7 @@ export function useIssueSurfaceController({
     dateParams,
     debouncedActiveSearch,
     dueDateFilters,
+    effectiveActorKind,
     effectivePropertyFilters,
     includeNoAssignee,
     labelFilters,
@@ -770,7 +796,7 @@ export function useIssueSurfaceController({
     enabled:
       !membershipUnresolved && (
         usesServerStatusSurface ||
-        ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+        ((usesTable || usesServerGroupSurface || usesFlatList) && activeTableFacet !== null)
       ),
   });
   // The header chip's count, kept on its own query rather than folded into the
@@ -826,14 +852,43 @@ export function useIssueSurfaceController({
     },
     [usesServerFacets],
   );
+  // Ungrouped List shares the exact pre-collapse visible status set (workflow
+  // scoping, hidden statuses, and explicit positive/negated status filters)
+  // applied server-side before pagination so toggling grouping never changes
+  // which issues belong to the list.
+  const flatVisibleStatuses = usesFlatList ? uncollapsedVisibleStatuses : EMPTY_LIST;
+  const derivedFlatListQuerySpec = useMemo<IssueTableQuerySpec>(() => {
+    if (!usesFlatList || flatVisibleStatuses.length === 0) return tableQuerySpec;
+    const existingNegate = tableQuerySpec.filters.negate ?? [];
+    const otherNegate = existingNegate.filter((field) => field !== "statuses");
+    const { negate: _negate, ...restFilters } = tableQuerySpec.filters;
+    return {
+      ...tableQuerySpec,
+      filters: {
+        ...restFilters,
+        statuses: flatVisibleStatuses,
+        ...(otherNegate.length > 0 ? { negate: otherNegate } : {}),
+      },
+    };
+  }, [flatVisibleStatuses, tableQuerySpec, usesFlatList]);
+  const flatListQuerySpec = useStableByContent(derivedFlatListQuerySpec);
+
   const serverStatusBranches = useIssueStatusBranches({
     wsId,
     query: tableQuerySpec,
     statuses: serverStatuses,
     facets: tableFacetsQuery.data,
+    facetsUpdatedAt: tableFacetsQuery.dataUpdatedAt,
     facetsPending: tableFacetsQuery.isPending,
     facetsFetching: tableFacetsQuery.isFetching,
+    relocateLiveStatusPatches: effectiveViewMode === "list",
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
+  });
+  const flatListBranches = useIssueFlatList({
+    wsId,
+    query: flatListQuerySpec,
+    allowedStatuses: flatVisibleStatuses,
+    enabled: usesFlatList && !statusFilterUnresolved && !membershipUnresolved,
   });
   const serverGroupSpec = useMemo<IssueTableGroupsRequest["group"]>(() => {
     if (effectiveViewMode === "swimlane") {
@@ -893,6 +948,7 @@ export function useIssueSurfaceController({
   const membershipKey = useMemo(
     () =>
       JSON.stringify([
+        effectiveActorKind,
         statusFilters,
         priorityFilters,
         assigneeFilters,
@@ -914,6 +970,7 @@ export function useIssueSurfaceController({
         showSubIssues,
         dateParams,
         debouncedActiveSearch,
+        flatVisibleStatuses,
       ]),
     [
       advancedTableFilter,
@@ -925,7 +982,9 @@ export function useIssueSurfaceController({
       dateParams,
       debouncedActiveSearch,
       dueDateFilters,
+      effectiveActorKind,
       effectivePropertyFilters,
+      flatVisibleStatuses,
       includeNoAssignee,
       labelFilters,
       negatedFilters,
@@ -951,8 +1010,10 @@ export function useIssueSurfaceController({
     usesGantt,
     usesTable,
     serverStatusBranches,
+    flatListBranches,
     serverGroupBranches,
     ganttShowCompleted,
+    assigneeTypeFilter: effectiveActorKind,
     statusFilters,
     hiddenStatusKeys,
     statusDependency,
@@ -1099,6 +1160,9 @@ export function useIssueSurfaceController({
     statusPagination: usesServerStatusSurface
       ? data.statusPagination
       : undefined,
+    flatPagination: usesFlatList
+      ? flatListBranches.pagination
+      : undefined,
     groupBranches: usesServerGroupSurface
       ? serverGroupBranches
       : undefined,
@@ -1121,11 +1185,11 @@ export function useIssueSurfaceController({
     tableQuerySpec,
     tableFacetCounts:
       usesServerStatusSurface ||
-      ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+      ((usesTable || usesServerGroupSurface || usesFlatList) && activeTableFacet !== null)
         ? tableFacetsQuery.data
         : undefined,
     facetCountsExact:
-      !usesTable && !usesServerStatusSurface && !usesServerGroupSurface,
+      !usesTable && !usesServerStatusSurface && !usesServerGroupSurface && !usesFlatList,
     setActiveTableFacet: requestActiveTableFacet,
     setTableSearch,
     openCreateIssue,

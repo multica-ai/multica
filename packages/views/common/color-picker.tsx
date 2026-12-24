@@ -10,6 +10,7 @@ import {
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../i18n";
 import {
   type Hsv,
@@ -154,7 +155,7 @@ export function ColorPickerPanel({
   const currentHex = normalizeHex(value) ?? hsvToHex(hsv);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       {/* Saturation / value area */}
       <div
         role="slider"
@@ -198,7 +199,7 @@ export function ColorPickerPanel({
       </div>
 
       {/* Eyedropper + hue slider */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         {eyedropperSupported && (
           <IconButton
             type="button"
@@ -247,7 +248,7 @@ export function ColorPickerPanel({
       </div>
 
       {/* Hex input */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <span
           className="size-6 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
           style={{ backgroundColor: currentHex }}
@@ -264,6 +265,7 @@ export function ColorPickerPanel({
           }}
           onBlur={() => setHexDraft(null)}
           onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
             if (event.key === "Enter") setHexDraft(null);
           }}
         />

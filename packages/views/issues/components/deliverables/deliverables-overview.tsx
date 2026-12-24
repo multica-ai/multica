@@ -214,12 +214,14 @@ function OverviewBody({
   return (
     <>
       {/* Three columns keep the filters centered on the window; on a phone
-          they drop to a row of their own under the title. */}
+          they drop to a row of their own under the title. The right padding
+          clears native window controls a host draws over the corner
+          (Windows caption buttons); the inset is unset, so 0, elsewhere. */}
       <header
-        className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-2 sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
+        className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-[calc(0.5rem+var(--window-controls-inset-end,0px))] sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
         style={DRAG}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
             <LayoutGrid className="size-4" />
           </span>

@@ -5,19 +5,19 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Archive,
+  CheckCircle2,
   CircleDashed,
   FolderInput,
   Link2,
   MailOpen,
   MessageSquare,
   Pause,
-  Pin,
-  PinOff,
   Play,
   Settings2,
   SquarePen,
   UserPlus,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { isAgentRuntimeBound } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import type { CommandBarContext } from "@multica/core/command-bar";
@@ -37,6 +37,14 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import type { PaletteCommand, PaletteCommandGroup } from "../types";
 import { ContextHeading } from "./context-heading";
+
+function PinnedCommandIcon({ className }: { className?: string }) {
+  return <PinToggleIcon pinned className={className} />;
+}
+
+function UnpinnedCommandIcon({ className }: { className?: string }) {
+  return <PinToggleIcon pinned={false} className={className} />;
+}
 
 type ContextOf<K extends CommandBarContext["kind"]> = Extract<CommandBarContext, { kind: K }>;
 
@@ -86,7 +94,7 @@ export function useProjectCommandGroup(
       {
         id: "project-pin",
         label: pinned ? t(($) => $.project.unpin) : t(($) => $.project.pin),
-        icon: pinned ? PinOff : Pin,
+        icon: pinned ? PinnedCommandIcon : UnpinnedCommandIcon,
         keywords: ["pin", "sidebar", "固定"],
         run: () => {
           if (pinned) deletePin.mutate({ itemType: "project", itemId: project.id });
@@ -173,13 +181,15 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
         icon: SquarePen,
         keywords: ["new", "issue", "create", "新建", "任务"],
         run: guard(() =>
-          useModalStore.getState().open("quick-create-issue", { agent_id: agent.id }),
+          useModalStore
+            .getState()
+            .open("create-issue", { assignee_type: "agent", assignee_id: agent.id }),
         ),
       },
       {
         id: "agent-pin-chat",
         label: pinned ? t(($) => $.agent.unpin_in_chat) : t(($) => $.agent.pin_in_chat),
-        icon: pinned ? PinOff : Pin,
+        icon: pinned ? PinnedCommandIcon : UnpinnedCommandIcon,
         keywords: ["pin", "chat", "固定", "聊天"],
         run: () => {
           if (pinned) unpinAgent.mutate(agent.id);
@@ -250,17 +260,28 @@ export function useInboxCommandGroup(context: ContextOf<"inbox"> | null): Palett
   return useMemo(() => {
     if (!context?.item) return null;
     const { item } = context;
-    const commands: PaletteCommand[] = [
-      {
-        id: "inbox-archive",
-        label: t(($) => $.inbox.archive),
-        icon: Archive,
-        keywords: ["archive", "done", "归档"],
-        shortcut: getShortcut("archiveInboxItem"),
-        run: () => context.archive(item.id),
+    const commands: PaletteCommand[] = [];
+    if (context.markDone) {
+      const markDone = context.markDone;
+      commands.push({
+        id: "inbox-mark-done",
+        label: t(($) => $.inbox.mark_done_archive),
+        icon: CheckCircle2,
+        keywords: ["done", "complete", "finish", "archive", "完成", "归档"],
+        shortcut: getShortcut("markDoneArchiveInboxItem"),
+        run: () => markDone(item.id),
         primary: true,
-      },
-    ];
+      });
+    }
+    commands.push({
+      id: "inbox-archive",
+      label: t(($) => $.inbox.archive),
+      icon: Archive,
+      keywords: ["archive", "done", "归档"],
+      shortcut: getShortcut("archiveInboxItem"),
+      run: () => context.archive(item.id),
+      primary: true,
+    });
     if (item.read) {
       commands.push({
         id: "inbox-mark-unread",
@@ -301,7 +322,7 @@ export function useChatCommandGroup(context: ContextOf<"chat"> | null): PaletteC
       {
         id: "chat-pin",
         label: pinned ? t(($) => $.chat.unpin) : t(($) => $.chat.pin),
-        icon: pinned ? PinOff : Pin,
+        icon: pinned ? PinnedCommandIcon : UnpinnedCommandIcon,
         keywords: ["pin", "固定"],
         run: () => setPinned.mutate({ sessionId: session.id, pinned: !pinned }),
         primary: true,

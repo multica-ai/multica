@@ -35,10 +35,10 @@ var projectSortDefaultDesc = map[string]bool{
 var projectPriorityRank = map[string]int{"urgent": 4, "high": 3, "medium": 2, "low": 1, "none": 0}
 var projectStatusRank = map[string]int{"planned": 0, "in_progress": 1, "paused": 2, "completed": 3, "cancelled": 4}
 
-// projectListQuery is GET /api/projects' query string: q, status, priority
-// and lead (each repeatable or comma-separated; values within one are ORed),
-// include_archived=true or archived=only, sort, direction, limit and offset.
-// Without limit every match is returned.
+// projectListQuery is GET /api/projects' query string: q, status, priority,
+// lead and lead_agent (each repeatable or comma-separated; values within one
+// are ORed), include_archived=true or archived=only, sort, direction, limit
+// and offset. Without limit every match is returned.
 type projectListQuery struct {
 	includeArchived bool
 	archivedOnly    bool
@@ -46,11 +46,13 @@ type projectListQuery struct {
 	statuses        []string
 	priorities      []string
 	// leads holds "member:<uuid>", "agent:<uuid>" or projectNoLead.
-	leads  []string
-	sort   string
-	desc   bool
-	limit  int
-	offset int
+	leads []string
+	// leadAgents holds "<agent-uuid>" or projectNoLead.
+	leadAgents []string
+	sort       string
+	desc       bool
+	limit      int
+	offset     int
 }
 
 func projectListValues(q url.Values, key string) []string {
@@ -67,6 +69,7 @@ func parseProjectListQuery(q url.Values) (projectListQuery, error) {
 		statuses:   projectListValues(q, "status"),
 		priorities: projectListValues(q, "priority"),
 		leads:      projectListValues(q, "lead"),
+		leadAgents: projectListValues(q, "lead_agent"),
 		sort:       "created_at",
 		desc:       true,
 	}
@@ -101,6 +104,16 @@ func parseProjectListQuery(q url.Values) (projectListQuery, error) {
 			return out, fmt.Errorf("invalid lead %q: %q is not a uuid", lead, id)
 		}
 		out.leads[i] = actorType + ":" + uuidToString(parsed)
+	}
+	for i, leadAgent := range out.leadAgents {
+		if leadAgent == projectNoLead {
+			continue
+		}
+		parsed, err := util.ParseUUID(leadAgent)
+		if err != nil {
+			return out, fmt.Errorf("invalid lead_agent %q: use <agent-id> or none", leadAgent)
+		}
+		out.leadAgents[i] = uuidToString(parsed)
 	}
 
 	if s := q.Get("sort"); s != "" {
@@ -159,6 +172,15 @@ func (q projectListQuery) matchesProject(p db.Project) bool {
 			lead = p.LeadType.String + ":" + uuidToString(p.LeadID)
 		}
 		if !slices.Contains(q.leads, lead) {
+			return false
+		}
+	}
+	if len(q.leadAgents) > 0 {
+		leadAgent := projectNoLead
+		if p.LeadAgentID.Valid {
+			leadAgent = uuidToString(p.LeadAgentID)
+		}
+		if !slices.Contains(q.leadAgents, leadAgent) {
 			return false
 		}
 	}

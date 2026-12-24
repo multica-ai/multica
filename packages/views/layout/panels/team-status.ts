@@ -24,7 +24,7 @@ export function useTeamAgentStatus(wsId: string | undefined) {
     ...agentListOptions(wsId ?? ""),
     enabled: !!wsId,
   });
-  const { byAgent } = useWorkspacePresenceMap(wsId);
+  const { byAgent, loading } = useWorkspacePresenceMap(wsId);
   return useMemo(() => {
     const live = agents.filter((agent) => !agent.archived_at);
     const stuck: Agent[] = [];
@@ -34,6 +34,6 @@ export function useTeamAgentStatus(wsId: string | undefined) {
       if (isAgentStuck(detail)) stuck.push(agent);
       else if (detail?.workload === "working") working.push(agent);
     }
-    return { agents: live, stuck, working, byAgent };
-  }, [agents, byAgent]);
+    return { loading: !!wsId && loading, agents: live, stuck, working, byAgent };
+  }, [agents, byAgent, loading, wsId]);
 }

@@ -6,36 +6,51 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { setApiInstance } from "../api";
+import { ApiError, setApiInstance } from "../api";
+import { EMPTY_COMMENT } from "../api/schemas";
 import { configStore } from "../config";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
 import {
+  useAnswerCommentQuestion,
   useBatchDeleteIssues,
   useBatchUpdateIssues,
   useCreateComment,
   useCreateCommentSubIssue,
+  useCreateIssue,
   useDeleteComment,
   useDeleteIssue,
+  useDismissCommentQuestion,
   useResolveComment,
+  useToggleCommentReaction,
+  useToggleIssueReaction,
   useUpdateComment,
   useUpdateIssue,
 } from "./mutations";
 import {
+  issueDetailOptions,
   issueKeys,
   type IssueSortParam,
 } from "./queries";
-import { onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
+import {
+  agentTaskSnapshotKeys,
+  workspaceWorkingAgentsKeys,
+} from "../agents/queries";
+import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
+import { stableCommentKey, usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
-import { inboxKeys, inboxListOptions } from "../inbox/queries";
+import { inboxKeys, inboxListOptions, inboxUnreadSummaryOptions } from "../inbox/queries";
 import {
   onInboxInvalidate,
   onInboxIssueStatusChanged,
 } from "../inbox/ws-updaters";
 import type {
+  Comment,
   InboxItem,
   Issue,
+  IssueReaction,
   ListIssuesCache,
+  Reaction,
   TimelineEntry,
   UpdateIssueRequest,
 } from "../types";
@@ -1369,6 +1384,32 @@ describe("comment mutations — owner revision and last activity", () => {
     qc.clear();
   });
 
+  it("refreshes the inbox after deleting an answer without a websocket echo", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    seed(qc);
+    const [root] = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))!;
+    qc.setQueryData(issueKeys.timeline(issueId), [
+      { ...root, question_answer_comment_id: "answer", question_answered_at: root!.created_at },
+      { ...root, id: "answer", parent_id: "comment-1",
+        question_answer: { question_comment_id: "comment-1", answers: [] } },
+    ]);
+    const reminder = makeInboxItem("card", issueId, {
+      type: "agent_question", details: { comment_id: "comment-1" },
+    });
+    qc.setQueryData(inboxKeys.list(WS_ID), []);
+    setApiInstance({
+      deleteComment: vi.fn().mockResolvedValue(undefined),
+      listInbox: vi.fn().mockResolvedValue([reminder]),
+    } as unknown as ApiClient);
+    const { result } = renderHook(() => {
+      useQuery(inboxListOptions(WS_ID));
+      return useDeleteComment(issueId);
+    }, { wrapper: createWrapper(qc) });
+    await act(async () => { await result.current.mutateAsync("answer"); });
+    await waitFor(() => expect(qc.getQueryData(inboxKeys.list(WS_ID))).toEqual([reminder]));
+    qc.clear();
+  });
+
   // #8296: deleting a comment keeps its replies. The outcome (tombstone or
   // removal) is applied only once the server confirms; the matrix itself lives
   // in comment-deletion.test.ts.
@@ -1446,6 +1487,314 @@ describe("comment mutations — owner revision and last activity", () => {
 
     expect(qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))).toBe(before);
     qc.clear();
+  });
+});
+
+describe("useDismissCommentQuestion", () => {
+  const ISSUE_ID = "issue-1";
+  const question: TimelineEntry = {
+    type: "comment",
+    id: "q-1",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    actor_name: "Elon",
+    content: "markdown copy",
+    parent_id: null,
+    comment_type: "comment",
+    reactions: [],
+    attachments: [],
+    created_at: "2026-12-16T08:00:00Z",
+    updated_at: "2026-12-16T08:00:00Z",
+    question: { questions: [{ id: "scope", type: "single", title: "Which?", options: [{ id: "a", label: "A" }], allow_other: true }] },
+  };
+
+  let qc: QueryClient;
+  const dismiss = vi.fn();
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [question]);
+    dismiss.mockReset();
+    setApiInstance({ dismissCommentQuestion: dismiss } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  function cached(): TimelineEntry | undefined {
+    return qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0];
+  }
+
+  it("replaces the cached question with the closed one", async () => {
+    dismiss.mockResolvedValue({
+      ...EMPTY_COMMENT,
+      id: "q-1",
+      issue_id: ISSUE_ID,
+      author_type: "agent",
+      author_id: "agent-1",
+      content: "markdown copy",
+      created_at: "2026-12-16T08:00:00Z",
+      updated_at: "2026-12-16T08:01:00Z",
+      question: question.question,
+      question_answered_at: "2026-12-16T08:01:00Z",
+      question_dismissed: true,
+    } satisfies Comment);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1");
+    });
+
+    expect(cached()).toMatchObject({ id: "q-1", question_dismissed: true, actor_name: "Elon" });
+    expect(cached()?.question_answered_at).toBe("2026-12-16T08:01:00Z");
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.unreadSummary() }),
+    );
+  });
+
+  it("keeps a read follow-up after dismissal, including across stale refetches", async () => {
+    const key = inboxKeys.list(WS_ID);
+    const row = makeInboxItem("card", ISSUE_ID, {
+      type: "agent_question", severity: "action_required", details: { comment_id: "q-1" },
+    });
+    const sibling = makeInboxItem("other", ISSUE_ID, {
+      type: "agent_question", read: true, details: { comment_id: "q-2" },
+    });
+    qc.setQueryData(key, [row, sibling]);
+    qc.setQueryData(inboxKeys.unreadSummary(), [{ workspace_id: WS_ID, count: 1 }]);
+    dismiss.mockResolvedValue({ ...EMPTY_COMMENT, id: "q-1", question_dismissed: true });
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+    await act(async () => { await result.current.mutateAsync("q-1"); });
+
+    const followUp = { ...row, type: "question_follow_up", read: true };
+    expect(qc.getQueryData(key)).toEqual([followUp, sibling]);
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual([]);
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [row, sibling] });
+    expect(qc.getQueryData(key)).toEqual([followUp, sibling]);
+    // A later explicit mark-unread on the follow-up still wins.
+    const unread = { ...followUp, read: false };
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [unread] });
+    expect(qc.getQueryData(key)).toEqual([unread]);
+  });
+
+  it.each([
+    { dismissed: true, type: "question_follow_up", archived: false },
+    { dismissed: false, type: "agent_question", archived: true },
+  ])("reconciles another member's close on 409 (dismissed=$dismissed)", async ({ dismissed, type, archived }) => {
+    const key = inboxKeys.list(WS_ID);
+    const row = makeInboxItem("card", ISSUE_ID, {
+      type: "agent_question", severity: "action_required", details: { comment_id: "q-1" },
+    });
+    qc.setQueryData(key, [row]);
+    dismiss.mockRejectedValue(
+      new ApiError("already answered", 409, "Conflict", {
+        question: { id: "q-1", question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: dismissed },
+      }),
+    );
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+    await act(async () => { await result.current.mutateAsync("q-1").catch(() => {}); });
+    expect(qc.getQueryData(key)).toEqual([{ ...row, type, archived }]);
+  });
+
+  it("retires the matching agent_question inbox item immediately when answering a question", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
+      {
+        id: "inbox-q1",
+        workspace_id: WS_ID,
+        recipient_type: "member",
+        recipient_id: "user-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "agent_question",
+        severity: "action_required",
+        issue_id: ISSUE_ID,
+        title: "Question",
+        body: null,
+        issue_status: "in_progress",
+        read: false,
+        archived: false,
+        created_at: "2026-12-16T08:00:00Z",
+        details: { comment_id: "q-1" },
+      },
+    ]);
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+  });
+
+  it("retires the matching agent_question inbox item and unread summary after stale refetches", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
+      {
+        id: "inbox-q1",
+        workspace_id: WS_ID,
+        recipient_type: "member",
+        recipient_id: "user-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "agent_question",
+        severity: "action_required",
+        issue_id: ISSUE_ID,
+        title: "Question",
+        body: null,
+        issue_status: "in_progress",
+        read: false,
+        archived: false,
+        created_at: "2026-12-16T08:00:00Z",
+        details: { comment_id: "q-1" },
+      },
+    ]);
+    qc.setQueryData(inboxKeys.unreadSummary(), [{ workspace_id: WS_ID, count: 1 }]);
+    const original = qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))!;
+    const list = vi.fn(async () => original);
+    // The replica still counts the question; only a primary read is current.
+    const getInboxUnreadSummary = vi.fn(async (_signal?: AbortSignal, options?: { fresh?: boolean }) =>
+      options?.fresh ? [] : [{ workspace_id: WS_ID, count: 1 }],
+    );
+    setApiInstance({ answerCommentQuestion, getInboxUnreadSummary } as unknown as ApiClient);
+    renderHook(
+      () => {
+        useQuery({ queryKey: inboxKeys.list(WS_ID), queryFn: list, staleTime: Infinity });
+        useQuery({ ...inboxUnreadSummaryOptions(), enabled: true, staleTime: Infinity });
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.list(WS_ID) })).toBe(0));
+    await waitFor(() => expect(qc.isFetching({ queryKey: inboxKeys.unreadSummary() })).toBe(0));
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+    expect(getInboxUnreadSummary).toHaveBeenCalled();
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual([]);
+  });
+
+  it("requests fresh primary reads on inbox list and unread summary after answering a question", async () => {
+    const answerCommentQuestion = vi.fn().mockResolvedValue({
+      question: {
+        ...EMPTY_COMMENT,
+        id: "q-1",
+        issue_id: ISSUE_ID,
+        author_type: "agent",
+        author_id: "agent-1",
+        question: question.question,
+        question_answered_at: "2026-12-16T08:01:00Z",
+        question_answer_comment_id: "a-1",
+      } satisfies Comment,
+      answer: {
+        ...EMPTY_COMMENT,
+        id: "a-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: "q-1",
+      } satisfies Comment,
+      agent_started: true,
+    });
+    const listInbox = vi.fn().mockResolvedValue([]);
+    setApiInstance({ answerCommentQuestion, listInbox } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), []);
+    renderHook(() => useQuery({ ...inboxListOptions(WS_ID), staleTime: Infinity }), {
+      wrapper: createWrapper(qc),
+    });
+    const { result } = renderHook(() => useAnswerCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        commentId: "q-1",
+        answers: [{ question_id: "scope", option_ids: ["a"] }],
+      });
+    });
+
+    await waitFor(() => expect(listInbox).toHaveBeenCalledWith(expect.any(AbortSignal), { fresh: true }));
+  });
+
+  it("refetches the timeline when the response could not be read", async () => {
+    // The client turns an unreadable body into EMPTY_COMMENT.
+    dismiss.mockResolvedValue(EMPTY_COMMENT);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1");
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    // The placeholder never lands in the cache.
+    expect(cached()).toEqual(question);
+  });
+
+  it("refetches the timeline when the dismissal fails", async () => {
+    dismiss.mockRejectedValue(new Error("conflict"));
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1").catch(() => {});
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    expect(cached()).toEqual(question);
   });
 });
 
@@ -1636,17 +1985,21 @@ describe("useCreateComment — sibling caches under a shared key prefix", () => 
 describe("useUpdateIssue — star prompt moment", () => {
   let qc: QueryClient;
   let updateIssue: ReturnType<typeof vi.fn<(id: string, data: unknown) => Promise<Issue>>>;
+  let listTasksByIssue: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     updateIssue = vi.fn();
-    setApiInstance({ updateIssue } as unknown as ApiClient);
+    listTasksByIssue = vi.fn().mockResolvedValue([{ id: "task-1", status: "completed" }]);
+    setApiInstance({ updateIssue, listTasksByIssue } as unknown as ApiClient);
     useStarPromptStore.setState({ moment: null });
+    window.localStorage.clear();
   });
 
   afterEach(() => {
     qc.clear();
     useStarPromptStore.setState({ moment: null });
+    window.localStorage.clear();
   });
 
   async function update(vars: { id: string } & UpdateIssueRequest, response: Issue) {
@@ -1657,19 +2010,23 @@ describe("useUpdateIssue — star prompt moment", () => {
     });
   }
 
-  it("reports the moment the user moves an agent's issue to done", async () => {
+  it("reports the moment the user moves an agent's completed issue to done", async () => {
+    qc.setQueryData(issueKeys.tasks("issue-1"), [{ id: "task-1", status: "completed" }]);
     await update(
       { id: "issue-1", status: "done" },
       makeIssue(1, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
     );
-    expect(useStarPromptStore.getState().moment).toEqual({
+    expect(useStarPromptStore.getState().moment).toMatchObject({
       wsId: WS_ID,
+      source: "issue_done",
       agentId: "agent-1",
       issueId: "issue-1",
     });
+    // Fresh cached task history avoids an extra network call.
+    expect(listTasksByIssue).not.toHaveBeenCalled();
   });
 
-  it("reports a custom status in the done category", async () => {
+  it("reports a custom status in the done category when fetched task history confirms completion", async () => {
     await update(
       { id: "issue-1", status: "shipped" },
       makeIssue(1, {
@@ -1679,7 +2036,36 @@ describe("useUpdateIssue — star prompt moment", () => {
         assignee_id: "agent-1",
       }),
     );
-    expect(useStarPromptStore.getState().moment).toMatchObject({ agentId: "agent-1" });
+    await waitFor(() => {
+      expect(useStarPromptStore.getState().moment).toMatchObject({ agentId: "agent-1" });
+    });
+    expect(listTasksByIssue).toHaveBeenCalledWith("issue-1", false, { view: "timeline" });
+  });
+
+  it("excludes agent issues that only have cancelled, failed, or no runs", async () => {
+    qc.setQueryData(issueKeys.tasks("issue-1"), [{ id: "task-cancelled", status: "cancelled" }]);
+    await update(
+      { id: "issue-1", status: "done" },
+      makeIssue(1, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
+    );
+    expect(useStarPromptStore.getState().moment).toBeNull();
+
+    qc.setQueryData(issueKeys.tasks("issue-2"), [{ id: "task-failed", status: "failed" }]);
+    await update(
+      { id: "issue-2", status: "done" },
+      makeIssue(2, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
+    );
+    expect(useStarPromptStore.getState().moment).toBeNull();
+
+    listTasksByIssue.mockResolvedValueOnce([]);
+    await update(
+      { id: "issue-3", status: "done" },
+      makeIssue(3, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(useStarPromptStore.getState().moment).toBeNull();
   });
 
   it("ignores done issues owned by members and edits that leave status alone", async () => {
@@ -1692,5 +2078,707 @@ describe("useUpdateIssue — star prompt moment", () => {
       makeIssue(2, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
     );
     expect(useStarPromptStore.getState().moment).toBeNull();
+  });
+});
+
+describe("useToggleCommentReaction — 0ms optimistic updates & rollback", () => {
+  const ISSUE_ID = "issue-react-1";
+  const COMMENT_ID = "comment-react-1";
+  let qc: QueryClient;
+
+  function makeCommentEntry(reactions: Reaction[] = []): TimelineEntry {
+    return {
+      type: "comment",
+      id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Looks good",
+      parent_id: null,
+      reactions,
+      attachments: [],
+      created_at: "2026-08-19T00:00:00Z",
+      updated_at: "2026-08-19T00:00:00Z",
+    };
+  }
+
+  function makeCommentRecord(reactions: Reaction[] = []): Comment {
+    return {
+      id: COMMENT_ID,
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "Looks good",
+      type: "comment",
+      parent_id: null,
+      reactions,
+      attachments: [],
+      created_at: "2026-08-19T00:00:00Z",
+      updated_at: "2026-08-19T00:00:00Z",
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+    };
+  }
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("adds an optimistic reaction synchronously in timeline and thread caches and reconciles with server response", async () => {
+    let resolveAdd!: (value: Reaction) => void;
+    const addPromise = new Promise<Reaction>((resolve) => { resolveAdd = resolve; });
+    const addReaction = vi.fn(() => addPromise);
+    setApiInstance({ addReaction } as unknown as ApiClient);
+
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [makeCommentEntry()]);
+    qc.setQueryData<Comment[]>(issueKeys.commentThread(ISSUE_ID, COMMENT_ID), [makeCommentRecord()]);
+
+    const { result } = renderHook(() => useToggleCommentReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({
+        commentId: COMMENT_ID,
+        emoji: "👍",
+        existing: undefined,
+        actorId: "user-1",
+      });
+    });
+
+    // Synchronous 0ms update before server resolves
+    const pendingTimeline = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID));
+    expect(pendingTimeline?.[0]?.reactions).toHaveLength(1);
+    expect(pendingTimeline?.[0]?.reactions?.[0]).toMatchObject({
+      comment_id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+    });
+    const pendingThread = qc.getQueryData<Comment[]>(issueKeys.commentThread(ISSUE_ID, COMMENT_ID));
+    expect(pendingThread?.[0]?.reactions).toHaveLength(1);
+
+    const serverReaction: Reaction = {
+      id: "rx-server-1",
+      comment_id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-08-19T00:00:01Z",
+    };
+
+    await act(async () => {
+      resolveAdd(serverReaction);
+      await addPromise;
+    });
+
+    await waitFor(() => {
+      const settledTimeline = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID));
+      expect(settledTimeline?.[0]?.reactions).toEqual([serverReaction]);
+      const settledThread = qc.getQueryData<Comment[]>(issueKeys.commentThread(ISSUE_ID, COMMENT_ID));
+      expect(settledThread?.[0]?.reactions).toEqual([serverReaction]);
+    });
+  });
+
+  it("rolls back optimistic add on error while preserving other reactions", async () => {
+    const existingOther: Reaction = {
+      id: "rx-other",
+      comment_id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-2",
+      emoji: "🔥",
+      created_at: "2026-08-19T00:00:00Z",
+    };
+    let rejectAdd!: (err: Error) => void;
+    const addPromise = new Promise<Reaction>((_resolve, reject) => { rejectAdd = reject; });
+    const addReaction = vi.fn(() => addPromise);
+    setApiInstance({ addReaction } as unknown as ApiClient);
+
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [
+      makeCommentEntry([existingOther]),
+    ]);
+
+    const { result } = renderHook(() => useToggleCommentReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({
+        commentId: COMMENT_ID,
+        emoji: "👍",
+        existing: undefined,
+        actorId: "user-1",
+      });
+    });
+
+    expect(
+      qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0]?.reactions?.map((r) => r.emoji),
+    ).toEqual(["🔥", "👍"]);
+
+    await act(async () => {
+      rejectAdd(new Error("network down"));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(
+        qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0]?.reactions,
+      ).toEqual([existingOther]);
+    });
+  });
+
+  it("removes reaction synchronously and restores it at its original index on error", async () => {
+    const first: Reaction = {
+      id: "rx-1",
+      comment_id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-08-19T00:00:00Z",
+    };
+    const second: Reaction = {
+      id: "rx-2",
+      comment_id: COMMENT_ID,
+      actor_type: "member",
+      actor_id: "user-2",
+      emoji: "🎉",
+      created_at: "2026-08-19T00:00:01Z",
+    };
+    let rejectRemove!: (err: Error) => void;
+    const removePromise = new Promise<void>((_resolve, reject) => { rejectRemove = reject; });
+    const removeReaction = vi.fn(() => removePromise);
+    setApiInstance({ removeReaction } as unknown as ApiClient);
+
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [
+      makeCommentEntry([first, second]),
+    ]);
+
+    const { result } = renderHook(() => useToggleCommentReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({
+        commentId: COMMENT_ID,
+        emoji: "👍",
+        existing: first,
+        actorId: "user-1",
+      });
+    });
+
+    // Removed synchronously before server responds
+    expect(
+      qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0]?.reactions,
+    ).toEqual([second]);
+
+    await act(async () => {
+      rejectRemove(new Error("server 500"));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(
+        qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0]?.reactions,
+      ).toEqual([first, second]);
+    });
+  });
+});
+
+describe("useToggleIssueReaction — 0ms optimistic updates & rollback", () => {
+  const ISSUE_ID = "issue-1";
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("adds an optimistic issue reaction synchronously and deduplicates when WS arrives before HTTP settles", async () => {
+    let resolveAdd!: (value: IssueReaction & { issue_revision?: number }) => void;
+    const addPromise = new Promise<IssueReaction & { issue_revision?: number }>((resolve) => { resolveAdd = resolve; });
+    const addIssueReaction = vi.fn(() => addPromise);
+    setApiInstance({ addIssueReaction } as unknown as ApiClient);
+
+    qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), makeIssue(1, { reactions: [], revision: 3 }));
+
+    const { result } = renderHook(() => useToggleIssueReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({ emoji: "🚀", existing: undefined, actorId: "user-1" });
+    });
+
+    const pending = qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID));
+    expect(pending?.reactions).toHaveLength(1);
+    expect(pending?.reactions?.[0]).toMatchObject({
+      issue_id: ISSUE_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "🚀",
+    });
+
+    const serverReaction: IssueReaction = {
+      id: "irx-server-1",
+      issue_id: ISSUE_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "🚀",
+      created_at: "2026-08-19T00:00:01Z",
+    };
+
+    // WS arrives first — replaces optimistic entry in place without duplicating
+    act(() => {
+      onIssueReactionAdded(qc, WS_ID, ISSUE_ID, serverReaction, 4);
+    });
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.reactions).toEqual([
+      serverReaction,
+    ]);
+
+    // HTTP resolves afterwards — remains a single entry
+    await act(async () => {
+      resolveAdd({ ...serverReaction, issue_revision: 4 });
+      await addPromise;
+    });
+    await waitFor(() => {
+      expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.reactions).toEqual([
+        serverReaction,
+      ]);
+    });
+  });
+
+  // The issue page shows a list row, reaction bar included, while its first
+  // read is on the way.
+  it("lets the issue's first read finish when a reaction is added meanwhile", async () => {
+    let answerRead!: (issue: Issue) => void;
+    const getIssue = vi.fn(() => new Promise<Issue>((resolve) => { answerRead = resolve; }));
+    const addIssueReaction = vi.fn(async () => ({
+      id: "irx-1", issue_id: ISSUE_ID, actor_type: "member", actor_id: "user-1", emoji: "🚀",
+      created_at: "2026-08-19T00:00:01Z", issue_revision: 4,
+    }));
+    setApiInstance({ getIssue, addIssueReaction } as unknown as ApiClient);
+
+    const { result } = renderHook(
+      () => ({ detail: useQuery(issueDetailOptions(WS_ID, ISSUE_ID)), toggle: useToggleIssueReaction(ISSUE_ID) }),
+      { wrapper: createWrapper(qc) },
+    );
+    await act(async () => {
+      await result.current.toggle.mutateAsync({ emoji: "🚀", existing: undefined, actorId: "user-1" });
+    });
+    await act(async () => answerRead(makeIssue(1, { revision: 4 })));
+
+    await waitFor(() => expect(result.current.detail.data?.revision).toBe(4));
+  });
+
+  it("rolls back optimistic issue reaction add on error without clobbering concurrent field updates", async () => {
+    let rejectAdd!: (err: Error) => void;
+    const addPromise = new Promise<IssueReaction>((_resolve, reject) => { rejectAdd = reject; });
+    const addIssueReaction = vi.fn(() => addPromise);
+    setApiInstance({ addIssueReaction } as unknown as ApiClient);
+
+    qc.setQueryData<Issue>(
+      issueKeys.detail(WS_ID, ISSUE_ID),
+      makeIssue(1, { title: "Original title", reactions: [] }),
+    );
+
+    const { result } = renderHook(() => useToggleIssueReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({ emoji: "👀", existing: undefined, actorId: "user-1" });
+    });
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.reactions).toHaveLength(1);
+
+    // Concurrent remote title update while reaction request is in flight
+    qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), (old) =>
+      old ? { ...old, title: "Updated remotely" } : old,
+    );
+
+    await act(async () => {
+      rejectAdd(new Error("failed"));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      const detail = qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID));
+      expect(detail?.reactions).toEqual([]);
+      expect(detail?.title).toBe("Updated remotely");
+    });
+  });
+
+  it("removes issue reaction synchronously and restores it at its original index on error", async () => {
+    const r1: IssueReaction = {
+      id: "irx-1",
+      issue_id: ISSUE_ID,
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-08-19T00:00:00Z",
+    };
+    const r2: IssueReaction = {
+      id: "irx-2",
+      issue_id: ISSUE_ID,
+      actor_type: "member",
+      actor_id: "user-2",
+      emoji: "❤️",
+      created_at: "2026-08-19T00:00:01Z",
+    };
+    let rejectRemove!: (err: Error) => void;
+    const removePromise = new Promise<void>((_resolve, reject) => { rejectRemove = reject; });
+    const removeIssueReaction = vi.fn(() => removePromise);
+    setApiInstance({ removeIssueReaction } as unknown as ApiClient);
+
+    qc.setQueryData<Issue>(
+      issueKeys.detail(WS_ID, ISSUE_ID),
+      makeIssue(1, { reactions: [r1, r2] }),
+    );
+
+    const { result } = renderHook(() => useToggleIssueReaction(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({ emoji: "👍", existing: r1, actorId: "user-1" });
+    });
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.reactions).toEqual([r2]);
+
+    await act(async () => {
+      rejectRemove(new Error("remove failed"));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.reactions).toEqual([
+        r1,
+        r2,
+      ]);
+    });
+  });
+});
+
+describe("useCreateComment — optimistic pending comments, steer receipts & unmount safety", () => {
+  const ISSUE_ID = "issue-comment-opt-1";
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    usePendingCommentsStore.getState().reset();
+  });
+
+  afterEach(() => {
+    qc.clear();
+    usePendingCommentsStore.getState().reset();
+  });
+
+  it("enqueues a pending comment immediately, preserves steer receipts when WS arrives early, and clears on settle even after unmount", async () => {
+    let resolveCreate!: (comment: Comment) => void;
+    const createComment = vi.fn(
+      () =>
+        new Promise<Comment>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    setApiInstance({ createComment } as unknown as ApiClient);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), []);
+
+    const { result, unmount } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({
+        content: "Steer this run",
+        steerTaskIds: ["task-1"],
+        authorId: "user-1",
+      });
+    });
+
+    const pendingList = usePendingCommentsStore.getState().byIssue[ISSUE_ID] ?? [];
+    expect(pendingList).toHaveLength(1);
+    expect(pendingList[0]?.status).toBe("pending");
+    expect(pendingList[0]?.content).toBe("Steer this run");
+
+    // Simulate WS comment:created arriving BEFORE HTTP response (without supplements)
+    const wsComment: Comment = {
+      id: "comment-server-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "Steer this run",
+      type: "comment",
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+      created_at: "2026-08-20T00:00:01Z",
+      updated_at: "2026-08-20T00:00:01Z",
+    };
+    usePendingCommentsStore.getState().matchIncomingComment(ISSUE_ID, wsComment);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [
+      {
+        type: "comment",
+        id: wsComment.id,
+        actor_type: wsComment.author_type,
+        actor_id: wsComment.author_id,
+        content: wsComment.content,
+        parent_id: null,
+        created_at: wsComment.created_at,
+        updated_at: wsComment.updated_at,
+        reactions: [],
+        attachments: [],
+      },
+    ]);
+
+    // Unmount caller before HTTP resolves
+    await waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
+    unmount();
+
+    await act(async () => {
+      resolveCreate({
+        ...wsComment,
+        supplements: [
+          {
+            task_id: "task-1",
+            agent_id: "agent-1",
+            status: "pending",
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
+    );
+    const timeline = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID)) ?? [];
+    expect(timeline).toHaveLength(1);
+    expect(timeline[0]?.supplements).toHaveLength(1);
+    expect(timeline[0]?.supplements?.[0]?.task_id).toBe("task-1");
+  });
+
+  it("marks pending comment failed on error and retries in-place with the same clientId", async () => {
+    const createComment = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({
+        id: "comment-retried-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        content: "Retry me",
+        type: "comment",
+        parent_id: null,
+        reactions: [],
+        attachments: [],
+        created_at: "2026-08-20T00:01:00Z",
+        updated_at: "2026-08-20T00:01:00Z",
+      });
+    setApiInstance({ createComment } as unknown as ApiClient);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), []);
+
+    const { result } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({ content: "Retry me", authorId: "user-1" });
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]?.[0]?.status).toBe("failed"),
+    );
+    const failed = usePendingCommentsStore.getState().byIssue[ISSUE_ID]![0]!;
+    expect(failed.errorMessage).toBe("timeout");
+    expect(failed.content).toBe("Retry me");
+    expect(failed.idempotencyKey).toEqual(expect.any(String));
+    expect(failed.idempotencyKey.length).toBeGreaterThan(0);
+    expect(createComment).toHaveBeenLastCalledWith(
+      ISSUE_ID,
+      "Retry me",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      failed.idempotencyKey,
+    );
+
+    // Retry in-place using the same clientId and Idempotency-Key (GH #12953)
+    act(() => {
+      result.current.mutate({
+        content: failed.content,
+        clientId: failed.clientId,
+        idempotencyKey: failed.idempotencyKey,
+        authorId: "user-1",
+      });
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
+    );
+    expect(stableCommentKey("comment-retried-1")).toBe(failed.clientId);
+    expect(
+      qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.map((e) => e.id),
+    ).toEqual(["comment-retried-1"]);
+    expect(createComment).toHaveBeenLastCalledWith(
+      ISSUE_ID,
+      "Retry me",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      failed.idempotencyKey,
+    );
+  });
+});
+
+describe("post-dispatch agent run refresh (MUL-11183)", () => {
+  const ISSUE_ID = "issue-dispatch-1";
+
+  it("refreshes issue tasks and working-agent caches when creating or assigning an agent issue", async () => {
+    const qc = createQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const createdAgentIssue = makeIssue(10, {
+      id: ISSUE_ID,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+      status: "todo",
+    });
+    const createdMemberIssue = makeIssue(11, {
+      id: "issue-member-1",
+      assignee_type: "member",
+      assignee_id: "user-1",
+      status: "todo",
+    });
+    const createIssue = vi
+      .fn()
+      .mockResolvedValueOnce(createdAgentIssue)
+      .mockResolvedValueOnce(createdMemberIssue);
+    const updateIssue = vi
+      .fn()
+      .mockResolvedValueOnce({ ...createdAgentIssue, status: "in_progress", revision: 2 })
+      .mockResolvedValueOnce({ ...createdMemberIssue, title: "Renamed", revision: 2 });
+    setApiInstance({ createIssue, updateIssue } as unknown as ApiClient);
+
+    const { result: createHook } = renderHook(() => useCreateIssue(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await createHook.current.mutateAsync({
+        title: "Agent task",
+        assignee_type: "agent",
+        assignee_id: "agent-1",
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: agentTaskSnapshotKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await createHook.current.mutateAsync({
+        title: "Member task",
+        assignee_type: "member",
+        assignee_id: "user-1",
+      });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks("issue-member-1") });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    const { result: updateHook } = renderHook(() => useUpdateIssue(), {
+      wrapper: createWrapper(qc),
+    });
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({ id: ISSUE_ID, status: "in_progress" });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({ id: "issue-member-1", title: "Renamed" });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks("issue-member-1") });
+  });
+
+  it("refreshes issue tasks and working-agent caches when a comment dispatches an agent", async () => {
+    const qc = createQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const triggeredComment: Comment = {
+      ...EMPTY_COMMENT,
+      id: "comment-trigger-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "please check @Lambda",
+      trigger_outcomes: [
+        {
+          target_type: "agent",
+          target_id: "agent-1",
+          status: "queued",
+          reason_code: "queued",
+        },
+      ],
+    };
+    const plainComment: Comment = {
+      ...EMPTY_COMMENT,
+      id: "comment-plain-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "just a note",
+      trigger_outcomes: [],
+    };
+    const createComment = vi
+      .fn()
+      .mockResolvedValueOnce(triggeredComment)
+      .mockResolvedValueOnce(plainComment);
+    const updateComment = vi.fn().mockResolvedValueOnce(triggeredComment);
+    setApiInstance({ createComment, updateComment } as unknown as ApiClient);
+
+    const { result: createHook } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await createHook.current.mutateAsync({ content: "please check @Lambda", optimistic: false });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await createHook.current.mutateAsync({ content: "just a note", optimistic: false });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+
+    const { result: updateHook } = renderHook(() => useUpdateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({
+        commentId: "comment-plain-1",
+        content: "please check @Lambda",
+        attachmentIds: [],
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
   });
 });

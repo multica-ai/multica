@@ -41,7 +41,7 @@ export function CatalogTable({
 /** Column titles, shown only in the wide layout. */
 export function CatalogHeader({ children }: { children: ReactNode }) {
   return (
-    <div className="hidden grid-cols-(--catalog-columns) gap-4 border-b border-surface-border bg-muted/20 px-4 py-2.5 text-caption font-medium text-muted-foreground @3xl/catalog:grid">
+    <div className="hidden grid-cols-(--catalog-columns) gap-4 border-b border-surface-border bg-muted/20 px-4 py-3 text-caption font-medium text-muted-foreground @3xl/catalog:grid">
       {children}
       <span />
     </div>

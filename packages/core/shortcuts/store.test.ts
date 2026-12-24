@@ -206,4 +206,22 @@ describe("shortcut sequences in the store", () => {
     expect(findShortcutConflict("goSettings", seq("G", "S"))).toBeNull();
     expect(findShortcutConflict("goInbox", seq("G", "N"))).toBeNull();
   });
+
+  it("reports conflicts against fixed list/cursor and filter keys (J, K, X, Space, /)", () => {
+    expect(findShortcutConflict("createIssue", createShortcutChord("X"))).toBe("listSelect");
+    expect(findShortcutConflict("createIssue", createShortcutChord("Space"))).toBe("listPeek");
+    expect(findShortcutConflict("createIssue", createShortcutChord("/"))).toBe("collectionSearch");
+    // Sequences starting with a fixed list/filter key also conflict.
+    expect(findShortcutConflict("goSettings", seq("X", "S"))).toBe("listSelect");
+    expect(findShortcutConflict("goSettings", seq("/", "S"))).toBe("collectionSearch");
+
+    // Disabling inbox J/K still protects list cursor J/K for other actions.
+    useShortcutStore.getState().setShortcut("nextInboxItem", null);
+    useShortcutStore.getState().setShortcut("prevInboxItem", null);
+    expect(findShortcutConflict("createIssue", createShortcutChord("J"))).toBe("listMoveDown");
+    expect(findShortcutConflict("createIssue", createShortcutChord("K"))).toBe("listMoveUp");
+    // Inbox J/K remain exempt so they can be restored or rebound to J/K.
+    expect(findShortcutConflict("nextInboxItem", createShortcutChord("J"))).toBeNull();
+    expect(findShortcutConflict("prevInboxItem", createShortcutChord("K"))).toBeNull();
+  });
 });

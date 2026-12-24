@@ -38,6 +38,7 @@ func newProfileCreateTestCmd() *cobra.Command {
 	cmd.Flags().String("protocol-family", "", "")
 	cmd.Flags().String("runtime-type", "", "")
 	cmd.Flags().String("command-name", "", "")
+	cmd.Flags().String("fixed-args", "", "")
 	cmd.Flags().String("display-name", "", "")
 	cmd.Flags().String("description", "", "")
 	cmd.Flags().String("output", "json", "")
@@ -50,6 +51,7 @@ func newProfileUpdateTestCmd() *cobra.Command {
 	addCommonProfileFlags(cmd)
 	cmd.Flags().String("display-name", "", "")
 	cmd.Flags().String("command-name", "", "")
+	cmd.Flags().String("fixed-args", "", "")
 	cmd.Flags().String("description", "", "")
 	cmd.Flags().Bool("enabled", true, "")
 	cmd.Flags().String("output", "json", "")
@@ -145,10 +147,9 @@ func TestRunRuntimeProfileCreate(t *testing.T) {
 	if gotBody["protocol_family"] != "codex" || gotBody["command_name"] != "company-codex" || gotBody["display_name"] != "Company Codex" {
 		t.Errorf("unexpected body: %#v", gotBody)
 	}
-	// fixed_args is intentionally NOT exposed by the CLI create path yet; the
-	// UI owns command-line parsing until this CLI grows an argv-aware parser.
+	// Without --fixed-args the create request leaves fixed_args to the server.
 	if _, present := gotBody["fixed_args"]; present {
-		t.Errorf("fixed_args must not be sent by the CLI, got %#v", gotBody["fixed_args"])
+		t.Errorf("fixed_args must not be sent without --fixed-args, got %#v", gotBody["fixed_args"])
 	}
 	// visibility is intentionally NOT exposed by the CLI in v1 (server forces
 	// 'workspace'), so it must never be sent.
@@ -221,6 +222,10 @@ func TestRunRuntimeProfileUpdateOnlySendsChangedFlags(t *testing.T) {
 	}
 	if _, ok := gotBody["display_name"]; ok {
 		t.Errorf("display_name should not be sent when unchanged: %#v", gotBody)
+	}
+	// Changing only the executable must keep the stored fixed arguments.
+	if _, ok := gotBody["fixed_args"]; ok {
+		t.Errorf("fixed_args should not be sent when only --command-name changes: %#v", gotBody)
 	}
 	if _, ok := gotBody["visibility"]; ok {
 		t.Errorf("visibility should not be sent when unchanged: %#v", gotBody)
@@ -396,6 +401,215 @@ func TestRuntimeProfilePathMutationFailsClosedInTaskContext(t *testing.T) {
 	if string(after) != string(ownerBytes) {
 		t.Fatalf("owner config content changed: got %q", after)
 	}
+}
+
+func TestRunRuntimeProfileCreateSendsFixedArgs(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+	t.Setenv("MULTICA_DAEMON_ID", "local-machine")
+
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	cmd := newProfileCreateTestCmd()
+	_ = cmd.Flags().Set("runtime-type", "claude")
+	_ = cmd.Flags().Set("command-name", "ccms")
+	_ = cmd.Flags().Set("fixed-args", `["start", "q36"]`)
+	_ = cmd.Flags().Set("display-name", "CCMS")
+	if err := runRuntimeProfileCreate(cmd, nil); err != nil {
+		t.Fatalf("runRuntimeProfileCreate: %v", err)
+	}
+	if gotBody["command_name"] != "ccms" {
+		t.Errorf("command_name = %v, want ccms", gotBody["command_name"])
+	}
+	if got := toStrings(gotBody["fixed_args"]); strings.Join(got, "\x00") != "start\x00q36" {
+		t.Errorf("fixed_args = %#v, want [start q36]", gotBody["fixed_args"])
+	}
+
+	empty := newProfileCreateTestCmd()
+	_ = empty.Flags().Set("runtime-type", "claude")
+	_ = empty.Flags().Set("command-name", "ccms")
+	_ = empty.Flags().Set("fixed-args", "[]")
+	_ = empty.Flags().Set("display-name", "CCMS")
+	if err := runRuntimeProfileCreate(empty, nil); err != nil {
+		t.Fatalf("runRuntimeProfileCreate with []: %v", err)
+	}
+	if args, present := gotBody["fixed_args"].([]any); !present || len(args) != 0 {
+		t.Errorf("fixed_args = %#v, want an explicit empty list", gotBody["fixed_args"])
+	}
+}
+
+func TestRunRuntimeProfileUpdateFixedArgs(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	replace := newProfileUpdateTestCmd()
+	_ = replace.Flags().Set("fixed-args", `["start","q40"]`)
+	if err := runRuntimeProfileUpdate(replace, []string{"prof-1"}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if len(gotBody) != 1 || strings.Join(toStrings(gotBody["fixed_args"]), "\x00") != "start\x00q40" {
+		t.Fatalf("replace body = %#v, want only fixed_args [start q40]", gotBody)
+	}
+
+	clear := newProfileUpdateTestCmd()
+	_ = clear.Flags().Set("fixed-args", "[]")
+	if err := runRuntimeProfileUpdate(clear, []string{"prof-1"}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if args, present := gotBody["fixed_args"].([]any); !present || len(args) != 0 {
+		t.Fatalf("clear body = %#v, want fixed_args: []", gotBody)
+	}
+
+	both := newProfileUpdateTestCmd()
+	_ = both.Flags().Set("command-name", "acp")
+	_ = both.Flags().Set("fixed-args", `["serve"]`)
+	if err := runRuntimeProfileUpdate(both, []string{"prof-1"}); err != nil {
+		t.Fatalf("both: %v", err)
+	}
+	if gotBody["command_name"] != "acp" || strings.Join(toStrings(gotBody["fixed_args"]), "\x00") != "serve" {
+		t.Fatalf("both body = %#v", gotBody)
+	}
+}
+
+// A Windows path must reach the server verbatim: --command-name is never split
+// or unescaped, so backslashes survive.
+func TestRunRuntimeProfileCommandNameKeepsWindowsPath(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+	t.Setenv("MULTICA_DAEMON_ID", "local-machine")
+
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	const winPath = `C:\tools\acp.exe`
+	create := newProfileCreateTestCmd()
+	_ = create.Flags().Set("runtime-type", "claude")
+	_ = create.Flags().Set("command-name", winPath)
+	_ = create.Flags().Set("display-name", "ACP")
+	if err := runRuntimeProfileCreate(create, nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if gotBody["command_name"] != winPath {
+		t.Errorf("create command_name = %v, want %s", gotBody["command_name"], winPath)
+	}
+
+	update := newProfileUpdateTestCmd()
+	_ = update.Flags().Set("command-name", winPath)
+	if err := runRuntimeProfileUpdate(update, []string{"prof-1"}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if gotBody["command_name"] != winPath {
+		t.Errorf("update command_name = %v, want %s", gotBody["command_name"], winPath)
+	}
+	if _, present := gotBody["fixed_args"]; present {
+		t.Errorf("update must not send fixed_args: %#v", gotBody)
+	}
+}
+
+func TestRunRuntimeProfileRejectsInvalidFixedArgs(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-123")
+	t.Setenv("MULTICA_DAEMON_ID", "local-machine")
+
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prof-1"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	for _, raw := range []string{
+		"",
+		"null",
+		`"start q36"`,
+		`["start", 36]`,
+		`{"args":["start"]}`,
+		`["--token", "sk-secret-123"`,
+	} {
+		create := newProfileCreateTestCmd()
+		_ = create.Flags().Set("runtime-type", "claude")
+		_ = create.Flags().Set("command-name", "ccms")
+		_ = create.Flags().Set("display-name", "CCMS")
+		_ = create.Flags().Set("fixed-args", raw)
+		err := runRuntimeProfileCreate(create, nil)
+		if err == nil || !strings.Contains(err.Error(), "--fixed-args must be a JSON array of strings") {
+			t.Errorf("create --fixed-args %q: error = %v, want JSON array error", raw, err)
+		}
+
+		update := newProfileUpdateTestCmd()
+		_ = update.Flags().Set("fixed-args", raw)
+		err = runRuntimeProfileUpdate(update, []string{"prof-1"})
+		if err == nil || !strings.Contains(err.Error(), "--fixed-args must be a JSON array of strings") {
+			t.Errorf("update --fixed-args %q: error = %v, want JSON array error", raw, err)
+		}
+		// The error must not echo the input, which may hold a credential.
+		if err != nil && strings.Contains(err.Error(), "sk-secret") {
+			t.Errorf("error echoes the input: %v", err)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("invalid --fixed-args must fail before any request, got %d", requests)
+	}
+}
+
+func TestFixedArgsVal(t *testing.T) {
+	cases := []struct {
+		profile map[string]any
+		want    string
+	}{
+		{map[string]any{}, ""},
+		{map[string]any{"fixed_args": nil}, ""},
+		{map[string]any{"fixed_args": []any{}}, ""},
+		{map[string]any{"fixed_args": []any{"start", "q36"}}, `["start","q36"]`},
+		{map[string]any{"fixed_args": []any{"--note", "a <b> & c"}}, `["--note","a <b> & c"]`},
+	}
+	for _, c := range cases {
+		if got := fixedArgsVal(c.profile); got != c.want {
+			t.Errorf("fixedArgsVal(%#v) = %q, want %q", c.profile, got, c.want)
+		}
+	}
+}
+
+// toStrings renders a decoded JSON string array as []string for comparison.
+func toStrings(v any) []string {
+	items, _ := v.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func TestRunRuntimeProfileCreateOmpTarget(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func builtInCategory(status string) string {
@@ -55,6 +56,25 @@ func TestBuildProjectProgressHistoryReplaysStatusChanges(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("point %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestBuildProjectProgressHistoryTodayCountsIssuesStampedAfterNow(t *testing.T) {
+	// The database stamps created_at and status changes with its own clock,
+	// which can run slightly ahead of the server's.
+	now := day("2026-11-09").Add(15 * time.Hour)
+	ahead := now.Add(50 * time.Millisecond)
+	issues := []progressIssue{
+		{status: "todo", createdAt: ahead},
+		{status: "done", createdAt: day("2026-11-02"), changes: []progressStatusChange{
+			{at: ahead, from: "in_progress"},
+		}},
+	}
+
+	got := buildProjectProgressHistory(issues, builtInCategory, day("2026-11-09"), now)
+	want := ProjectProgressPoint{Date: "2026-11-09", Scope: 2, Started: 0, Completed: 1}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("history = %+v, want [%+v]", got, want)
 	}
 }
 
@@ -168,7 +188,7 @@ func TestGetProjectProgressEndpoint(t *testing.T) {
 		t.Fatalf("decode project: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project.ID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project.ID)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 
@@ -210,7 +230,7 @@ func TestGetProjectProgressEndpoint(t *testing.T) {
 	`, testWorkspaceID).Scan(&labelID); err != nil {
 		t.Fatalf("insert label: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue_label WHERE id = $1`, labelID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteLabelByID, labelID) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO issue_to_label (issue_id, label_id) VALUES ($1, $2)`, doneID, labelID); err != nil {
 		t.Fatalf("label issue: %v", err)
 	}

@@ -1,65 +1,100 @@
 import type { InboxItem } from "../types";
+import {
+  parseNaturalDateTime,
+  type NaturalDateTimeResult,
+} from "../time/natural";
 
-/** How long the Inbox offers to snooze an issue for. */
-export type InboxSnoozePreset = "hours_1" | "hours_3" | "days_1" | "days_3" | "weeks_1";
+export type InboxSnoozePreset =
+  | "hours_1"
+  | "hours_3"
+  | "today"
+  | "evening"
+  | "tomorrow"
+  | "next_week"
+  | "next_month";
 
 export interface InboxSnoozeOption {
   preset: InboxSnoozePreset;
   until: Date;
 }
 
-/** The server refuses a snooze further out than this. */
 export const INBOX_SNOOZE_MAX_DAYS = 366;
-
-/** Where the date picker's time starts, and where a day-long snooze made at night lands. */
-export const INBOX_SNOOZE_MORNING = "09:00";
-
 const MORNING_HOUR = 9;
-// A snooze of a day or more made between these hours comes back in the morning.
-const NIGHT_START_HOUR = 22;
-const NIGHT_END_HOUR = 6;
-const HOUR_MS = 60 * 60 * 1000;
+export const INBOX_SNOOZE_MORNING = `${String(MORNING_HOUR).padStart(2, "0")}:00`;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
-const PRESETS: { preset: InboxSnoozePreset; hours?: number; days?: number }[] = [
-  { preset: "hours_1", hours: 1 },
-  { preset: "hours_3", hours: 3 },
-  { preset: "days_1", days: 1 },
-  { preset: "days_3", days: 3 },
-  { preset: "weeks_1", days: 7 },
-];
+/** The server enforces an elapsed-time limit, even across DST changes. */
+export function inboxSnoozeLimit(now: Date): Date {
+  return new Date(now.getTime() + INBOX_SNOOZE_MAX_DAYS * 24 * HOUR_MS);
+}
 
-/**
- * Snooze choices for `now`, in the viewer's own time zone, soonest first.
- *
- * Hours are added as they are. Days keep the clock time, counted in calendar
- * days so a daylight-saving change does not shift it, except at night, when
- * the same time days later would be the middle of a night too: then they land
- * at 9:00.
- */
+function validTime(until: Date, now: Date): Date | null {
+  return until > now && until <= inboxSnoozeLimit(now) ? until : null;
+}
+
+/** Local calendar anchors and elapsed hours, in order of return. */
 export function inboxSnoozeOptions(now: Date): InboxSnoozeOption[] {
-  const hour = now.getHours();
-  const night = hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR;
-  return PRESETS.map(({ preset, hours, days }) => {
-    if (hours) return { preset, until: new Date(now.getTime() + hours * HOUR_MS) };
-    const until = new Date(now);
-    until.setDate(until.getDate() + (days ?? 0));
-    if (night) until.setHours(MORNING_HOUR, 0, 0, 0);
-    return { preset, until };
-  });
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  const morning = (offset: number) => new Date(year, month, day + offset, MORNING_HOUR);
+  // Tomorrow always has its own row, so on Sunday skip the first Monday.
+  const monday = (1 - now.getDay() + 7) % 7;
+  const lastDayNextMonth = new Date(year, month + 2, 0).getDate();
+  const options: InboxSnoozeOption[] = [
+    { preset: "hours_1", until: new Date(now.getTime() + HOUR_MS) },
+    { preset: "hours_3", until: new Date(now.getTime() + 3 * HOUR_MS) },
+    { preset: "today", until: morning(0) },
+    { preset: "evening", until: new Date(year, month, day, 18) },
+    { preset: "tomorrow", until: morning(1) },
+    { preset: "next_week", until: morning(monday < 2 ? monday + 7 : monday) },
+    { preset: "next_month", until: new Date(year, month + 1, Math.min(day, lastDayNextMonth), MORNING_HOUR) },
+  ];
+
+  // Don't list the same displayed minute twice, e.g. 3 hours and this evening at 15:00.
+  const seen = new Set<number>();
+  return options
+    .filter(({ until }) => {
+      const minute = Math.floor(until.getTime() / MINUTE_MS);
+      if (until <= now || seen.has(minute)) return false;
+      seen.add(minute);
+      return true;
+    })
+    .sort((a, b) => a.until.getTime() - b.until.getTime());
+}
+
+/** Reject invalid wall times, including a skipped hour on the spring DST transition. */
+export function inboxSnoozePickedTime(day: Date, time: string, now: Date): Date | null {
+  if (!/^\d{2}:\d{2}$/.test(time)) return null;
+  const [hours, minutes] = time.split(":").map(Number);
+  const until = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes);
+  if (until.getHours() !== hours || until.getMinutes() !== minutes) return null;
+  return validTime(until, now);
 }
 
 /**
- * The time a day picked on the calendar and an "HH:MM" make, or null when it
- * cannot be snoozed until: not in the future, or past the server's limit.
+ * Parse a natural-language snooze expression into one or more future local
+ * instants within the server's 1-year limit, plus a typed error reason.
  */
-export function inboxSnoozePickedTime(day: Date, time: string, now: Date): Date | null {
-  const [hours, minutes] = time.split(":").map(Number);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
-  const until = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes);
-  const at = until.getTime();
-  if (at <= now.getTime()) return null;
-  if (at > now.getTime() + INBOX_SNOOZE_MAX_DAYS * 24 * HOUR_MS) return null;
-  return until;
+export function parseInboxSnoozeCandidates(
+  input: string,
+  now: Date,
+  locale?: string,
+): NaturalDateTimeResult {
+  return parseNaturalDateTime(input, now, {
+    locale,
+    maxDays: INBOX_SNOOZE_MAX_DAYS,
+  });
+}
+
+/** Accept natural dates/times or durations within a year. Never guess from a partial match. */
+export function parseInboxSnoozeTime(
+  input: string,
+  now: Date,
+  locale?: string,
+): Date | null {
+  return parseInboxSnoozeCandidates(input, now, locale).candidates[0]?.date ?? null;
 }
 
 function snoozeTime(item: Pick<InboxItem, "snoozed_until">): number | null {

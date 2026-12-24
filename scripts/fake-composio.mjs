@@ -184,6 +184,7 @@ function toolkitDetails(toolkit) {
       mode,
       name: `${toolkit.slug}_${mode.toLowerCase()}`,
       required_scopes: [],
+      all_scopes: [],
       is_connection_revoke_supported: mode === "OAUTH2",
       fields: {
         auth_config_creation: { required: [], optional: [] },

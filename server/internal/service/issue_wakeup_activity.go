@@ -21,6 +21,9 @@ const (
 	wakeupChainLimit         = 32
 	wakeupLoopRepeats        = 2
 	wakeupActivityCreated    = "wakeup_created"
+	wakeupActivityEnabled    = "wakeup_enabled"
+	wakeupActivityDisabled   = "wakeup_disabled"
+	wakeupActivityDeleted    = "wakeup_deleted"
 	wakeupActivityTriggered  = "wakeup_triggered"
 	wakeupActivityTimedOut   = "wakeup_timed_out"
 	wakeupActivityCheckin    = "wakeup_checkin"
@@ -32,6 +35,9 @@ const (
 	wakeupManualEventType    = "wakeup.manual"
 	wakeupConditionEventType = "condition.met"
 )
+
+// A member changed the instruction of the platform's sub-issue rule.
+const wakeupActivityInstructionUpdated = "wakeup_instruction_updated"
 
 // wakeupPreview is the rule snapshot stored with timeline entries, so the
 // entry still reads correctly after the rule changes or is deleted.

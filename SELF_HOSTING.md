@@ -54,11 +54,11 @@ multica setup self-host
 ```
 </details>
 
-This installs the `multica` CLI, checks out the latest self-host assets, pulls the official Multica images from GHCR, and configures everything for localhost.
+The installer checks out the self-host assets, pulls the official Multica images from GHCR, and installs the `multica` CLI. On a fresh profile with no URL overrides, `multica setup self-host` connects to localhost. If you already use another server, check the addresses shown before confirming or use a separate [CLI profile](CLI_AND_DAEMON.md#profiles).
 
-Open http://localhost:3000. To log in, configure `RESEND_API_KEY` in `.env` for email-based codes (recommended), or leave Resend unset and copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
+Open http://localhost:3000. With SMTP or Resend configured, check your email for the verification code. If neither is configured, copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
 
-> **Prerequisites:** Docker and Docker Compose must be installed. The script checks for this and provides install links if missing.
+> **Prerequisites** — Install Git, Docker, and Docker Compose v2 or later. The macOS/Linux installer also uses OpenSSL to generate secrets for a new `.env` file.
 >
 > **CLI only?** If the self-host server is already running and you only need the CLI on a macOS/Linux machine, install it with Homebrew:
 >
@@ -82,30 +82,39 @@ cd multica
 make selfhost
 ```
 
-`make selfhost` automatically creates `.env` from the example, generates a random `JWT_SECRET`, and starts all services via Docker Compose.
+When `.env` is missing, `make selfhost` and `make selfhost-build` copy `.env.example` and generate random values for `JWT_SECRET`, `POSTGRES_PASSWORD` and `MULTICA_VCS_SECRET_KEY`. They reuse an existing `.env`.
 
 By default it pulls the latest stable release images from GHCR. To build the backend/web from your current checkout instead, run `make selfhost-build`.
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-Once ready:
+Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
+
+Check [readiness](SELF_HOSTING_ADVANCED.md#health-check) before signing in. Use the published backend port if you changed it. Wait for HTTP 200 with both `db` and `migrations` set to `ok`.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps --all
+curl -fsS http://localhost:8080/readyz
+```
+
+Use the following addresses with the default ports.
 
 - **Frontend:** http://localhost:3000
 - **Backend API:** http://localhost:8080
 
 > **Note:** If you prefer to run the Docker Compose steps manually, see [Manual Docker Compose Setup](#manual-docker-compose-setup) below.
 
-> **Live doc co-editing (optional):** Docs are off until `FF_DOCS_V1=true` is set in `.env`, and then save through the API on their own. To let everyone in a doc edit it together in real time, add `COLLAB_SECRET=<output of openssl rand -hex 32>` and `COMPOSE_PROFILES=collab` to `.env` and run `make selfhost` again; this starts the `collab` service. Set both together. See [Advanced Configuration → Live Doc Co-editing](SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+> **Live doc co-editing (optional):** Docs save through the API on their own. To let everyone in a doc edit it together in real time, add `COLLAB_SECRET=<output of openssl rand -hex 32>` and `COMPOSE_PROFILES=collab` to `.env` and run `make selfhost` again; this starts the `collab` service. Set both together. See [Advanced Configuration → Live Doc Co-editing](SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
 
 ### Step 2 — Log In
 
 Open http://localhost:3000 in your browser. The Docker self-host stack defaults to `APP_ENV=production` (set in `docker-compose.selfhost.yml`), and there is no fixed verification code by default. Pick one of the following to log in:
 
-- **Recommended (production):** configure `RESEND_API_KEY` in `.env`, then restart the backend. Real verification codes will be sent to the email address you enter. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
+- **Email (recommended for production)** — Configure SMTP or `RESEND_API_KEY` in `.env`, then run `docker compose -f docker-compose.selfhost.yml up -d backend` to apply the settings. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
 - **Without email configured:** the verification code is generated server-side and printed to the backend container logs (look for `[DEV] Verification code for ...:`). Useful for one-off testing on a single machine.
-- **Deterministic local/private testing:** set `APP_ENV=development` and `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env`, then restart the backend. This fixed code is ignored when `APP_ENV=production`.
+- **Deterministic local/private testing:** set `APP_ENV=development` (or `dev`, `local`, `test`) and `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env`, then restart the backend. The fixed code is ignored for any other `APP_ENV` value (including empty or `production`).
 
-Changes to `ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, `WORKSPACE_CREATION_ALLOWED_EMAILS`, and `GOOGLE_CLIENT_ID` also take effect after restarting the backend / compose stack. The web UI reads `ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, and `GOOGLE_CLIENT_ID` from `/api/config` at runtime, so no web rebuild is needed. `WORKSPACE_CREATION_ALLOWED_EMAILS` is read only by the backend and is not exposed through `/api/config`. See [Advanced Configuration → Signup Controls](SELF_HOSTING_ADVANCED.md#signup-controls-optional) for the recommended sequence to lock down workspace creation, or to limit it to selected users.
+Changes to `ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, `WORKSPACE_CREATION_ALLOWED_EMAILS`, `ACCESS_ALLOWED_EMAILS`, and `GOOGLE_CLIENT_ID` also take effect after restarting the backend / compose stack. The web UI reads `ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, and `GOOGLE_CLIENT_ID` from `/api/config` at runtime, so no web rebuild is needed. `WORKSPACE_CREATION_ALLOWED_EMAILS` and `ACCESS_ALLOWED_EMAILS` are read only by the backend and are not exposed through `/api/config`. See [Advanced Configuration → Signup Controls](SELF_HOSTING_ADVANCED.md#signup-controls-optional) for the recommended sequence to lock down workspace creation, limit it to selected users, or restrict the whole instance to selected accounts.
 
 > **Warning:** do **not** set `MULTICA_DEV_VERIFICATION_CODE` on a publicly reachable instance — anyone who knows an email address can then log in with that fixed code.
 
@@ -148,6 +157,11 @@ You also need at least one AI agent CLI installed:
 - [QwenPaw](https://github.com/agentscope-ai/QwenPaw) (`qwenpaw` on PATH; pick its model in QwenPaw's own configuration)
 - [MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) (`mcode` 0.1.2+ on PATH). Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`), run `npm install --global @minimax-ai/code@latest`, then `mcode login`.
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh` on PATH with the Multica runtime profile installed; set `DEEPSEEK_API_KEY`)
+- [Devin CLI](https://docs.devin.ai/cli/quickstart) (`devin` 3000.3.22+ on PATH; run `devin auth login` first)
+- [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)
+- [Oh-My-Pi](https://omp.sh) (`omp` on PATH)
+- [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) (`zeroclaw` 0.8.0+ on PATH)
+- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux)
 
 ### b) One-command setup
 
@@ -156,8 +170,8 @@ multica setup self-host
 ```
 
 This automatically:
-1. Configures the CLI to connect to `localhost` (ports 8080/3000)
-2. Opens your browser for authentication
+1. Uses the [configured addresses](CLI_AND_DAEMON.md#setup), defaulting to `localhost` (ports 8080/3000) on a fresh local setup
+2. Checks that `<server-url>/health` returns HTTP 200 with JSON containing `"status":"ok"` before saving the addresses and opening the browser for sign-in
 3. Discovers your workspaces
 4. Starts the daemon in the background
 
@@ -166,6 +180,8 @@ For on-premise deployments with custom domains:
 ```bash
 multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
 ```
+
+For SSH sessions, add `--remote` to the setup command. Open the printed URL on a device that can reach the web app, approve sign-in, and paste the one-time code into the original terminal.
 
 To verify the daemon is running:
 
@@ -178,8 +194,8 @@ multica daemon status
 ### Step 4 — Verify & Start Using
 
 1. Open your workspace in the web app at http://localhost:3000
-2. Navigate to **Settings → Runtimes** — you should see your machine listed
-3. Go to **Settings → Agents** and create a new agent
+2. Navigate to **Team → Runtimes** in the sidebar — you should see your machine listed
+3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
 
 ---
@@ -241,6 +257,8 @@ kubectl -n multica create secret generic multica-secrets \
 
 Leave optional values empty for now — you can fill them in later (see [Step 5 — Log In](#step-5--log-in)).
 
+To run more than one backend replica (`backend.replicas` above `1`), also add `--from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"`. Every replica must share one Redis so realtime updates reach users on every pod. Without a valid `REDIS_URL`, the backend refuses to start.
+
 ### Step 4 — Install the chart
 
 ```bash
@@ -273,7 +291,7 @@ If the backend has to reach services whose certificates come from an internal CA
 
 #### Live doc co-editing (optional)
 
-`collab.enabled` is off by default, and the chart then renders exactly what it did before. Turning it on runs one `multica-collab` pod and points the backend at it. Docs themselves are off until `backend.config.featureFlags.docs_v1=true` (see [Advanced Configuration → Feature Flags](SELF_HOSTING_ADVANCED.md#feature-flags-optional)). Add the shared secret to `multica-secrets` first, then upgrade:
+`collab.enabled` is off by default, and the chart then renders exactly what it did before. Turning it on runs one `multica-collab` pod and points the backend at it. Add the shared secret to `multica-secrets` first, then upgrade:
 
 ```bash
 kubectl -n multica patch secret multica-secrets --type=merge \
@@ -282,7 +300,6 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   --version <chart-version> \
   -n multica \
   -f my-values.yaml \
-  --set backend.config.featureFlags.docs_v1=true \
   --set collab.enabled=true
 ```
 
@@ -323,7 +340,7 @@ The chart defaults to `APP_ENV=production` (set in `values.yaml` under `backend.
   kubectl -n multica logs -f deploy/multica-backend | grep "Verification code"
   ```
 
-- **Deterministic local/private testing:** set `backend.config.appEnv: development` in your values file and `MULTICA_DEV_VERIFICATION_CODE=888888` in the Secret, then `helm upgrade` and restart. This fixed code is ignored when `APP_ENV=production`.
+- **Deterministic local/private testing:** set `backend.config.appEnv: development` (or `dev`, `local`, `test`) in your values file and `MULTICA_DEV_VERIFICATION_CODE=888888` in the Secret, then `helm upgrade` and restart. The fixed code is ignored for any other `APP_ENV` value (including empty or `production`).
 
   ```bash
   helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
@@ -335,7 +352,7 @@ The chart defaults to `APP_ENV=production` (set in `values.yaml` under `backend.
   kubectl -n multica rollout restart deploy/multica-backend
   ```
 
-`ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, `WORKSPACE_CREATION_ALLOWED_EMAILS`, and `GOOGLE_CLIENT_ID` likewise live under `backend.config.*` in `values.yaml` (as `allowSignup`, `disableWorkspaceCreation`, `workspaceCreationAllowedEmails`, and `googleClientId`). After `helm upgrade`, the backend pod will roll automatically because the ConfigMap hash changes; the web UI reads `allowSignup`, `disableWorkspaceCreation`, and `googleClientId` from `/api/config` at runtime, so no web rebuild is needed. `workspaceCreationAllowedEmails` is read only by the backend and is not exposed through `/api/config`.
+`ALLOW_SIGNUP`, `DISABLE_WORKSPACE_CREATION`, `WORKSPACE_CREATION_ALLOWED_EMAILS`, `ACCESS_ALLOWED_EMAILS`, and `GOOGLE_CLIENT_ID` likewise live under `backend.config.*` in `values.yaml` (as `allowSignup`, `disableWorkspaceCreation`, `workspaceCreationAllowedEmails`, `accessAllowedEmails`, and `googleClientId`). After `helm upgrade`, the backend pod will roll automatically because the ConfigMap hash changes; the web UI reads `allowSignup`, `disableWorkspaceCreation`, and `googleClientId` from `/api/config` at runtime, so no web rebuild is needed. `workspaceCreationAllowedEmails` and `accessAllowedEmails` are read only by the backend and are not exposed through `/api/config`.
 
 > **Warning:** do **not** set `MULTICA_DEV_VERIFICATION_CODE` on a publicly reachable instance — anyone who knows an email address can then log in with that fixed code.
 
@@ -387,6 +404,13 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   -f my-values.yaml
 ```
 
+> **Running `backend.replicas` above `1`?** Backend pods now refuse to start unless `multica-secrets` holds a valid `REDIS_URL`. Without one, each replica kept its own in-memory realtime hub, so users connected to one pod missed updates made through the others. The backend Deployment uses `strategy: Recreate`, so upgrading such an install without `REDIS_URL` stops every backend pod. Before you upgrade, add `REDIS_URL` or set `backend.replicas` to `1`:
+>
+> ```bash
+> kubectl -n multica patch secret multica-secrets --type=merge \
+>   -p '{"stringData":{"REDIS_URL":"redis://:<password>@<redis-host>:6379/0"}}'
+> ```
+
 To roll back if an upgrade goes sideways:
 
 ```bash
@@ -411,7 +435,7 @@ kubectl delete namespace multica
 
 ## Usage Dashboard Rollup
 
-The Usage / Runtime dashboards read from a derived `task_usage_hourly` table populated by `rollup_task_usage_hourly()`. As of MUL-2957 the backend runs this rollup **in-process** on every replica via a DB-backed scheduler (`sys_cron_executions`); a fresh self-host install needs no operator action and the bundled `pgvector/pgvector:pg17` image works without changes — you do **not** need to swap it for an image that ships `pg_cron`, register an external cron job, set up a systemd timer, or run a Kubernetes `CronJob`.
+The Usage and Runtime dashboards read from `task_usage_hourly`. The backend's built-in scheduler runs every five minutes. It recomputes up to six hourly buckets per transaction and can leave a backlog for the next run. A fresh install works with the bundled `pgvector/pgvector:pg17` image and needs no external schedule.
 
 Multiple backend replicas are safe: each replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan, but the unique key `(job_name, scope_kind, scope_id, plan_time)` means only one wins each plan. Inspect steady-state operation:
 
@@ -431,13 +455,13 @@ SELECT plan_time, status, attempt, runner_id,
  LIMIT 20;
 ```
 
-Full reference (audit table semantics, advisory lock 4246, the standalone backfill command, flag descriptions, the `v0.3.4 → v0.3.5+` migration auto-hook) lives in [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup).
+If the numbers lag behind even with recent `SUCCESS` rows, [check the watermark and pending hours](SELF_HOSTING_ADVANCED.md#how-the-in-process-scheduler-works) before starting a [historical backfill](SELF_HOSTING_ADVANCED.md#standalone-backfill-command).
 
 > **Upgrading from `v0.3.4` to `v0.3.5+`?** As of MUL-2957 the `migrate up` command runs an idempotent monthly-slice backfill automatically right before applying migration `103`, so the upgrade completes in a single invocation — no operator step required. If you are still on a pre-MUL-2957 binary or the auto-hook fails for an environmental reason, run `backfill_task_usage_hourly` against the same database and re-run the upgrade. See [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup) for the recovery flow.
 
 ### Compatibility paths (existing deployments only)
 
-External schedulers — **`pg_cron` registered on the database, an external cron job, a systemd timer, or a Kubernetes `CronJob`** — that call `SELECT rollup_task_usage_hourly()` directly were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler instead. The SQL function holds advisory lock 4246 internally, so the in-process scheduler and any pre-existing external schedule can coexist without ever double-writing the rollup.
+Existing external schedules that call `SELECT rollup_task_usage_hourly()` can coexist with the backend. Advisory lock 4246 serializes the writers. Each direct call processes a single batch, while the built-in scheduler also works through queued hours.
 
 If you already have a `pg_cron` job in production, the safe sequence to retire it is:
 

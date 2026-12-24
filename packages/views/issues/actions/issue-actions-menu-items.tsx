@@ -20,8 +20,6 @@ import {
   LocateFixed,
   Monitor,
   Network,
-  Pin,
-  PinOff,
   Pencil,
   Plus,
   Square,
@@ -31,12 +29,13 @@ import {
   UserMinus,
   Zap,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
 import { useIsGuest } from "@multica/core/permissions";
 import type { AgentTask, Issue } from "@multica/core/types";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
-import { todayDateOnly, addDaysDateOnly, formatDateOnly } from "@multica/core/issues/date";
+import { todayDateOnly, addDaysDateOnly, nextWeekDateOnly, formatDateOnly } from "@multica/core/issues/date";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import {
   PRIORITY_DISPLAY_ORDER,
@@ -51,6 +50,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { useStatusLabel } from "../utils/status-label";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { isImeComposing } from "@multica/core/utils";
 import { StatusIcon } from "../components/status-icon";
 import { PriorityIcon } from "../components/priority-icon";
 import { selectIssueTasks } from "../surface/activity";
@@ -64,6 +64,7 @@ import {
 } from "../../common/menu-primitives";
 import type { UseIssueActionsResult } from "./use-issue-actions";
 import { InboxRestoreMenuItem } from "./inbox-restore";
+import { IssueSnoozeMenuItem } from "./issue-snooze-menu";
 import { PluginHookMenuItems, PluginModalMenuItems } from "../../plugins";
 import { useLocale, useT } from "../../i18n";
 
@@ -348,7 +349,7 @@ export function IssueActionsMenuItems({
                   <P.Item onClick={() => updateField({ start_date: addDaysDateOnly(1) })}>
                     {t(($) => $.actions.start_tomorrow)}
                   </P.Item>
-                  <P.Item onClick={() => updateField({ start_date: addDaysDateOnly(7) })}>
+                  <P.Item onClick={() => updateField({ start_date: nextWeekDateOnly() })}>
                     {t(($) => $.actions.start_next_week)}
                   </P.Item>
                   {issue.start_date && (
@@ -378,7 +379,7 @@ export function IssueActionsMenuItems({
                   <P.Item onClick={() => updateField({ due_date: addDaysDateOnly(1) })}>
                     {t(($) => $.actions.due_tomorrow)}
                   </P.Item>
-                  <P.Item onClick={() => updateField({ due_date: addDaysDateOnly(7) })}>
+                  <P.Item onClick={() => updateField({ due_date: nextWeekDateOnly() })}>
                     {t(($) => $.actions.due_next_week)}
                   </P.Item>
                   {issue.due_date && (
@@ -418,13 +419,10 @@ export function IssueActionsMenuItems({
         </P.Item>
       )}
       <P.Item onClick={togglePin}>
-        {isPinned ? (
-          <PinOff className="h-3.5 w-3.5" />
-        ) : (
-          <Pin className="h-3.5 w-3.5" />
-        )}
+        <PinToggleIcon pinned={isPinned} className="size-3.5" />
         {isPinned ? t(($) => $.actions.unpin_from_sidebar) : t(($) => $.actions.pin_to_sidebar)}
       </P.Item>
+      <IssueSnoozeMenuItem issue={issue} primitives={P} onClose={onClose} />
       {onShowInSidebar && (
         <P.Item onClick={onShowInSidebar}>
           <LocateFixed className="h-3.5 w-3.5" />
@@ -574,7 +572,7 @@ export function SubmenuPanel({ children }: { children: ReactNode }) {
         // search box while the user types in it.
         const el = ref.current;
         if (el && !el.style.minHeight) el.style.minHeight = `${el.offsetHeight}px`;
-        if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
+        if (isImeComposing(e) || (e.key !== "Escape" && e.key !== "Tab")) e.stopPropagation();
       }}
     >
       {children}

@@ -11,7 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/slack-go/slack"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -50,6 +52,8 @@ const (
 	slashUsageText            = "Tell me what to file, e.g. `/issue the login button does nothing on Safari`."
 	slashQueuedText           = "✅ On it — I'm turning that into an issue. You'll get a Multica notification when it's ready."
 	slashNotMemberText        = "You're not a member of this Multica workspace, so I can't file an issue for you."
+	slashAccessNotAllowedText = "This account is not allowed to access this Multica instance."
+	slashAccountDisabledText  = "This Multica account is disabled."
 	slashLinkAccountFallback  = "Link your Slack account to Multica first, then try `/issue` again."
 	slashInternalErrorText    = "⚠️ Something went wrong creating the issue. Please try again."
 	slashDisabledText         = "This Slack app isn't connected to Multica (or was disconnected). Ask a workspace admin to reconnect it."
@@ -189,6 +193,10 @@ func (p *SlashCommandProcessor) processControl(ctx context.Context, cmd slack.Sl
 			return p.bindingText(ctx, inst, cmd.UserID)
 		case errors.Is(err, engine.ErrSenderNotMember):
 			return slashNotMemberText
+		case errors.Is(err, auth.ErrAccessNotAllowed):
+			return slashAccessNotAllowedText
+		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+			return slashAccountDisabledText
 		default:
 			return slashInternalErrorText
 		}
@@ -262,6 +270,10 @@ func (p *SlashCommandProcessor) process(ctx context.Context, cmd slack.SlashComm
 			return p.bindingText(ctx, inst, cmd.UserID)
 		case errors.Is(err, engine.ErrSenderNotMember):
 			return slashNotMemberText
+		case errors.Is(err, auth.ErrAccessNotAllowed):
+			return slashAccessNotAllowedText
+		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+			return slashAccountDisabledText
 		default:
 			p.logger.WarnContext(ctx, "slack slash command: resolve user failed",
 				"app_id", cmd.APIAppID, "error", err)
@@ -341,6 +353,9 @@ func (p *SlashCommandProcessor) resolveUser(ctx context.Context, inst engine.Res
 		if errors.Is(err, pgx.ErrNoRows) {
 			return pgtype.UUID{}, engine.ErrSenderNotMember
 		}
+		return pgtype.UUID{}, err
+	}
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(binding.MulticaUserID), ""); err != nil {
 		return pgtype.UUID{}, err
 	}
 	return binding.MulticaUserID, nil

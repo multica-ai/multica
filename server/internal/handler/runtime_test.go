@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -125,7 +126,7 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	// enqueued yesterday 23:58 UTC, finished today 00:05 UTC — tokens belong to today.
@@ -153,7 +154,7 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 			t.Fatalf("insert task_usage: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		})
 		return taskID
 	}
@@ -246,7 +247,7 @@ func TestListRuntimeUsageByAgent_MergesMixedCaseProvider(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	now := time.Now().UTC()
 	// Two tasks for the same agent/model under this runtime, reporting the
@@ -266,7 +267,7 @@ func TestListRuntimeUsageByAgent_MergesMixedCaseProvider(t *testing.T) {
 		`, taskID, provider, input, now); err != nil {
 			t.Fatalf("insert task_usage: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	}
 	insert("Cursor", 1000)
 	insert("cursor", 500)
@@ -327,7 +328,7 @@ func TestGetRuntimeUsageByAgentUsesExactWindow(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// Usage at noon yesterday (UTC), under a model no other fixture uses.
 	// Noon keeps it clear of the midnight edge in either direction.
@@ -340,7 +341,7 @@ func TestGetRuntimeUsageByAgentUsesExactWindow(t *testing.T) {
 	`, agentID, issueID, runtimeID).Scan(&taskID); err != nil {
 		t.Fatalf("insert task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
 		VALUES ($1, 'anthropic', $2, 7777, 0,
@@ -470,7 +471,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, userID) })
 
 	// Explicit ?tz= wins over the stored preference.
 	req := newRequest("GET", "/api/dashboard/usage/daily?tz=America/New_York", nil)
@@ -501,7 +502,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&bareUserID); err != nil {
 		t.Fatalf("insert bare user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, bareUserID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, bareUserID) })
 	req = newRequest("GET", "/api/dashboard/usage/daily", nil)
 	req.Header.Set("X-User-ID", bareUserID)
 	if got := testHandler.resolveViewingTZ(req); got != "UTC" {
@@ -519,7 +520,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&badTZUserID); err != nil {
 		t.Fatalf("insert bad-tz user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, badTZUserID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, badTZUserID) })
 	req = newRequest("GET", "/api/dashboard/usage/daily", nil)
 	req.Header.Set("X-User-ID", badTZUserID)
 	if got := testHandler.resolveViewingTZ(req); got != "UTC" {

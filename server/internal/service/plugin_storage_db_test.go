@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -39,7 +40,7 @@ func seedPluginInstallation(t *testing.T, pool *pgxpool.Pool) pgtype.UUID {
 		fmt.Sprintf("plugin-storage-%d", suffix)).Scan(&workspaceID); err != nil {
 		t.Fatalf("seed workspace: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID) })
 
 	manifest, _ := json.Marshal(map[string]any{"manifest_version": 1})
 	// An installation names the published version it runs. This suite is about

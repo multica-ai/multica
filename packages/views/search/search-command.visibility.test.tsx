@@ -64,6 +64,7 @@ afterEach(() => {
 
 it("a closed, mounted search palette defers hidden inbox events alongside the sidebar", async () => {
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const view = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { search: enSearch, layout: enLayout, projects: enProjects } }}>
